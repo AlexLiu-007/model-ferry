@@ -1,3 +1,6 @@
 .local/
 
 # 各项目在此补充业务相关忽略规则
+/target/
+**/target/
+.env
