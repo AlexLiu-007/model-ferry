@@ -38,7 +38,7 @@ cargo run -p mf-admin
 | `DB_MAX_CONNS` | 否 | sqlx 默认 | 每个连接池最大连接数 |
 | `SHUTDOWN_TIMEOUT_SECS` | 否 | `25` | 收到停机信号后等待在途请求排空的秒数 |
 
-`.env` 可由 dotenvy 从进程工作目录加载，勿提交真实凭据。
+`.env` 可由 dotenvy 从进程工作目录加载，勿提交真实凭据。`.dockerignore` 已排除 `.env` 与 `.env.*`（仅保留 `.env.example` 占位模板），本地凭据不会进入 Docker 构建上下文。
 
 ## 迁移
 

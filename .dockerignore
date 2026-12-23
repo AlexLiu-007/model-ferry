@@ -4,3 +4,6 @@ target/
 .aw/
 feature-meta/
 frontend/
+.env
+.env.*
+!.env.example
