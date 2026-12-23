@@ -1,7 +1,10 @@
 use std::env;
 use std::fmt;
 use std::net::SocketAddr;
+use std::str::FromStr;
 use thiserror::Error;
+
+pub const DEFAULT_SHUTDOWN_TIMEOUT_SECS: u64 = 25;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -38,6 +41,7 @@ pub struct Config {
     pub db_replica_url: Option<SecretUrl>,
     pub db_auto_migrate: bool,
     pub db_max_conns: Option<u32>,
+    pub shutdown_timeout_secs: u64,
 }
 
 impl Config {
@@ -80,21 +84,12 @@ impl Config {
                 })
             }
         };
-        let db_max_conns = match optional("DB_MAX_CONNS") {
-            None => None,
-            Some(value) => {
-                let parsed: u32 = value.parse().map_err(|_| ConfigError::Invalid {
-                    name: "DB_MAX_CONNS",
-                    reason: "expected a positive integer",
-                })?;
-                if parsed == 0 {
-                    return Err(ConfigError::Invalid {
-                        name: "DB_MAX_CONNS",
-                        reason: "must be greater than zero",
-                    });
-                }
-                Some(parsed)
-            }
+        let db_max_conns = optional("DB_MAX_CONNS")
+            .map(|value| parse_positive_integer::<u32>("DB_MAX_CONNS", &value))
+            .transpose()?;
+        let shutdown_timeout_secs = match optional("SHUTDOWN_TIMEOUT_SECS") {
+            None => DEFAULT_SHUTDOWN_TIMEOUT_SECS,
+            Some(value) => parse_positive_integer::<u64>("SHUTDOWN_TIMEOUT_SECS", &value)?,
         };
 
         Ok(Self {
@@ -105,6 +100,24 @@ impl Config {
             db_replica_url,
             db_auto_migrate,
             db_max_conns,
+            shutdown_timeout_secs,
         })
     }
+}
+
+fn parse_positive_integer<T>(name: &'static str, value: &str) -> Result<T, ConfigError>
+where
+    T: FromStr + Default + PartialEq,
+{
+    let parsed: T = value.parse().map_err(|_| ConfigError::Invalid {
+        name,
+        reason: "expected a positive integer",
+    })?;
+    if parsed == T::default() {
+        return Err(ConfigError::Invalid {
+            name,
+            reason: "must be greater than zero",
+        });
+    }
+    Ok(parsed)
 }

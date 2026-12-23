@@ -36,6 +36,7 @@ cargo run -p mf-admin
 | `DB_REPLICA_URL` | 否 | - | replica 连接串；缺省时 reader 回退 primary 并输出 warning |
 | `DB_AUTO_MIGRATE` | 否 | `true` | 启动时是否自动迁移 |
 | `DB_MAX_CONNS` | 否 | sqlx 默认 | 每个连接池最大连接数 |
+| `SHUTDOWN_TIMEOUT_SECS` | 否 | `25` | 收到停机信号后等待在途请求排空的秒数 |
 
 `.env` 可由 dotenvy 从进程工作目录加载，勿提交真实凭据。
 
@@ -63,7 +64,7 @@ curl -i http://127.0.0.1:8080/readyz
 
 ## 优雅停机
 
-收到 Ctrl+C 或 SIGTERM 后停止接受新连接，等待在途请求结束，最长 25s 后退出，退出码 0。
+正常服务阶段不设超时。只有收到 Ctrl+C 或 SIGTERM 后才停止接受新连接并开始 drain 计时，等待在途请求结束；超过 `SHUTDOWN_TIMEOUT_SECS`（默认 25s）则强制结束，退出码 0。未收到信号时服务持续运行。
 
 ## CI
 

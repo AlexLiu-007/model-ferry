@@ -1,29 +1,48 @@
-use crate::api::routes::build_app;
-use crate::state::AppState;
 use anyhow::Context;
-use mf_config::Config;
-use mf_store::DbPools;
+use axum::Router;
+use std::future::{Future, IntoFuture};
 use std::time::Duration;
+use tokio::net::TcpListener;
 use tracing::{error, info, warn};
 
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(25);
+pub async fn serve<F>(
+    listener: TcpListener,
+    app: Router,
+    shutdown: F,
+    shutdown_timeout: Duration,
+) -> anyhow::Result<()>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    let (signal_tx, signal_rx) = tokio::sync::oneshot::channel();
+    let server = axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            shutdown.await;
+            info!("received shutdown signal; draining connections");
+            let _ = signal_tx.send(());
+        })
+        .into_future();
+    tokio::pin!(server);
 
-pub async fn serve(config: Config, pools: DbPools) -> anyhow::Result<()> {
-    let listener = tokio::net::TcpListener::bind(config.http_addr)
-        .await
-        .with_context(|| format!("failed to bind {}", config.http_addr))?;
-    info!(
-        addr = %config.http_addr,
-        env = %config.app_env,
-        "mf-admin listening"
-    );
-    let app = build_app(AppState::new(pools, config));
-    let server = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
-    match tokio::time::timeout(SHUTDOWN_TIMEOUT, server).await {
-        Ok(result) => result.context("http server failed")?,
-        Err(_) => warn!("graceful shutdown timed out; exiting"),
+    let received = tokio::select! {
+        result = &mut server => {
+            result.context("http server failed")?;
+            return Ok(());
+        }
+        received = signal_rx => received,
+    };
+    if received.is_err() {
+        server.as_mut().await.context("http server failed")?;
+        return Ok(());
     }
-    info!("mf-admin stopped");
+
+    match tokio::time::timeout(shutdown_timeout, server.as_mut()).await {
+        Ok(result) => result.context("http server failed")?,
+        Err(_) => warn!(
+            timeout_secs = shutdown_timeout.as_secs(),
+            "graceful shutdown timed out; exiting"
+        ),
+    }
     Ok(())
 }
 
@@ -52,7 +71,7 @@ pub async fn shutdown_signal() {
     let terminate = std::future::pending::<()>();
 
     tokio::select! {
-        _ = ctrl_c => info!("received shutdown signal; draining connections"),
-        _ = terminate => info!("received shutdown signal; draining connections"),
+        _ = ctrl_c => {}
+        _ = terminate => {}
     }
 }
