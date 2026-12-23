@@ -1,0 +1,127 @@
+use axum::body::{to_bytes, Body};
+use axum::http::{Request, StatusCode};
+use mf_admin::{build_app, AppState, DbPools};
+use serde_json::Value;
+use tower::ServiceExt;
+
+const UNREACHABLE_DATABASE: &str = "postgres://user:secret@127.0.0.1:1/mf_primary";
+
+fn test_app() -> axum::Router {
+    let pools = DbPools::connect(UNREACHABLE_DATABASE, None, Some(2)).expect("build pools");
+    build_app(AppState::new(pools))
+}
+
+async fn body_json(response: axum::response::Response) -> Value {
+    let bytes = to_bytes(response.into_body(), 4096)
+        .await
+        .expect("read body");
+    serde_json::from_slice(&bytes).expect("parse json")
+}
+
+fn response_request_id(response: &axum::response::Response) -> String {
+    response
+        .headers()
+        .get("x-request-id")
+        .expect("request id header")
+        .to_str()
+        .expect("ascii request id")
+        .to_owned()
+}
+
+fn get(uri: &str) -> Request<Body> {
+    Request::builder()
+        .uri(uri)
+        .body(Body::empty())
+        .expect("build request")
+}
+
+#[tokio::test]
+async fn livez_ok_and_readyz_unavailable_without_database() {
+    let app = test_app();
+
+    let response = app
+        .clone()
+        .oneshot(get("/livez"))
+        .await
+        .expect("livez response");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await["status"], "ok");
+
+    let started = std::time::Instant::now();
+    let response = app.oneshot(get("/readyz")).await.expect("readyz response");
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+    let request_id = response_request_id(&response);
+    assert!(uuid::Uuid::parse_str(&request_id).is_ok());
+    let body = body_json(response).await;
+    assert_eq!(body["error"]["code"], "service_unavailable");
+    assert_eq!(body["error"]["request_id"], request_id);
+}
+
+#[tokio::test]
+async fn error_envelope_and_request_id_propagation() {
+    let app = test_app();
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/no-such-route")
+                .header("x-request-id", "test-123")
+                .body(Body::empty())
+                .expect("build request"),
+        )
+        .await
+        .expect("not found response");
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(response_request_id(&response), "test-123");
+    let body = body_json(response).await;
+    assert_eq!(body["error"]["code"], "not_found");
+    assert_eq!(body["error"]["request_id"], "test-123");
+    assert!(!body["error"]["message"]
+        .as_str()
+        .expect("message")
+        .is_empty());
+
+    let response = app
+        .clone()
+        .oneshot(get("/no-such-route"))
+        .await
+        .expect("generated request id response");
+    let generated = response_request_id(&response);
+    assert!(uuid::Uuid::parse_str(&generated).is_ok());
+    assert_eq!(body_json(response).await["error"]["request_id"], generated);
+
+    let oversized = "a".repeat(1024);
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/no-such-route")
+                .header("x-request-id", oversized)
+                .body(Body::empty())
+                .expect("build request"),
+        )
+        .await
+        .expect("oversized request id response");
+    let replaced = response_request_id(&response);
+    assert!(uuid::Uuid::parse_str(&replaced).is_ok());
+    assert_eq!(body_json(response).await["error"]["request_id"], replaced);
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/livez")
+                .header("x-request-id", "test-123")
+                .body(Body::empty())
+                .expect("build request"),
+        )
+        .await
+        .expect("method not allowed response");
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(response_request_id(&response), "test-123");
+    let body = body_json(response).await;
+    assert_eq!(body["error"]["code"], "method_not_allowed");
+    assert_eq!(body["error"]["request_id"], "test-123");
+}
