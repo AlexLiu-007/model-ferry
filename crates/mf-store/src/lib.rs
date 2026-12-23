@@ -17,6 +17,8 @@ pub enum StoreError {
     Database(#[source] sqlx::Error),
     #[error("database migration failed: {0}")]
     Migration(#[source] sqlx::migrate::MigrateError),
+    #[error("database migration verification failed: {0}")]
+    MigrationVerification(String),
     #[error("database health check timed out")]
     Timeout,
 }
@@ -114,9 +116,7 @@ pub async fn run_migrations(pool: &PgPool) -> Result<(), StoreError> {
         .execute(&mut *connection)
         .await
         .map_err(StoreError::Database)?;
-    let result = sqlx::migrate!("../../backend/migrations")
-        .run(&mut *connection)
-        .await;
+    let result = apply_and_verify_migrations(&mut connection).await;
     let unlock = sqlx::query("SELECT pg_advisory_unlock($1)")
         .bind(MIGRATION_LOCK_KEY)
         .execute(&mut *connection)
@@ -133,9 +133,76 @@ pub async fn run_migrations(pool: &PgPool) -> Result<(), StoreError> {
                     "failed to release migration advisory lock"
                 );
             }
-            Err(StoreError::Migration(err))
+            Err(err)
         }
     }
+}
+
+async fn apply_and_verify_migrations(
+    connection: &mut sqlx::PgConnection,
+) -> Result<(), StoreError> {
+    let migrator = sqlx::migrate!("../../backend/migrations");
+    if let Err(err) = migrator.run(&mut *connection).await {
+        if !matches!(err, sqlx::migrate::MigrateError::VersionMissing(_)) {
+            return Err(StoreError::Migration(err));
+        }
+    }
+    let records: Vec<(i64, bool)> =
+        sqlx::query_as("SELECT version, success FROM _sqlx_migrations ORDER BY version")
+            .fetch_all(&mut *connection)
+            .await
+            .map_err(StoreError::Database)?;
+    let embedded: Vec<i64> = migrator.iter().map(|migration| migration.version).collect();
+    verify_migration_state(&embedded, &records).map_err(StoreError::MigrationVerification)?;
+    let applied: Vec<i64> = records
+        .iter()
+        .filter(|(_, success)| *success)
+        .map(|(version, _)| *version)
+        .collect();
+    tracing::info!(?applied, "migration versions verified");
+    Ok(())
+}
+
+fn verify_migration_state(embedded: &[i64], applied: &[(i64, bool)]) -> Result<(), String> {
+    let applied_versions: Vec<i64> = applied.iter().map(|(version, _)| *version).collect();
+    let unknown: Vec<i64> = applied_versions
+        .iter()
+        .copied()
+        .filter(|version| !embedded.contains(version))
+        .collect();
+    let missing: Vec<i64> = embedded
+        .iter()
+        .copied()
+        .filter(|version| !applied_versions.contains(version))
+        .collect();
+    let failed: Vec<i64> = applied
+        .iter()
+        .filter(|(version, success)| !success && embedded.contains(version))
+        .map(|(version, _)| *version)
+        .collect();
+    if unknown.is_empty() && missing.is_empty() && failed.is_empty() {
+        return Ok(());
+    }
+    let mut problems = Vec::new();
+    if !unknown.is_empty() {
+        problems.push(format!(
+            "database has applied migrations unknown to this binary (binary is outdated): {unknown:?}"
+        ));
+    }
+    if !missing.is_empty() {
+        problems.push(format!(
+            "embedded migrations are missing from the database: {missing:?}"
+        ));
+    }
+    if !failed.is_empty() {
+        problems.push(format!(
+            "embedded migrations are recorded as failed: {failed:?}"
+        ));
+    }
+    Err(format!(
+        "embedded versions {embedded:?}, applied versions {applied_versions:?}; {}",
+        problems.join("; ")
+    ))
 }
 
 #[cfg(test)]
@@ -175,5 +242,27 @@ mod tests {
             fallback.reader().connect_options().get_database(),
             Some("mf_primary")
         );
+    }
+
+    #[test]
+    fn verify_migration_state_reports_applied_unknown_and_missing_versions() {
+        let embedded = [1, 2, 3];
+
+        assert!(verify_migration_state(&embedded, &[(1, true), (2, true), (3, true)]).is_ok());
+
+        let unknown =
+            verify_migration_state(&embedded, &[(1, true), (2, true), (3, true), (999, true)])
+                .expect_err("unknown applied version must fail");
+        assert!(unknown.contains("999"));
+        assert!(unknown.contains("outdated"));
+        assert!(unknown.contains("1, 2, 3, 999"));
+
+        let missing = verify_migration_state(&embedded, &[(1, true), (2, true)])
+            .expect_err("missing embedded version must fail");
+        assert!(missing.contains("missing from the database: [3]"));
+
+        let failed = verify_migration_state(&embedded, &[(1, true), (2, true), (3, false)])
+            .expect_err("failed embedded version must fail");
+        assert!(failed.contains("recorded as failed: [3]"));
     }
 }
