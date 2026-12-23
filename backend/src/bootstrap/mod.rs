@@ -55,3 +55,25 @@ pub async fn run_migrate(pools: DbPools) -> anyhow::Result<()> {
     info!("migrations applied");
     Ok(())
 }
+
+pub fn report_fatal(error: &anyhow::Error) {
+    eprintln!(
+        "fatal: {}",
+        mf_obs::redact_credentials(&format_error_chain(error))
+    );
+}
+
+fn format_error_chain(error: &anyhow::Error) -> String {
+    let mut rendered = String::new();
+    for cause in error.chain() {
+        let message = cause.to_string();
+        if message.is_empty() || rendered.contains(message.as_str()) {
+            continue;
+        }
+        if !rendered.is_empty() {
+            rendered.push_str(": ");
+        }
+        rendered.push_str(&message);
+    }
+    rendered
+}
