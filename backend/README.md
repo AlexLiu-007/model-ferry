@@ -73,6 +73,15 @@ backend/src/modules/<feature>/
 - drain 时长由 `SHUTDOWN_TIMEOUT_SECS` 控制（默认 25s）；超时则强制结束，进程退出码 0。
 - Linux SIGTERM 分支以 `cfg(unix)` 提供，Windows 本机仅实测 Ctrl+C。
 
+## Schema 注释约定
+
+与 `BA/decisions/ADR-001-modelferry-architecture.md` §11.4 一致，所有数据库变更必须遵守：
+
+- **新建表、新增列必须带注释**：在同一个迁移文件中使用 PostgreSQL `COMMENT ON TABLE <table> IS '...'` 与 `COMMENT ON COLUMN <table>.<column> IS '...'` 添加简明中文注释；表注释说明业务用途，列注释说明字段语义、取值、单位与默认值含义。
+- **迁移发布后不可修改**：已应用过的迁移文件不得修改（会破坏 sqlx checksum），补充注释只能新增迁移文件。
+- **缺注释视为缺陷**：Code Review / QA 门禁中，新增 DDL 缺少对应 COMMENT 按缺陷（P2）处理。
+- 迁移由 `sqlx::migrate!` 在编译期嵌入，新增迁移后必须重新构建二进制（如 `cargo build -p mf-admin`），否则运行中的旧二进制不会执行新迁移。
+
 ## 本地门禁
 
 在仓库根目录执行：

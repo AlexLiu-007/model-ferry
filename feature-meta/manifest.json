@@ -1,10 +1,10 @@
 {
-  "req": "REQ-001",
-  "branch": "feature/REQ-001",
+  "req": "REQ-002",
+  "branch": "feature/REQ-002",
   "agent_id": "ba-lead",
   "session_id": "session-0049ad98-0de6-4df9-bcfe-b87fd589c8f9",
   "owner": "ba-lead",
   "base_branch": "develop",
-  "created_at": "2026-12-23T17:57:53+08:00",
-  "demand_dir": "BA/demands/REQ-001-backend-foundation"
+  "created_at": "2026-12-23T19:47:13+08:00",
+  "demand_dir": "BA/demands/REQ-002-db-schema-comments"
 }
