@@ -1,0 +1,9 @@
+target/
+.git/
+.local/
+.aw/
+feature-meta/
+frontend/
+.env
+.env.*
+!.env.example

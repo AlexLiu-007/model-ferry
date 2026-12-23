@@ -1,0 +1,11 @@
+[package]
+name = "mf-store"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mf-obs.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true

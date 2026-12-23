@@ -1,0 +1,79 @@
+pub mod cli;
+pub mod server;
+
+use anyhow::Context;
+use cli::Command;
+use mf_config::Config;
+use mf_store::DbPools;
+use std::time::Duration;
+use tokio::net::TcpListener;
+use tracing::info;
+
+pub async fn run() -> anyhow::Result<()> {
+    match dotenvy::dotenv() {
+        Ok(_) => {}
+        Err(err) if err.not_found() => {}
+        Err(err) => return Err(err).context("failed to load .env file"),
+    }
+    let command = cli::parse_command()?;
+    let config = Config::from_env()?;
+    mf_obs::init_tracing(&config.log_level)?;
+    let pools = DbPools::connect(
+        config.db_primary_url.expose(),
+        config.db_replica_url.as_ref().map(|url| url.expose()),
+        config.db_max_conns,
+    )?;
+
+    match command {
+        Command::Serve => run_serve(config, pools).await,
+        Command::Migrate => run_migrate(pools).await,
+    }
+}
+
+pub async fn run_serve(config: Config, pools: DbPools) -> anyhow::Result<()> {
+    if config.db_auto_migrate {
+        mf_store::run_migrations(pools.writer()).await?;
+        info!("migrations applied");
+    }
+    let shutdown_timeout = Duration::from_secs(config.shutdown_timeout_secs);
+    let listener = TcpListener::bind(config.http_addr)
+        .await
+        .with_context(|| format!("failed to bind {}", config.http_addr))?;
+    info!(
+        addr = %config.http_addr,
+        env = %config.app_env,
+        "mf-admin listening"
+    );
+    let app = crate::api::routes::build_app(crate::state::AppState::new(pools, config));
+    server::serve(listener, app, server::shutdown_signal(), shutdown_timeout).await?;
+    info!("mf-admin stopped");
+    Ok(())
+}
+
+pub async fn run_migrate(pools: DbPools) -> anyhow::Result<()> {
+    mf_store::run_migrations(pools.writer()).await?;
+    info!("migrations applied");
+    Ok(())
+}
+
+pub fn report_fatal(error: &anyhow::Error) {
+    eprintln!(
+        "fatal: {}",
+        mf_obs::redact_credentials(&format_error_chain(error))
+    );
+}
+
+fn format_error_chain(error: &anyhow::Error) -> String {
+    let mut rendered = String::new();
+    for cause in error.chain() {
+        let message = cause.to_string();
+        if message.is_empty() || rendered.contains(message.as_str()) {
+            continue;
+        }
+        if !rendered.is_empty() {
+            rendered.push_str(": ");
+        }
+        rendered.push_str(&message);
+    }
+    rendered
+}

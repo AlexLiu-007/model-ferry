@@ -1,0 +1,28 @@
+pub mod admin;
+pub mod fallback;
+pub mod gateway;
+pub mod health;
+pub mod portal;
+
+use crate::api::middleware::request_id::request_id_middleware;
+use crate::state::AppState;
+use axum::middleware;
+use axum::routing::get;
+use axum::Router;
+
+pub const ADMIN_API_PREFIX: &str = "/api/admin/v1";
+pub const PORTAL_API_PREFIX: &str = "/api/portal/v1";
+pub const GATEWAY_API_PREFIX: &str = "/internal/gateway/v1";
+
+pub fn build_app(state: AppState) -> Router {
+    Router::new()
+        .route("/livez", get(health::livez))
+        .route("/readyz", get(health::readyz))
+        .nest(ADMIN_API_PREFIX, admin::router())
+        .nest(PORTAL_API_PREFIX, portal::router())
+        .nest(GATEWAY_API_PREFIX, gateway::router())
+        .fallback(fallback::not_found)
+        .method_not_allowed_fallback(fallback::method_not_allowed)
+        .layer(middleware::from_fn(request_id_middleware))
+        .with_state(state)
+}
