@@ -1,19 +1,20 @@
-# REQ-001 追溯性矩阵
+# REQ-002 追溯性矩阵
 
-> 返工轮（2026-12-23）：BUG-001/002/003 修复 + 模块化目录与三接口面。代码 HEAD `dc24449`（BUG-001 `a5026c4`、BUG-002 `fc68550`、BUG-003 `dc24449`，重构 `5b1d3c5`）。
+- 分支：`feature/REQ-002`（基线 `develop @ f52ee72`，BA 分配提交 `a2ac334`）
+- 实现提交：`fb5e4a4`（迁移）、`55c9454`（Schema 约定 + CHANGELOG）
 
 | AC | 代码位置 | 自动化测试 | 手工/异步验证 | 状态 |
 |----|----------|------------|---------------|------|
-| AC-001 工作区构建、格式与 Lint 全绿 | `Cargo.toml`（members: gateway/backend/mf-config/mf-store/mf-obs）、各 crate `Cargo.toml`、`backend/src/{main,lib,state}.rs`、`backend/src/bootstrap/*`、`backend/src/api/**`、`backend/src/modules/mod.rs`、`backend/README.md`、`gateway/src/main.rs` | `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo build --workspace`、`cargo test --workspace`（本轮均 exit 0，见验证报告） | 目录已按 design-summary「模块化目录要求」落地（无平铺旧文件）；`admin/`、`portal/`、`gateway/` 三目录与各自 `router() -> Router<AppState>` 存在；`backend/README.md` 说明目录/接口面/模块约定；无 TODO/FIXME/解释性注释；`git diff --check` 通过；无 `.env` 入库 | 已验证（本地快速门禁） |
-| AC-002 启动自动迁移且多副本安全 | `crates/mf-store/src/lib.rs`（`MIGRATION_LOCK_KEY`、`run_migrations`：`pg_advisory_lock` + `sqlx::migrate!`）、`backend/migrations/0001_admin_foundation.sql`、`backend/src/bootstrap/mod.rs`（`run_serve` 自动迁移、`run_migrate`） | 无新增 Rust 测试（按测试预算由脚本/QA 覆盖） | 本轮隔离库 `mf_rework_smoke`（真实 PG）：`mf-admin migrate` exit 0，表 `_sqlx_migrations,admin_sessions,admin_users,audit_logs` 齐全，`_sqlx_migrations` success 行数 1；`DB_AUTO_MIGRATE=true` 启动日志 `migrations applied`；上一轮 QA 已实测重复/并发 migrate、持锁阻塞、失败释放锁 | 已验证（本地真实 PG 冒烟 + 上轮 QA 集成）；确定性持锁/并发本轮未重跑 |
-| AC-003 PostgreSQL 读写分离连接池 | `crates/mf-store/src/lib.rs`（`DbPools` derive Clone、`fallback_warned: Arc<AtomicBool>`；`connect/writer/reader/health_check`）、`backend/src/state.rs`（`AppState { db, config }`）、`crates/mf-config/src/lib.rs` | `crates/mf-store/src/lib.rs::tests::writer_and_reader_targets`（writer→primary、reader→replica、无 replica 回退 primary） | 本轮真实 PG 单库：`/readyz` 200，启动日志含 `DB_REPLICA_URL is not configured; reader pool falls back to primary`；双库实例验证沿用上一轮 QA 证据；本轮 mf-store 仅增加 Clone（共享 warning 标志），读写选择逻辑未变 | 已验证（单测 + 本轮 readyz/replica warning；双库复用上轮 QA 证据） |
-| AC-004 健康检查、错误包与请求 ID | `backend/src/api/routes/health.rs`（`/livez`、`/readyz`）、`backend/src/api/error.rs`（`ApiError` → 统一错误包）、`backend/src/api/middleware/request_id.rs`、`backend/src/api/routes/fallback.rs`、`backend/src/api/routes/mod.rs`（挂载三面 + 兜底） | `backend/tests/http.rs::livez_ok_and_readyz_unavailable_without_database`、`error_envelope_and_request_id_propagation`（200 livez、503 readyz≤3s、404/405 错误包、request_id 回显/生成/超长替换、头体一致） | 本轮真实 PG 冒烟：`/livez` 200、`/readyz` 200；`/api/admin/v1/ping`、`/api/portal/v1/ping`、`/internal/gateway/v1/ping` 均 404 统一错误包，`code=not_found`，响应头与错误体 request_id 回显一致；上轮 QA 已验证 DB 不可用 503、日志 request_id 检索、密码不泄露 | 已验证 |
-| AC-005 配置、迁移开关、文档与镜像交付物 | `crates/mf-config/src/lib.rs`（`from_env`/`from_lookup`、`SHUTDOWN_TIMEOUT_SECS` 解析）、`backend/src/bootstrap/{mod,cli}.rs`（`serve`/`migrate`、`DB_AUTO_MIGRATE`）、`.env.example`（8 个变量）、`README.md`、`backend/README.md`、`backend/Dockerfile`、`.dockerignore`、`.github/workflows/ci.yml` | 无新增 Rust 测试（负向/静态由手工核对） | `.env.example` 列出全部变量（含 `SHUTDOWN_TIMEOUT_SECS=25`）且仅占位值；`mf-admin migrate` 本轮隔离库 exit 0；`.dockerignore` 已含 `.env`、`.env.*`、`!.env.example`（README 同步说明），静态核对通过；Dockerfile/CI 未变化；无 Docker，未执行 `docker build` | 已验证（配置/迁移/文档静态 + 真实 PG）；Docker 构建、远程 CI 未验证（环境缺项） |
-| AC-006 优雅停机 | `backend/src/bootstrap/server.rs`（`serve`：信号前无超时；`tokio::select!` 等待信号 → `oneshot` 通知 → 信号后才 `timeout(shutdown_timeout, drain)`；超时 warn 后返回 Ok → exit 0）、`backend/src/bootstrap/mod.rs`（`run_serve` 传入 `SHUTDOWN_TIMEOUT_SECS`）、`crates/mf-config/src/lib.rs` | `backend/tests/shutdown.rs::shutdown_timeout_starts_only_after_signal`：200ms 超时下无信号等待 600ms 服务仍存活且 `/livez` 200，发送信号后限时内干净退出 | 真实进程 `mf_rework_smoke`，`SHUTDOWN_TIMEOUT_SECS=3`：无信号等待 5s 仍存活、`/livez` 200；Windows `CTRL_C_EVENT` 辅助程序 exit 0，进程 exit 0，`livez_after_exit=connection_refused`，日志含收到信号/停止、无超时记录；BUG-001 无信号自退已复现修复 | 已验证（无信号存活 + Windows Ctrl+C exit 0）；Linux SIGTERM 未验证；跨超时在途请求强制结束路径未构造 |
+| AC-001 新迁移可升级现有库且不破坏已应用迁移 | `backend/migrations/0002_schema_comments.sql`（新增，仅 `COMMENT ON`）；`backend/migrations/0001_admin_foundation.sql` 未修改（blob `239f23c631446eca26e25919ed923182228078ba` 与 `f52ee72` 一致） | 不新增（按 D3 决策 / 任务卡约束） | 隔离临时 PG 17.10（端口 55452）：空库 `mf-admin migrate` exit 0，`_sqlx_migrations` 含 0001、0002 且 `success=t`；模拟升级（删 version=2 记录后重跑 migrate）exit 0，0001 checksum 不变，0002 重新应用成功；真实库 `model-ferry` 仅只读查询（当前仍只有 0001，未写入） | 已验证（空库 + 隔离升级模拟）；真实克隆库升级由 QA TC-001 执行 |
+| AC-002 三张表的表注释与全部列注释完整、语义清晰 | `backend/migrations/0002_schema_comments.sql`：3 条表注释 + 23 条列注释（`admin_users` 8、`admin_sessions` 6、`audit_logs` 9，逐列对照 0001 DDL） | 不新增（D3） | `pg_attribute` + `col_description`：每表 columns/missing = 8/0、6/0、9/0，合计 23 列缺失 0；空/NULL 明细 0 行；非中文或占位符 0 行；全部注释已打印人工阅读（密码哈希、角色、状态、过期/撤销时间、JSONB 详情、请求 ID、各时间戳语义均与列含义一致） | 已验证（完整性 + 中文/占位符机器断言；语义由人工阅读，QA 复核） |
+| AC-003 规范文档已更新 | `backend/README.md`「Schema 注释约定」；`CHANGELOG.md` Unreleased/Added 两条 | 不自动化（手工静态核对） | README 三条约定齐全（建表/加列必须同迁移 `COMMENT ON` 中文注释；迁移发布后不可修改只能新增；缺注释视为缺陷 P2），另注明 `sqlx::migrate!` 编译期嵌入需重建二进制；与 `BA/decisions/ADR-001-modelferry-architecture.md` §11.4 一致；CHANGELOG Unreleased 已记录 | 已验证（静态核对） |
+| AC-004 工程门禁不退化 | 未改 Rust 源码、未改依赖、未新增测试 | `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 均 exit 0（4 条既有测试 PASS） | `git diff --check` exit 0；0002 非 COMMENT 语句行数为 0；无 TODO/FIXME/占位符；`Cargo.toml`/`Cargo.lock` 无 diff；`cargo build -p mf-admin` exit 0（重建二进制以嵌入 0002） | 已验证 |
 
-## 新增自动化测试清单（累计 4 条，本轮新增 1 条 BUG-001 回归）
+## 新增自动化测试清单
+
+本 REQ 无新增自动化测试（决策 D3：纯 DDL 元数据变更，由 QA/SQL 在 PostgreSQL 上验证）；既有 4 条测试保持通过：
 
 1. `crates/mf-store/src/lib.rs::tests::writer_and_reader_targets`
 2. `backend/tests/http.rs::livez_ok_and_readyz_unavailable_without_database`
 3. `backend/tests/http.rs::error_envelope_and_request_id_propagation`
-4. `backend/tests/shutdown.rs::shutdown_timeout_starts_only_after_signal`（本轮新增，BUG-001 回归）
+4. `backend/tests/shutdown.rs::shutdown_timeout_starts_only_after_signal`

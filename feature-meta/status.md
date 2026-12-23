@@ -1,7 +1,7 @@
-# REQ-001 状态
+# REQ-002 状态
 
-- 需求：REQ-001 后端工程骨架与数据库基础设施
-- 分支：feature/REQ-001
-- 状态：开发完成（返工已修复，待 QA Pre-merge 复验）
+- 需求：REQ-002 数据库表/列注释补充 + Schema 注释规范
+- 分支：feature/REQ-002
+- 状态：开发完成（待 QA Pre-merge）
 - 更新：2026-12-23
-- 说明：返工提交 `5b1d3c5`（模块化目录+三接口面+backend/README）、`a5026c4`（BUG-001 停机超时仅在信号后计时，新增 1 条回归测试）、`fc68550`（BUG-002 .dockerignore）、`dc24449`（BUG-003 fatal 错误链去重），文档记录提交紧随其后。fmt/clippy/build/test 全 PASS，4 条测试全绿；真实 PG 隔离库自验通过（无信号 >3s 仍存活且 livez 200，Ctrl+C 后 exit 0）。未验证：Docker 构建、远程 CI、Linux SIGTERM、跨超时在途请求强制退出。
+- 说明：实现提交 `fb5e4a4`（迁移 0002：3 表注释 + 23 列注释，未改 0001）、`55c9454`（backend/README Schema 注释约定、CHANGELOG）。`cargo build -p mf-admin`、fmt、clippy、test（4 条）全 PASS；隔离 PG 17.10 空库 migrate 通过（0001+0002 success=t），注释缺失计数 0，0002 幂等执行两次通过，隔离升级模拟通过；真实库 `model-ferry` 仅只读检查，未执行 0002。未验证：真实克隆库升级（QA TC-001）、Docker、远程 CI、sccache/cargo-sweep。
