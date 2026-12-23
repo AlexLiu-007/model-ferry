@@ -16,6 +16,8 @@
 - Modular `backend/src` layout (`main`/`lib`/`state`/`bootstrap`/`api`/`modules`) and `backend/README.md`.
 - Separate `admin`, `portal` and `gateway` API surfaces with independent routers mounted at `/api/admin/v1`, `/api/portal/v1` and `/internal/gateway/v1`; `/livez` and `/readyz` stay at the root.
 - `shutdown_timeout_starts_only_after_signal` regression test for the server lifecycle.
+- Schema comments for `admin_users`, `admin_sessions` and `audit_logs` (3 table comments and 23 column comments) via the new `0002_schema_comments.sql` migration; the applied `0001_admin_foundation.sql` is unchanged.
+- Schema comment convention in `backend/README.md`: new tables/columns must ship `COMMENT ON` Chinese descriptions in the same migration, applied migrations are immutable, and missing comments are defects (ADR-001 §11.4).
 
 ### Fixed
 
