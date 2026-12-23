@@ -6,6 +6,7 @@
 
 ```text
 backend/           mf-admin 控制面服务（bin mf-admin）与内嵌迁移
+backend/README.md  后端目录结构、三个接口面与业务模块约定
 crates/mf-config/  env 配置解析与凭据脱敏
 crates/mf-store/   PostgreSQL 读写分离连接池与迁移执行
 crates/mf-obs/     日志初始化与连接串脱敏

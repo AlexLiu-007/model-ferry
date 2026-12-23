@@ -1,0 +1,4 @@
+//! 业务功能模块（垂直切片），可被 `api/routes/{admin,portal,gateway}` 复用。
+//!
+//! 每个模块按 `modules/<feature>/{mod.rs,service.rs,repository.rs,dto.rs,error.rs}` 组织；
+//! 写操作使用 `DbPools::writer()`，读操作使用 `DbPools::reader()`。

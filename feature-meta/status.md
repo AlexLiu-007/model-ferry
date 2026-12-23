@@ -2,6 +2,6 @@
 
 - 需求：REQ-001 后端工程骨架与数据库基础设施
 - 分支：feature/REQ-001
-- 状态：开发完成（待 QA Pre-merge）
+- 状态：开发中（返工：BUG-001/002/003 + 模块化目录与三接口面）
 - 更新：2026-12-23
-- 说明：快速门禁已通过；Docker/远程 CI/Linux SIGTERM/确定性持锁等异步验证待 QA 或 CI。
+- 说明：QA Pre-merge FAIL 退回；本轮修复 P0 优雅停机、.dockerignore、fatal 日志重复，并完成模块化目录重构。

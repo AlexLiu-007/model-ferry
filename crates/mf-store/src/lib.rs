@@ -1,6 +1,7 @@
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
 
@@ -20,11 +21,12 @@ pub enum StoreError {
     Timeout,
 }
 
+#[derive(Clone)]
 pub struct DbPools {
     writer: PgPool,
     reader: PgPool,
     replica_configured: bool,
-    fallback_warned: AtomicBool,
+    fallback_warned: Arc<AtomicBool>,
 }
 
 impl DbPools {
@@ -54,7 +56,7 @@ impl DbPools {
             writer,
             reader,
             replica_configured,
-            fallback_warned: AtomicBool::new(!replica_configured),
+            fallback_warned: Arc::new(AtomicBool::new(!replica_configured)),
         })
     }
 

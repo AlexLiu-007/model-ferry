@@ -1,0 +1,87 @@
+# backend（mf-admin）后端约定
+
+`backend` 是 ModelFerry 控制面服务 `mf-admin` 的 Rust crate，承载 admin 控制面、portal 与 gateway 三个接口面的 HTTP 适配，以及后续业务模块的垂直切片。
+
+## 目录结构
+
+```text
+backend/src/
+├── main.rs                      # 极薄入口：调用 bootstrap::run，失败时输出一次 fatal 错误链并 exit 1
+├── lib.rs                       # 模块声明与对外导出（build_app / AppState / DbPools）
+├── state.rs                     # AppState { db: DbPools, config: Arc<Config> }
+├── bootstrap/                   # 进程生命周期
+│   ├── mod.rs                   # run() / run_serve() / run_migrate()，顶层 fatal 错误输出
+│   ├── cli.rs                   # serve / migrate 子命令解析
+│   └── server.rs                # listener、axum::serve、信号监听与优雅停机
+├── api/                         # HTTP 适配层（仅处理协议/序列化/错误映射）
+│   ├── mod.rs
+│   ├── error.rs                 # ApiError → 统一错误包 { "error": { code, message, request_id } }
+│   ├── middleware/
+│   │   ├── mod.rs
+│   │   └── request_id.rs        # x-request-id 解析/生成、响应头与日志
+│   └── routes/
+│       ├── mod.rs               # /livez、/readyz + 挂载三个接口面 + 404/405 兜底
+│       ├── health.rs            # livez / readyz
+│       ├── fallback.rs          # 404 / 405 统一错误包
+│       ├── admin/mod.rs         # 接口面① admin-frontend → /api/admin/v1
+│       ├── portal/mod.rs        # 接口面② portal-frontend → /api/portal/v1
+│       └── gateway/mod.rs       # 接口面③ gateway 数据面 → /internal/gateway/v1
+└── modules/                     # 业务功能模块（垂直切片，可被三个接口面复用）
+    └── mod.rs                   # 模块注册与约定；后续在此挂载 auth/tenants/channels/wallets/...
+```
+
+## 三个接口面
+
+| 接口面 | 调用方 | 挂载前缀 | 目录 | 独立性 |
+|--------|--------|----------|------|--------|
+| admin | admin-frontend（`apps/admin`） | `/api/admin/v1` | `api/routes/admin/` | 独立路由与鉴权（admin JWT），不得与其他面混用 |
+| portal | portal-frontend（`apps/portal`） | `/api/portal/v1` | `api/routes/portal/` | 独立路由与鉴权（租户会话或虚拟 key），不得与其他面混用 |
+| gateway | gateway 数据面（Phase 3） | `/internal/gateway/v1` | `api/routes/gateway/` | 独立路由与服务间凭据，不暴露给前端 |
+
+- 每个接口面在各自 `mod.rs` 提供 `router() -> Router<AppState>`，由 `api/routes/mod.rs` 统一 `nest` 到上表前缀。
+- 本 REQ 三个 router 均为空（合法请求返回 404 统一错误包，不泄露内部信息）；后续 REQ 在对应面新增真实端点。
+- 禁止跨面挂载路由或共用鉴权中间件；HTTP DTO 与路由适配留在各自 `api/routes/<surface>/`。
+- `/livez`、`/readyz` 是进程级健康检查，固定在根路径，不属于任何接口面。
+
+## 模块约定
+
+后续业务（租户/渠道/计费/审计等）一律在 `modules/<feature>/` 下按垂直切片组织：
+
+```text
+backend/src/modules/<feature>/
+├── mod.rs          # 模块注册（export service/repository/error）
+├── service.rs      # 业务规则
+├── repository.rs   # 数据访问，显式区分写/读
+├── dto.rs          # 模块内部传输结构（面向接口面的 HTTP DTO 放在 api/routes/<surface>/）
+└── error.rs        # 模块错误类型，向上映射为 ApiError
+```
+
+- `api/` 只做 HTTP 层（协议、序列化、错误映射），不写业务规则。
+- 业务规则在 `modules/<feature>/service.rs`；数据访问在 `repository.rs`。
+- 写操作（含事务）使用 `DbPools::writer()`，读操作使用 `DbPools::reader()`；禁止绕过 `DbPools` 直接建池或混用读写连接。
+- 同一模块可被多个接口面复用，但鉴权、DTO 与路由适配必须留在各自接口面。
+
+## 错误包、请求 ID 与健康检查
+
+- 所有错误返回 `{"error":{"code","message","request_id"}}`，404/405 也走统一错误包。
+- 请求携带合法的 `x-request-id` 时原样回显，否则生成 UUID；响应头、错误体与日志使用同一 ID。
+- `GET /livez` 不访问数据库；`GET /readyz` 带 2s 超时检查 primary 与已配置 replica，失败返回 503。
+
+## 优雅停机
+
+- 正常服务阶段不设超时。只有收到 Ctrl+C / SIGTERM 后才停止接受新连接并开始 drain 计时。
+- drain 时长由 `SHUTDOWN_TIMEOUT_SECS` 控制（默认 25s）；超时则强制结束，进程退出码 0。
+- Linux SIGTERM 分支以 `cfg(unix)` 提供，Windows 本机仅实测 Ctrl+C。
+
+## 本地门禁
+
+在仓库根目录执行：
+
+```bash
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build --workspace
+cargo test --workspace
+```
+
+环境变量、迁移与本地启动说明见仓库根 `README.md`。

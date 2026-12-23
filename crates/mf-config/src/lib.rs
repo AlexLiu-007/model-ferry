@@ -42,6 +42,24 @@ pub struct Config {
 
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
+        Self::from_lookup(|name| env::var(name).ok())
+    }
+
+    pub fn from_lookup<F>(lookup: F) -> Result<Self, ConfigError>
+    where
+        F: Fn(&str) -> Option<String>,
+    {
+        let optional = |name: &str| {
+            lookup(name)
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+        };
+        let required = |name: &'static str| {
+            optional(name)
+                .map(SecretUrl)
+                .ok_or(ConfigError::Missing(name))
+        };
+
         let app_env = optional("APP_ENV").unwrap_or_else(|| String::from("dev"));
         let http_addr_raw = optional("HTTP_ADDR").unwrap_or_else(|| String::from("0.0.0.0:8080"));
         let http_addr = http_addr_raw.parse().map_err(|_| ConfigError::Invalid {
@@ -89,17 +107,4 @@ impl Config {
             db_max_conns,
         })
     }
-}
-
-fn optional(name: &str) -> Option<String> {
-    env::var(name)
-        .ok()
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
-}
-
-fn required(name: &'static str) -> Result<SecretUrl, ConfigError> {
-    optional(name)
-        .map(SecretUrl)
-        .ok_or(ConfigError::Missing(name))
 }

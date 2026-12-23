@@ -1,14 +1,19 @@
 use axum::body::{to_bytes, Body};
 use axum::http::{Request, StatusCode};
 use mf_admin::{build_app, AppState, DbPools};
+use mf_config::Config;
 use serde_json::Value;
 use tower::ServiceExt;
 
 const UNREACHABLE_DATABASE: &str = "postgres://user:secret@127.0.0.1:1/mf_primary";
 
 fn test_app() -> axum::Router {
+    let config = Config::from_lookup(|name| {
+        (name == "DB_PRIMARY_URL").then(|| UNREACHABLE_DATABASE.to_owned())
+    })
+    .expect("load test config");
     let pools = DbPools::connect(UNREACHABLE_DATABASE, None, Some(2)).expect("build pools");
-    build_app(AppState::new(pools))
+    build_app(AppState::new(pools, config))
 }
 
 async fn body_json(response: axum::response::Response) -> Value {

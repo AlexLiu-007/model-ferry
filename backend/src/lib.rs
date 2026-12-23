@@ -1,7 +1,8 @@
-mod app;
-mod error;
-mod request_id;
-mod routes;
+pub mod api;
+pub mod bootstrap;
+pub mod modules;
+pub mod state;
 
-pub use app::{build_app, AppState};
+pub use api::routes::build_app;
 pub use mf_store::DbPools;
+pub use state::AppState;
