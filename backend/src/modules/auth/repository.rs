@@ -175,11 +175,12 @@ pub async fn admin_users_exist(pool: &PgPool) -> Result<bool, sqlx::Error> {
         .await
 }
 
-pub async fn seed_admin_if_empty(
+pub async fn initialize_super_admin_if_empty(
     pool: &PgPool,
     username: &str,
     email: &str,
     display_name: &str,
+    role: &str,
     password_hash: &str,
 ) -> Result<Option<Uuid>, sqlx::Error> {
     let mut transaction = pool.begin().await?;
@@ -197,16 +198,18 @@ pub async fn seed_admin_if_empty(
     let user_id: Uuid = sqlx::query_scalar(
         "INSERT INTO admin_users \
          (username, password_hash, display_name, role, status, email) \
-         VALUES ($1, $2, $3, 'admin', 'active', $4) \
+         VALUES ($1, $2, $3, $4, 'active', $5) \
          RETURNING id",
     )
     .bind(username)
     .bind(password_hash)
     .bind(display_name)
+    .bind(role)
     .bind(email)
     .fetch_one(&mut *transaction)
     .await?;
     let detail = serde_json::json!({
+        "source": "auto_init",
         "username": username,
         "email": email,
     });

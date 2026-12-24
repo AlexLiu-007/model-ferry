@@ -132,3 +132,37 @@ async fn error_envelope_and_request_id_propagation() {
     assert_eq!(body["error"]["code"], "method_not_allowed");
     assert_eq!(body["error"]["request_id"], "test-123");
 }
+
+#[tokio::test]
+async fn admin_self_registration_routes_return_not_found_envelope() {
+    let app = test_app();
+    for (uri, request_id) in [
+        ("/api/admin/v1/auth/register", "register-test"),
+        ("/api/admin/v1/auth/signup", "signup-test"),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("content-type", "application/json")
+                    .header("x-request-id", request_id)
+                    .body(Body::from(
+                        r#"{"username":"selfreg","password":"Whatever#123"}"#,
+                    ))
+                    .expect("build registration request"),
+            )
+            .await
+            .expect("registration response");
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(response_request_id(&response), request_id);
+        let body = body_json(response).await;
+        assert_eq!(body["error"]["code"], "not_found");
+        assert_eq!(body["error"]["request_id"], request_id);
+        assert!(!body["error"]["message"]
+            .as_str()
+            .expect("message")
+            .is_empty());
+    }
+}

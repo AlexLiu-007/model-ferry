@@ -70,13 +70,13 @@ frontend/
 
 ### 1. 启动后端
 
-后端位于仓库根目录的 `backend/`（Rust 包 `mf-admin`），需要可用的 PostgreSQL。参考仓库根目录 `.env.example` 配置 `DB_PRIMARY_URL`，并设置至少 32 字符的 `JWT_SECRET`。首次启动创建种子管理员时同时设置：
+后端位于仓库根目录的 `backend/`（Rust 包 `mf-admin`），需要可用的 PostgreSQL。参考仓库根目录 `.env.example` 配置 `DB_PRIMARY_URL`，并设置至少 32 字符的 `JWT_SECRET`。首次以 `serve` 启动会自动初始化超级管理员（默认 `admin` / `model_ferry@123`，详见根目录 `README.md`）；如需覆盖，可设置：
 
 ```text
 HTTP_ADDR=127.0.0.1:8080
-ADMIN_SEED_USERNAME=admin
-ADMIN_SEED_EMAIL=Admin@Example.com
-ADMIN_SEED_PASSWORD=<至少 8 位的本地测试密码>
+ADMIN_INITIAL_USERNAME=admin
+ADMIN_INITIAL_EMAIL=Admin@Example.com
+ADMIN_INITIAL_PASSWORD=<至少 8 位的本地测试密码>
 ```
 
 在仓库根目录执行：

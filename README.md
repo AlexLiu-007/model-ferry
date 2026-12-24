@@ -25,6 +25,19 @@ cargo run -p mf-admin
 
 服务默认监听 `0.0.0.0:8080`。`DB_AUTO_MIGRATE` 默认为 `true`，启动时自动执行内嵌迁移（多副本通过 PostgreSQL session advisory lock 串行化）。
 
+## 初始超级管理员
+
+首次以 `serve` 启动并完成迁移后，如果 `admin_users` 为空，服务会自动创建超级管理员：
+
+- 登录名：`admin`
+- 初始密码：`model_ferry@123`
+- 默认邮箱：`admin@model-ferry.local`
+- 角色：`super_admin`，状态：`active`，显示名：`超级管理员`
+
+**该初始密码是公开默认值，首次登录后请立即修改。** 初始化只在空表时执行；重复或并发启动不会重复创建，`mf-admin migrate` 不会创建管理员。创建时密码以随机盐 Argon2id PHC 哈希写入，启动日志只提示尽快修改默认密码，不输出密码或哈希。
+
+管理端不提供自助注册，也不存在公开的创建管理员接口；仅超级管理员可以添加和分配管理员账号（账号管理能力由后续需求提供）。
+
 ## 环境变量
 
 | 变量 | 必填 | 默认值 | 说明 |
@@ -39,13 +52,13 @@ cargo run -p mf-admin
 | `SHUTDOWN_TIMEOUT_SECS` | 否 | `25` | 收到停机信号后等待在途请求排空的秒数 |
 | `JWT_SECRET` | 是 | - | 管理员 JWT 的 HS256 签名密钥，至少 32 个字符；缺失或过短时启动失败。请使用 `openssl rand -base64 48` 等命令生成，勿使用示例占位值 |
 | `JWT_TTL_SECONDS` | 否 | `28800` | 管理员访问令牌与会话有效期（秒），必须为正整数；默认 8 小时 |
-| `ADMIN_SEED_USERNAME` | 否 | - | 首个种子管理员用户名；与邮箱、密码必须同时配置或同时留空 |
-| `ADMIN_SEED_EMAIL` | 否 | - | 首个种子管理员邮箱，原样保留大小写，按小写比较唯一性 |
-| `ADMIN_SEED_PASSWORD` | 否 | - | 首个种子管理员密码，至少 8 个字符；仅在首次创建时参与 Argon2id 哈希，不会写入日志 |
+| `ADMIN_INITIAL_USERNAME` | 否 | `admin` | 初始超级管理员用户名；去除首尾空白后必须为 1~64 个字符 |
+| `ADMIN_INITIAL_EMAIL` | 否 | `admin@model-ferry.local` | 初始超级管理员邮箱；必须匹配 `^\S+@\S+$`，按输入原样保存，按小写比较唯一性 |
+| `ADMIN_INITIAL_PASSWORD` | 否 | `model_ferry@123` | 初始超级管理员密码；至少 8 个字符。仅用于首次创建时的 Argon2id 哈希，不会写入日志 |
 
 `.env` 可由 dotenvy 从进程工作目录加载，勿提交真实凭据。`.dockerignore` 已排除 `.env` 与 `.env.*`（仅保留 `.env.example` 占位模板），本地凭据不会进入 Docker 构建上下文。
 
-`JWT_SECRET` 对所有子命令均为必填；缺失、为空或少于 32 个字符时进程启动即失败并指出变量名。`JWT_TTL_SECONDS` 缺失或为空时使用 `28800`，为 `0`、负数或非整数时启动失败。`ADMIN_SEED_*` 仅配置其中一部分也会启动失败，错误信息列出需要同时提供的三个变量；种子密码短于 8 个字符同样失败。`Config` 的 `Debug` 输出不会显示密钥或种子密码。
+`JWT_SECRET` 对所有子命令均为必填；缺失、为空或少于 32 个字符时进程启动即失败并指出变量名。`JWT_TTL_SECONDS` 缺失或为空时使用 `28800`，为 `0`、负数或非整数时启动失败。`ADMIN_INITIAL_*` 可单独覆盖，未设置或留空时使用各自默认值；用户名、邮箱或密码不合法时启动 fail-fast，错误信息包含对应变量名。旧的 `ADMIN_SEED_*` 已被移除且不再生效。`Config` 的 `Debug` 输出不会显示 JWT 密钥或初始密码。
 
 ## 迁移
 
@@ -55,7 +68,7 @@ cargo run -p mf-admin -- migrate
 
 `migrate` 子命令执行迁移后退出，不启动 HTTP。设置 `DB_AUTO_MIGRATE=false` 可关闭启动自动迁移。
 
-`migrate` 不会创建管理员。`serve` 启动时在迁移步骤完成后检查种子配置与 `admin_users`：仅当表为空且三个 `ADMIN_SEED_*` 均非空时创建一个 `role=admin`、`status=active` 的管理员，邮箱按输入原样保存，密码以带随机盐的 Argon2id PHC 字符串写入 `password_hash`，并在同一事务内写入 `admin_seeded` 审计。重复启动、表非空或未配置种子变量时跳过并输出说明日志；修改种子环境变量不会覆盖既有管理员。启动日志不包含种子密码或哈希。
+`migrate` 不会创建管理员。`serve` 启动时在迁移步骤完成后检查 `admin_users`：仅当表为空时创建一个 `role=super_admin`、`status=active`、显示名为 `超级管理员` 的管理员，用户名、邮箱和密码取 `ADMIN_INITIAL_*` 或对应的内置默认值。邮箱按输入原样保存，密码以带随机盐的 Argon2id PHC 字符串写入 `password_hash`，并在同一事务内写入 `admin_seeded` 审计（`detail.source=auto_init`）。重复启动或表非空时跳过并输出说明日志；修改环境变量不会覆盖既有管理员。启动日志不包含初始密码或哈希。
 
 ### 构建与嵌入迁移
 
@@ -150,7 +163,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
     "username": "<username>",
     "email": "<stored-email>",
     "display_name": "<display-name>",
-    "role": "admin"
+    "role": "super_admin"
   }
 }
 ```

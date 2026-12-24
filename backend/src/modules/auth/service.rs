@@ -12,21 +12,20 @@ use uuid::Uuid;
 
 const MAX_IDENTIFIER_CHARS: usize = 320;
 const MAX_PASSWORD_BYTES: usize = 1024;
+pub const SUPER_ADMIN_ROLE: &str = "super_admin";
+pub const INITIAL_ADMIN_DISPLAY_NAME: &str = "超级管理员";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SeedDecision {
-    SkipNotConfigured,
+pub enum InitialAdminDecision {
     SkipExisting,
     Create,
 }
 
-pub fn seed_decision(configured: bool, users_exist: bool) -> SeedDecision {
-    if !configured {
-        SeedDecision::SkipNotConfigured
-    } else if users_exist {
-        SeedDecision::SkipExisting
+pub fn initial_admin_decision(users_exist: bool) -> InitialAdminDecision {
+    if users_exist {
+        InitialAdminDecision::SkipExisting
     } else {
-        SeedDecision::Create
+        InitialAdminDecision::Create
     }
 }
 
@@ -34,6 +33,12 @@ pub struct AuthenticatedAdmin {
     pub user: AdminUser,
     pub session_id: Uuid,
     pub token_jti: String,
+}
+
+impl AuthenticatedAdmin {
+    pub fn is_super_admin(&self) -> bool {
+        self.user.role == SUPER_ADMIN_ROLE
+    }
 }
 
 pub struct AuthService {
@@ -210,44 +215,37 @@ async fn hash_password_blocking(password: String) -> Result<String, AuthError> {
         .map_err(AuthError::internal)
 }
 
-pub async fn seed_admin_if_needed(db: &DbPools, config: &Config) -> Result<(), AuthError> {
+pub async fn initialize_super_admin(db: &DbPools, config: &Config) -> Result<(), AuthError> {
     let pool = db.writer();
-    let seed = config.admin_seed();
-    let configured = seed.is_some();
-    let users_exist = if configured {
-        repository::admin_users_exist(pool)
-            .await
-            .map_err(AuthError::internal)?
-    } else {
-        false
-    };
-    match seed_decision(configured, users_exist) {
-        SeedDecision::SkipNotConfigured => {
-            tracing::info!("admin seed skipped: ADMIN_SEED_* is not configured");
+    let users_exist = repository::admin_users_exist(pool)
+        .await
+        .map_err(AuthError::internal)?;
+    match initial_admin_decision(users_exist) {
+        InitialAdminDecision::SkipExisting => {
+            tracing::info!("super admin initialization skipped: admin_users is not empty");
             Ok(())
         }
-        SeedDecision::SkipExisting => {
-            tracing::info!("admin seed skipped: admin_users already contains a user");
-            Ok(())
-        }
-        SeedDecision::Create => {
-            let seed = seed.ok_or_else(|| {
-                AuthError::internal(std::io::Error::other("missing admin seed configuration"))
-            })?;
-            let password_hash = hash_password_blocking(seed.password.expose().to_owned()).await?;
-            let created = repository::seed_admin_if_empty(
+        InitialAdminDecision::Create => {
+            let initial = config.admin_initial();
+            let password_hash =
+                hash_password_blocking(initial.password.expose().to_owned()).await?;
+            let created = repository::initialize_super_admin_if_empty(
                 pool,
-                &seed.username,
-                &seed.email,
-                &seed.username,
+                &initial.username,
+                &initial.email,
+                INITIAL_ADMIN_DISPLAY_NAME,
+                SUPER_ADMIN_ROLE,
                 &password_hash,
             )
             .await
             .map_err(AuthError::internal)?;
             if created.is_some() {
-                tracing::info!(username = %seed.username, "admin seed created");
+                tracing::warn!(
+                    username = %initial.username,
+                    "initial super administrator created; change the default password promptly"
+                );
             } else {
-                tracing::info!("admin seed skipped: admin_users already contains a user");
+                tracing::info!("super admin initialization skipped: admin_users is not empty");
             }
             Ok(())
         }

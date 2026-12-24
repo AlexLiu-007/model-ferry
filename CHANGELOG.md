@@ -27,6 +27,8 @@
 - REQ-005 admin login and session loop: `/login` form with backend `error.message` feedback plus error code/request ID, `mf_admin_token` storage, `/auth/me` session restore before protected routes render, redirect guards, login/logout through `AuthContext`, unified 401 handling, and logout that clears token, user and React Query cache even when the request fails.
 - REQ-005 admin shell: collapsible Ant Design `AdminLayout`, eight navigation entries with seven “开发中” placeholder routes, user dropdown with logout, Dashboard welcome with four `--` statistic cards and “运营管理端建设中”, zh-CN locale, 404 page, configurable Vite `/api` proxy and `VITE_API_BASE_URL`.
 - REQ-005 frontend tooling and docs: ESLint flat config (typescript-eslint, react-hooks, no-console, no-debugger, no-explicit-any), strict `tsc --noEmit`, three Vitest + Testing Library tests mocking `fetch`, `frontend/README.md`, `apps/admin/.env.example`, `.gitignore` exclusions and `package-lock.json`.
+- REQ-013 automatic initial super administrator: on `mf-admin serve` after migrations, an empty `admin_users` table creates `admin` with `role=super_admin`, `status=active`, display name `超级管理员`, default email `admin@model-ferry.local`, an Argon2id PHC password hash, and a transactional `admin_seeded` audit (`detail.source=auto_init`); idempotent across restarts and concurrent replicas, skipped for non-empty tables, and never run by `migrate`.
+- REQ-013 optional `ADMIN_INITIAL_USERNAME`/`ADMIN_INITIAL_EMAIL`/`ADMIN_INITIAL_PASSWORD` overrides with built-in defaults and fail-fast validation; the previous `ADMIN_SEED_*` variables were removed, the startup log prompts changing the default password without logging it, and the admin API exposes no self-registration routes.
 
 ### Fixed
 
