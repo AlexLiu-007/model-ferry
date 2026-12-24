@@ -175,6 +175,32 @@ backend/src/modules/<feature>/
 - portal 可见性：owner 可见本租户全部请求；member 仅可见当前 `virtual_keys` 中 `created_by=me OR assigned_user_id=me` 的 key 对应的 `key_id`（与 REQ-019 一致）；被硬删 key 的历史用量对 member 不可见（owner 仍可见）；不可见/跨租户详情 `404`。无 token 或 admin token → `401`。
 - 单元测试：新增 8 条无数据库单测（时间范围默认/边界与上限、from>to/非法日期、admin/portal group_by、`profit_micro` 饱和、`success_rate` 空/半、分页边界、keyword LIKE 转义、status 白名单）。
 
+## 配置版本、审计与系统设置（REQ-012）
+
+- 模块：`modules/audit/{mod,dto,repository,service}.rs`（审计查询，只读）、`modules/config_revisions/…`（配置版本查询，只读）、`modules/settings/…`（设置读写 + portal 行为开关）；路由 `api/routes/admin/{audit,config_revisions,settings}.rs`，挂载到 `/api/admin/v1/audit-logs`、`/api/admin/v1/config/revisions[/latest]`、`/api/admin/v1/settings`。
+- 迁移 `0014_config_revisions_settings.sql`：新增 `config_revisions`（`id bigserial` PK = 单调 revision、`table_name` CHECK 于 7 张配置表白名单、`op IN ('insert','update','delete')`、`row_id`/`summary`/`author_type`/`actor_id`/`detail jsonb`/`created_at`，`(created_at DESC, id DESC)` 与 `(table_name, created_at DESC)` 索引）与 `system_settings`（`key` PK、`value jsonb`、`updated_by`、`created_at`/`updated_at`），全部表/列带中文注释；补建 `audit_logs` 的 `(created_at DESC)`、`(action, created_at DESC)`、`(target_type, target_id)` 索引（`IF NOT EXISTS`）；`0001~0013` 未改动。
+- 触发器：`mf_bump_config_revision()` 挂在 `providers`/`channels`/`channel_keys`/`model_aliases`/`route_targets`/`model_prices`/`groups` 的 `AFTER INSERT OR UPDATE OR DELETE FOR EACH ROW` 上（`trg_<table>_config_revision`），每次写入同一事务内追加一行 `config_revisions`（`op = lower(TG_OP)`）；`detail` 只保存 `new_id`/`old_id`，**不复制** secret/ciphertext/hash 等敏感列；事务回滚时版本行一同回滚，既有 REQ-009/010 写路径无需改造即自动产生版本。
+- 池：审计与配置版本查询固定 `DbPools::reader()`；设置读写与 portal 开关读取固定 `DbPools::writer()`（primary，读己之写、无缓存）。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|------|------|------|------|
+| GET | `/api/admin/v1/audit-logs` | `AdminAuth` | 分页列表 `{items,total,page,page_size}`；`?action&target_type&target_id&actor_type&actor_id&from&to&page&page_size`；items 含 `actor_name`（`actor_type='admin'` 联查 `admin_users.username`）、`detail`、`request_id`、`ip_address`，按 `created_at DESC, id DESC`；读不写审计 |
+| GET | `/api/admin/v1/settings` | `AdminAuth` | `{items:[{key,value,type,description,default_value,updated_by,updated_at}]}`；按白名单顺序，未落库返回默认值与 `updated_at:null` |
+| PATCH | `/api/admin/v1/settings` | `RequireSuperAdmin` | 局部更新 `{"values":{"<key>":<json>}}`；校验全部通过后事务内逐键 upsert + 写审计 `settings.update`，返回更新后全部设置；普通 admin `403 forbidden` |
+| GET | `/api/admin/v1/config/revisions` | `AdminAuth` | 分页列表；`?table_name&from&to&page&page_size`（`table_name` 白名单外 `400`），按 `created_at DESC, id DESC`；items 含 `id/table_name/op/row_id/summary/author_type/detail/created_at` |
+| GET | `/api/admin/v1/config/revisions/latest` | `AdminAuth` | `{revision,table_name,op,summary,created_at}`；空库 `{revision:0, 其余 null}`，不报错 |
+
+- 设置白名单（`type` 为响应字段，写入 JSON 类型必须匹配；未知键/类型错/空串/超长均 `400 invalid_request`，空 `values` 也 `400`）：
+
+| key | type | 默认 | 校验 | 行为 |
+|-----|------|------|------|------|
+| `platform_name` | string | `模渡` | trim 后 1..=64 字符 | 管理端展示平台名（前端回退「模渡」） |
+| `portal_registration_enabled` | boolean | `true` | JSON bool | `false` 时 `POST /api/portal/v1/auth/register/tenant` 与 `/register/member` 返回 `403 registration_disabled`；`GET /api/portal/v1/auth/registration-info` 返回 `registration_enabled:false` |
+| `portal_invite_enabled` | boolean | `true` | JSON bool | `false` 时 `POST /api/portal/v1/tenant/member-invites` 返回 `403 invites_disabled` |
+
+- 审计：`PATCH /settings` 写入 `settings.update`（`target_type='settings'`、`target_id='platform'`，`detail={changed,before,after}` 仅白名单非敏感值），携带 `request_id` 与来源 `ip_address`；读端点不写审计。审计筛选中 `actor_id` 非法 UUID、`from`/`to` 非 RFC3339 或倒置区间、`page_size` 不在 1..=100 均 `400`。
+- 单元测试：新增 7 条无数据库单测（设置白名单顺序与默认值、PATCH 未知键/类型/空串/超长校验、默认值合并、审计分页边界、审计筛选归一化与非法值、配置版本表白名单、latest 映射）。
+
 ## 本地门禁
 
 在仓库根目录执行：

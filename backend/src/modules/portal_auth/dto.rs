@@ -52,6 +52,7 @@ pub struct RegistrationInfoResponse {
     pub tenant_name: String,
     pub email: String,
     pub expires_at: DateTime<Utc>,
+    pub registration_enabled: bool,
 }
 
 #[derive(Serialize)]
