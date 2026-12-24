@@ -1,3 +1,5 @@
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use std::env;
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
@@ -13,6 +15,7 @@ pub const DEFAULT_ADMIN_INITIAL_USERNAME: &str = "admin";
 pub const DEFAULT_ADMIN_INITIAL_EMAIL: &str = "admin@model-ferry.local";
 pub const DEFAULT_ADMIN_INITIAL_PASSWORD: &str = "model_ferry@123";
 pub const DEFAULT_AUTH_LOGIN_KEY_ID: &str = "v1";
+pub const CHANNEL_SECRET_KEY_BYTES: usize = 32;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -194,6 +197,7 @@ pub struct Config {
     pub auth_login_key_id: String,
     pub admin_initial: InitialAdmin,
     pub portal_public_url: Option<String>,
+    pub channel_secret_key: Option<SecretString>,
 }
 
 impl Config {
@@ -258,6 +262,8 @@ impl Config {
             parse_auth_login_private_key(optional("AUTH_LOGIN_PRIVATE_KEY"), &app_env)?;
         let auth_login_key_id = parse_auth_login_key_id(optional("AUTH_LOGIN_KEY_ID"))?;
         let portal_public_url = parse_portal_public_url(optional("PORTAL_PUBLIC_URL"));
+        let channel_secret_key =
+            parse_channel_secret_key(optional("CHANNEL_SECRET_KEY"), &app_env)?;
 
         Ok(Self {
             app_env,
@@ -275,6 +281,7 @@ impl Config {
             auth_login_key_id,
             admin_initial,
             portal_public_url,
+            channel_secret_key,
         })
     }
 
@@ -333,6 +340,28 @@ fn parse_auth_login_private_key(
         return Err(ConfigError::Missing("AUTH_LOGIN_PRIVATE_KEY"));
     }
     Ok(value.map(SecretString))
+}
+
+fn parse_channel_secret_key(
+    value: Option<String>,
+    app_env: &str,
+) -> Result<Option<SecretString>, ConfigError> {
+    let Some(value) = value else {
+        if app_env.eq_ignore_ascii_case("prod") {
+            return Err(ConfigError::Missing("CHANNEL_SECRET_KEY"));
+        }
+        return Ok(None);
+    };
+    let valid = STANDARD
+        .decode(&value)
+        .is_ok_and(|bytes| bytes.len() == CHANNEL_SECRET_KEY_BYTES);
+    if !valid {
+        return Err(ConfigError::Invalid {
+            name: "CHANNEL_SECRET_KEY",
+            reason: "expected standard base64 encoding of 32 bytes",
+        });
+    }
+    Ok(Some(SecretString(value)))
 }
 
 fn parse_portal_public_url(value: Option<String>) -> Option<String> {
@@ -451,6 +480,47 @@ mod tests {
     }
 
     #[test]
+    fn channel_secret_key_is_validated_and_required_in_prod() {
+        assert!(load(&base_entries(Some(JWT_SECRET_VALUE)))
+            .expect("dev config loads")
+            .channel_secret_key
+            .is_none());
+
+        let encoded = STANDARD.encode([7u8; CHANNEL_SECRET_KEY_BYTES]);
+        let mut explicit = base_entries(Some(JWT_SECRET_VALUE));
+        explicit.push(("CHANNEL_SECRET_KEY", encoded.clone()));
+        let config = load(&explicit).expect("explicit channel key loads");
+        assert_eq!(
+            config.channel_secret_key.as_ref().map(SecretString::expose),
+            Some(encoded.as_str())
+        );
+        assert!(!format!("{config:?}").contains(&encoded));
+
+        for invalid in [
+            "not-base64!!".to_owned(),
+            STANDARD.encode([0u8; CHANNEL_SECRET_KEY_BYTES - 1]),
+            STANDARD.encode([0u8; CHANNEL_SECRET_KEY_BYTES + 1]),
+        ] {
+            let mut entries = base_entries(Some(JWT_SECRET_VALUE));
+            entries.push(("CHANNEL_SECRET_KEY", invalid));
+            let error = load(&entries).expect_err("invalid channel key rejected");
+            assert!(error.to_string().contains("CHANNEL_SECRET_KEY"), "{error}");
+        }
+
+        let mut production = base_entries(Some(JWT_SECRET_VALUE));
+        production.push(("APP_ENV", "prod".to_owned()));
+        production.push(("AUTH_LOGIN_PRIVATE_KEY", "c2VjcmV0".to_owned()));
+        let error = load(&production).expect_err("production requires channel key");
+        assert!(error.to_string().contains("CHANNEL_SECRET_KEY"), "{error}");
+
+        production.push(("CHANNEL_SECRET_KEY", encoded));
+        assert!(load(&production)
+            .expect("production config with channel key")
+            .channel_secret_key
+            .is_some());
+    }
+
+    #[test]
     fn trusted_proxies_and_credential_key_configuration() {
         let mut entries = base_entries(Some(JWT_SECRET_VALUE));
         entries.push((
@@ -493,6 +563,10 @@ mod tests {
 
         production.push(("AUTH_LOGIN_PRIVATE_KEY", "c2VjcmV0".to_owned()));
         production.push(("AUTH_LOGIN_KEY_ID", "v2".to_owned()));
+        production.push((
+            "CHANNEL_SECRET_KEY",
+            STANDARD.encode([3u8; CHANNEL_SECRET_KEY_BYTES]),
+        ));
         let config = load(&production).expect("production config with key");
         assert_eq!(config.auth_login_key_id, "v2");
         assert!(config.auth_login_private_key.is_some());

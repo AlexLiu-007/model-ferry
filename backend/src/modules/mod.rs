@@ -5,8 +5,10 @@
 
 pub mod admin_users;
 pub mod auth;
+pub mod channels;
 pub mod common;
 pub mod portal_auth;
+pub mod providers;
 pub mod recharge;
 pub mod tenant_invites;
 pub mod tenants;

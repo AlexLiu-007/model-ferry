@@ -1,0 +1,168 @@
+use crate::modules::channels::keys::ChannelKeySummary;
+use crate::modules::channels::repository::ChannelSummary;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Deserializer, Serialize};
+use uuid::Uuid;
+
+fn deserialize_optional_field<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateChannelRequest {
+    pub provider_id: Uuid,
+    pub name: String,
+    pub base_url: String,
+    #[serde(default)]
+    pub weight: Option<i64>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub remark: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateChannelRequest {
+    #[serde(default)]
+    pub provider_id: Option<Uuid>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub weight: Option<i64>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub remark: Option<String>,
+}
+
+impl UpdateChannelRequest {
+    pub fn has_fields(&self) -> bool {
+        self.provider_id.is_some()
+            || self.name.is_some()
+            || self.base_url.is_some()
+            || self.weight.is_some()
+            || self.status.is_some()
+            || self.remark.is_some()
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ListChannelsQuery {
+    pub page: Option<String>,
+    pub page_size: Option<String>,
+    pub keyword: Option<String>,
+    pub status: Option<String>,
+    pub provider_id: Option<Uuid>,
+}
+
+#[derive(Serialize)]
+pub struct ChannelListResponse {
+    pub items: Vec<ChannelSummary>,
+    pub total: i64,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+#[derive(Serialize)]
+pub struct ChannelTestResponse {
+    pub channel_id: Uuid,
+    pub status: &'static str,
+    pub message: &'static str,
+}
+
+pub const CHANNEL_TEST_MESSAGE: &str = "连通性测试占位：网关数据面接入后启用";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateChannelKeyRequest {
+    pub label: String,
+    pub secret: String,
+    #[serde(default)]
+    pub priority_group: Option<String>,
+    #[serde(default)]
+    pub weight: Option<i64>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateChannelKeyRequest {
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub secret: Option<String>,
+    #[serde(default)]
+    pub priority_group: Option<String>,
+    #[serde(default)]
+    pub weight: Option<i64>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_optional_field")]
+    pub expires_at: Option<Option<DateTime<Utc>>>,
+}
+
+impl UpdateChannelKeyRequest {
+    pub fn has_fields(&self) -> bool {
+        self.label.is_some()
+            || self.secret.is_some()
+            || self.priority_group.is_some()
+            || self.weight.is_some()
+            || self.status.is_some()
+            || self.expires_at.is_some()
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ListChannelKeysQuery {
+    pub page: Option<String>,
+    pub page_size: Option<String>,
+    pub status: Option<String>,
+    pub priority_group: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct ChannelKeyListResponse {
+    pub items: Vec<ChannelKeySummary>,
+    pub total: i64,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn channel_key_update_distinguishes_absent_and_null_expiry() {
+        let absent: UpdateChannelKeyRequest =
+            serde_json::from_str(r#"{"status":"disabled"}"#).expect("absent expiry");
+        assert_eq!(absent.expires_at, None);
+        assert!(absent.has_fields());
+
+        let cleared: UpdateChannelKeyRequest =
+            serde_json::from_str(r#"{"expires_at":null}"#).expect("null expiry");
+        assert_eq!(cleared.expires_at, Some(None));
+        assert!(cleared.has_fields());
+
+        let scheduled: UpdateChannelKeyRequest =
+            serde_json::from_str(r#"{"expires_at":"2027-01-02T03:04:05Z"}"#)
+                .expect("scheduled expiry");
+        assert!(scheduled.expires_at.is_some_and(|value| value.is_some()));
+
+        assert!(!serde_json::from_str::<UpdateChannelKeyRequest>("{}")
+            .expect("empty object")
+            .has_fields());
+        assert!(serde_json::from_str::<UpdateChannelKeyRequest>(r#"{"unknown":1}"#).is_err());
+    }
+}

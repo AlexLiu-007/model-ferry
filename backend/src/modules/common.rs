@@ -47,6 +47,13 @@ pub fn is_unique_violation(error: &sqlx::Error) -> bool {
         .is_some_and(|code| code.as_ref() == "23505")
 }
 
+pub fn is_foreign_key_violation(error: &sqlx::Error) -> bool {
+    error
+        .as_database_error()
+        .and_then(|database_error| database_error.code())
+        .is_some_and(|code| code.as_ref() == "23503")
+}
+
 pub const MAX_EMAIL_CHARS: usize = 254;
 
 pub fn email_is_valid(email: &str) -> bool {

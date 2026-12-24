@@ -132,6 +132,15 @@ backend/src/modules/<feature>/
 - admin：只读列表（租户不存在 404）+ `PATCH {status}` 启停（key 不属于该租户 404）；审计 `virtual_key_updated`，`actor_type='admin'`；不提供创建/删除/分配/改名。
 - 审计动作：`virtual_key_created` / `virtual_key_updated` / `virtual_key_deleted`，`target_type='virtual_key'`，带 `request_id` 与 `ip_address`，`detail` 不含 secret/key_hash。
 
+## 供应商、渠道与渠道密钥池
+
+- 模块：`modules/providers/{mod,dto,repository,service,validation}.rs`；`modules/channels/{mod,dto,repository,service,validation,crypto,keys}.rs`；路由 `api/routes/admin/{providers,channels}.rs`，挂载到 `/api/admin/v1/providers` 与 `/api/admin/v1/channels`，全部要求 `AdminAuth`（任意 active 管理员）。
+- 迁移 `0011_providers_channels.sql`：新增 `providers`（`code` 唯一）、`channels`（`provider_id` 外键、`weight 0..1000`、`status IN ('active','disabled')`、`UNIQUE(provider_id, lower(name))`、`provider_id`/`status` 索引）与 `channel_keys`（`channel_id` 外键、`secret_ciphertext`/`secret_last4`、`priority_group IN ('primary','fallback')`、`weight 0..1000`、`expires_at`、`UNIQUE(channel_id, lower(label))`、`channel_id`/`status` 索引），全部表/列带中文注释；`0001~0010` 未改动。
+- 配置与加密：`CHANNEL_SECRET_KEY` 为标准 base64 的 32 字节，`APP_ENV=prod` 时必填且缺失/非法启动失败；dev/test 留空时由 `JWT_SECRET` 派生 `SHA-256("model-ferry:channel-secret:v1:" || JWT_SECRET)` 并在启动输出 WARNING。`modules/channels/crypto.rs` 使用 `ring::aead` 的 AES-256-GCM 与随机 12 字节 nonce，密文格式为 `v1:` + 标准 base64(nonce || ciphertext+tag)，`secret_last4` 取明文末 4 个字符。轮换 `CHANNEL_SECRET_KEY`（或派生场景的 `JWT_SECRET`）会使既有渠道密钥无法解密，需通过 `PATCH /api/admin/v1/channels/{id}/keys/{key_id}` 重新提交 `secret`；当前不支持自动重加密。
+- 接口：`GET/POST /providers`、`GET/PATCH/DELETE /providers/{id}`（`code` 创建后不可改；被渠道引用删除返回 `409`）；`GET/POST /channels`、`GET/PATCH/DELETE /channels/{id}`（供应商必须存在否则 `400`；同供应商 `lower(name)` 唯一冲突 `409`；`base_url` 必须以 `http://`/`https://` 开头、无空白且 ≤255；`weight 0..1000`；有密钥删除 `409`）；`GET/POST /channels/{id}/keys`、`PATCH/DELETE /channels/{id}/keys/{key_id}`（`secret` 8..512 字符、`label` 同渠道 `lower(label)` 唯一、不属于该渠道返回 `404`、`PATCH secret` 轮换加密并更新 last4、`expires_at` 显式 `null` 清空）；`POST /channels/{id}/test` 返回 `200 {"channel_id", "status":"not_implemented", "message":"连通性测试占位：网关数据面接入后启用"}`，不发起外部网络请求。
+- 响应与审计：渠道密钥响应仅含 `secret_last4`，任何列表/详情/审计/日志均不含明文或密文。审计动作 `provider_created`/`provider_updated`/`provider_deleted`、`channel_created`/`channel_updated`/`channel_deleted`、`channel_key_created`/`channel_key_updated`/`channel_key_deleted`，`target_type` 分别为 `provider`/`channel`/`channel_key`，全部携带 `request_id` 与 `ip_address`，`detail` 不含 secret/ciphertext（轮换仅记录 `secret_rotated: true`）。
+- 测试：新增 9 条无数据库单测（AES-GCM 往返与随机 nonce、篡改/错误密钥拒绝、last4 与 JWT 派生确定性、配置解析与 prod 必填、provider code/name、channel base_url/weight、key label/secret/priority 与删除守卫、label LIKE 转义、PATCH `expires_at` 缺省/null 区分），既有 49 条保持通过。
+
 ## 本地门禁
 
 在仓库根目录执行：
