@@ -87,6 +87,13 @@ backend/src/modules/<feature>/
 - `mf_store::run_migrations` 在迁移后校验 `_sqlx_migrations`：内嵌版本必须全部已应用且 `success=true`，数据库存在二进制未知版本视为二进制过旧；`migrate` 子命令与启动 auto-migrate 路径不一致即失败，成功时日志列出版本。
 - 迁移文件必须保持 LF 行尾（`.gitattributes` 统一、CI 检查 CRLF）；本地开发库的 checksum 基线重建流程见根 `README.md`。
 
+## 租户 / 用户 / 钱包与账本
+
+- 模块：`modules/tenants`、`modules/users`、`modules/wallets`（含 `ledger.rs`），路由在 `api/routes/admin/{tenants,users,wallets}.rs` 并挂载到 `/api/admin/v1`；三个模块均使用 `AdminAuth`（任意 active 管理员），不套 `RequireSuperAdmin`。
+- 写操作在同一事务内写 `audit_logs`（`tenant_created/updated/deleted`、`user_created/updated/deleted`），带 `request_id` 与来源 IP，`detail` 不含敏感信息。
+- 钱包余额的唯一写入路径是 `modules/wallets/ledger.rs::append_entry`：钱包行 `FOR UPDATE` → `INSERT quota_ledger ... ON CONFLICT (idempotency_key) DO NOTHING`（冲突不重复入账）→ 成功才 `UPDATE wallets` 余额/`version + 1`/`updated_at` 并回填 `balance_after`；`amount` 不可为 0，不变量为 `wallets.balance = SUM(quota_ledger.amount)`。禁止任何 handler/service 直接改余额，REQ-008 充值/调账复用该函数。
+- 迁移 `0006_tenant_user_wallet.sql` 建立 `tenants/users/wallets/quota_ledger` 四表（含中文表/列注释）；`0001~0005` 保持不变。
+
 ## 本地门禁
 
 在仓库根目录执行：
