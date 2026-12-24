@@ -193,6 +193,10 @@ input {
   letter-spacing: -0.03em;
 }
 
+.login-brand-copy h2 .login-brand-nowrap {
+  white-space: nowrap;
+}
+
 .login-brand-copy .ant-typography {
   margin-bottom: 0;
   color: var(--mf-text-secondary);

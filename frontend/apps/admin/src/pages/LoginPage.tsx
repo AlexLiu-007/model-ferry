@@ -46,7 +46,11 @@ export function LoginPage() {
           />
           <div className="login-brand-copy">
             <span className="eyebrow">运营管理端</span>
-            <Title level={2}>统一运营，清晰掌控每一次模型调用</Title>
+            <Title level={2}>
+              统一运营，清晰掌控每一次
+              <wbr />
+              <span className="login-brand-nowrap">模型调用</span>
+            </Title>
             <Paragraph>
               管理租户、渠道与模型路由，在一个工作台内完成计费、审核与用量洞察。
             </Paragraph>

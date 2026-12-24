@@ -56,3 +56,11 @@ REQ-016 管理端视觉升级、品牌资产包与交互改造已实现并提交
 ## 偏离
 
 - 因 5 分钟硬期限，未完成测试修复复验、最终 build 确认与浏览器截图；已在报告与 traceability 明确记录为 P2/P3 交 QA。
+
+## P3 微修复：登录标题断行（BUG-014，2026-12-24）
+
+- 问题：1440×900 登录页 h2 `统一运营，清晰掌控每一次模型调用` 在「模/型」间断行。
+- 修复：`LoginPage.tsx` 在「每一次」后加 `<wbr />`，并将「模型调用」包入 `.login-brand-nowrap`；`styles.css` 对该 span 设 `white-space: nowrap`。可见文本、DOM 文本内容与可访问名称不变。
+- 门禁（worktree `frontend/`）：`npm run typecheck` exit 0；`npm run lint` exit 0（0 warning）；`npm run build:admin` exit 0（8.46s）。按 Planner 指令未跑 `test:admin`。
+- 视觉证据：`.aw/exports/REQ-016/screenshots/01-login-1440-fixed.png`（Edge headless 1440×900，登录页 dist 构建）；h2 两行分别为「统一运营，清晰掌控每一次」/「模型调用」，无词中断行。
+- 关联：REQ-016 / BUG-014；最终 HEAD 以 `git log -1` 为准。
