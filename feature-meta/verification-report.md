@@ -27,7 +27,7 @@ REQ-016 管理端视觉升级、品牌资产包与交互改造已实现并提交
 |------|------|------|
 | `npm run typecheck` | 0 | 最终代码（含 optionRender 修复）通过 |
 | `npm run lint` | 0 | 0 warning（在最终 optionRender 微调前执行；该改动为浏览器新增 JSX/回调，单次 typecheck 已过） |
-| `npm run build:admin` | 见下 | 首次因 AutoComplete option `children` 类型错误失败；已改用 `optionRender` 修复并复核 typecheck；最终 build 结果见本报告末尾/交接消息 |
+| `npm run build:admin` | 0 | 最终版（optionRender）TS + Vite 构建成功（16.95s；chunk >500kB 为既有 AntD 体积警告） |
 | `npm run test:admin` | 1 | **4 passed / 4 failed**（8 条 = 既有 6 + 新增 2；未删除/放宽断言） |
 
 ## 测试详情
@@ -42,7 +42,6 @@ REQ-016 管理端视觉升级、品牌资产包与交互改造已实现并提交
 ## 未验证 / 风险（交 QA）
 
 1. **P2 测试门禁**：`test:admin` 未全绿。需在空闲机器上复跑；若 T3/T4/T5 仍超时，属环境或需按 BUG-011 方式补显式超时（本任务未擅自改既有测试超时）。T7 修复后需复验。
-2. **P2 build 最终结果**：见提交后交接消息/`.local/build2.log`；首次 build 失败点已修复。
 3. **P3 浏览器视觉证据**：未生成 `.aw/exports/REQ-016/` 截图（5 分钟硬期限；已准备 Edge headless + mock API 脚本但未及执行）。登录页/浅色侧栏/分组/折叠 Logo/面包屑/搜索/通知空态/用户菜单/Dashboard/管理员账号/占位/404 的 1440×900 与 390×844 视觉与可访问性需 QA 浏览器验收。
 4. **T7 相关 UI**：`optionRender` 下拉中文标签与 keyboard Enter 跳转已在代码实现，需 QA 浏览器/测试确认。
 
