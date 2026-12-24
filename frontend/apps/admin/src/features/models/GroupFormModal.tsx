@@ -76,23 +76,37 @@ export function GroupFormModal({
         <Form.Item
           label="倍率"
           name="multiplier"
-          extra="范围 1.0~10.0，提交时换算为万分比整数（如 1.2 = 12000）"
+          extra="范围 0.0001~10.0（如 0.8 表示 8 折/0.8 倍，最多 4 位小数）"
           rules={[
             { required: true, message: '请输入倍率' },
             {
               type: 'number',
               min: MULTIPLIER_MIN,
               max: MULTIPLIER_MAX,
-              message: '倍率需在 1.0 到 10.0 之间'
+              message: '倍率需在 0.0001 到 10.0 之间'
+            },
+            {
+              validator: (_, value: number | undefined) => {
+                if (value === undefined || value === null) {
+                  return Promise.resolve();
+                }
+                if (
+                  Math.abs(value * 10000 - Math.round(value * 10000)) >=
+                  1e-6
+                ) {
+                  return Promise.reject(new Error('倍率最多 4 位小数'));
+                }
+                return Promise.resolve();
+              }
             }
           ]}
         >
           <InputNumber
-            step={0.1}
-            precision={2}
+            step={0.0001}
+            precision={4}
             style={{ width: '100%' }}
             aria-label="分组倍率"
-            placeholder="1.0-10.0"
+            placeholder="0.0001-10.0"
           />
         </Form.Item>
         <Form.Item

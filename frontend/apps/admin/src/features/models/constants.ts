@@ -31,7 +31,7 @@ export const PRICE_UNIT_HELPER = '1000000 = 1 单位/百万 token';
 
 export const MAX_PRICE_VALUE = 1_000_000_000_000;
 
-export const MULTIPLIER_MIN = 1.0;
+export const MULTIPLIER_MIN = 0.0001;
 
 export const MULTIPLIER_MAX = 10.0;
 

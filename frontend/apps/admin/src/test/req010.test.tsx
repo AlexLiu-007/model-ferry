@@ -130,6 +130,16 @@ const group: GroupSummary = {
   updated_at: '2026-12-25T01:00:00Z'
 };
 
+const groupBasic: GroupSummary = {
+  id: 'group-2',
+  name: 'basic',
+  multiplier_bp: 8000,
+  description: '',
+  status: 'active',
+  created_at: '2026-12-25T01:00:00Z',
+  updated_at: '2026-12-25T01:00:00Z'
+};
+
 const handleFetch = async (
   input: RequestInfo | URL,
   init?: RequestInit,
@@ -172,8 +182,8 @@ const handleFetch = async (
   }
   if (url.startsWith('/api/admin/v1/groups?')) {
     return jsonResponse({
-      items: [group],
-      total: 1,
+      items: [group, groupBasic],
+      total: 2,
       page: 1,
       page_size: 20
     });
@@ -264,6 +274,7 @@ it('分组列表展示倍率并在提交时换算为万分比', async () => {
 
   fireEvent.click(screen.getByRole('tab', { name: '分组' }));
   expect(await screen.findByText('1.2×')).toBeInTheDocument();
+  expect(screen.getByText('0.8×')).toBeInTheDocument();
   expect(screen.getByText('vip')).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: '新建分组' }));
@@ -279,6 +290,26 @@ it('分组列表展示倍率并在提交时换算为万分比', async () => {
   expect(createdGroups[0]).toEqual({
     name: 'staff',
     multiplier_bp: 15000,
+    description: '',
+    status: 'active'
+  });
+
+  await waitFor(() =>
+    expect(screen.queryByLabelText('分组名称')).not.toBeInTheDocument()
+  );
+  fireEvent.click(screen.getByRole('button', { name: '新建分组' }));
+  fireEvent.change(await screen.findByLabelText('分组名称'), {
+    target: { value: 'discount' }
+  });
+  fireEvent.change(screen.getByLabelText('分组倍率'), {
+    target: { value: '0.8' }
+  });
+  fireEvent.click(screen.getByRole('button', { name: /^创\s*建$/ }));
+
+  await waitFor(() => expect(createdGroups).toHaveLength(2));
+  expect(createdGroups[1]).toEqual({
+    name: 'discount',
+    multiplier_bp: 8000,
     description: '',
     status: 'active'
   });
