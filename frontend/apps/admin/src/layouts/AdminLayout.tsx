@@ -1,5 +1,6 @@
 import {
   DownOutlined,
+  LockOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined
@@ -18,9 +19,11 @@ import { useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AppLogo } from '@model-ferry/shared-ui';
 import { formatDisplayName } from '@model-ferry/shared-utils';
+import { changePasswordRequest } from '../api/auth';
 import { showApiError } from '../app/feedback';
 import { NAV_ITEMS } from '../app/navigation';
 import { useAuth } from '../auth/useAuth';
+import { ChangePasswordModal } from '../features/auth/ChangePasswordModal';
 
 const { Header, Sider, Content } = Layout;
 const { Text } = Typography;
@@ -32,14 +35,26 @@ export function AdminLayout() {
   const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
 
   const currentItem = NAV_ITEMS.find((item) => item.path === location.pathname);
-  const menuItems = NAV_ITEMS.map(({ key, label, icon }) => ({
+  const menuItems = NAV_ITEMS.filter(
+    (item) => !item.superAdminOnly || user?.role === 'super_admin'
+  ).map(({ key, label, icon }) => ({
     key,
     label,
     icon
   }));
   const accountMenuItems: MenuProps['items'] = [
+    {
+      key: 'change-password',
+      icon: <LockOutlined aria-hidden="true" />,
+      label: '修改密码'
+    },
+    {
+      type: 'divider'
+    },
     {
       key: 'logout',
       icon: <LogoutOutlined aria-hidden="true" />,
@@ -47,6 +62,25 @@ export function AdminLayout() {
       disabled: loggingOut
     }
   ];
+
+  const handleChangePassword = async (
+    currentPassword: string,
+    newPassword: string
+  ) => {
+    setChangingPassword(true);
+    try {
+      await changePasswordRequest({
+        current_password: currentPassword,
+        new_password: newPassword
+      });
+      notification.success({ message: '密码修改成功' });
+      setChangePasswordOpen(false);
+    } catch (error) {
+      showApiError(notification, error, '修改密码失败');
+    } finally {
+      setChangingPassword(false);
+    }
+  };
 
   const handleLogout = async () => {
     if (loggingOut) {
@@ -126,6 +160,9 @@ export function AdminLayout() {
             menu={{
               items: accountMenuItems,
               onClick: ({ key }) => {
+                if (key === 'change-password') {
+                  setChangePasswordOpen(true);
+                }
                 if (key === 'logout') {
                   void handleLogout();
                 }
@@ -152,6 +189,12 @@ export function AdminLayout() {
           <Outlet />
         </Content>
       </Layout>
+      <ChangePasswordModal
+        open={changePasswordOpen}
+        submitting={changingPassword}
+        onCancel={() => setChangePasswordOpen(false)}
+        onSubmit={handleChangePassword}
+      />
     </Layout>
   );
 }

@@ -5,18 +5,32 @@ export interface ErrorNotifier {
   error: (config: { message: ReactNode; description?: ReactNode }) => unknown;
 }
 
+export interface ApiErrorDetails {
+  message: string;
+  description?: string;
+}
+
+export const describeApiError = (
+  error: unknown,
+  fallback: string
+): ApiErrorDetails => {
+  const message =
+    error instanceof Error && error.message ? error.message : fallback;
+  if (error instanceof ApiError) {
+    return {
+      message,
+      description: `错误码：${error.code}${
+        error.requestId ? ` · 请求 ID：${error.requestId}` : ''
+      }`
+    };
+  }
+  return { message };
+};
+
 export const showApiError = (
   notifier: ErrorNotifier,
   error: unknown,
   fallback: string
 ): void => {
-  const message =
-    error instanceof Error && error.message ? error.message : fallback;
-  let description: string | undefined;
-  if (error instanceof ApiError) {
-    description = `错误码：${error.code}${
-      error.requestId ? ` · 请求 ID：${error.requestId}` : ''
-    }`;
-  }
-  notifier.error({ message, description });
+  notifier.error(describeApiError(error, fallback));
 };
