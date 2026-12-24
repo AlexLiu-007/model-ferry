@@ -48,3 +48,15 @@ REQ-015 管理员账号管理前端与顶栏修改密码已实现，覆盖 AC-00
 - **未自动化**：page_size 10/50/100 切换请求、列表 500/403 错误 Alert 的 request_id 展示、真实后端联调、真实浏览器布局/动画。
 - **环境**：Vitest 运行时 AntD 输出 `window.getComputedStyle pseudo-elements` 提示（jsdom 局限，非测试失败）；T2/T3 设置 10s/15s 超时以覆盖 AntD 异步渲染，非放宽断言。
 - 未执行远程 CI；未修改后端/迁移/依赖；未在真实浏览器截图验证。
+
+## BUG-011 修复（P2 测试超时脆性）
+
+- BUG：`BA/bugs/BUG-011-frontend-test-cost-signal` — 既有 T1 登录测试无显式 timeout，Vitest 默认 5000ms，post-merge 5 次运行 2 次超时（5379/5176ms，通过时 4971ms）。
+- 方案（Planner 决策 `9b79200d`）：仅给 T1 加显式 15000ms 超时，不改断言/测试体/其他测试/mock/vite 配置/产品代码。
+- 代码改动：`frontend/apps/admin/src/test/app.test.tsx:126` `});` → `}, 15000);`（1 file，+1 −1，无其他改动）。
+- 门禁（worktree `frontend/`，2026-12-24）：
+  - `npm run test:admin` 连续 3 次：全部 exit 0，每次 **6 passed / 0 failed**；Duration 26.38s / 26.55s / 26.59s。
+  - `npm run typecheck` exit 0；`npm run lint` exit 0（`--max-warnings=0`）。
+- 日志：`.local/bug011/run{1,2,3}.log`、`typecheck.log`、`lint.log`（未提交）。
+- 状态：修复完成，待 QA 复验后由 BA 关闭 BUG-011；不改任何断言，超时 fail-closed。
+- 修复提交：本文件所在提交（`[Dev] 修复 REQ-015 T1 测试超时 (关联: REQ-015 / BUG-011)`）；最终 HEAD 以 `git log -1` 为准。
