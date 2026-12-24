@@ -1,5 +1,6 @@
 use crate::api::middleware::request_id::RequestId;
-use crate::api::routes::admin::{parse_i64, AdminAuth};
+use crate::api::routes::admin::AdminAuth;
+use crate::api::routes::parse_i64;
 use crate::modules::common::DomainError;
 use crate::modules::wallets::dto::{ListLedgerQuery, ListWalletsQuery};
 use crate::modules::wallets::service::WalletsService;

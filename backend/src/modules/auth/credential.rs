@@ -33,15 +33,27 @@ pub enum CredentialPurpose {
     ChangePassword,
     AdminCreate,
     AdminReset,
+    TenantRegister,
+    MemberRegister,
+    PortalLogin,
 }
 
 impl CredentialPurpose {
-    pub fn parse(value: &str) -> Option<Self> {
+    pub fn parse_admin(value: &str) -> Option<Self> {
         match value {
             "login" => Some(Self::Login),
             "change_password" => Some(Self::ChangePassword),
             "admin_create" => Some(Self::AdminCreate),
             "admin_reset" => Some(Self::AdminReset),
+            _ => None,
+        }
+    }
+
+    pub fn parse_portal(value: &str) -> Option<Self> {
+        match value {
+            "tenant_register" => Some(Self::TenantRegister),
+            "member_register" => Some(Self::MemberRegister),
+            "portal_login" => Some(Self::PortalLogin),
             _ => None,
         }
     }
@@ -52,6 +64,9 @@ impl CredentialPurpose {
             Self::ChangePassword => "change_password",
             Self::AdminCreate => "admin_create",
             Self::AdminReset => "admin_reset",
+            Self::TenantRegister => "tenant_register",
+            Self::MemberRegister => "member_register",
+            Self::PortalLogin => "portal_login",
         }
     }
 }

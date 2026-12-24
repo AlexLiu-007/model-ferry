@@ -12,6 +12,13 @@ use axum::routing::get;
 use axum::Router;
 
 pub const ADMIN_API_PREFIX: &str = "/api/admin/v1";
+
+pub fn parse_i64(value: Option<&str>, default: i64) -> Option<i64> {
+    match value {
+        None => Some(default),
+        Some(raw) => raw.parse::<i64>().ok(),
+    }
+}
 pub const PORTAL_API_PREFIX: &str = "/api/portal/v1";
 pub const GATEWAY_API_PREFIX: &str = "/internal/gateway/v1";
 

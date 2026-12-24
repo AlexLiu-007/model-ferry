@@ -193,6 +193,7 @@ pub struct Config {
     pub auth_login_private_key: Option<SecretString>,
     pub auth_login_key_id: String,
     pub admin_initial: InitialAdmin,
+    pub portal_public_url: Option<String>,
 }
 
 impl Config {
@@ -256,6 +257,7 @@ impl Config {
         let auth_login_private_key =
             parse_auth_login_private_key(optional("AUTH_LOGIN_PRIVATE_KEY"), &app_env)?;
         let auth_login_key_id = parse_auth_login_key_id(optional("AUTH_LOGIN_KEY_ID"))?;
+        let portal_public_url = parse_portal_public_url(optional("PORTAL_PUBLIC_URL"));
 
         Ok(Self {
             app_env,
@@ -272,6 +274,7 @@ impl Config {
             auth_login_private_key,
             auth_login_key_id,
             admin_initial,
+            portal_public_url,
         })
     }
 
@@ -330,6 +333,12 @@ fn parse_auth_login_private_key(
         return Err(ConfigError::Missing("AUTH_LOGIN_PRIVATE_KEY"));
     }
     Ok(value.map(SecretString))
+}
+
+fn parse_portal_public_url(value: Option<String>) -> Option<String> {
+    value
+        .map(|value| value.trim_end_matches('/').to_owned())
+        .filter(|value| !value.is_empty())
 }
 
 fn parse_auth_login_key_id(value: Option<String>) -> Result<String, ConfigError> {
@@ -416,7 +425,24 @@ mod tests {
         let config = load(&base_entries(Some(JWT_SECRET_VALUE))).expect("defaults load");
         assert_eq!(config.jwt_ttl_seconds, DEFAULT_JWT_TTL_SECONDS);
         assert_eq!(config.jwt_secret.expose(), JWT_SECRET_VALUE);
+        assert_eq!(config.portal_public_url, None);
         assert!(!format!("{config:?}").contains(JWT_SECRET_VALUE));
+
+        let mut portal = base_entries(Some(JWT_SECRET_VALUE));
+        portal.push((
+            "PORTAL_PUBLIC_URL",
+            " https://portal.example.test/// ".to_owned(),
+        ));
+        let config = load(&portal).expect("portal public url loads");
+        assert_eq!(
+            config.portal_public_url.as_deref(),
+            Some("https://portal.example.test")
+        );
+
+        let mut blank_portal = base_entries(Some(JWT_SECRET_VALUE));
+        blank_portal.push(("PORTAL_PUBLIC_URL", "   ".to_owned()));
+        let config = load(&blank_portal).expect("blank portal public url ignored");
+        assert_eq!(config.portal_public_url, None);
 
         let mut invalid_ttl = base_entries(Some(JWT_SECRET_VALUE));
         invalid_ttl.push(("JWT_TTL_SECONDS", "0".to_owned()));
@@ -446,6 +472,7 @@ mod tests {
             .is_trusted("192.168.1.1".parse().expect("ipv4")));
         assert_eq!(config.auth_login_key_id, DEFAULT_AUTH_LOGIN_KEY_ID);
         assert!(config.auth_login_private_key.is_none());
+        assert_eq!(config.portal_public_url, None);
 
         for invalid in ["not-an-ip", "10.0.0.0/33", "::1/129", "10.0.0.0/-1"] {
             let mut entries = base_entries(Some(JWT_SECRET_VALUE));

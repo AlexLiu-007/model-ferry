@@ -67,6 +67,14 @@ impl ApiError {
         Self::new(StatusCode::CONFLICT, "conflict", "conflict")
     }
 
+    pub fn too_many_requests() -> Self {
+        Self::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_requests",
+            "too many requests",
+        )
+    }
+
     pub fn cannot_modify_self() -> Self {
         Self::new(
             StatusCode::BAD_REQUEST,

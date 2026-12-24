@@ -10,9 +10,24 @@ pub struct UserSummary {
     pub tenant_name: String,
     pub email: String,
     pub display_name: String,
+    pub role: String,
+    pub registered_via: String,
     pub status: String,
+    pub registered_at: DateTime<Utc>,
+    pub last_login_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, FromRow, Serialize)]
+pub struct TenantMemberSummary {
+    pub id: Uuid,
+    pub email: String,
+    pub display_name: String,
+    pub role: String,
+    pub status: String,
+    pub registered_at: DateTime<Utc>,
+    pub last_login_at: Option<DateTime<Utc>>,
 }
 
 fn like_pattern(keyword: &str) -> String {
@@ -24,7 +39,8 @@ fn like_pattern(keyword: &str) -> String {
 }
 
 const SUMMARY_SELECT: &str = "SELECT u.id, u.tenant_id, t.name AS tenant_name, u.email, \
-     u.display_name, u.status, u.created_at, u.updated_at \
+     u.display_name, u.role, u.registered_via, u.status, u.registered_at, u.last_login_at, \
+     u.created_at, u.updated_at \
      FROM users u JOIN tenants t ON t.id = u.tenant_id";
 
 pub async fn count_users(
@@ -74,6 +90,47 @@ pub async fn list_users(
         .await
 }
 
+pub async fn count_tenant_members(
+    connection: &mut PgConnection,
+    tenant_id: Uuid,
+    keyword: Option<&str>,
+) -> Result<i64, sqlx::Error> {
+    let pattern = keyword.map(like_pattern);
+    sqlx::query_scalar(
+        "SELECT count(*) FROM users u \
+         WHERE u.tenant_id = $1 \
+           AND ($2::text IS NULL OR u.email ILIKE $2 OR u.display_name ILIKE $2)",
+    )
+    .bind(tenant_id)
+    .bind(pattern)
+    .fetch_one(connection)
+    .await
+}
+
+pub async fn list_tenant_members(
+    connection: &mut PgConnection,
+    tenant_id: Uuid,
+    keyword: Option<&str>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<TenantMemberSummary>, sqlx::Error> {
+    let pattern = keyword.map(like_pattern);
+    sqlx::query_as::<_, TenantMemberSummary>(
+        "SELECT u.id, u.email, u.display_name, u.role, u.status, u.registered_at, u.last_login_at \
+         FROM users u \
+         WHERE u.tenant_id = $1 \
+           AND ($2::text IS NULL OR u.email ILIKE $2 OR u.display_name ILIKE $2) \
+         ORDER BY u.created_at ASC, u.id ASC \
+         LIMIT $3 OFFSET $4",
+    )
+    .bind(tenant_id)
+    .bind(pattern)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(connection)
+    .await
+}
+
 pub async fn find_user(
     connection: &mut PgConnection,
     id: Uuid,
@@ -96,68 +153,48 @@ pub async fn find_user_for_update(
         .await
 }
 
-pub async fn find_tenant_name(
-    connection: &mut PgConnection,
-    tenant_id: Uuid,
-) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT name FROM tenants WHERE id = $1")
-        .bind(tenant_id)
-        .fetch_optional(connection)
+pub async fn email_exists(connection: &mut PgConnection, email: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE lower(email) = lower($1))")
+        .bind(email)
+        .fetch_one(connection)
         .await
 }
 
-pub async fn email_exists_for_other_user(
-    connection: &mut PgConnection,
-    id: Uuid,
-    email: &str,
-) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM users WHERE id <> $1 AND lower(email) = lower($2))",
-    )
-    .bind(id)
-    .bind(email)
-    .fetch_one(connection)
-    .await
-}
-
-pub async fn insert_user(
+pub async fn insert_portal_user(
     connection: &mut PgConnection,
     tenant_id: Uuid,
     email: &str,
     display_name: &str,
-) -> Result<Option<Uuid>, sqlx::Error> {
+    password_hash: &str,
+    role: &str,
+    registered_via: &str,
+) -> Result<Uuid, sqlx::Error> {
     sqlx::query_scalar(
-        "INSERT INTO users (tenant_id, email, display_name) \
-         VALUES ($1, $2, $3) \
-         ON CONFLICT (lower(email)) DO NOTHING \
+        "INSERT INTO users (tenant_id, email, display_name, password_hash, role, registered_via) \
+         VALUES ($1, $2, $3, $4, $5, $6) \
          RETURNING id",
     )
     .bind(tenant_id)
     .bind(email)
     .bind(display_name)
-    .fetch_optional(connection)
+    .bind(password_hash)
+    .bind(role)
+    .bind(registered_via)
+    .fetch_one(connection)
     .await
 }
 
 pub async fn update_user(
     connection: &mut PgConnection,
     id: Uuid,
-    email: Option<&str>,
-    display_name: Option<&str>,
-    status: Option<&str>,
+    status: &str,
 ) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar(
-        "UPDATE users SET \
-            email = COALESCE($2, email), \
-            display_name = COALESCE($3, display_name), \
-            status = COALESCE($4, status), \
-            updated_at = now() \
+        "UPDATE users SET status = $2, updated_at = now() \
          WHERE id = $1 \
          RETURNING id",
     )
     .bind(id)
-    .bind(email)
-    .bind(display_name)
     .bind(status)
     .fetch_optional(connection)
     .await

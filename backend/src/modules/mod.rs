@@ -6,6 +6,8 @@
 pub mod admin_users;
 pub mod auth;
 pub mod common;
+pub mod portal_auth;
+pub mod tenant_invites;
 pub mod tenants;
 pub mod users;
 pub mod wallets;

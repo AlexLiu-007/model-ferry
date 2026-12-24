@@ -58,6 +58,7 @@ cargo run -p mf-admin
 | `ADMIN_INITIAL_USERNAME` | 否 | `admin` | 初始超级管理员用户名；去除首尾空白后必须为 1~64 个字符 |
 | `ADMIN_INITIAL_EMAIL` | 否 | `admin@model-ferry.local` | 初始超级管理员邮箱；必须匹配 `^\S+@\S+$`，按输入原样保存，按小写比较唯一性 |
 | `ADMIN_INITIAL_PASSWORD` | 否 | `model_ferry@123` | 初始超级管理员密码；至少 8 个字符。仅用于首次创建时的 Argon2id 哈希，不会写入日志 |
+| `PORTAL_PUBLIC_URL` | 否 | 空 | 门户公开地址（如 `https://portal.example.com`），用于拼接成员邀请链接 `{PORTAL_PUBLIC_URL}/register?token=...`；自动去除首尾空白与结尾 `/`，留空时接口返回相对路径 `/register?token=...` |
 
 `.env` 可由 dotenvy 从进程工作目录加载，勿提交真实凭据。`.dockerignore` 已排除 `.env` 与 `.env.*`（仅保留 `.env.example` 占位模板），本地凭据不会进入 Docker 构建上下文。
 
@@ -245,11 +246,41 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 
 `/api/admin/v1/tenants`、`/api/admin/v1/users`、`/api/admin/v1/wallets` 使用 Bearer 管理员会话，**任意 active 管理员（`admin` 或 `super_admin`）**均可访问；未登录返回 `401 unauthorized`。列表统一返回 `{"items","total","page","page_size"}`，`page` 默认 1、`page_size` 默认 20 且上限 100，按 `created_at DESC, id DESC` 排序。请求体使用 `deny_unknown_fields`，未知字段返回 `400 invalid_request`。
 
-- **租户**：`GET /tenants`（`keyword` 匹配 name/slug，`status` 过滤）、`POST /tenants`（name 1~64 非空白、slug 2~32 且形如 `^[a-z0-9][a-z0-9-]*[a-z0-9]$`、可选 contact_email/contact_phone/remark；slug 冲突 `409 conflict`；同事务创建零余额钱包 `balance=0/frozen=0/credit_limit=0/version=0/currency='CNY'`，返回 201）、`GET/PATCH/DELETE /tenants/{id}`。删除守卫：存在用户、存在账本记录、或钱包 `balance`/`frozen` 非零时返回 `409 conflict`，否则事务内先删钱包再删租户并返回 204。
-- **用户**：C 端租户用户，与管理端 `admin_users` 隔离，无密码/会话字段。`GET /users`（`tenant_id`/`status`/`keyword`，items 带 `tenant_name`）、`POST /users`（email ≤254 且 `lower(email)` 全局唯一，重复返回 `409 conflict`；租户不存在 `404 not_found`；返回 201）、`GET/PATCH/DELETE /users/{id}`。`tenant_id` 不可修改（携带该字段返回 400）；被 `quota_ledger.user_id` 引用时删除返回 `409 conflict`。
+- **租户**：`GET /tenants`（`keyword` 匹配 name/slug，`status` 过滤）、`GET/PATCH/DELETE /tenants/{id}`。建租户 + 零余额钱包的服务函数保留供门户注册复用，但管理端不再提供 `POST /tenants`（返回 405）。删除守卫：存在用户、存在账本记录、或钱包 `balance`/`frozen` 非零时返回 `409 conflict`，否则事务内先删钱包再删租户并返回 204。
+- **用户**：C 端租户用户，与管理端 `admin_users` 隔离；租户由门户开放注册创建，成员由租户 owner 邀请注册，管理端不再创建用户（`POST /users` 返回 405）。`GET /users`（`tenant_id`/`status`/`keyword`，items 带 `tenant_name`、`role`、`registered_via`、`registered_at`、`last_login_at`）、`GET /users/{id}`、`DELETE /users/{id}`（前端不暴露；被 `quota_ledger.user_id` 引用时返回 `409 conflict`）。`PATCH /users/{id}` 仅接受 `{"status":"active|disabled"}`，携带其它字段（如 `email`、`display_name`、`tenant_id`）返回 `400 invalid_request`。
 - **钱包 / 账本（只读）**：`GET /wallets`（`tenant_id`/`currency` 过滤）、`GET /tenants/{id}/wallet`、`GET /tenants/{id}/wallet/ledger`（`created_at DESC, id DESC` 分页）。**本 REQ 不提供任何余额或账本写接口**。
 - **账本追加**：`modules/wallets/ledger.rs::append_entry(tx, entry)` 是钱包余额的唯一写入路径：钱包行 `FOR UPDATE` 锁定后，先 `INSERT quota_ledger ... ON CONFLICT (idempotency_key) DO NOTHING`，幂等命中不重复入账、返回既有账本行与当前钱包；成功插入才 `UPDATE wallets` 加余额、`version + 1`、刷新 `updated_at` 并回填 `balance_after`。`amount` 不可为 0，任意时刻满足 `wallets.balance = SUM(quota_ledger.amount)`（按钱包）。REQ-008 充值审核/调账复用此函数。
 - **审计**：写接口在同一事务写 `audit_logs`：`tenant_created/tenant_updated/tenant_deleted`、`user_created/user_updated/user_deleted`，`target_type` 为 `tenant`/`user`，含 `request_id` 与来源 `ip_address`，`detail` 仅记录名称/slug/邮箱/变更字段名，不含敏感信息。
+
+## 门户 API（`/api/portal/v1`）
+
+门户面由租户用户使用，与管理端账号/会话完全隔离：admin JWT（`role=admin|super_admin`）调用门户接口返回 `401 unauthorized`，门户 JWT（`role=owner|member`）调用管理端接口同样返回 `401 unauthorized`。门户令牌沿用 `JWT_SECRET`（HS256、`iss=model-ferry`），会话落在 `portal_sessions`，校验时要求会话未撤销未过期、用户与租户均为 `active`。
+
+公开端点（无需令牌）：
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/portal/v1/auth/credential-challenge?purpose=tenant_register\|member_register\|portal_login` | 一次性凭证挑战（仅门户 3 个 purpose） |
+| POST | `/api/portal/v1/auth/register/tenant` | 开放注册租户：单事务创建租户 + 零余额钱包 + `role=owner` 用户；slug 可省略（缺省 `t-` + 8 位小写字母数字，冲突重试 3 次）；`201 {tenant_id,user_id}`，不自动登录 |
+| GET | `/api/portal/v1/auth/registration-info?token=...` | 成员邀请信息 `{type:"member_invite",tenant_name,email,expires_at}`；未知/已用/撤销/过期统一 `400 invalid_request` |
+| POST | `/api/portal/v1/auth/register/member` | 原子消费邀请并创建 `role=member` 用户；邮箱必须与邀请绑定一致；`201 {tenant_id,user_id}` |
+| POST | `/api/portal/v1/auth/login` | 校验 Argon2id `password_hash`，签发门户 JWT、写 `portal_sessions` 并更新 `last_login_at` |
+
+需要门户令牌（`Authorization: Bearer <token>`）：
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/portal/v1/auth/me` | 当前用户与租户信息 |
+| POST | `/api/portal/v1/auth/logout` | 撤销当前会话，`204` |
+| GET | `/api/portal/v1/tenant/members` | 本租户成员分页列表（仅 owner） |
+| POST | `/api/portal/v1/tenant/member-invites` | owner 邀请未注册邮箱（默认 7 天，3600~2592000 秒），`201 {id,email,token,url,expires_at}`；token 仅在本次响应返回 |
+| GET | `/api/portal/v1/tenant/member-invites` | 邀请记录分页（不含 token，仅 owner） |
+| DELETE | `/api/portal/v1/tenant/member-invites/{id}` | 撤销 pending/expired 邀请 `204`；accepted 返回 `409 conflict` |
+
+- 非 owner 调用成员/邀请接口返回 `403 forbidden`；邮箱已注册（任意租户）或同租户已有未过期 pending 邀请时创建邀请返回 `409 conflict`。
+- 邀请 token 为 32 字节随机数的 base64url，数据库只存 SHA-256；成员注册使用 `UPDATE ... WHERE status='pending' AND expires_at > now() AND lower(email)=lower($1)` 原子消费，重放/过期/撤销/邮箱不匹配统一 `400 invalid_request`。
+- 公开端点按来源 IP 做 60 秒内存滑窗限流：`credential-challenge`、`registration-info`、`register/tenant`、`register/member` 合计 30 次/分钟/IP，`login` 10 次/分钟/IP，超限返回 `429 too_many_requests`；窗口过后自动恢复。限流状态在进程内，多副本部署时为每副本独立计数，生产环境仍应由网关/Ingress 提供全局限流兜底。
+- 门户写操作审计：`tenant_registered`、`portal_user_registered`、`member_invite_created`、`member_invite_revoked`、`member_invite_accepted`、`portal_login_success`、`portal_login_failed`、`portal_logout`，均带 `request_id` 与来源 `ip_address`，`detail` 不含 token 原文、密码或密文。
 
 ## 优雅停机
 

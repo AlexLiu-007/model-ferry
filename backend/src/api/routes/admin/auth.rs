@@ -1,3 +1,4 @@
+use crate::api::middleware::bearer::bearer_token;
 use crate::api::middleware::client_ip::ClientIp;
 use crate::api::middleware::request_id::RequestId;
 use crate::modules::admin_users::dto::ChangePasswordRequest;
@@ -10,7 +11,6 @@ use crate::modules::auth::service::{AuthService, AuthenticatedAdmin};
 use crate::state::AppState;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Extension, FromRequestParts, Json, Query, State};
-use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -44,7 +44,7 @@ async fn credential_challenge(
     let Ok(Query(query)) = query else {
         return AuthError::InvalidRequest.into_response(&request_id.0);
     };
-    let Some(purpose) = CredentialPurpose::parse(&query.purpose) else {
+    let Some(purpose) = CredentialPurpose::parse_admin(&query.purpose) else {
         return AuthError::InvalidRequest.into_response(&request_id.0);
     };
     let service = AuthService::new(&state);
@@ -161,14 +161,4 @@ impl FromRequestParts<AppState> for AdminAuth {
             }
         }
     }
-}
-
-fn bearer_token(headers: &axum::http::HeaderMap) -> Option<String> {
-    let value = headers.get(AUTHORIZATION)?.to_str().ok()?;
-    let (scheme, token) = value.split_once(' ')?;
-    if !scheme.eq_ignore_ascii_case("Bearer") {
-        return None;
-    }
-    let token = token.trim();
-    (!token.is_empty()).then(|| token.to_owned())
 }

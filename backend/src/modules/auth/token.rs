@@ -5,6 +5,16 @@ use thiserror::Error;
 use uuid::Uuid;
 
 pub const JWT_ISSUER: &str = "model-ferry";
+pub const ADMIN_ROLES: [&str; 2] = ["admin", "super_admin"];
+pub const PORTAL_ROLES: [&str; 2] = ["owner", "member"];
+
+pub fn admin_role_allowed(role: &str) -> bool {
+    ADMIN_ROLES.contains(&role)
+}
+
+pub fn portal_role_allowed(role: &str) -> bool {
+    PORTAL_ROLES.contains(&role)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Claims {
@@ -153,5 +163,21 @@ mod tests {
             short_lived.validate(&expired.token),
             Err(TokenError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn admin_and_portal_role_allowlists_are_disjoint() {
+        for role in ADMIN_ROLES {
+            assert!(admin_role_allowed(role));
+            assert!(!portal_role_allowed(role));
+        }
+        for role in PORTAL_ROLES {
+            assert!(portal_role_allowed(role));
+            assert!(!admin_role_allowed(role));
+        }
+        assert!(!admin_role_allowed("superadmin"));
+        assert!(!portal_role_allowed("super_admin"));
+        assert!(!admin_role_allowed("owner"));
+        assert!(!portal_role_allowed(""));
     }
 }
