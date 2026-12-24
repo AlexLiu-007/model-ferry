@@ -1,3 +1,4 @@
+use crate::modules::auth::credential::CredentialEnvelope;
 use crate::modules::auth::repository::AdminUser;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -7,7 +8,12 @@ use uuid::Uuid;
 #[serde(deny_unknown_fields)]
 pub struct LoginRequest {
     pub identifier: String,
-    pub password: String,
+    pub credential: CredentialEnvelope,
+}
+
+#[derive(Deserialize)]
+pub struct CredentialChallengeQuery {
+    pub purpose: String,
 }
 
 #[derive(Serialize)]

@@ -52,13 +52,27 @@ cargo run -p mf-admin
 | `SHUTDOWN_TIMEOUT_SECS` | 否 | `25` | 收到停机信号后等待在途请求排空的秒数 |
 | `JWT_SECRET` | 是 | - | 管理员 JWT 的 HS256 签名密钥，至少 32 个字符；缺失或过短时启动失败。请使用 `openssl rand -base64 48` 等命令生成，勿使用示例占位值 |
 | `JWT_TTL_SECONDS` | 否 | `28800` | 管理员访问令牌与会话有效期（秒），必须为正整数；默认 8 小时 |
+| `TRUSTED_PROXIES` | 否 | 空 | 逗号分隔的可信反向代理 IPv4/IPv6 地址或 CIDR；仅当 TCP peer 命中时才采信 `X-Forwarded-For`/`X-Real-IP`，默认完全忽略转发头，防止来源 IP 伪造 |
+| `AUTH_LOGIN_PRIVATE_KEY` | 非 dev 必填 | dev 临时生成 | 凭证加密私钥：PKCS8 DER 的 base64 单行，或 PEM（`-----BEGIN PRIVATE KEY-----`）。所有副本必须共享同一把私钥；不得提交到仓库或写入日志 |
+| `AUTH_LOGIN_KEY_ID` | 否 | `v1` | 凭证加密密钥标识；挑战响应中的 `key_id` 必须与服务端一致，多副本必须一致 |
 | `ADMIN_INITIAL_USERNAME` | 否 | `admin` | 初始超级管理员用户名；去除首尾空白后必须为 1~64 个字符 |
 | `ADMIN_INITIAL_EMAIL` | 否 | `admin@model-ferry.local` | 初始超级管理员邮箱；必须匹配 `^\S+@\S+$`，按输入原样保存，按小写比较唯一性 |
 | `ADMIN_INITIAL_PASSWORD` | 否 | `model_ferry@123` | 初始超级管理员密码；至少 8 个字符。仅用于首次创建时的 Argon2id 哈希，不会写入日志 |
 
 `.env` 可由 dotenvy 从进程工作目录加载，勿提交真实凭据。`.dockerignore` 已排除 `.env` 与 `.env.*`（仅保留 `.env.example` 占位模板），本地凭据不会进入 Docker 构建上下文。
 
-`JWT_SECRET` 对所有子命令均为必填；缺失、为空或少于 32 个字符时进程启动即失败并指出变量名。`JWT_TTL_SECONDS` 缺失或为空时使用 `28800`，为 `0`、负数或非整数时启动失败。`ADMIN_INITIAL_*` 可单独覆盖，未设置或留空时使用各自默认值；用户名、邮箱或密码不合法时启动 fail-fast，错误信息包含对应变量名。旧的 `ADMIN_SEED_*` 已被移除且不再生效。`Config` 的 `Debug` 输出不会显示 JWT 密钥或初始密码。
+`JWT_SECRET` 对所有子命令均为必填；缺失、为空或少于 32 个字符时进程启动即失败并指出变量名。`JWT_TTL_SECONDS` 缺失或为空时使用 `28800`，为 `0`、负数或非整数时启动失败。`ADMIN_INITIAL_*` 可单独覆盖，未设置或留空时使用各自默认值；用户名、邮箱或密码不合法时启动 fail-fast，错误信息包含对应变量名。旧的 `ADMIN_SEED_*` 已被移除且不再生效。`Config` 的 `Debug` 输出不会显示 JWT 密钥、凭证私钥或初始密码。
+
+`TRUSTED_PROXIES` 支持裸 IP（等价于 /32 或 /128）与 IPv4/IPv6 CIDR，例如 `10.0.0.0/8,172.16.0.0/12,127.0.0.1`；格式非法时启动失败并指出变量名。部署在反向代理之后时，必须把**所有**中间代理地址加入该列表，并按代理层数确认 `X-Forwarded-For` 的追加行为；未命中可信列表的 peer 一律只记录 TCP 来源。审计 `audit_logs.ip_address` 与访问日志的 `client_ip` 使用同一解析结果，系统事件（如 `admin_seeded`）可为空。
+
+`AUTH_LOGIN_PRIVATE_KEY` 用于服务端解密前端 WebCrypto 凭证信封（RSA-OAEP-256 + AES-256-GCM），TLS 仍然必需。生成示例（PKCS8 DER base64 单行）：
+
+```bash
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out login.pem
+openssl pkcs8 -topk8 -nocrypt -in login.pem -outform DER | openssl base64 -A
+```
+
+也可直接使用 `openssl genpkey` 生成的 PEM 内容。`APP_ENV=dev` 且未配置时启动会临时生成 RSA-2048 并输出 WARN，重启后旧密文失效；非 dev 缺失或私钥非法时启动 fail-fast。多副本必须共享同一私钥与 `AUTH_LOGIN_KEY_ID`，否则挑战无法跨实例消费。挑战记录只保存 SHA-256 哈希，TTL 120 秒且一次性消费。
 
 ## 迁移
 
@@ -140,17 +154,31 @@ curl -i http://127.0.0.1:8080/readyz
 
 仅挂载在 admin 接口面 `/api/admin/v1/auth` 下；认证相关读写、会话校验和审计均通过 primary（`DbPools::writer()`），不使用只读副本。接口返回除登出外均为 JSON，错误统一使用上面的错误包并带 `request_id`。
 
+### 凭证加密挑战与信封
+
+所有携带密码的请求（登录、修改密码、管理员创建、重置密码）都必须先获取一次性挑战，再用浏览器 WebCrypto 加密，服务端不再接受明文密码字段。
+
+```bash
+curl -sS "$BASE_URL/api/admin/v1/auth/credential-challenge?purpose=login"
+```
+
+- `purpose` 必须为 `login`、`change_password`、`admin_create` 或 `admin_reset`，否则 `400 invalid_request`。
+- 返回 `{challenge_id,key_id,algorithm:"RSA-OAEP-256+A256GCM",public_key_jwk,expires_at}`；挑战 TTL 120 秒，DB 只存 `challenge_id` 的 SHA-256 哈希，原子消费且跨副本共享。
+- 请求体统一使用 `credential: {challenge_id,key_id,encrypted_key,iv,ciphertext}`（base64url）：客户端生成随机 AES-256-GCM key 与 12 字节 IV，加密操作 JSON（AAD = UTF-8 `challenge_id`），再用 RSA-OAEP-SHA256 公钥加密 AES key。
+- 挑战过期/重放/未知、`key_id` 不匹配、密文篡改或解密失败统一返回 `400 invalid_request`；错误信息不区分原因，也不泄露账号是否存在。
+- 明文 `password`/`current_password`/`new_password` 字段一律 `400 invalid_request`（即使同时携带合法 `credential`），没有明文回退。前端在非安全上下文（无 `crypto.subtle`）时提示错误且不提交请求。
+
 ### 登录
 
-`POST /api/admin/v1/auth/login`
+`POST /api/admin/v1/auth/login`，请求体 `{"identifier":"...","credential":{...}}`，加密明文为 `{"password":"..."}`。
 
 ```bash
 curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
   -H 'Content-Type: application/json' \
-  -d '{"identifier":"<username-or-email>","password":"<password>"}'
+  -d '{"identifier":"<username-or-email>","credential":{...}}'
 ```
 
-- `identifier` 去除首尾空白后与 `username` 精确匹配，或不区分大小写匹配 `lower(email)`；`password` 不得为空。
+- `identifier` 去除首尾空白后与 `username` 精确匹配，或不区分大小写匹配 `lower(email)`；解密后的 `password` 不得为空。
 - 成功返回 `200`：
 
 ```json
@@ -170,7 +198,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 
 - 令牌为 HS256 JWT，claims 包含 `sub`、`jti`、`role`、`iat`、`exp`、`iss="model-ferry"`；`expires_in` 等于 `JWT_TTL_SECONDS`。登录成功在同一事务内插入 `admin_sessions`（`token_jti` 即 JWT `jti`、`expires_at=now+ttl`、`revoked_at=NULL`）并写入 `login_success` 审计。
 - 参数缺失、空值、超长或非法 JSON 返回 `400 invalid_request`；未知账号或密码错误统一返回 `401 invalid_credentials`（相同文案，并对未知账号执行一次 Argon2 校验以降低时序差异）；凭证正确但账号状态非 `active` 返回 `403 account_disabled`。
-- 登录失败写入 `login_failed` 审计，`detail` 仅记录 `identifier` 与 `reason`（`unknown_account`、`bad_password` 或 `disabled`），`request_id` 与请求及响应头一致；任何日志、审计或错误响应都不会记录明文密码、JWT 密钥或完整令牌。
+- 登录成功/失败/登出均写入来源 IP（`audit_logs.ip_address`），`detail` 仅记录 `identifier` 与 `reason`（`unknown_account`、`bad_password` 或 `disabled`），`request_id` 与请求及响应头一致；任何日志、审计或错误响应都不会记录明文密码、密文、凭证私钥、JWT 密钥或完整令牌。
 
 ### 当前管理员
 
@@ -189,7 +217,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 
 ### 修改当前管理员密码
 
-`POST /api/admin/v1/auth/change-password`，请求头 `Authorization: Bearer <access_token>`，请求体 `{"current_password":"...","new_password":"..."}`，任意已登录管理员（包括内置 `admin` 修改默认密码）均可调用。
+`POST /api/admin/v1/auth/change-password`，请求头 `Authorization: Bearer <access_token>`，请求体 `{"credential":{...}}`（purpose=`change_password`，加密明文 `{"current_password":"...","new_password":"..."}`），任意已登录管理员（包括内置 `admin` 修改默认密码）均可调用。
 
 - `new_password` 至少 8 个字符且不得与 `current_password` 相同；`current_password` 校验失败、两者相同或新密码过短均返回 `400 invalid_request`。
 - 成功返回 `204 No Content`：在同一事务内更新 Argon2id 密码哈希、撤销该管理员除当前会话外的全部会话（当前令牌继续有效）并写入 `admin_password_changed` 审计；审计与响应不含密码或哈希。
@@ -202,14 +230,14 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
   - `page` 默认 1 且必须 ≥1，`page_size` 默认 20 且必须在 1~100 之间，越界或非法返回 `400 invalid_request`；按 `created_at DESC, id ASC` 稳定排序。
   - `keyword` 对 `username`、`email`、`display_name` 做不区分大小写的模糊匹配，并始终排除内置 `admin`。
   - 返回 `200`：`{"items":[{"id","username","email","display_name","role","status","created_at","updated_at"}],"total","page","page_size"}`。
-- **创建** `POST /api/admin/v1/admin-users`，请求体 `{"username","email","display_name","password","role"}`。
+- **创建** `POST /api/admin/v1/admin-users`，请求体 `{"username","email","display_name","role","credential":{...}}`（purpose=`admin_create`，加密明文 `{"password":"..."}`）。
   - 校验：`username` 3~64 位且仅含字母数字与 `._-`；`email` 满足 `^\S+@\S+$` 且原样保留大小写；`display_name` 非空白且 ≤64；`password` ≥8；`role` 为 `admin` 或 `super_admin`。不满足或保留用户名精确为 `admin` 返回 `400 invalid_request`。
   - `username` 唯一，`lower(email)` 唯一（大小写不敏感）；重复返回 `409 conflict`，并覆盖并发唯一键冲突。密码以 Argon2id 哈希保存。
   - 成功返回 `201` 与不含哈希的管理员对象；同事务写 `admin_user_created` 审计（仅记录目标 `username`/`role`，不含密码/哈希/令牌）。
 - **编辑/启停** `PATCH /api/admin/v1/admin-users/{id}`，请求体可含 `display_name`、`email`、`role`、`status`（`active` 或 `disabled`）中的任意字段。
   - 无任何可识别字段或字段非法返回 `400 invalid_request`；目标不存在或为内置 `admin` 返回 `404 not_found`；不能修改自己的 `role` 或 `status`，否则返回 `400 cannot_modify_self`；`email` 与其他账号冲突返回 `409 conflict`。
   - 成功返回 `200` 与更新后对象（显式刷新 `updated_at`），同事务写 `admin_user_updated` 审计（记录变更字段名，不含密码）。
-- **重置密码** `POST /api/admin/v1/admin-users/{id}/reset-password`，请求体 `{"new_password":"..."}`。
+- **重置密码** `POST /api/admin/v1/admin-users/{id}/reset-password`，请求体 `{"credential":{...}}`（purpose=`admin_reset`，加密明文 `{"new_password":"..."}`）。
   - 新密码不足 8 个字符返回 `400 invalid_request`；目标不存在或为内置 `admin` 返回 `404 not_found`。
   - 成功返回 `204 No Content`：同事务更新 Argon2id 哈希、将目标全部会话标记为 `revoked_at=now()` 并写入 `admin_password_reset` 审计；目标旧令牌立即失效，审计不含密码/哈希。
 

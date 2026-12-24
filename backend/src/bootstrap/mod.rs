@@ -48,7 +48,7 @@ pub async fn run_serve(config: Config, pools: DbPools) -> anyhow::Result<()> {
         env = %config.app_env,
         "mf-admin listening"
     );
-    let app = crate::api::routes::build_app(crate::state::AppState::new(pools, config));
+    let app = crate::api::routes::build_app(crate::state::AppState::new(pools, config)?);
     server::serve(listener, app, server::shutdown_signal(), shutdown_timeout).await?;
     info!("mf-admin stopped");
     Ok(())

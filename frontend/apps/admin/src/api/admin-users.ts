@@ -1,3 +1,4 @@
+import { encryptCredential } from './credentialCrypto';
 import { httpClient } from './http';
 
 export type AdminRole = 'admin' | 'super_admin';
@@ -61,13 +62,24 @@ export const listAdminUsersRequest = ({
   );
 };
 
-export const createAdminUserRequest = (
+export const createAdminUserRequest = async (
   input: CreateAdminUserInput
-): Promise<AdminUserRecord> =>
-  httpClient.request<AdminUserRecord>(ADMIN_USERS_PATH, {
+): Promise<AdminUserRecord> => {
+  const credential = await encryptCredential(
+    { password: input.password },
+    'admin_create'
+  );
+  return httpClient.request<AdminUserRecord>(ADMIN_USERS_PATH, {
     method: 'POST',
-    body: input
+    body: {
+      username: input.username,
+      email: input.email,
+      display_name: input.display_name,
+      role: input.role,
+      credential
+    }
   });
+};
 
 export const updateAdminUserRequest = (
   id: string,
@@ -81,14 +93,19 @@ export const updateAdminUserRequest = (
     }
   );
 
-export const resetAdminUserPasswordRequest = (
+export const resetAdminUserPasswordRequest = async (
   id: string,
   newPassword: string
-): Promise<void> =>
-  httpClient.request<void>(
+): Promise<void> => {
+  const credential = await encryptCredential(
+    { new_password: newPassword },
+    'admin_reset'
+  );
+  return httpClient.request<void>(
     `${ADMIN_USERS_PATH}/${encodeURIComponent(id)}/reset-password`,
     {
       method: 'POST',
-      body: { new_password: newPassword }
+      body: { credential }
     }
   );
+};

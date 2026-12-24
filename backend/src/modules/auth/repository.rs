@@ -1,6 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::{FromRow, PgConnection, PgPool};
+use std::net::IpAddr;
 use uuid::Uuid;
 
 const SEED_LOCK_KEY: i64 = 0x4D46_4155_5448_0001;
@@ -65,6 +66,7 @@ pub struct AuditEntry<'a> {
     pub target_id: Option<String>,
     pub detail: Value,
     pub request_id: Option<&'a str>,
+    pub ip_address: Option<IpAddr>,
 }
 
 pub async fn find_user_by_identifier(
@@ -112,10 +114,11 @@ pub(crate) async fn insert_audit_on(
     entry: &AuditEntry<'_>,
 ) -> Result<(), sqlx::Error> {
     let detail = entry.detail.to_string();
+    let ip_address = entry.ip_address.map(|ip| ip.to_string());
     sqlx::query(
         "INSERT INTO audit_logs \
-         (actor_type, actor_id, action, target_type, target_id, detail, request_id) \
-         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)",
+         (actor_type, actor_id, action, target_type, target_id, detail, request_id, ip_address) \
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, CAST($8::text AS inet))",
     )
     .bind(entry.actor_type)
     .bind(entry.actor_id)
@@ -124,9 +127,55 @@ pub(crate) async fn insert_audit_on(
     .bind(entry.target_id.as_deref())
     .bind(detail)
     .bind(entry.request_id)
+    .bind(ip_address)
     .execute(connection)
     .await?;
     Ok(())
+}
+
+pub async fn insert_credential_challenge(
+    pool: &PgPool,
+    challenge_hash: &[u8],
+    purpose: &str,
+    key_id: &str,
+    expires_at: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "DELETE FROM credential_challenges WHERE expires_at < now() - interval '5 minutes'",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO credential_challenges (challenge_hash, purpose, key_id, expires_at) \
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(challenge_hash)
+    .bind(purpose)
+    .bind(key_id)
+    .bind(expires_at)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn consume_credential_challenge(
+    pool: &PgPool,
+    challenge_hash: &[u8],
+    purpose: &str,
+    key_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let consumed = sqlx::query_scalar::<_, Vec<u8>>(
+        "UPDATE credential_challenges SET used_at = now() \
+         WHERE challenge_hash = $1 AND purpose = $2 AND key_id = $3 \
+           AND used_at IS NULL AND expires_at > now() \
+         RETURNING challenge_hash",
+    )
+    .bind(challenge_hash)
+    .bind(purpose)
+    .bind(key_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(consumed.is_some())
 }
 
 pub async fn create_session_with_audit(
@@ -224,6 +273,7 @@ pub async fn initialize_super_admin_if_empty(
         target_id: Some(user_id.to_string()),
         detail,
         request_id: None,
+        ip_address: None,
     };
     insert_audit_on(&mut transaction, &audit).await?;
     transaction.commit().await?;

@@ -1,4 +1,5 @@
 use crate::api::error::ApiError;
+use crate::modules::auth::credential::CredentialError;
 use axum::response::Response;
 use std::error::Error;
 use thiserror::Error;
@@ -15,6 +16,15 @@ pub enum AuthError {
     Unauthorized,
     #[error("internal authentication error")]
     Internal(#[source] Box<dyn Error + Send + Sync>),
+}
+
+impl From<CredentialError> for AuthError {
+    fn from(error: CredentialError) -> Self {
+        match error {
+            CredentialError::InvalidRequest => Self::InvalidRequest,
+            other => Self::Internal(Box::new(other)),
+        }
+    }
 }
 
 impl AuthError {

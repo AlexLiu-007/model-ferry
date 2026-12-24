@@ -1,7 +1,10 @@
+use crate::api::middleware::client_ip::ClientIp;
 use axum::extract::Request;
 use axum::http::{HeaderName, HeaderValue};
 use axum::middleware::Next;
 use axum::response::Response;
+use std::fmt;
+use std::net::IpAddr;
 use std::time::Instant;
 use tracing::Instrument;
 use uuid::Uuid;
@@ -32,8 +35,23 @@ fn resolve_request_id(request: &Request) -> String {
         .unwrap_or_else(|| Uuid::new_v4().to_string())
 }
 
+struct ClientIpField(Option<IpAddr>);
+
+impl fmt::Display for ClientIpField {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(ip) => write!(f, "{ip}"),
+            None => f.write_str("-"),
+        }
+    }
+}
+
 pub async fn request_id_middleware(mut request: Request, next: Next) -> Response {
     let request_id = resolve_request_id(&request);
+    let client_ip = request
+        .extensions()
+        .get::<ClientIp>()
+        .and_then(|client_ip| client_ip.0);
     request
         .extensions_mut()
         .insert(RequestId(request_id.clone()));
@@ -44,7 +62,8 @@ pub async fn request_id_middleware(mut request: Request, next: Next) -> Response
         "request",
         request_id = %request_id,
         method = %method,
-        path = %path
+        path = %path,
+        client_ip = %ClientIpField(client_ip)
     );
     let mut response = next.run(request).instrument(span.clone()).await;
     if let Ok(value) = HeaderValue::from_str(&request_id) {

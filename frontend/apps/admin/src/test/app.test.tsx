@@ -10,8 +10,13 @@ import userEvent from '@testing-library/user-event';
 import dayjs from 'dayjs';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
-import type { ChangePasswordInput } from '../api/auth';
 import type { AdminUserRecord } from '../api/admin-users';
+import {
+  createAdminUserRequest,
+  resetAdminUserPasswordRequest
+} from '../api/admin-users';
+import type { CredentialEnvelope } from '../api/credentialCrypto';
+import { encryptCredential } from '../api/credentialCrypto';
 import { createAppQueryClient, AppProviders } from '../app/providers';
 import { AppRoutes } from '../app/router';
 
@@ -57,31 +62,127 @@ const renderApp = (
   )
 });
 
+const CHALLENGE_ID = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+
+const rsaKeyPair = globalThis.crypto.subtle.generateKey(
+  {
+    name: 'RSA-OAEP',
+    modulusLength: 2048,
+    publicExponent: new Uint8Array([1, 0, 1]),
+    hash: 'SHA-256'
+  },
+  true,
+  ['encrypt', 'decrypt']
+);
+
+const challengeResponse = async (purpose: string): Promise<Response> => {
+  const pair = await rsaKeyPair;
+  const publicKeyJwk = await globalThis.crypto.subtle.exportKey(
+    'jwk',
+    pair.publicKey
+  );
+  return jsonResponse({
+    challenge_id: CHALLENGE_ID,
+    key_id: 'v1',
+    algorithm: 'RSA-OAEP-256+A256GCM',
+    public_key_jwk: publicKeyJwk,
+    expires_at: new Date(Date.now() + 120_000).toISOString(),
+    purpose
+  });
+};
+
+const challengePurpose = (url: string): string | null => {
+  if (!url.startsWith('/api/admin/v1/auth/credential-challenge?')) {
+    return null;
+  }
+  return new URL(url, 'http://localhost').searchParams.get('purpose');
+};
+
+const decodeBase64Url = (value: string): ArrayBuffer => {
+  const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+  const binary = atob(padded);
+  const buffer = new ArrayBuffer(binary.length);
+  const bytes = new Uint8Array(buffer);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return buffer;
+};
+
+const decryptEnvelope = async (
+  envelope: CredentialEnvelope,
+  privateKey: CryptoKey,
+  challengeId = envelope.challenge_id
+): Promise<unknown> => {
+  const subtle = globalThis.crypto.subtle;
+  const rawKey = await subtle.decrypt(
+    { name: 'RSA-OAEP' },
+    privateKey,
+    decodeBase64Url(envelope.encrypted_key)
+  );
+  const aesKey = await subtle.importKey(
+    'raw',
+    rawKey,
+    { name: 'AES-GCM' },
+    false,
+    ['decrypt']
+  );
+  const plaintext = await subtle.decrypt(
+    {
+      name: 'AES-GCM',
+      iv: decodeBase64Url(envelope.iv),
+      additionalData: new TextEncoder().encode(challengeId)
+    },
+    aesKey,
+    decodeBase64Url(envelope.ciphertext)
+  );
+  return JSON.parse(new TextDecoder().decode(plaintext)) as unknown;
+};
+
 it('登录失败提示后端错误，随后成功写入 token 并进入仪表盘', async () => {
   const user = userEvent.setup();
-  const fetchMock = vi
-    .fn<typeof fetch>()
-    .mockResolvedValueOnce(
-      jsonResponse(
-        {
-          error: {
-            code: 'invalid_credentials',
-            message: '用户名或密码错误',
-            request_id: 'req-login-failed'
-          }
-        },
-        401,
-        'req-login-failed'
-      )
-    )
-    .mockResolvedValueOnce(
-      jsonResponse({
+  const loginBodies: {
+    identifier: string;
+    credential: CredentialEnvelope;
+  }[] = [];
+  let loginAttempts = 0;
+  const fetchMock = vi.fn<typeof fetch>();
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    if (challengePurpose(url) === 'login') {
+      return challengeResponse('login');
+    }
+    if (url === '/api/admin/v1/auth/login' && method === 'POST') {
+      const body = JSON.parse(String(init?.body)) as {
+        identifier: string;
+        credential: CredentialEnvelope;
+      };
+      loginBodies.push(body);
+      loginAttempts += 1;
+      if (loginAttempts === 1) {
+        return jsonResponse(
+          {
+            error: {
+              code: 'invalid_credentials',
+              message: '用户名或密码错误',
+              request_id: 'req-login-failed'
+            }
+          },
+          401,
+          'req-login-failed'
+        );
+      }
+      return jsonResponse({
         access_token: 'token-login-success',
         token_type: 'Bearer',
         expires_in: 28800,
         user: adminUser
-      })
-    );
+      });
+    }
+    throw new Error(`unexpected fetch ${method} ${url}`);
+  });
   vi.stubGlobal('fetch', fetchMock);
 
   renderApp('/login');
@@ -107,22 +208,27 @@ it('登录失败提示后端错误，随后成功写入 token 并进入仪表盘
     'token-login-success'
   );
   expect(screen.getByText('运营管理端建设中')).toBeInTheDocument();
-  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(fetchMock).toHaveBeenCalledTimes(4);
+  expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+    '/api/admin/v1/auth/credential-challenge?purpose=login',
+    '/api/admin/v1/auth/login',
+    '/api/admin/v1/auth/credential-challenge?purpose=login',
+    '/api/admin/v1/auth/login'
+  ]);
 
-  const [firstUrl, firstInit] = fetchMock.mock.calls[0];
-  expect(firstUrl).toBe('/api/admin/v1/auth/login');
-  expect(firstInit?.method).toBe('POST');
-  expect(JSON.parse(String(firstInit?.body))).toEqual({
-    identifier: 'admin',
-    password: 'wrong-password'
-  });
-
-  const [secondUrl, secondInit] = fetchMock.mock.calls[1];
-  expect(secondUrl).toBe('/api/admin/v1/auth/login');
-  expect(JSON.parse(String(secondInit?.body))).toEqual({
-    identifier: 'admin',
-    password: 'correct-password'
-  });
+  expect(loginBodies).toHaveLength(2);
+  expect(loginBodies[0].identifier).toBe('admin');
+  expect(loginBodies[0]).not.toHaveProperty('password');
+  expect(loginBodies[1]).not.toHaveProperty('password');
+  expect(JSON.stringify(loginBodies[0])).not.toContain('wrong-password');
+  expect(JSON.stringify(loginBodies[1])).not.toContain('correct-password');
+  const pair = await rsaKeyPair;
+  expect(
+    await decryptEnvelope(loginBodies[0].credential, pair.privateKey)
+  ).toEqual({ password: 'wrong-password' });
+  expect(
+    await decryptEnvelope(loginBodies[1].credential, pair.privateKey)
+  ).toEqual({ password: 'correct-password' });
 }, 15000);
 
 it('未登录守卫重定向登录页，已有 token 时通过 /auth/me 恢复并离开登录页', async () => {
@@ -398,7 +504,7 @@ it('超级管理员可搜索分页并查看空态', async () => {
 
 it('普通管理员可从顶栏修改密码并保持当前登录会话', async () => {
   window.localStorage.setItem('mf_admin_token', 'token-ops');
-  const changeBodies: ChangePasswordInput[] = [];
+  const changeBodies: { credential: CredentialEnvelope }[] = [];
   const fetchMock = vi.fn<typeof fetch>();
   fetchMock.mockImplementation(async (input, init) => {
     const url = String(input);
@@ -406,9 +512,12 @@ it('普通管理员可从顶栏修改密码并保持当前登录会话', async (
     if (url === '/api/admin/v1/auth/me') {
       return jsonResponse(regularAdminUser);
     }
+    if (challengePurpose(url) === 'change_password') {
+      return challengeResponse('change_password');
+    }
     if (url === '/api/admin/v1/auth/change-password' && method === 'POST') {
       changeBodies.push(
-        JSON.parse(String(init?.body)) as ChangePasswordInput
+        JSON.parse(String(init?.body)) as { credential: CredentialEnvelope }
       );
       return new Response(null, { status: 204 });
     }
@@ -481,7 +590,14 @@ it('普通管理员可从顶栏修改密码并保持当前登录会话', async (
     within(dialog).getByRole('button', { name: '确认修改' })
   );
   await waitFor(() => expect(changeBodies).toHaveLength(1));
-  expect(changeBodies[0]).toEqual({
+  expect(changeBodies[0]).not.toHaveProperty('current_password');
+  expect(changeBodies[0]).not.toHaveProperty('new_password');
+  expect(JSON.stringify(changeBodies[0])).not.toContain('OldPass#2026');
+  expect(JSON.stringify(changeBodies[0])).not.toContain('NewPass#2026');
+  const pair = await rsaKeyPair;
+  expect(
+    await decryptEnvelope(changeBodies[0].credential, pair.privateKey)
+  ).toEqual({
     current_password: 'OldPass#2026',
     new_password: 'NewPass#2026'
   });
@@ -610,3 +726,118 @@ it('普通管理员 Dashboard 展示真实会话与空态，搜索不暴露超�
   expect(within(dialog).getByLabelText('确认新密码')).toBeInTheDocument();
   expect(window.localStorage.getItem('mf_admin_token')).toBe('token-ops');
 }, 15000);
+
+it('WebCrypto 信封绑定 challenge 作为 AAD 且篡改后无法解密', async () => {
+  const fetchMock = vi.fn<typeof fetch>();
+  fetchMock.mockImplementation(async (input) => {
+    const url = String(input);
+    if (challengePurpose(url) === 'login') {
+      return challengeResponse('login');
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  const envelope = await encryptCredential(
+    { password: 'Secret#2026' },
+    'login'
+  );
+  expect(envelope.challenge_id).toBe(CHALLENGE_ID);
+  expect(envelope.key_id).toBe('v1');
+  const pair = await rsaKeyPair;
+  expect(await decryptEnvelope(envelope, pair.privateKey)).toEqual({
+    password: 'Secret#2026'
+  });
+  await expect(
+    decryptEnvelope(envelope, pair.privateKey, `${CHALLENGE_ID}x`)
+  ).rejects.toThrow();
+  expect(JSON.stringify(envelope)).not.toContain('Secret#2026');
+});
+
+it('WebCrypto 不可用时拒绝登录且不发送请求', async () => {
+  vi.stubGlobal('crypto', {});
+  const fetchMock = vi.fn<typeof fetch>();
+  vi.stubGlobal('fetch', fetchMock);
+  const user = userEvent.setup();
+
+  renderApp('/login');
+  await user.type(screen.getByLabelText('账号'), 'admin');
+  await user.type(screen.getByLabelText('密码'), 'Secret#2026');
+  await user.click(screen.getByRole('button', { name: /登\s*录/ }));
+
+  expect(
+    await screen.findByText(/当前浏览器环境不支持安全凭证加密/)
+  ).toBeInTheDocument();
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(window.localStorage.getItem('mf_admin_token')).toBeNull();
+});
+
+it('管理员创建与重置密码只提交加密信封', async () => {
+  const requests: { url: string; body: Record<string, unknown> }[] = [];
+  const fetchMock = vi.fn<typeof fetch>();
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    const purpose = challengePurpose(url);
+    if (purpose) {
+      return challengeResponse(purpose);
+    }
+    if (url === '/api/admin/v1/admin-users' && method === 'POST') {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      requests.push({ url, body });
+      return jsonResponse(aliceRecord, 201);
+    }
+    if (
+      url === '/api/admin/v1/admin-users/alice-1/reset-password' &&
+      method === 'POST'
+    ) {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      requests.push({ url, body });
+      return new Response(null, { status: 204 });
+    }
+    throw new Error(`unexpected fetch ${method} ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  const created = await createAdminUserRequest({
+    username: 'alice',
+    email: 'alice@example.com',
+    display_name: 'Alice',
+    password: 'Init#2026',
+    role: 'admin'
+  });
+  expect(created.id).toBe('alice-1');
+  await resetAdminUserPasswordRequest('alice-1', 'Reset#2026');
+
+  expect(requests).toHaveLength(2);
+  expect(requests[0].body).not.toHaveProperty('password');
+  expect(requests[0].body).toMatchObject({
+    username: 'alice',
+    email: 'alice@example.com',
+    display_name: 'Alice',
+    role: 'admin'
+  });
+  expect(JSON.stringify(requests[0].body)).not.toContain('Init#2026');
+  expect(requests[1].body).not.toHaveProperty('new_password');
+  expect(JSON.stringify(requests[1].body)).not.toContain('Reset#2026');
+  expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+    '/api/admin/v1/auth/credential-challenge?purpose=admin_create',
+    '/api/admin/v1/admin-users',
+    '/api/admin/v1/auth/credential-challenge?purpose=admin_reset',
+    '/api/admin/v1/admin-users/alice-1/reset-password'
+  ]);
+
+  const pair = await rsaKeyPair;
+  expect(
+    await decryptEnvelope(
+      requests[0].body.credential as CredentialEnvelope,
+      pair.privateKey
+    )
+  ).toEqual({ password: 'Init#2026' });
+  expect(
+    await decryptEnvelope(
+      requests[1].body.credential as CredentialEnvelope,
+      pair.privateKey
+    )
+  ).toEqual({ new_password: 'Reset#2026' });
+});

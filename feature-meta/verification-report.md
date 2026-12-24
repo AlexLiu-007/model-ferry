@@ -1,66 +1,60 @@
-# REQ-016 验证报告（Dev 自验 / Handoff）
+# REQ-006 验证报告（Dev 自验 / Handoff）
 
 ## 结论
 
-REQ-016 管理端视觉升级、品牌资产包与交互改造已实现并提交，`typecheck`、`lint` 通过；`test:admin` 在本地高负载环境下最近一次为 **4 passed / 4 failed**（失败为超时与一个已定位的 AutoComplete 标签缺陷），未达到全绿；浏览器截图与最终 `build:admin` 受 5 分钟硬期限影响未完成/见下。按 Planner/BA 指令停止继续修测试并交 QA。未新增依赖，未改后端/迁移，`package.json`/`package-lock.json` 未改。
+来源 IP 审计与凭证传输加密已实现：迁移 0004/0005、`TRUSTED_PROXIES`/CIDR 解析、`ClientIp` 中间件、审计 `ip_address`、一次性挑战 + RSA-OAEP-SHA256/AES-256-GCM 信封、明文拒绝、前端 WebCrypto 统一加密。后端与前端自动化测试通过；真实 PG 迁移、双实例、浏览器 DevTools 由 QA 验证。
 
 ## 分支与提交
 
-- 分支：`feature/REQ-016`（基线 `develop @ e5f1919`，BA 分配提交 `15f7ded`）
-- 实现与文档：本文件所在提交 `[Dev] 实现管理端视觉升级与品牌资产包 (关联: REQ-016)`；最终 HEAD 以 `git log -1` 为准
-- 改动文件：11 个已跟踪文件（+1054 −473 量级）+ 新增 `frontend/apps/admin/public/brand/`（14 文件）+ `features/auth/ChangePasswordProvider.tsx`；无后端/迁移/依赖改动
+- 分支：`feature/REQ-006`（基线 `develop @ e4e6b34`，BA 分配提交 `448f688`）
+- 提交：`[Dev] 实现来源 IP 审计与凭证传输加密 (关联: REQ-006)`（最终 HEAD 以 `git log -1` 为准）
+- 迁移：新增 `0004_audit_ip_address.sql`、`0005_credential_challenges.sql`；`0001~0003` 未修改
 
-## 品牌资产（`frontend/apps/admin/public/brand/`）
-
-| 文件 | 校验 |
-|------|------|
-| `logo-icon.svg`、`logo-lockup-light.svg`、`logo-lockup-dark.svg`、`logo-mono.svg`、`logo-mono-black.svg`、`logo-mono-white.svg`、`favicon.svg` | XML 解析通过；viewBox 分别为 64×64/264×72；无星星 |
-| `logo-icon-32/64/128/256/512.png` | PIL 核对尺寸精确、RGBA 且含透明像素（alpha min=0） |
-| `favicon.ico` | 10465 bytes，type=1，4 个尺寸 16/32/48/64 |
-| `README.md` | 品牌名、色值、最小尺寸、留白、深浅/单色/黑白用法、禁用项（无旧色值 hex） |
-
-图标为蓝色波浪 M（科技蓝→浅蓝渐变）+ 海军蓝尾迹；已人工查看 256px 与 32px 预览，32px 可辨识。旧色与旧资源检索：`#4F46E5|#06B6D4|#F59E0B` 在 `src/public/packages` 零命中（已从品牌 README 移除旧色 hex）；无 `app-icon.svg` 引用、无旧深色/Indigo 残留；`lockup-light.svg` 仅指向新资产 `logo-lockup-light.svg`。
-
-## 门禁结果（worktree `frontend/`，2026-12-24）
+## 门禁（worktree，2026-12-24）
 
 | 命令 | exit | 结果 |
 |------|------|------|
-| `npm run typecheck` | 0 | 最终代码（含 optionRender 修复）通过 |
-| `npm run lint` | 0 | 0 warning（在最终 optionRender 微调前执行；该改动为浏览器新增 JSX/回调，单次 typecheck 已过） |
-| `npm run build:admin` | 0 | 最终版（optionRender）TS + Vite 构建成功（16.95s；chunk >500kB 为既有 AntD 体积警告） |
-| `npm run test:admin` | 1 | **4 passed / 4 failed**（8 条 = 既有 6 + 新增 2；未删除/放宽断言） |
+| `cargo fmt --all -- --check` | 0 | 通过 |
+| `cargo clippy --workspace --all-targets --offline -- -D warnings` | 0 | 通过，0 warning |
+| `cargo build --workspace --offline` | 0 | 通过 |
+| `cargo test --workspace --offline` | 0 | 18 passed / 0 failed：`mf-admin` lib 8、http 4、shutdown 1；`mf-config` 3；`mf-store` 2（基线 14 + 新增 4） |
+| `npm run typecheck` | 0 | 通过 |
+| `npm run lint` | 0 | 0 warning |
+| `npm run test:admin` | 0 | **11 passed / 0 failed**（既有 8 适配 + 新增 3） |
+| `npm run build:admin` | 0 | 通过（既有 AntD chunk >500kB 提示） |
+
+环境注意：本机 `gcc` 的 DLL 搜索需将 `D:\ProgramData\msys64\mingw64\bin` 与 `usr\bin` 置于 PATH 最前，否则 `ring` 构建会因 `cc1.exe` 加载到 pgsql 的旧 DLL 失败；`frontend/node_modules` 通过本地目录联接复用已安装依赖（gitignore，不提交）。
 
 ## 测试详情
 
-- 通过：既有 T1 登录失败+成功、T2 会话恢复、T6 顶栏修改密码，以及新增 T8（普通管理员 Dashboard 真实会话、最近活动空态、快捷改密、搜索不暴露超管入口、不请求 admin-users）。
-- 失败（最近一次完整运行 `.local/test3.log`）：
-  - T3 退出登录：Test timed out in 5000ms（环境高负载；同一时段基线 `code/frontend` 全套 6 条中也 2 条超时）。
-  - T4/T5 管理员账号权限与分页：5s/10s 超时（同上，基线 T4/T5 同负载同样超时）。
-  - T7 新增分组导航/搜索：`getByRole('option', {name:/管理员账号/})` 找不到；根因定位为 AutoComplete option 下拉显示 `option.value`（`/admin-users`）而非 label，已改为 `optionRender` 渲染中文标签+分组。修复诊断中间版（`children`）单跑 T7 为 1 passed（98s）；因该写法导致 build 类型错误，最终改用 `optionRender`，最终版仅通过 typecheck、未在期限内复跑 T7。
-- 说明：Vitest 保留 jsdom `getComputedStyle` 伪元素提示，非失败；未修改任何既有断言；`prefers-reduced-motion` 与响应式 CSS 已写入，待浏览器确认。
-
-## 未验证 / 风险（交 QA）
-
-1. **P2 测试门禁**：`test:admin` 未全绿。需在空闲机器上复跑；若 T3/T4/T5 仍超时，属环境或需按 BUG-011 方式补显式超时（本任务未擅自改既有测试超时）。T7 修复后需复验。
-3. **P3 浏览器视觉证据**：未生成 `.aw/exports/REQ-016/` 截图（5 分钟硬期限；已准备 Edge headless + mock API 脚本但未及执行）。登录页/浅色侧栏/分组/折叠 Logo/面包屑/搜索/通知空态/用户菜单/Dashboard/管理员账号/占位/404 的 1440×900 与 390×844 视觉与可访问性需 QA 浏览器验收。
-4. **T7 相关 UI**：`optionRender` 下拉中文标签与 keyboard Enter 跳转已在代码实现，需 QA 浏览器/测试确认。
+- 既有后端 14 条语义保持通过；新增：
+  1. 客户端 IP 纯函数（默认忽略 XFF、受信 peer、从右向左、全受信回退 X-Real-IP、非法回退、IPv6、CIDR、IPv4-mapped）；
+  2. 信封 RSA-OAEP + AES-GCM 解密、AAD 不匹配、密文/密钥篡改、key_id 不匹配；
+  3. `TRUSTED_PROXIES`/`AUTH_LOGIN_KEY_ID` 解析与非法 fail-fast、非 dev 缺私钥失败、私钥 Debug 脱敏；
+  4. 登录明文/混合明文 400、挑战 purpose 缺失/非法 400。
+- 前端既有 8 条改为加密协议断言：登录与改密测试通过真实 WebCrypto 解密信封校验明文操作内容，并断言请求体无 `password`/`current_password`/`new_password`。
+- 前端新增 3 条：AAD/篡改、WebCrypto 不可用不提交、管理员创建/重置仅提交信封。
+- 环境说明：worktree 无 `node_modules`，验证时使用本地 `frontend/node_modules` 目录联接（gitignore，不提交）；jsdom 无 `subtle` 时 setup 注入 Node `webcrypto`，未 mock 被测编解码逻辑。
 
 ## 实现要点
 
-- 主题：`providers.tsx` brandTokens，`#1677E8/#36C5F0/#102B50/#FFFFFF`、12px 圆角、`#E3ECF7` 边框、轻阴影；`styles.css` 重写浅色令牌、登录页浅色品牌块、浅色侧栏/顶栏、Dashboard 卡片、响应式与 reduced-motion。
-- 导航：`navigation.tsx` 三组（工作台/运营/系统）+ `getVisibleNavGroups/getVisibleNavItems`；`AdminLayout` 使用 AntD Menu group、active pill、折叠 `AppLogo`（展开锁定/折叠图标）、面包屑、仅角色可见的 AutoComplete 搜索（无结果空态+Enter/点击跳转）、通知 Popover「暂无通知」、用户菜单保留修改密码/退出登录。
-- 共享改密：`ChangePasswordProvider` 统一调用 `changePasswordRequest`，Header 与 Dashboard 快捷入口复用同一 `ChangePasswordModal`，保持 204/提示/会话不变。
-- Dashboard：真实 `useAuth()` 欢迎/角色/账号/状态、按角色快捷入口（修改密码；超管管理员账号管理）、最近活动空态、紧凑「运营管理端建设中」提示；无假指标/通知/活动。
-- 品牌：`AppLogo` 在 `packages/shared-ui` 改为图片锁定/图标（`role="img"` + 可读 `aria-label`）；`index.html` 挂载 `favicon.svg`/`favicon.ico`/Apple Touch Icon。
+- 迁移 0004：`audit_logs.ip_address inet` 可空 + 中文列注释。
+- 迁移 0005：`credential_challenges(challenge_hash bytea PK, purpose CHECK, key_id, expires_at, used_at, created_at)` + 过期索引 + 中文注释；只存 SHA-256 哈希。
+- `TRUSTED_PROXIES` 默认空；std 实现 IPv4/IPv6 CIDR；非法条目启动失败并含变量名；`ConnectInfo<SocketAddr>` + `into_make_service_with_connect_info`；请求日志含 `client_ip`。
+- 审计：`AuditEntry.ip_address` 写入 `CAST($8 AS inet)`；auth 登录成功/失败/登出与管理员创建/编辑/重置/改密均带 IP；`admin_seeded` 为 NULL。
+- 凭证：`GET /api/admin/v1/auth/credential-challenge?purpose=...` 返回 `{challenge_id,key_id,algorithm,public_key_jwk,expires_at}`，TTL 120s；原子 `UPDATE ... RETURNING` 消费；RSA-OAEP-SHA256 解 AES key，AES-256-GCM AAD=challenge_id；统一 400 `invalid_request`。
+- 密钥：`AUTH_LOGIN_PRIVATE_KEY` base64 PKCS8 DER 或 PEM，`AUTH_LOGIN_KEY_ID` 默认 `v1`；dev 缺失临时生成 RSA-2048 并 WARN，非 dev fail-fast；`SecretString` Debug 脱敏。
+- 前端：`api/credentialCrypto.ts` 仅用 WebCrypto；登录/改密/管理员创建/重置先取挑战再提交 `{credential}`；无 `crypto.subtle` 时抛错且不发请求。
+
+## 未验证 / 风险（交 QA）
+
+1. **P1 真实数据库与多副本**：隔离 PG 上执行 0004/0005、检查注释/索引、A 实例发挑战 B 实例消费、重放/过期/key 不匹配、`used_at`、只存哈希。
+2. **P1 审计 IP**：8 类 action 的 `ip_address` 非空且为真实来源（`127.0.0.1`/`::1`），`admin_seeded` NULL，detail 无密码/哈希/令牌/密文。
+3. **P1 浏览器 DevTools**：登录/改密/创建/重置的 Network payload 无明文字段/值；非安全上下文提示且不发请求；错误后重新获取挑战可重试。
+4. **P2 反向代理**：真实多级代理与 `TRUSTED_PROXIES` 配置、IPv6 绑定、伪造/超长/注入型 XFF 不 500 且回退正确；日志无原始恶意头。
+5. **P2 私钥安全**：非 dev 缺私钥/非法私钥 fail-fast；日志/Debug/审计无私钥或密文；多副本共享 key_id。
+6. **P3 清理**：过期挑战机会式删除，长期运行需监控表增长。
 
 ## 偏离
 
-- 因 5 分钟硬期限，未完成测试修复复验、最终 build 确认与浏览器截图；已在报告与 traceability 明确记录为 P2/P3 交 QA。
-
-## P3 微修复：登录标题断行（BUG-014，2026-12-24）
-
-- 问题：1440×900 登录页 h2 `统一运营，清晰掌控每一次模型调用` 在「模/型」间断行。
-- 修复：`LoginPage.tsx` 在「每一次」后加 `<wbr />`，并将「模型调用」包入 `.login-brand-nowrap`；`styles.css` 对该 span 设 `white-space: nowrap`。可见文本、DOM 文本内容与可访问名称不变。
-- 门禁（worktree `frontend/`）：`npm run typecheck` exit 0；`npm run lint` exit 0（0 warning）；`npm run build:admin` exit 0（8.46s）。按 Planner 指令未跑 `test:admin`。
-- 视觉证据：`.aw/exports/REQ-016/screenshots/01-login-1440-fixed.png`（Edge headless 1440×900，登录页 dist 构建）；h2 两行分别为「统一运营，清晰掌控每一次」/「模型调用」，无词中断行。
-- 关联：REQ-016 / BUG-014；最终 HEAD 以 `git log -1` 为准。
+- 无功能性偏离。测试环境通过 PATH 修正 MSYS2 DLL 冲突；未修改依赖版本或提交 node_modules。
