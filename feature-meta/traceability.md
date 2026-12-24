@@ -1,28 +1,28 @@
-# REQ-013 追溯性矩阵
+# REQ-014 追溯性矩阵
 
-- 需求：REQ-013 超级管理员自动初始化 + 管理员角色约束
-- 分支：`feature/REQ-013`（基线 `develop @ f08c516`，BA 分配提交 `2ca7834`）
-- 实现提交：`78b2148`（code/config/tests/docs；本文件所在提交记录 feature-meta，最终 HEAD 以 `git log -1` 为准）
-- 新增自动化测试：2 条（预算 ≤2），全部 PASS；既有 seed 测试已按新语义更新
-- 验证环境：Rust 1.97.1 / Windows；隔离 PostgreSQL 17.10（复用本地实例，新建临时库后删除）；后端二进制 `code/target/debug/mf-admin.exe`
+- 需求：REQ-014 管理员账号管理（后端，仅超级管理员）
+- 分支：`feature/REQ-014`（基线 `develop @ b68cc32`，BA 分配提交 `4e35e93`）
+- 实现提交：`8bcb934`；文档提交：`c32a19f`；最终 HEAD 以 `git log -1` 为准
+- 新增自动化测试：3 条纯逻辑测试（预算 ≤4），全部 PASS；既有 11 条全 PASS
+- 验证环境：Rust 1.97.1 / Windows；隔离 PostgreSQL 17.10（端口 55523）+ `mf-admin` HTTP 18123；真实库 `model-ferry` 未读写
 
 | AC | 代码位置 | 自动化测试 | 手工/异步验证 | 状态 |
 |----|----------|------------|---------------|------|
-| AC-001 空库首次 serve 自动创建超级管理员 | `crates/mf-config/src/lib.rs`（默认值与校验）、`backend/src/modules/auth/service.rs`（`initial_admin_decision`、`initialize_super_admin`）、`backend/src/modules/auth/repository.rs`（事务 + advisory lock + 空表复查 + `admin_seeded` 审计）、`backend/src/bootstrap/mod.rs`（仅 serve 调用） | `initial_admin_decision_and_error_mapping`；`initial_admin_configuration_defaults_overrides_and_rejects_invalid_values` | 隔离空库启动：`admin/super_admin/active/admin@model-ferry.local/超级管理员`，`password_hash` 为 `$argon2id$`；审计 `admin_seeded|auto_init`；重启后仍 1 行 1 审计；`migrate` 后 0 行 | 已验证（Dev smoke）；QA TC-001/TC-004 待执行 |
-| AC-002 默认超级管理员登录与角色 | `backend/src/modules/auth/service.rs`（登录沿 DB role 签发 JWT）、`backend/src/api/routes/admin/auth.rs`（`AdminAuth::is_super_admin`） | 既有 `jwt_round_trip_rejects_expired_and_tampered_tokens`、`argon2id_hashes_and_verifies_passwords` 回归 | 隔离库 `POST /auth/login`（admin/model_ferry@123）200；JWT claims `role=super_admin`、`iss=model-ferry`；`/auth/me` role/status/email/display_name 正确 | 已验证（Dev smoke）；QA TC-002 待执行 |
-| AC-003 配置覆盖与校验 | `crates/mf-config/src/lib.rs`（`ADMIN_INITIAL_*` 默认值/覆盖/fail-fast，`ADMIN_SEED_*` 不再读取）、`.env.example`、`README.md` | `initial_admin_configuration_defaults_overrides_and_rejects_invalid_values` 覆盖默认值、部分覆盖、全量覆盖、空白用户名、超长用户名、非法邮箱、短密码、旧变量忽略、Debug 脱敏 | 全量覆盖启动后行为 `ops_admin/super_admin/Ops.Admin@Example.COM`，自定义密码登录 200；旧 `legacy` 账号登录 401；`ADMIN_INITIAL_EMAIL=bad-email` exit 1 且错误含变量名 | 已验证（单测 + 隔离库 smoke）；QA TC-003/TC-004 待执行 |
-| AC-004 禁止自助注册 | `backend/src/api/routes/admin/auth.rs`（只挂 login/logout/me）、`backend/tests/http.rs`、`README.md`、`frontend/README.md` | `admin_self_registration_routes_return_not_found_envelope`：`POST /api/admin/v1/auth/register` 与 `/signup` 均 404、统一错误包、request_id 透传 | 运行中服务 `POST /auth/register` → 404 `not_found`；`frontend/apps/admin/src` 无“注册/register/signup”入口；ADR-001 已写明仅超级管理员可添加管理员 | 已验证；QA TC-005 待执行 |
-| AC-005 工程门禁与文档 | `README.md`、`.env.example`、`frontend/README.md`、`CHANGELOG.md`；无迁移改动 | `cargo test --workspace` 11 passed；register/配置/决策测试覆盖本 REQ 新增逻辑 | `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo build --workspace`、`git diff --check` 全部 exit 0；`git diff develop -- backend/migrations` 为空；日志无明文密码 | 已验证（本地）；QA TC-006 与远程 CI 待执行 |
+| AC-001 RBAC：仅 super_admin 访问管理员管理接口 | `backend/src/api/routes/admin/mod.rs`（`RequireSuperAdmin` 提取器，`admin.is_super_admin()` 否则 403 `forbidden`）、`admin_users.rs` 四个端点均使用该提取器；`auth.rs` change-password 仅需 `AdminAuth` | `self_role_or_status_guard`（相关纯逻辑）；既有 `initial_admin_decision_and_error_mapping` 回归 | smoke：无 token 未单独测；super_admin 列表 200；普通 admin 403 与未登录 401 待 QA TC-001 | 部分验证（super_admin 通过；403/401 QA） |
+| AC-002 列表隐藏内置 admin、分页/关键字/字段 | `backend/src/modules/admin_users/repository.rs`（`username <> 'admin'`、keyword ILIKE、`ORDER BY created_at DESC, id ASC`、LIMIT/OFFSET、count）、`service.rs::list`（page≥1、1≤page_size≤100、offset 溢出保护）、`dto.rs::AdminUserListResponse` | `username_email_and_display_name_boundaries`（校验边界） | smoke：仅 admin 时 `items=[] total=0`；创建 alice/bob 后 `total=2` 且无 admin；响应含 `updated_at`、无 `password_hash`；`page=0`/`page_size=101` → 400 invalid_request；keyword 模糊与分页翻页待 QA TC-002 | 已部分验证（keyword QA） |
+| AC-003 创建管理员（校验/唯一/保留名/审计） | `validation.rs`（username/email/display_name/password/role）、`service.rs::create`（预检 + 23505 映射 409、Argon2id、201、事务审计 `admin_user_created`）、`repository.rs::insert_admin_user` | `username_email_and_display_name_boundaries`、`password_role_status_and_builtin_rules` | smoke：alice/bob 201；email 原样 `Alice@Example.COM`；响应无哈希；重复小写邮箱 409 conflict；保留名 `admin` 400 invalid_request；alice 新密码登录 200；审计/哈希前缀待 QA TC-003 | 已部分验证（DB 审计 QA） |
+| AC-004 编辑/启停/内置保护/重置密码 | `service.rs::update/reset_password`、`repository.rs`（`FOR UPDATE`、COALESCE 更新 + `updated_at=now()`、邮箱唯一预检、撤销全部目标会话）、`validation.rs::modifies_own_role_or_status` | `self_role_or_status_guard`、`password_role_status_and_builtin_rules` | smoke：PATCH 内置 admin 404 not_found；修改自己 role 400 cannot_modify_self；PATCH alice display_name/email/role 200；重置 204 后旧 token 401、新密码登录 200；停用后登录 403 account_disabled；审计明细待 QA TC-004 | 已部分验证（审计 QA） |
+| AC-005 修改自己密码 | `backend/src/api/routes/admin/auth.rs::change_password`、`service.rs::change_password`（`password_change_is_valid`、当前密码 Argon2 校验、更新哈希、`revoke_other_sessions` 保留当前、审计 `admin_password_changed`） | `password_role_status_and_builtin_rules`（相同/过短密码判定） | smoke：admin 两次登录 token A/B；改密 204；token A `/me` 200、token B 401；旧密码登录 401、新密码 200；错误 current_password 400 invalid_request；内置 admin 改默认密码可用；审计待 QA TC-005 | 已部分验证（审计 QA） |
+| AC-006 门禁、回归、文档、迁移零改动 | `README.md` 管理员认证/账号管理章节、`CHANGELOG.md` Unreleased；无迁移改动 | 全量 `cargo test --workspace` 14 passed（新增 3、既有 11） | `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo build --workspace`、`cargo test --workspace` 均 exit 0；`git diff b68cc32 -- backend/migrations` 为空；portal/gateway/健康检查/登录/登出/me 行为由既有测试回归 | 已验证（本地）；QA TC-006 与远程 CI 待执行 |
 
-## 新增/更新自动化测试清单（全部 PASS）
+## 新增自动化测试清单（全部 PASS）
 
-1. 新增 `crates/mf-config/src/lib.rs::tests::initial_admin_configuration_defaults_overrides_and_rejects_invalid_values`：默认值、全量/部分覆盖、旧 `ADMIN_SEED_*` 忽略、非法用户名/邮箱/密码 fail-fast、Debug 不泄露初始密码。
-2. 新增 `backend/tests/http.rs::admin_self_registration_routes_return_not_found_envelope`：register/signup 404 统一错误包与 request ID。
-3. 更新 `backend/src/modules/auth/error.rs::tests::initial_admin_decision_and_error_mapping`：空表 Create、非空 SkipExisting。
-4. 更新 `crates/mf-config/src/lib.rs::tests::jwt_configuration_is_validated`：移除旧 seed 断言，保留 JWT 必填/长度/TTL/脱敏。
+1. `backend/src/modules/admin_users/validation.rs::tests::username_email_and_display_name_boundaries`：username 3~64/字符集、email 形状与空白、display_name 非空白/64 边界。
+2. `backend/src/modules/admin_users/validation.rs::tests::password_role_status_and_builtin_rules`：密码 ≥8、改密相同/过短、role/status 白名单、内置 `admin` 精确匹配。
+3. `backend/src/modules/admin_users/validation.rs::tests::self_role_or_status_guard`：仅当前管理员本人且携带 role/status 时拒绝。
 
 ## 关键证据位置
 
-- 门禁与测试：`cargo test --workspace` 输出 11 passed / 0 failed；本报告记录命令与结果。
-- 隔离库 smoke：临时库 `mf_req013_smoke_*`、`mf_req013_override_*`、`mf_req013_migrate_*`；验证后已 DROP，真实库 `model-ferry` 未写入。
-- 构建缓存说明：fresh `feature-REQ-013/target` 在 `ring` 的 C 构建脚本处失败（本机 `gcc -E` exit 1），门禁与 smoke 均复用 `code/target` 中已有的 `ring` 产物；未修改依赖或构建配置。
+- 门禁与测试：本报告 `verification-report.md`；`cargo test --workspace` 输出 14 passed / 0 failed。
+- 隔离 smoke：端口 55523 临时集群、HTTP 18123；验证后已停止并删除临时目录，真实库未连接。
+- 未验证：普通 admin 403/未登录 401、keyword 模糊、审计表 SQL 明细、`$argon2id$` 前缀、并发唯一冲突；均由 QA TC-001~TC-006 覆盖。

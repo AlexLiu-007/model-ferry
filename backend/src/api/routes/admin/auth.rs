@@ -1,4 +1,7 @@
 use crate::api::middleware::request_id::RequestId;
+use crate::modules::admin_users::dto::ChangePasswordRequest;
+use crate::modules::admin_users::error::AdminUsersError;
+use crate::modules::admin_users::service::AdminUsersService;
 use crate::modules::auth::dto::LoginRequest;
 use crate::modules::auth::error::AuthError;
 use crate::modules::auth::service::{AuthService, AuthenticatedAdmin};
@@ -27,6 +30,7 @@ pub fn router() -> Router<AppState> {
         .route("/login", post(login))
         .route("/logout", post(logout))
         .route("/me", get(me))
+        .route("/change-password", post(change_password))
 }
 
 async fn login(
@@ -59,6 +63,30 @@ async fn logout(
 async fn me(State(state): State<AppState>, admin: AdminAuth) -> Response {
     let service = AuthService::new(&state);
     Json(service.me(&admin.0)).into_response()
+}
+
+async fn change_password(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    admin: AdminAuth,
+    payload: Result<Json<ChangePasswordRequest>, JsonRejection>,
+) -> Response {
+    let Ok(Json(request)) = payload else {
+        return AdminUsersError::InvalidRequest.into_response(&request_id.0);
+    };
+    let service = AdminUsersService::new(&state);
+    match service
+        .change_password(
+            &admin.0,
+            request.current_password,
+            request.new_password,
+            &request_id.0,
+        )
+        .await
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
 }
 
 impl FromRequestParts<AppState> for AdminAuth {
