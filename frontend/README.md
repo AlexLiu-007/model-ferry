@@ -38,7 +38,7 @@ frontend/
 │   │       ├── app/                 路由、导航、Provider、错误反馈、样式
 │   │       ├── auth/                AuthContext、token 存储、useAuth
 │   │       ├── components/          路由守卫与加载态
-│   │       ├── features/            业务功能模块（dashboard 概览、租户、用户、钱包与调账、充值审核、渠道与供应商/密钥池、管理员账号、共享修改密码）
+│   │       ├── features/            业务功能模块（dashboard 概览、租户、用户、钱包与调账、充值审核、渠道与供应商/密钥池、模型与路由/价格/分组、管理员账号、共享修改密码）
 │   │       ├── layouts/             AdminLayout
 │   │       ├── pages/               登录、仪表盘、占位页、404
 │   │       ├── utils/               金额元/分严格转换工具（money.ts）
@@ -152,7 +152,8 @@ npm run dev:portal
 | `/recharges` | 需要登录（任意 active 管理员） | 充值审核：状态/租户/关键字筛选与分页列表（金额格式化为 `1,234.56` 元、状态 Tag），详情抽屉展示订单与凭证并可下载凭证；待审核订单可通过（确认弹窗，提交 JSON 对象）或驳回（备注 1~500 字必填） |
 | `/admin-users` | 需要登录且 `role=super_admin`；普通 `admin` 显示 403「仅超级管理员可访问」且不请求账号列表 | 管理员账号管理（列表、搜索、分页、新增、编辑、启停、重置密码） |
 | `/channels` | 需要登录（任意 active 管理员） | 渠道管理：Tabs 切换「渠道」与「供应商」；渠道 Tab 支持供应商/状态/关键字筛选、分页列表（名称、供应商、Base URL、权重、状态、密钥数）、新建/编辑（供应商下拉、名称、Base URL、权重 0~1000、状态、备注）与删除确认（有密钥返回 409 并提示），行内提供「密钥池」抽屉与「连通性测试」占位提示；供应商 Tab 支持状态/关键字筛选、分页列表（标识、名称、状态、渠道数）与新建/编辑/删除确认（被渠道引用返回 409 并提示）。密钥池抽屉展示标签、`••••`+末 4 位、优先级分组、权重、启停开关与过期时间，支持新建密钥（密钥为密码输入框，仅创建/轮换时提交，保存后不回显）与编辑（密钥留空不轮换），列表与详情永不显示明文或密文 |
-| `/models`、`/usage-logs`、`/settings` | 需要登录 | “开发中”占位页 |
+| `/models` | 需要登录（任意 active 管理员） | 模型与路由：Tabs 切换「模型别名」「价格」「分组」；模型别名 Tab 支持关键字/状态筛选与分页列表（名称、归属方、状态、路由目标数、更新时间），新建/编辑（名称校验、`owned_by`、描述、状态）与删除确认（存在路由目标或价格返回 409 并提示），行内「路由目标」抽屉展示渠道名/供应商/上游模型/优先级/权重/变换/能力覆盖，支持新建（渠道下拉来自 `/channels`，优先/权重 0~1000、变换 passthrough/canonical、能力覆盖 ≤20 项）、编辑、删除；价格 Tab 支持关键字筛选与分页列表（别名、币种、售价输入/输出、每请求固定费），新建/编辑弹窗（别名下拉、币种、售价与成本共 10 个微单位字段、每请求固定费，辅助文案 `1000000 = 1 单位/百万 token`）与删除确认；分组 Tab 支持关键字/状态筛选与分页列表（名称、倍率如 `1.2×`、状态），新建/编辑弹窗（名称、倍率 1.0~10.0 换算为 `multiplier_bp` 万分比整数）与删除确认 |
+| `/usage-logs`、`/settings` | 需要登录 | “开发中”占位页 |
 | `*` | 需要登录 | 404 页面 |
 
 侧边栏按「工作台（仪表盘）」「运营（租户管理、用户管理、钱包、充值审核、渠道管理、模型与路由、用量日志）」「系统（管理员账号、系统设置）」分组，当前路由为浅蓝 pill 高亮；折叠后显示图标与 `title`，展开态显示 Model Ferry / 模渡横版 Logo。顶栏提供面包屑、仅过滤当前角色可见页面的导航搜索（无结果空态）、通知空态「暂无通知」与用户菜单；普通管理员搜索不到「管理员账号」。
@@ -174,6 +175,10 @@ npm run dev:portal
 - `GET/POST /api/admin/v1/providers` 与 `GET/PATCH/DELETE /api/admin/v1/providers/{id}`：供应商分页/状态/关键字列表（含 `channel_count`）、新建（`code` 唯一且不可修改）、编辑与删除（被渠道引用返回 409）。
 - `GET/POST /api/admin/v1/channels` 与 `GET/PATCH/DELETE /api/admin/v1/channels/{id}`：渠道分页列表（支持 `provider_id`/`status`/`keyword`，含 `provider_code`/`provider_name`/`key_count`）、新建/编辑（`base_url` 必须 `http(s)://` 且 ≤255、`weight` 0~1000）、删除（有密钥返回 409）与连通性测试占位 `POST /api/admin/v1/channels/{id}/test` → `{channel_id,status:"not_implemented",message}`（不发起外部请求）。
 - `GET/POST /api/admin/v1/channels/{id}/keys` 与 `PATCH/DELETE /api/admin/v1/channels/{id}/keys/{key_id}`：渠道密钥池分页列表（支持 `status`/`priority_group`，仅返回 `secret_last4`，响应永不含明文或密文）、新建（`label` 同渠道唯一、`secret` 8~512 仅提交一次）、编辑（`secret` 提供则轮换、`expires_at` 显式 `null` 清空）与删除。
+- `GET/POST /api/admin/v1/models` 与 `GET/PATCH/DELETE /api/admin/v1/models/{id}`：模型别名分页列表（支持 `keyword`/`status`，含 `target_count`）、新建/编辑（`name` 1~128 且仅字母/数字/`. _ : / -`，小写唯一 409；`owned_by` ≤64、`description` ≤500、`status` active/disabled）与删除（存在路由目标或价格返回 409）。
+- `GET/POST /api/admin/v1/models/{id}/targets` 与 `PATCH/DELETE /api/admin/v1/models/{id}/targets/{target_id}`：路由目标列表（含 `channel_name`/`provider_code`/`channel_status`）、新建/编辑（`channel_id`、`upstream_model` 1~128、`priority` 0~1000 默认 100 且**升序 = 高优先**、`weight` 0~1000 默认 1、`transform` passthrough/canonical、`capabilities` ≤20 项去重；同别名+渠道+小写上游模型 409）与删除。
+- `GET/POST /api/admin/v1/prices` 与 `GET/PATCH/DELETE /api/admin/v1/prices/{id}`：模型价格分页列表（支持 `keyword`，含 `alias_name`）、新建（按 `alias_id` 唯一，别名不存在 400；同别名重复 409）/编辑/删除；字段为 `currency`（3 位大写，默认 USD）、`sale_*` 与 `cost_*` 各 5 个整数微货币单位/百万 token 字段（`sale_input/output/cached_input/cache_write/reasoning_per_million`、`cost_*` 同）、`per_request`（微货币单位/次）与 `tiers`，取值范围 0~1000000000000；前端辅助文案 `1000000 = 1 单位/百万 token`。
+- `GET/POST /api/admin/v1/groups` 与 `GET/PATCH/DELETE /api/admin/v1/groups/{id}`：分组分页列表（支持 `keyword`/`status`）、新建/编辑（`name` 1~64 小写唯一 409；`multiplier_bp` 万分比整数 1~100000，10000 = 1.0×；前端输入 1.0~10.0 并换算为 `multiplier_bp`）与删除。
 
 任意已携带 token 的请求返回 401 时，共享 HTTP 客户端触发统一的会话清理。错误提示展示后端 `error.message`，并在副标题中给出错误码与 `request_id`。网络异常归一化为 `network_error`。
 
@@ -233,7 +238,7 @@ npm run preview:admin
 
 - `npm run typecheck`：严格的 TypeScript 检查，包含测试与 Vite 配置。
 - `npm run lint`：ESLint flat config，开启 typescript-eslint、react-hooks、`no-console`（禁止 `console.log`）、`no-debugger` 与未使用变量检查。
-- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 23 条测试：
+- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 27 条测试：
   1. 登录失败展示后端 message、错误码与 request_id，按钮恢复；随后成功写入 token 并进入仪表盘；
   2. 未登录守卫重定向 `/login`，已有 token 通过 `/auth/me` 恢复用户并离开登录页；
   3. 登出请求携带 Bearer，清理 token、用户与 React Query 缓存后回到登录页；
@@ -257,6 +262,10 @@ npm run preview:admin
   21. REQ-019 租户 Key 抽屉：只读展示租户 API Key 且无创建/删除/分配入口，启停开关仅 PATCH `{status}` 并刷新；
   22. REQ-009 渠道/供应商表单：拦截越界权重、非法 `base_url` 与非法供应商标识 `code`；
   23. REQ-009 渠道密钥池：列表只显示 `••••`+末 4 位且不渲染 secret，创建密钥请求体包含 `secret`，连通性测试显示占位提示。
+  24. REQ-010 模型别名表单：拦截必填与非法字符（空格/`!`）；
+  25. REQ-010 价格表单：拦截负值并展示微单位辅助文案 `1000000 = 1 单位/百万 token`；
+  26. REQ-010 分组列表展示倍率 `1.2×`，新建分组提交时换算为万分比整数（1.5 → 15000）；
+  27. REQ-010 路由目标抽屉：展示渠道名/上游模型/能力覆盖与空态。
 - `npm run test:portal`：Vitest + jsdom + Testing Library 共 8 条测试：
   1. 租户注册表单校验必填与密码确认，并仅提交加密凭证信封（含 WebCrypto 往返解密）；
   2. 邀请链接有效时预填只读邮箱，无效时提示并隐藏表单；

@@ -1,0 +1,316 @@
+import {
+  configure,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within
+} from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { expect, it, vi } from 'vitest';
+import type { ChannelSummary } from '../api/channels';
+import type { GroupSummary } from '../api/groups';
+import type { ModelAliasSummary } from '../api/models';
+import type { ModelPriceSummary } from '../api/prices';
+import type { RouteTargetSummary } from '../api/route-targets';
+import { AppProviders, createAppQueryClient } from '../app/providers';
+import { AppRoutes } from '../app/router';
+
+configure({ asyncUtilTimeout: 8000 });
+
+const jsonResponse = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', 'x-request-id': 'req-010' }
+  });
+
+const renderAdmin = (initialEntry: string) =>
+  render(
+    <MemoryRouter
+      initialEntries={[initialEntry]}
+      future={{ v7_relativeSplatPath: true, v7_startTransition: true }}
+    >
+      <AppProviders queryClient={createAppQueryClient()}>
+        <AppRoutes />
+      </AppProviders>
+    </MemoryRouter>
+  );
+
+const adminUser = {
+  id: 'admin-1',
+  username: 'admin',
+  email: 'admin@example.com',
+  display_name: '平台管理员',
+  role: 'admin',
+  status: 'active',
+  created_at: '2026-12-25T01:00:00Z'
+};
+
+const aliasGpt: ModelAliasSummary = {
+  id: 'alias-1',
+  name: 'gpt-4o',
+  owned_by: 'openai',
+  description: '',
+  status: 'active',
+  target_count: 1,
+  created_at: '2026-12-25T01:00:00Z',
+  updated_at: '2026-12-25T01:00:00Z'
+};
+
+const aliasQwen: ModelAliasSummary = {
+  id: 'alias-2',
+  name: 'qwen-max',
+  owned_by: 'alibaba',
+  description: '',
+  status: 'active',
+  target_count: 0,
+  created_at: '2026-12-25T01:00:00Z',
+  updated_at: '2026-12-25T01:00:00Z'
+};
+
+const channel: ChannelSummary = {
+  id: 'channel-1',
+  provider_id: 'provider-1',
+  provider_code: 'openai',
+  provider_name: 'OpenAI',
+  name: 'openai-main',
+  base_url: 'https://api.openai.com',
+  weight: 5,
+  status: 'active',
+  remark: '',
+  key_count: 1,
+  created_at: '2026-12-25T01:00:00Z',
+  updated_at: '2026-12-25T01:00:00Z'
+};
+
+const gptTarget: RouteTargetSummary = {
+  id: 'target-1',
+  alias_id: 'alias-1',
+  channel_id: 'channel-1',
+  channel_name: 'openai-main',
+  provider_code: 'openai',
+  channel_status: 'active',
+  upstream_model: 'gpt-4o-2024-08-06',
+  priority: 100,
+  weight: 1,
+  transform: 'passthrough',
+  capabilities: ['vision'],
+  created_at: '2026-12-25T01:00:00Z',
+  updated_at: '2026-12-25T01:00:00Z'
+};
+
+const price: ModelPriceSummary = {
+  id: 'price-1',
+  alias_id: 'alias-1',
+  alias_name: 'gpt-4o',
+  currency: 'USD',
+  sale_input_per_million: 2500000,
+  sale_output_per_million: 10000000,
+  sale_cached_input_per_million: 0,
+  sale_cache_write_per_million: 0,
+  sale_reasoning_per_million: 0,
+  cost_input_per_million: 0,
+  cost_output_per_million: 0,
+  cost_cached_input_per_million: 0,
+  cost_cache_write_per_million: 0,
+  cost_reasoning_per_million: 0,
+  per_request: 0,
+  tiers: [],
+  created_at: '2026-12-25T01:00:00Z',
+  updated_at: '2026-12-25T01:00:00Z'
+};
+
+const group: GroupSummary = {
+  id: 'group-1',
+  name: 'vip',
+  multiplier_bp: 12000,
+  description: '',
+  status: 'active',
+  created_at: '2026-12-25T01:00:00Z',
+  updated_at: '2026-12-25T01:00:00Z'
+};
+
+const handleFetch = async (
+  input: RequestInfo | URL,
+  init?: RequestInit,
+  createdGroups?: unknown[]
+): Promise<Response> => {
+  const url = String(input);
+  const method = init?.method ?? 'GET';
+  if (url === '/api/admin/v1/auth/me') {
+    return jsonResponse(adminUser);
+  }
+  if (url.startsWith('/api/admin/v1/models?')) {
+    return jsonResponse({
+      items: [aliasGpt, aliasQwen],
+      total: 2,
+      page: 1,
+      page_size: 20
+    });
+  }
+  if (url === '/api/admin/v1/models/alias-1/targets' && method === 'GET') {
+    return jsonResponse({ items: [gptTarget] });
+  }
+  if (url === '/api/admin/v1/models/alias-2/targets' && method === 'GET') {
+    return jsonResponse({ items: [] });
+  }
+  if (url.startsWith('/api/admin/v1/channels?')) {
+    return jsonResponse({
+      items: [channel],
+      total: 1,
+      page: 1,
+      page_size: 100
+    });
+  }
+  if (url.startsWith('/api/admin/v1/prices?')) {
+    return jsonResponse({
+      items: [price],
+      total: 1,
+      page: 1,
+      page_size: 20
+    });
+  }
+  if (url.startsWith('/api/admin/v1/groups?')) {
+    return jsonResponse({
+      items: [group],
+      total: 1,
+      page: 1,
+      page_size: 20
+    });
+  }
+  if (url === '/api/admin/v1/groups' && method === 'POST') {
+    const body = JSON.parse(String(init?.body)) as {
+      name: string;
+      multiplier_bp: number;
+      description: string;
+      status: GroupSummary['status'];
+    };
+    createdGroups?.push(body);
+    return jsonResponse(
+      {
+        ...group,
+        id: 'group-2',
+        name: body.name,
+        multiplier_bp: body.multiplier_bp
+      },
+      201
+    );
+  }
+  throw new Error(`unexpected fetch ${method} ${url}`);
+};
+
+it('模型别名表单拦截必填与非法字符', async () => {
+  vi.stubGlobal('fetch', vi.fn((input, init) => handleFetch(input, init)));
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  renderAdmin('/models');
+  expect(
+    await screen.findByRole('heading', { name: '模型与路由' })
+  ).toBeInTheDocument();
+  expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: '新建模型别名' }));
+  fireEvent.click(await screen.findByRole('button', { name: /^创\s*建$/ }));
+  expect(await screen.findByText('请输入模型别名')).toBeInTheDocument();
+
+  fireEvent.change(screen.getByRole('textbox', { name: '模型别名' }), {
+    target: { value: 'bad name!' }
+  });
+  fireEvent.click(screen.getByRole('button', { name: /^创\s*建$/ }));
+  expect(
+    await screen.findByText('模型别名仅支持字母、数字与 . _ : / - 字符')
+  ).toBeInTheDocument();
+}, 60000);
+
+it('价格表单拦截负值并展示微单位辅助文案', async () => {
+  vi.stubGlobal('fetch', vi.fn((input, init) => handleFetch(input, init)));
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  renderAdmin('/models');
+  expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('tab', { name: '价格' }));
+  const priceRow = (await screen.findByText('2500000')).closest('tr');
+  if (!priceRow) {
+    throw new Error('price row missing');
+  }
+
+  fireEvent.click(within(priceRow).getByRole('button', { name: '编辑' }));
+  const saleInput = await screen.findByLabelText('售价输入');
+  expect(
+    screen.getByText('1000000 = 1 单位/百万 token')
+  ).toBeInTheDocument();
+  fireEvent.change(saleInput, { target: { value: '-5' } });
+  fireEvent.click(
+    screen.getByRole('button', { name: /^保\s*存\s*修\s*改$/ })
+  );
+  expect(
+    await screen.findByText(
+      '金额需为 0 到 1000000000000 之间的整数（微单位）'
+    )
+  ).toBeInTheDocument();
+}, 60000);
+
+it('分组列表展示倍率并在提交时换算为万分比', async () => {
+  const createdGroups: unknown[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((input, init) => handleFetch(input, init, createdGroups))
+  );
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  renderAdmin('/models');
+  expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('tab', { name: '分组' }));
+  expect(await screen.findByText('1.2×')).toBeInTheDocument();
+  expect(screen.getByText('vip')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: '新建分组' }));
+  fireEvent.change(await screen.findByLabelText('分组名称'), {
+    target: { value: 'staff' }
+  });
+  fireEvent.change(screen.getByLabelText('分组倍率'), {
+    target: { value: '1.5' }
+  });
+  fireEvent.click(screen.getByRole('button', { name: /^创\s*建$/ }));
+
+  await waitFor(() => expect(createdGroups).toHaveLength(1));
+  expect(createdGroups[0]).toEqual({
+    name: 'staff',
+    multiplier_bp: 15000,
+    description: '',
+    status: 'active'
+  });
+}, 60000);
+
+it('路由目标抽屉展示渠道名与空态', async () => {
+  vi.stubGlobal('fetch', vi.fn((input, init) => handleFetch(input, init)));
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  renderAdmin('/models');
+  const qwenRow = (await screen.findByText('qwen-max')).closest('tr');
+  if (!qwenRow) {
+    throw new Error('alias row missing');
+  }
+  fireEvent.click(within(qwenRow).getByRole('button', { name: '路由目标' }));
+  expect(await screen.findByText('暂无路由目标')).toBeInTheDocument();
+
+  const drawerClose = document.querySelector<HTMLButtonElement>(
+    '.ant-drawer-close'
+  );
+  if (!drawerClose) {
+    throw new Error('drawer close button missing');
+  }
+  fireEvent.click(drawerClose);
+
+  const gptRow = (await screen.findByText('gpt-4o')).closest('tr');
+  if (!gptRow) {
+    throw new Error('alias row missing');
+  }
+  fireEvent.click(within(gptRow).getByRole('button', { name: '路由目标' }));
+  expect(await screen.findByText('openai-main')).toBeInTheDocument();
+  expect(screen.getByText('gpt-4o-2024-08-06')).toBeInTheDocument();
+  expect(screen.getByText('vision')).toBeInTheDocument();
+  expect(screen.getByText('100')).toBeInTheDocument();
+}, 60000);

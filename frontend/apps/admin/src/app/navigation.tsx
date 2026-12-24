@@ -154,5 +154,6 @@ export const PLACEHOLDER_NAV_ITEMS = NAV_ITEMS.filter(
     item.path !== '/users' &&
     item.path !== '/wallets' &&
     item.path !== '/recharges' &&
-    item.path !== '/channels'
+    item.path !== '/channels' &&
+    item.path !== '/models'
 );
