@@ -1,55 +1,147 @@
 import {
+  BellOutlined,
   DownOutlined,
-  LockOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
-  MenuUnfoldOutlined
+  MenuUnfoldOutlined,
+  SearchOutlined
 } from '@ant-design/icons';
 import {
   App,
+  AutoComplete,
   Avatar,
+  Breadcrumb,
   Button,
   Dropdown,
   Layout,
   Menu,
+  Popover,
   Typography,
+  type AutoCompleteProps,
+  type BreadcrumbProps,
   type MenuProps
 } from 'antd';
-import { useState } from 'react';
+import { useState, type KeyboardEvent } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AppLogo } from '@model-ferry/shared-ui';
 import { formatDisplayName } from '@model-ferry/shared-utils';
-import { changePasswordRequest } from '../api/auth';
 import { showApiError } from '../app/feedback';
-import { NAV_ITEMS } from '../app/navigation';
+import {
+  getNavigationGroupLabel,
+  getVisibleNavGroups,
+  getVisibleNavItems,
+  NAV_ITEMS
+} from '../app/navigation';
 import { useAuth } from '../auth/useAuth';
-import { ChangePasswordModal } from '../features/auth/ChangePasswordModal';
+import { ChangePasswordProvider } from '../features/auth/ChangePasswordProvider';
+import { useChangePassword } from '../features/auth/ChangePasswordProvider';
 
 const { Header, Sider, Content } = Layout;
 const { Text } = Typography;
 
 export function AdminLayout() {
+  const { user } = useAuth();
+
+  if (!user) {
+    return null;
+  }
+
+  return (
+    <ChangePasswordProvider>
+      <AdminShell />
+    </ChangePasswordProvider>
+  );
+}
+
+function AdminShell() {
   const { user, logout } = useAuth();
   const { notification } = App.useApp();
+  const { openChangePassword } = useChangePassword();
   const location = useLocation();
   const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
-  const [changingPassword, setChangingPassword] = useState(false);
+  const [searchValue, setSearchValue] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
 
-  const currentItem = NAV_ITEMS.find((item) => item.path === location.pathname);
-  const menuItems = NAV_ITEMS.filter(
-    (item) => !item.superAdminOnly || user?.role === 'super_admin'
-  ).map(({ key, label, icon }) => ({
-    key,
-    label,
-    icon
+  if (!user) {
+    return null;
+  }
+
+  const visibleGroups = getVisibleNavGroups(user.role);
+  const visibleItems = getVisibleNavItems(user.role);
+  const knownItem = NAV_ITEMS.find(
+    (item) => item.path === location.pathname
+  );
+  const currentItem =
+    knownItem &&
+    (!knownItem.superAdminOnly || user.role === 'super_admin')
+      ? knownItem
+      : undefined;
+
+  const breadcrumbItems: BreadcrumbProps['items'] = (() => {
+    if (!knownItem) {
+      return [{ title: '首页' }, { title: '页面未找到' }];
+    }
+    if (!currentItem) {
+      return [{ title: '首页' }, { title: '无权访问' }];
+    }
+    if (currentItem.path === '/') {
+      return [{ title: '首页' }, { title: currentItem.label }];
+    }
+    return [
+      { title: '首页' },
+      { title: getNavigationGroupLabel(currentItem) },
+      { title: currentItem.label }
+    ];
+  })();
+
+  const menuItems: MenuProps['items'] = visibleGroups.map((group) => ({
+    key: group.key,
+    type: 'group',
+    label: group.label,
+    children: group.items.map((item) => ({
+      key: item.path,
+      label: item.label,
+      icon: item.icon,
+      title: item.label
+    }))
   }));
+
+  const searchTerm = searchValue.trim().toLowerCase();
+  const searchResults = searchTerm
+    ? visibleItems.filter(
+        (item) =>
+          item.label.toLowerCase().includes(searchTerm) ||
+          item.path.toLowerCase().includes(searchTerm)
+      )
+    : [];
+
+  const searchOptions: AutoCompleteProps['options'] = searchResults.map(
+    (item) => ({ value: item.path, label: item.label })
+  );
+
+  const goTo = (path: string) => {
+    navigate(path);
+    setSearchValue('');
+    setSearchOpen(false);
+  };
+
+  const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Enter') {
+      return;
+    }
+    const first = searchResults[0];
+    if (!first) {
+      return;
+    }
+    event.preventDefault();
+    goTo(first.path);
+  };
+
   const accountMenuItems: MenuProps['items'] = [
     {
       key: 'change-password',
-      icon: <LockOutlined aria-hidden="true" />,
       label: '修改密码'
     },
     {
@@ -62,25 +154,6 @@ export function AdminLayout() {
       disabled: loggingOut
     }
   ];
-
-  const handleChangePassword = async (
-    currentPassword: string,
-    newPassword: string
-  ) => {
-    setChangingPassword(true);
-    try {
-      await changePasswordRequest({
-        current_password: currentPassword,
-        new_password: newPassword
-      });
-      notification.success({ message: '密码修改成功' });
-      setChangePasswordOpen(false);
-    } catch (error) {
-      showApiError(notification, error, '修改密码失败');
-    } finally {
-      setChangingPassword(false);
-    }
-  };
 
   const handleLogout = async () => {
     if (loggingOut) {
@@ -97,10 +170,6 @@ export function AdminLayout() {
     }
   };
 
-  if (!user) {
-    return null;
-  }
-
   const displayName = formatDisplayName(user.display_name, user.username);
 
   return (
@@ -116,10 +185,13 @@ export function AdminLayout() {
         onBreakpoint={(broken) => setCollapsed(broken)}
       >
         <div className="sider-brand">
-          <AppLogo collapsed={collapsed} />
+          <AppLogo
+            collapsed={collapsed}
+            src="/brand/logo-lockup-light.svg"
+            markSrc="/brand/logo-icon.svg"
+          />
         </div>
         <Menu
-          theme="dark"
           mode="inline"
           items={menuItems}
           selectedKeys={[location.pathname]}
@@ -128,8 +200,8 @@ export function AdminLayout() {
         />
         {!collapsed && (
           <div className="sider-footer">
-            <span>ModelFerry Console</span>
-            <small>Admin Workspace</small>
+            <span>Model Ferry 模渡</span>
+            <small>运营管理端</small>
           </div>
         )}
       </Sider>
@@ -149,52 +221,103 @@ export function AdminLayout() {
               }
               onClick={() => setCollapsed((value) => !value)}
             />
-            <div className="header-context">
-              <Text strong>{currentItem?.label ?? '页面未找到'}</Text>
-              <Text type="secondary">运营管理端</Text>
-            </div>
+            <nav aria-label="面包屑" className="header-breadcrumb">
+              <Breadcrumb items={breadcrumbItems} />
+            </nav>
           </div>
-          <Dropdown
-            trigger={['click']}
-            placement="bottomRight"
-            menu={{
-              items: accountMenuItems,
-              onClick: ({ key }) => {
-                if (key === 'change-password') {
-                  setChangePasswordOpen(true);
-                }
-                if (key === 'logout') {
-                  void handleLogout();
-                }
+          <div className="header-actions">
+            <label htmlFor="nav-search" className="sr-only">
+              搜索页面
+            </label>
+            <AutoComplete
+              id="nav-search"
+              className="header-search"
+              value={searchValue}
+              options={searchOptions}
+              open={searchOpen}
+              filterOption={false}
+              prefix={<SearchOutlined aria-hidden="true" />}
+              placeholder="搜索页面"
+              notFoundContent={
+                <span className="nav-search-empty">未找到匹配页面</span>
               }
-            }}
-          >
-            <button
-              type="button"
-              className="user-menu-trigger"
-              aria-label={`账号菜单：${displayName}，${user.email}`}
+              onChange={(value) => {
+                setSearchValue(value);
+                setSearchOpen(value.trim().length > 0);
+              }}
+              onSelect={(value) => goTo(value)}
+              onKeyDown={handleSearchKeyDown}
+              onBlur={() => setSearchOpen(false)}
+              optionRender={(option) => {
+                const item = searchResults.find(
+                  (candidate) => candidate.path === option.value
+                );
+                if (!item) {
+                  return option.label;
+                }
+                return (
+                  <span className="nav-search-option">
+                    <span>{item.label}</span>
+                    <span className="nav-search-group">
+                      {getNavigationGroupLabel(item)}
+                    </span>
+                  </span>
+                );
+              }}
+            />
+            <Popover
+              trigger="click"
+              placement="bottomRight"
+              arrow={false}
+              content={
+                <div className="notification-empty" role="status">
+                  暂无通知
+                </div>
+              }
             >
-              <Avatar size={36} className="user-avatar">
-                {displayName.slice(0, 1).toUpperCase()}
-              </Avatar>
-              <span className="user-meta">
-                <Text strong>{displayName}</Text>
-                <Text type="secondary">{user.email}</Text>
-              </span>
-              <DownOutlined className="user-chevron" aria-hidden="true" />
-            </button>
-          </Dropdown>
+              <Button
+                type="text"
+                className="header-icon-btn"
+                aria-label="通知"
+                icon={<BellOutlined aria-hidden="true" />}
+              />
+            </Popover>
+            <Dropdown
+              trigger={['click']}
+              placement="bottomRight"
+              menu={{
+                items: accountMenuItems,
+                onClick: ({ key }) => {
+                  if (key === 'change-password') {
+                    openChangePassword();
+                  }
+                  if (key === 'logout') {
+                    void handleLogout();
+                  }
+                }
+              }}
+            >
+              <button
+                type="button"
+                className="user-menu-trigger"
+                aria-label={`账号菜单：${displayName}，${user.email}`}
+              >
+                <Avatar size={36} className="user-avatar">
+                  {displayName.slice(0, 1).toUpperCase()}
+                </Avatar>
+                <span className="user-meta">
+                  <Text strong>{displayName}</Text>
+                  <Text type="secondary">{user.email}</Text>
+                </span>
+                <DownOutlined className="user-chevron" aria-hidden="true" />
+              </button>
+            </Dropdown>
+          </div>
         </Header>
         <Content className="admin-content">
           <Outlet />
         </Content>
       </Layout>
-      <ChangePasswordModal
-        open={changePasswordOpen}
-        submitting={changingPassword}
-        onCancel={() => setChangePasswordOpen(false)}
-        onSubmit={handleChangePassword}
-      />
     </Layout>
   );
 }

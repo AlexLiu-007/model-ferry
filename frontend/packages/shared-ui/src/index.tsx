@@ -1,21 +1,32 @@
 import type { ReactNode } from 'react';
 
 export interface AppLogoProps {
+  src: string;
+  markSrc: string;
   collapsed?: boolean;
+  alt?: string;
   className?: string;
 }
 
-export function AppLogo({ collapsed = false, className = '' }: AppLogoProps) {
+export function AppLogo({
+  src,
+  markSrc,
+  collapsed = false,
+  alt = 'Model Ferry 模渡',
+  className = ''
+}: AppLogoProps) {
   const classes = ['mf-logo', collapsed ? 'mf-logo--collapsed' : '', className]
     .filter(Boolean)
     .join(' ');
   return (
-    <div className={classes} aria-label="ModelFerry">
-      <span className="mf-logo__mark" aria-hidden="true">
-        M
-      </span>
-      {!collapsed && <span className="mf-logo__wordmark">ModelFerry</span>}
-    </div>
+    <span className={classes} role="img" aria-label={alt}>
+      <img
+        className="mf-logo__img"
+        src={collapsed ? markSrc : src}
+        alt=""
+        draggable={false}
+      />
+    </span>
   );
 }
 

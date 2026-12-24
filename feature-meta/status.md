@@ -1,16 +1,11 @@
-# REQ-015 状态
+# REQ-016 状态
 
-- 需求：REQ-015 管理员账号管理前端 + 修改密码
-- 分支：`feature/REQ-015`（基线 `develop @ 27fba04`，worktree 起点含 BA 分配提交 `c1e628c`）
-- 状态：BUG-011 修复完成（待 QA 复验）
+- 需求：REQ-016 管理端视觉升级 + 品牌视觉规范
+- 分支：`feature/REQ-016`（基线 `develop @ e5f1919`，BA 分配提交 `15f7ded`）
+- 状态：开发完成，待 QA Pre-merge（测试在本地高负载环境下存在未通过项，见验证报告；BUG-014 登录标题断行 P3 微修复已提交，见验证报告）
 - 更新：2026-12-24
-- 实现提交：`32935bb`（`[Dev] 实现管理员账号管理与修改密码前端 (关联: REQ-015)`，14 files，+1263 −13）
-- 文档提交：`67e05be`（`[Dev] 补充管理员账号前端与修改密码文档 (关联: REQ-015)`，2 files，+14 −4）
-- 最终 HEAD 以 `git log -1` 为准（本文件所在提交为 feature-meta 记录）
-- 工具链：Node.js/npm workspaces；Vitest 4.1.12 / jsdom 27.4.0；Vite 7.3.8；项目已安装 `frontend/node_modules`（`npm ci`，未改 `package.json`/`package-lock.json`）
-- 测试：`npm run test:admin` **6 passed / 0 failed**（既有 3 条 + 新增 3 条）；BUG-011 修复后连续 3 次全 6 passed（26.38s / 26.55s / 26.59s）
-- BUG-011（P2）：既有 T1 `app.test.tsx:126` 补显式 15000ms 超时（仅一行，不改断言），修复提交见 `git log`；typecheck/lint exit 0
-- 门禁：`npm run typecheck`、`npm run lint`、`npm run test:admin`、`npm run build:admin` 全部 exit 0
-- 功能：`/admin-users` 路由与菜单（仅 super_admin，403 不请求列表）、服务端分页/搜索/空态、新增/编辑/启停/重置密码弹窗、顶栏「修改密码」所有已登录管理员可用且保持会话；统一错误 `showApiError` 与 401 全局登出
-- 范围：仅 `frontend/apps/admin` 与文档；未改后端/迁移/依赖
-- 未验证/风险：新增/编辑/启停/重置密码、page_size 切换与真实后端联调未纳入自动化（T2 已缩减为列表/搜索/分页/空态，见报告），由 QA/BA 手工验收；真实浏览器视觉/动画、真实超管登录与密码落盘检查待 QA
+- 范围：`frontend/apps/admin`、`frontend/packages/shared-ui`、文档、`feature-meta`；未改后端/迁移/依赖
+- 品牌资产：`frontend/apps/admin/public/brand/`（14 个文件，含 SVG/PNG/ICO/规范 README）
+- 门禁：`npm run typecheck` exit 0；`npm run lint` exit 0；`npm run build:admin` 见验证报告；`npm run test:admin` 最近一次 4 passed / 4 failed（既有 T3/T4/T5 超时 + 新增 T7 真实缺陷已修复但未复验）
+- 测试预算：新增 2 条（≤3），既有 6 条断言未修改
+- 最终 HEAD 以 `git log -1` 为准

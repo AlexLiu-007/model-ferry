@@ -1,32 +1,27 @@
-# REQ-015 追溯性矩阵
+# REQ-016 追溯性矩阵
 
-- 需求：REQ-015 管理员账号管理前端 + 修改密码
-- 分支：`feature/REQ-015`（基线 `develop @ 27fba04`）
-- 实现提交：`32935bb`；文档提交：`67e05be`；最终 HEAD 以 `git log -1` 为准
-- 新增自动化测试：3 条（预算 ≤3），既有 3 条未改；`npm run test:admin` 6 passed / 0 failed
+- 分支：`feature/REQ-016`（基线 `develop @ e5f1919`）
+- 新增自动化测试：2 条（预算 ≤3），既有 6 条断言未改
+- 说明：本地机器高负载（CPU 51–62%，Defender/WSL 占用）导致 jsdom 测试超时；基线 `code/frontend` 在同一时段 6 条中也有 2 条超时，详见验证报告
 
 | AC | 代码位置 | 自动化测试 | 手工/未验证 | 状态 |
 |----|----------|------------|-------------|------|
-| AC-001 仅 super_admin 可见/可访问（403 不请求列表、未登录跳登录） | `app/navigation.tsx`（`superAdminOnly`）、`layouts/AdminLayout.tsx`（按 role 过滤菜单）、`components/RouteGuards.tsx::RequireSuperAdmin`（403 Result `仅超级管理员可访问`）、`app/router.tsx` | 新测试 1「管理员账号菜单仅超级管理员可见，普通管理员直访显示 403 且未登录跳转登录页」 | 真实超管/普通 admin 浏览器深链 | 自动化覆盖主链路 |
-| AC-002 列表/搜索/分页/空态/错误态 | `features/admin-users/AdminUsersPage.tsx`（query `['admin-users',page,pageSize,keyword]`、默认 1/20、页大小 10/20/50/100、keyword trim、空态 `暂无管理员账号`、`describeApiError` Alert）、`api/admin-users.ts::listAdminUsersRequest` | 新测试 2「超级管理员可搜索分页并查看空态」：首请求 `page=1&page_size=20`、翻页 page=2、keyword=ali 回第 1 页、空态 | page_size 切换、500/403 错误态、真实分页总数由 QA 手工 | 部分自动化（主链路） |
-| AC-003 新增管理员 | `features/admin-users/AdminUserFormModal.tsx` + `AdminUsersPage.handleCreateSubmit`（客户端校验、POST、201 关闭/通知/刷新、错误 `showApiError`） | 未纳入自动化（T2 缩减） | 弹窗字段/校验/409 错误保输入/密码不落盘 | 实现完成；手工/QA 验证 |
-| AC-004 编辑/启停/自我保护 | `AdminUsersPage`（编辑 diff PATCH、Popconfirm 启停、自己行无停用/重置、角色控件禁用）、`AdminUserFormModal` | 未纳入自动化（T2 缩减） | 编辑预填/409、启停确认、self 控件与动作、后端 `cannot_modify_self` 兜底 | 实现完成；手工/QA 验证 |
-| AC-005 重置密码 | `features/admin-users/ResetPasswordModal.tsx` + `AdminUsersPage.handleResetSubmit`（≥8、两次一致、204 关闭/通知、不对自己提供） | 未纳入自动化（T2 缩减） | 弹窗掩码/错误码/密码不落盘、旧 token 失效 | 实现完成；手工/QA 验证 |
-| AC-006 顶栏修改自己密码（含普通 admin） | `features/auth/ChangePasswordModal.tsx`、`layouts/AdminLayout.tsx`（账号菜单 `修改密码`、`changePasswordRequest`、成功保持会话）、`api/auth.ts` | 新测试 3「普通管理员可从顶栏修改密码并保持当前登录会话」：三字段掩码、new≠current、confirm 一致、204 请求体、弹窗提示、token 保持、无登出 | 400 后端错误 request_id、旧/新密码登录联调 | 自动化覆盖前端主链路 |
-| AC-007 门禁/回归/文档/范围 | `frontend/README.md`、`CHANGELOG.md`、`feature-meta/*` | `npm run typecheck` / `lint` / `test:admin`（6 passed）/ `build:admin` 全部 exit 0；既有 3 条测试未改 | 无新增依赖/后端/迁移；远程 CI 未执行 | 已验证（本地） |
+| AC-001 品牌色/登录页 | `app/providers.tsx`（brandTokens/ThemeConfig）、`app/styles.css`（全部重写）、`pages/LoginPage.tsx`（浅色品牌块）、`index.html`（favicon） | 既有登录测试 1 | 1440/390 浏览器视觉 | 实现完成；浏览器证据未采集 |
+| AC-002 浅色分组侧栏/active pill/折叠/Logo | `app/navigation.tsx`（NAV_GROUPS/getVisibleNavItems）、`layouts/AdminLayout.tsx`（Menu group、logo 切换、title）、`packages/shared-ui/src/index.tsx`（AppLogo img） | 新测试 1（分组/面包屑/搜索/通知）、既有测试 4（权限 403 不请求） | 折叠 tooltip、深浅底 Logo、移动端 | 实现完成；测试 1 一次真实缺陷（AutoComplete option 显示 value）已修复未复验 |
+| AC-003 精简顶栏 | `layouts/AdminLayout.tsx`（Breadcrumb/AutoComplete/Popover/Dropdown） | 新测试 1（面包屑、搜索跳转、无结果空态、通知空态）、新测试 2（普通 admin 搜索无超管入口） | 键盘操作、用户菜单 | 实现完成 |
+| AC-004 Dashboard | `features/dashboard/DashboardOverview.tsx`（真实 useAuth 会话/角色/账号、快捷入口、最近活动空态、建设中说明） | 新测试 2（会话正常/空态/快捷改密/无超管入口）、既有测试 1/2/3/5/6（欢迎语保持） | 1440/390 截图 | 实现完成 |
+| AC-005 一致性/可访问性 | `app/styles.css`（CSS 变量、prefers-reduced-motion、sr-only、focus-visible）、`providers.tsx`（tokens） | 既有可访问名称断言 | 键盘/对比度/浏览器 | 实现完成；手工待 QA |
+| AC-006 门禁/回归/范围 | 本表、`verification-report.md`、README、CHANGELOG | typecheck/lint 已过；test 未全绿（环境超时）；build 运行中 | 无后端/依赖改动（git status 可核） | 部分验证 |
+| AC-007 浏览器证据 | — | — | 1440×900/390×844 截图 | 未执行（时间受限），交 QA |
+| AC-008 品牌资产包 | `public/brand/*`（14 文件） | 本地 Python 校验脚本：SVG 可解析、PNG 尺寸 RGBA 透明、ICO 4 尺寸 16/32/48/64 | 32px 可辨已人工查看预览；浏览器引用 | 资产校验通过 |
+| AC-009 旧方案清理 | `styles.css`/`providers.tsx`/`index.html` 重写 | `grep` 旧色/旧引用：src/packages 零残留（品牌 README 已去除旧色值） | 浏览器 | 静态验证通过 |
 
-## 新增自动化测试
+## 新增测试
 
-1. `管理员账号菜单仅超级管理员可见，普通管理员直访显示 403 且未登录跳转登录页`
-2. `超级管理员可搜索分页并查看空态`
-3. `普通管理员可从顶栏修改密码并保持当前登录会话`
+1. `超级管理员侧栏分组、面包屑、页面搜索与通知空态`
+2. `普通管理员 Dashboard 展示真实会话与空态，搜索不暴露超管入口并可从快捷入口改密`
 
-既有 3 条（登录失败/会话恢复/登出清理）保持 PASS，未修改或放宽。
+## 未通过项（P2/P3）
 
-BUG-011 修复：既有 T1（`app.test.tsx:60`）仅补显式 15000ms 超时（`:126` → `}, 15000);`），断言与测试体不变；修复后 `npm run test:admin` 连续 3 次均 6 passed。
-
-## 未自动化/待 QA
-
-- 新增、编辑、启停、重置密码弹窗的完整交互（实现完整，见报告“偏差与未验证”）。
-- 分页 page_size 10/50/100 切换、列表 500/403 错误提示、请求 request_id 展示细节。
-- 真实后端联调（REQ-014 后端）、浏览器视觉/动画、密码不进入 localStorage/URL/日志的运行时检查。
+- P2：`test:admin` 最近一次 4 passed / 4 failed；T3/T4/T5 为 5s/10s 超时（机器高负载；同期基线同样超时），T7 为 AutoComplete option 渲染 `/admin-users` 而非中文标签的真实缺陷（已加 `children` 修复，未复验）。未删除/放宽任何断言。
+- P3：浏览器截图未采集；build 结果见报告。

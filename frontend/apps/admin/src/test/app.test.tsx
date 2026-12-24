@@ -493,3 +493,120 @@ it('普通管理员可从顶栏修改密码并保持当前登录会话', async (
   ).not.toContain('/api/admin/v1/auth/logout');
   expect(Object.keys(window.localStorage)).toEqual(['mf_admin_token']);
 }, 15000);
+
+it('超级管理员侧栏分组、面包屑、页面搜索与通知空态', async () => {
+  window.localStorage.setItem('mf_admin_token', 'token-super');
+  const fetchMock = vi.fn<typeof fetch>();
+  fetchMock.mockImplementation(async (input) => {
+    const url = String(input);
+    if (url === '/api/admin/v1/auth/me') {
+      return jsonResponse(superAdminUser);
+    }
+    if (url === '/api/admin/v1/admin-users?page=1&page_size=20') {
+      return jsonResponse({
+        items: [aliceRecord],
+        total: 1,
+        page: 1,
+        page_size: 20
+      });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  renderApp('/');
+  expect(await screen.findByText('欢迎回来，Bob')).toBeInTheDocument();
+
+  const sidebar = screen.getByRole('menu');
+  expect(within(sidebar).getByText('工作台')).toBeInTheDocument();
+  expect(within(sidebar).getByText('运营')).toBeInTheDocument();
+  expect(within(sidebar).getByText('系统')).toBeInTheDocument();
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /仪表盘/ })
+  ).toBeInTheDocument();
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /管理员账号/ })
+  ).toBeInTheDocument();
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /租户管理/ })
+  ).toBeInTheDocument();
+
+  const breadcrumb = screen.getByLabelText('面包屑');
+  expect(within(breadcrumb).getByText('首页')).toBeInTheDocument();
+  expect(within(breadcrumb).getByText('仪表盘')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: '通知' }));
+  expect(await screen.findByText('暂无通知')).toBeInTheDocument();
+
+  const searchInput = screen.getByLabelText('搜索页面');
+  fireEvent.change(searchInput, { target: { value: '账号' } });
+  expect(
+    await screen.findByRole('option', { name: /管理员账号/ })
+  ).toBeInTheDocument();
+  fireEvent.keyDown(searchInput, { key: 'Enter', code: 'Enter' });
+  await waitFor(() => {
+    expect(within(breadcrumb).getByText('管理员账号')).toBeInTheDocument();
+  });
+  expect(within(breadcrumb).getByText('系统')).toBeInTheDocument();
+  expect(await screen.findByText('alice@example.com')).toBeInTheDocument();
+  expect(
+    fetchMock.mock.calls.some(
+      ([url]) =>
+        String(url) === '/api/admin/v1/admin-users?page=1&page_size=20'
+    )
+  ).toBe(true);
+
+  fireEvent.change(searchInput, { target: { value: '不存在页面' } });
+  expect(await screen.findByText('未找到匹配页面')).toBeInTheDocument();
+  expect(
+    screen.queryByRole('option', { name: /管理员账号/ })
+  ).not.toBeInTheDocument();
+}, 20000);
+
+it('普通管理员 Dashboard 展示真实会话与空态，搜索不暴露超管入口并可从快捷入口改密', async () => {
+  window.localStorage.setItem('mf_admin_token', 'token-ops');
+  const fetchMock = vi.fn<typeof fetch>();
+  fetchMock.mockImplementation(async (input) => {
+    const url = String(input);
+    if (url === '/api/admin/v1/auth/me') {
+      return jsonResponse(regularAdminUser);
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  renderApp('/');
+  expect(
+    await screen.findByText('欢迎回来，运营管理员')
+  ).toBeInTheDocument();
+  expect(screen.getByText('会话正常')).toBeInTheDocument();
+  expect(screen.getByText('暂无最近操作记录')).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: /管理员账号管理/ })
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('menuitem', { name: /管理员账号/ })
+  ).not.toBeInTheDocument();
+  expect(
+    fetchMock.mock.calls.some(([url]) =>
+      String(url).startsWith('/api/admin/v1/admin-users')
+    )
+  ).toBe(false);
+
+  const searchInput = screen.getByLabelText('搜索页面');
+  fireEvent.change(searchInput, { target: { value: '账号' } });
+  expect(await screen.findByText('未找到匹配页面')).toBeInTheDocument();
+  expect(
+    screen.queryByRole('option', { name: /管理员账号/ })
+  ).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: /修改密码/ }));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByLabelText('当前密码')).toHaveAttribute(
+    'type',
+    'password'
+  );
+  expect(within(dialog).getByLabelText('新密码')).toBeInTheDocument();
+  expect(within(dialog).getByLabelText('确认新密码')).toBeInTheDocument();
+  expect(window.localStorage.getItem('mf_admin_token')).toBe('token-ops');
+}, 15000);
