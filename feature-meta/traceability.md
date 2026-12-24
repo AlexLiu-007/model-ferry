@@ -1,34 +1,29 @@
-# REQ-004 追溯性矩阵
+# REQ-005 追溯性矩阵
 
-- 需求：REQ-004 管理员认证闭环（后端 `mf-admin`）
-- 分支：`feature/REQ-004`（基线 `develop @ 79493ef`，BA 分配提交 `e1d6a12`）
-- 实现提交：`51d3680`（feature-meta/报告/状态由本文件所在提交记录，最终 SHA 以 `git log -1` 为准）
-- 新增自动化测试：4 条（预算 ≤4）；既有 5 条全部保持 PASS，总计 9 条 PASS
-- 验证环境：隔离 PostgreSQL 17.10（端口 55484），HTTP 18086/18087；真实库 `model-ferry` 未连接、未读写
+- 需求：REQ-005 admin 前端骨架 + 登录闭环
+- 分支：`feature/REQ-005`（基线 `develop @ 7e7c1eb`，BA 分配提交 `0e42e8c`）
+- 实现提交：`bf76cf3`（frontend、README、CHANGELOG；本文件所在提交记录 feature-meta，最终 HEAD 以 `git log -1` 为准）
+- 新增自动化测试：3 条（预算 ≤3），全部 PASS；既有后端 Rust 测试未改动
+- 验证环境：Node v24.11.0 / npm 11.6.2 / Windows；真实联调用隔离 PostgreSQL + 后端 `127.0.0.1:18085` + Vite `127.0.0.1:5173`
 
 | AC | 代码位置 | 自动化测试 | 手工/异步验证 | 状态 |
 |----|----------|------------|---------------|------|
-| AC-001 配置校验与种子管理员 | `crates/mf-config/src/lib.rs`：`SecretString`/`AdminSeed`（Debug 脱敏）、`jwt_secret`、`jwt_ttl_seconds`、`admin_seed_*` 字段、`parse_jwt_secret`（必填且 ≥32 字符）、`parse_positive_integer`（TTL 默认 28800、>0）、`validate_admin_seed`（三者全有或全无、种子密码 ≥8 字符）、`Config::admin_seed`；`backend/src/bootstrap/mod.rs`：`run_serve` 在迁移后调用 `seed_admin_if_needed`（`migrate` 路径不调用）；`backend/src/modules/auth/service.rs`：`seed_admin_if_needed`、`seed_decision`、`spawn_blocking` Argon2id hash；`backend/src/modules/auth/repository.rs`：`admin_users_exist`、`seed_admin_if_empty`（事务 + advisory xact lock + 空表复查 + insert + `admin_seeded` 审计） | `crates/mf-config/src/lib.rs::tests::jwt_and_seed_configuration_is_validated`（缺失/过短 secret、默认与非法 TTL、部分/短密码 seed、完整 seed 与 Debug 脱敏）；`backend/src/modules/auth/password.rs::tests::argon2id_hashes_and_verifies_passwords`；`backend/src/modules/auth/error.rs::tests::seed_decision_and_error_mapping`（seed 决策） | 隔离 PG e2e：缺 `JWT_SECRET` exit 1 且含变量名；31 字符 secret exit 1；`JWT_TTL_SECONDS=0` exit 1 且含变量名；部分 seed exit 1 且列出三个变量；`mf-admin migrate` exit 0、迁移 1/2/3 true、`admin_users=0`、`admin_seeded=0`；首次 serve 创建 `1|admin|Admin@Example.com|admin|active|$argon2id$|false|true`（hash 前缀 Argon2id PHC、非明文）；第二次启动/修改 seed 邮箱仍为 1 行且 `admin_seeded=1`、日志输出 skip；未配置 seed 的空库 0 行 0 审计、日志输出 not configured；`/livez`、`/readyz` 200 | 已验证（单测 + 隔离 PG）；QA 复验待执行 |
-| AC-002 登录成功/失败与审计 | `backend/src/api/routes/admin/auth.rs`：`POST /auth/login`、`JsonRejection→400 invalid_request`、`AdminAuth`；`backend/src/modules/auth/service.rs`：`login`（trim、用户名精确/邮箱大小写不敏感、未知账号 dummy Argon2、错误密码/未知账号统一 401、禁用 403、TokenIssuer 签发、session+审计事务）；`repository.rs`：`find_user_by_identifier`、`create_session_with_audit`、`insert_audit`；`token.rs`：`TokenIssuer`；`password.rs`：Argon2id；`dto.rs`：登录响应；`error.rs`：错误映射 | `token.rs::tests::jwt_round_trip_rejects_expired_and_tampered_tokens`；`password.rs::tests::argon2id_hashes_and_verifies_passwords`；错误映射覆盖在 `error.rs::tests::seed_decision_and_error_mapping` | 隔离 PG e2e：用户名和 `aDmIn@ExAmPlE.CoM` 登录均 200、三段 JWT、`token_type=Bearer`、`expires_in=28800`、user 原样邮箱；claims `iss=model-ferry`、`sub/jti` 为 UUID、TTL 28800；`admin_sessions=2|2|2|28799|28800`（唯一 jti、未撤销、过期约 now+ttl）且 jti 与 claims 一致；`login_success` 审计 2 条、request_id `req-login-user,req-login-email` 对应；错误密码/未知账号均 401 `invalid_credentials` 同 message；禁用账号正确密码 403 `account_disabled`；`{}`/缺 password/空值/非法 JSON 均 400 `invalid_request` 且 request_id 回显；`login_failed` 3 条 reasons `bad_password,disabled,unknown_account`，detail 不含测试密码 | 已验证（隔离 PG）；QA 复验待执行 |
-| AC-003 当前用户与 Bearer 鉴权 | `backend/src/api/routes/admin/auth.rs`：`AdminAuth` extractor（Bearer 解析、401 统一错误包、request_id）；`backend/src/modules/auth/service.rs`：`authenticate`（签名/exp/iss、sub UUID、会话/账号检查）；`token.rs`：HS256 显式 Validation（leeway 0、required claims、issuer）；`repository.rs`：`find_active_session`（jti 存在、未撤销、未过期、join 用户 status=active，全部 writer primary）；`dto.rs`：`MeResponse`；`api/error.rs`：`unauthorized` 等统一错误 | `token.rs::tests::jwt_round_trip_rejects_expired_and_tampered_tokens`（签发/校验/过期/篡改/错密钥）；`error.rs` 错误映射测试 | 隔离 PG e2e：有效 token `GET /me` 200，返回 username/email/role/status/created_at 且 email 原样；无 token/伪造签名/`Bearer nonsense` 均 401 `unauthorized` 且 request_id 回显；禁用账号后既有 token 401；TTL=1 登录后等待 2 秒 `/me` 401；错误包不含 SQL/堆栈/密码/密钥 | 已验证（单测 + 隔离 PG）；QA 复验待执行 |
-| AC-004 登出撤销会话与审计 | `backend/src/api/routes/admin/auth.rs`：`POST /auth/logout` 返回 204；`backend/src/modules/auth/service.rs`：`logout`；`repository.rs`：`revoke_session_with_audit`（`UPDATE ... WHERE token_jti=$1 AND revoked_at IS NULL AND expires_at > now()` + `logout` 审计事务，更新 0 行返回 unauthorized） | 无独立纯函数单测（依赖 DB 的撤销/多会话由隔离 PG e2e 覆盖） | 隔离 PG e2e：A 登录两次得到 A/B；A logout 204，A 的 `revoked_at` 非空；A `/me` 401 `unauthorized`，重复 logout 401；B `/me` 仍 200；B logout 204 后 B `/me` 401；`logout` 审计 2 条、actor_id 非空、request_id `req-logout-a-post,req-logout-b-post`，无 token/密码 | 已验证（隔离 PG）；QA 复验待执行 |
-| AC-005 安全与日志脱敏 | `crates/mf-config/src/lib.rs`（`SecretString`/`AdminSeed` Debug `<redacted>`，seed 密码不打印；配置错误只含变量名）；`backend/src/modules/auth/dto.rs`（`LoginRequest` 不实现 Debug，响应不记录）；`backend/src/modules/auth/service.rs`（审计只写 identifier/reason/username/email 等安全字段；内部错误仅 redacted 日志；dummy Argon2 降低账号枚举时序差异）；`backend/src/modules/auth/repository.rs`（审计 SQL 参数化）；`backend/src/api/error.rs`（固定错误文案、统一错误包、request_id） | `crates/mf-config/src/lib.rs::tests::jwt_and_seed_configuration_is_validated` 验证 Debug 不含 secret/密码；`password.rs` 验证 PHC；错误映射测试 | 隔离 PG e2e：`password_hash` 前缀 `$argon2id$` 且不等于明文；`audit_logs.detail` 无 password/access_token/token 字段、无密码/密钥值；e2e 安全扫描 19 个日志文件，测试密码、`JWT_SECRET` 值、三个完整 token 命中 0；收尾门禁日志生成后复扫 22 个 `.out/.err/.log`，测试密码/错误密码/JWT 密钥/JWT 或 access_token 特征均 0 命中（`security-grep.txt`）；错误响应无 postgres/panic/stack/SQL/密钥/密码；错误与成功响应均回显 `x-request-id` 并与 body `request_id` 一致 | 已验证（隔离 PG + 代码审查）；QA 复验待执行 |
-| AC-006 工程门禁与文档回归 | `backend/src/modules/auth/{mod,dto,error,password,repository,service,token}.rs`；`backend/src/api/routes/admin/{mod,auth}.rs`；`backend/src/api/error.rs`；`backend/src/bootstrap/mod.rs`；`crates/mf-config/src/lib.rs`；`.env.example`；`README.md`；`CHANGELOG.md`；`backend/tests/{http,shutdown}.rs`（测试辅助注入 `JWT_SECRET`） | `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo build --workspace`、`cargo test --workspace`（9 passed / 0 failed，新增 4 / 既有 5） | 所有命令 exit 0；`git diff --check` exit 0；迁移 `0001~0003` 相对基线未变且目录仍 3 个文件；`portal`/`gateway` 路由无 diff；仅新增 `/api/admin/v1/auth/{login,logout,me}`；依赖限定 `argon2`/`jsonwebtoken`/`chrono`（以及既有 workspace 的 `sqlx`/`thiserror`、`uuid` serde feature），无 Redis、无新迁移；`.env.example`/README/CHANGELOG 已更新；新代码无解释性注释/TODO/FIXME | 已验证（本地）；远程 Linux CI/Docker 未执行（待 QA/CI） |
+| AC-001 工程可安装、类型检查、Lint、构建 | `frontend/package.json`（npm workspaces、根 scripts）、`frontend/package-lock.json`、`frontend/tsconfig.base.json`、`frontend/eslint.config.js`、`frontend/apps/admin/{package.json,tsconfig.json,vite.config.ts}`、`frontend/packages/*` | 实际执行 `npm ci`、`npm run typecheck`、`npm run lint`、`npm run build:admin`，全部 exit 0 | `apps/admin/dist/index.html` + CSS/JS assets 存在且非空；Vite preview 下 `/`、`/login` 与 JS asset 均 HTTP 200；`node_modules`、`dist` 被 `.gitignore` 排除 | 已验证（快速门禁）；QA 复验待执行 |
+| AC-002 登录闭环与鉴权守卫 | `apps/admin/src/pages/LoginPage.tsx`、`auth/AuthContext.tsx`、`auth/auth-storage.ts`、`components/RouteGuards.tsx`、`api/auth.ts`、`api/http.ts`、`packages/shared-http/src/index.ts`、`app/feedback.ts`、`app/router.tsx` | 3 条 Vitest：①登录失败显示后端 `message`/`error.code`/`request_id`，按钮恢复，不写 token；随后成功写 `mf_admin_token` 并进入 Dashboard。②未登录访问 `/` 重定向 `/login` 且不发请求；已有 token 访问 `/login` 时以 Bearer 调 `/auth/me` 恢复并进入 `/`。③登出 POST 携带 Bearer，清 token/用户/QueryClient 缓存并回登录页 | 隔离后端 + Vite `/api` 代理真实 HTTP：错误密码 401 `invalid_credentials`；正确登录 200 + Bearer 三段 JWT + `expires_in=28800`；`/me` 200；`logout` 204；登出后 `/me` 401 `unauthorized`。真实浏览器点击/刷新 E2E 未执行 | 已验证（组件测试 + 真实 API/代理）；浏览器 E2E 待 QA |
+| AC-003 主布局与 Dashboard 占位 | `apps/admin/src/layouts/AdminLayout.tsx`、`app/navigation.tsx`、`pages/{DashboardPage,PlaceholderPage,NotFoundPage}.tsx`、`features/dashboard/DashboardOverview.tsx`、`app/styles.css` | 登录成功用例渲染真实 `AdminLayout` 与 Dashboard，断言欢迎语和“运营管理端建设中”可见；未新增独立布局测试（测试预算 ≤3） | 静态核对：8 个菜单项、7 个占位路由、可折叠 Sider、顶栏用户信息 + 退出下拉、4 个 `--` Statistic 卡、404 路由；Vite preview 返回真实构建页面。未做浏览器逐项点击/折叠截图 | 部分验证（组件渲染 + 静态核对）；菜单交互/视觉待 QA TC-004 |
+| AC-004 工程结构、规范与 shared 边界 | `apps/admin/src/{app,auth,api,layouts,pages,features,components}`、`packages/{shared-http,shared-ui,shared-utils}`、`eslint.config.js`、`apps/admin/.env.example`、`vite.config.ts` | `npm run lint`（typescript-eslint + react-hooks + no-console/no-debugger/no-explicit-any）0 warning/error；`npm run typecheck` PASS；源码扫描 0 命中调试输出/TODO/FIXME/`any`；`packages/` 0 命中 `/api/admin`、auth 端点或业务词 | `shared-http` 仅通用 fetch、`ApiError` 与 401 回调；auth API 只在 `apps/admin/src/api/auth.ts`；代理默认 `http://127.0.0.1:8080`，`VITE_PROXY_TARGET` 可覆盖；`VITE_API_BASE_URL` 默认空（同源） | 已验证（Lint/typecheck/静态边界）；QA 复验待执行 |
+| AC-005 文档、CHANGELOG、后端零改动 | `frontend/README.md`（技术栈/目录/scripts/前后端启动/环境变量/构建/路由/测试）、`frontend/apps/admin/.env.example`、`CHANGELOG.md` Unreleased、`frontend/.gitignore`；删除 `frontend/.gitkeep` | 文档命令与实际 scripts 逐项核对；3 个 `it` 块确认测试预算 | `git diff develop...HEAD` 仅 frontend、CHANGELOG、feature-meta；未修改 backend/crates/gateway；Vite preview 与真实 API smoke PASS；未运行 `cargo test`（后端零改动，QA/CI 可选回归） | 已验证（本地）；后端回归与远程 CI 待 QA |
 
-## 新增自动化测试清单（4 条，全部 PASS）
+## 新增自动化测试清单（3 条，全部 PASS）
 
-1. `crates/mf-config/src/lib.rs::tests::jwt_and_seed_configuration_is_validated`（**新增**）
-2. `backend/src/modules/auth/password.rs::tests::argon2id_hashes_and_verifies_passwords`（**新增**）
-3. `backend/src/modules/auth/token.rs::tests::jwt_round_trip_rejects_expired_and_tampered_tokens`（**新增**）
-4. `backend/src/modules/auth/error.rs::tests::seed_decision_and_error_mapping`（**新增**，含 seed 决策与错误映射）
-
-既有保持 PASS：`mf-store` 2 条、`backend/tests/http.rs` 2 条、`backend/tests/shutdown.rs` 1 条。
+1. `frontend/apps/admin/src/test/app.test.tsx::登录失败提示后端错误，随后成功写入 token 并进入仪表盘`
+2. `frontend/apps/admin/src/test/app.test.tsx::未登录守卫重定向登录页，已有 token 时通过 /auth/me 恢复并离开登录页`
+3. `frontend/apps/admin/src/test/app.test.tsx::退出登录携带 Bearer 并清理 token、用户与查询缓存后回到登录页`
 
 ## 关键证据位置
 
-- 快速门禁日志：`.aw/tmp/REQ-004/dev-logs/{fmt,clippy,build,test,diff-check,test-list}.log`
-- 隔离 e2e 证据：`.aw/tmp/REQ-004/dev-logs/e2e-evidence.txt`
-- 配置 fail-fast 日志：`.aw/tmp/REQ-004/dev-logs/config-{jwt-missing,jwt-short,ttl-zero,seed-partial}.log`
-- 种子/服务日志：`.aw/tmp/REQ-004/dev-logs/{migrate,seed1,seed2,seed-skip-email,noseed,auth-svc,ttl-svc}.{out,err}`
-- 安全 grep：`.aw/tmp/REQ-004/dev-logs/security-grep.txt`
-- 隔离 PG 数据目录 `.aw/tmp/REQ-004/dev-pg` 已在验证后停止并删除；无残留 `mf-admin`/PostgreSQL 进程
+- 快速门禁日志：`.aw/tmp/REQ-005/dev-logs/{install-ci,typecheck,lint,test,build,static-checks}.log`
+- 构建预览证据：`.aw/tmp/REQ-005/dev-logs/preview-smoke.log`
+- 真实后端 + Vite 代理证据：`.aw/tmp/REQ-005/dev-logs/real-integration.txt`
+- 后端/Vite/PG 日志：`.aw/tmp/REQ-005/dev-logs/{backend-real,vite-real,pg-server}.{out,err}`（日志已脱敏检查，不含 token/密码/密钥）
+- 依赖树：`.aw/tmp/REQ-005/dev-logs/npm-ls.log`
