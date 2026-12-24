@@ -95,7 +95,8 @@ backend/src/modules/<feature>/
 - 迁移 `0007_portal_registration.sql`：`users` 增加 `password_hash`/`role`/`registered_via`/`registered_at`/`last_login_at` 与部分唯一索引 `users_tenant_owner_key`（每租户至多一个 owner）；新表 `tenant_member_invites`、`portal_sessions`；`credential_challenges.purpose` 扩展为 7 值（新增 `tenant_register`/`member_register`/`portal_login`）。`users.tenant_id` 保持 `NOT NULL`，`0001~0006` 不变。
 - 开放租户注册在单事务内完成：字段校验 → 建租户（slug 缺省 `t-` + 8 位小写字母数字，冲突最多重试 3 次）→ 零余额钱包（CNY）→ `role=owner` 用户（Argon2id `password_hash`、`registered_via='portal_signup'`）→ 审计；不自动登录。建租户 + 钱包复用 `modules/tenants/service.rs::insert_tenant_with_wallet`，管理端 `POST /api/admin/v1/tenants` 与 `POST /api/admin/v1/users` 路由已移除。
 - 成员邀请 token 为 32 字节随机 base64url，仅创建时返回原文，库中只存 SHA-256；接受时使用 `UPDATE ... WHERE status='pending' AND expires_at > now() AND lower(email)=lower($1)` 原子消费并创建 `role=member`/`registered_via='member_invite'` 用户。`registration-info` 与成员注册对未知/已用/撤销/过期/邮箱不匹配统一 `400 invalid_request`。
-- 鉴权隔离：`PortalAuth` 只接受 `role=owner|member` 且要求 `portal_sessions` 有效会话、用户与租户 `active`；`AdminAuth` 只接受 `role=admin|super_admin` 且要求 `admin_sessions`。两类令牌互调对方接口均返回 `401 unauthorized`。非 owner 调用成员/邀请接口返回 `403 forbidden`。
+- 鉴权隔离：`PortalAuth` 只接受 `role=owner|member`；`AdminAuth` 只接受 `role=admin|super_admin` 且要求 `admin_sessions`。两类令牌互调对方接口均返回 `401 unauthorized`。非 owner 调用成员/邀请接口返回 `403 forbidden`。
+- 门户会话鉴权分两步：令牌缺失/无效、jti 无会话、会话已撤销或过期 → `401 unauthorized`；会话有效但用户 `status=disabled` → `403 account_disabled`；会话有效但租户 `status=disabled` → `403 forbidden`。`POST /api/portal/v1/auth/logout` 使用 session-only 校验（`PortalSessionAuth`），用户/租户被禁用时仍可撤销自身会话。
 - 限流：`api/middleware/rate_limit.rs` 按 `ClientIp` 做 60 秒内存滑窗，仅挂在 portal 公开路由上；`credential-challenge`/`registration-info`/`register/tenant`/`register/member` 合计 30 次/分钟，`login` 10 次/分钟，超限返回 `429 too_many_requests`。计数为单进程内存，多副本各自计数，生产由网关/Ingress 兜底（不引入 Redis）。
 - 成员邀请链接由可选配置 `PORTAL_PUBLIC_URL` 拼接为 `{base}/register?token=...`（自动去除结尾 `/`）；未配置时返回相对路径 `/register?token=...`。
 - portal 审计动作：`tenant_registered`、`portal_user_registered`、`member_invite_created`、`member_invite_revoked`、`member_invite_accepted`、`portal_login_success`、`portal_login_failed`、`portal_logout`，全部带 `request_id` 与 `ip_address`，`detail` 不含 token 原文、密码或密文。
@@ -107,7 +108,18 @@ backend/src/modules/<feature>/
 - 租户禁用级联：`PATCH /tenants/{id}` 的 `status` 实际变为 `disabled` 时，同事务将该租户全部 `active` 用户置 `disabled` 并写 `disabled_reason='tenant_disabled'`（手动禁用者不覆盖）；`disabled→active` 且提供非空 `restore_user_ids` 时先校验 id 全部属于该租户（否则 `400 invalid_request` 回滚），仅恢复所选且当前 `disabled` 的用户并清空原因；同一状态变更不级联/不恢复。`GET /tenants/{id}/disabled-users` 返回该租户被禁用用户（`tenant_disabled` 在前、`manual` 在后，再按邮箱）。
 - 用户手动启停维护原因：`PATCH /users/{id}` 禁用写 `disabled_reason='manual'`、启用清空；`UserSummary` 与门户 `TenantMemberSummary` 均返回 `disabled_reason`。
 - 钱包余额的唯一写入路径是 `modules/wallets/ledger.rs::append_entry`：钱包行 `FOR UPDATE` → `INSERT quota_ledger ... ON CONFLICT (idempotency_key) DO NOTHING`（冲突不重复入账）→ 成功才 `UPDATE wallets` 余额/`version + 1`/`updated_at` 并回填 `balance_after`；`amount` 不可为 0，不变量为 `wallets.balance = SUM(quota_ledger.amount)`。禁止任何 handler/service 直接改余额，REQ-008 充值/调账复用该函数。
-- 迁移 `0006_tenant_user_wallet.sql` 建立 `tenants/users/wallets/quota_ledger` 四表（含中文表/列注释）；`0007_portal_registration.sql` 追加门户注册字段/表；`0008_user_disabled_reason.sql` 为 `users` 增加可空 `disabled_reason`（`manual`/`tenant_disabled` CHECK）与中文注释；`0001~0007` 保持不变。
+- 迁移 `0006_tenant_user_wallet.sql` 建立 `tenants/users/wallets/quota_ledger` 四表（含中文表/列注释）；`0007_portal_registration.sql` 追加门户注册字段/表；`0008_user_disabled_reason.sql` 为 `users` 增加可空 `disabled_reason`（`manual`/`tenant_disabled` CHECK）与中文注释；`0009_recharge_orders.sql` 新增充值申请与凭证附件两表；`0001~0008` 保持不变。
+
+## 充值审核与调账
+
+- 模块：`modules/recharge/{dto,repository,service,validation}.rs`；路由在 `api/routes/portal/recharge.rs`（挂 `/api/portal/v1/recharge-orders`）与 `api/routes/admin/recharge.rs`（挂 `/api/admin/v1/recharge-orders`）；调账复用管理端钱包路由 `POST /api/admin/v1/tenants/{id}/wallet/adjust`（`routes/admin/wallets.rs`）。
+- 迁移 `0009_recharge_orders.sql`：`recharge_orders`（`amount > 0`、`status IN ('pending','approved','rejected')`、`tenant_id`/`submitted_by`/`reviewed_by` 外键，`(tenant_id, created_at DESC)`、`(status, created_at DESC)`、`(created_at DESC)` 索引）与 `recharge_attachments`（`order_id` 级联外键、`file_name/content_type/size_bytes/content bytea`、`(order_id)` 索引），全部表/列带中文注释。
+- 校验常量集中在 `modules/recharge/validation.rs`：`MAX_ORDER_AMOUNT=1_000_000_000_000`、`MAX_ATTACHMENTS=3`、`MAX_ATTACHMENT_BYTES=2 MiB`、MIME 白名单（`image/png`、`image/jpeg`、`image/webp`、`application/pdf` 及 `png/jpeg/webp/pdf` 简写归一化）、`transfer_ref` 1~128、`remark` ≤500、`reason`/`review_remark` 1~500、调账幂等键 8~128；base64 严格解码使用 workspace 既有 `base64 0.22`，未新增依赖。
+- 请求体上限：portal 充值路由局部配置 `DefaultBodyLimit::max(12 MiB)`（`MAX_RECHARGE_BODY_BYTES`），覆盖 3 个附件 × 2 MiB 解码后经 base64 膨胀（≈8 MiB）加 JSON 开销；单文件解码后仍以 2 MiB 校验（超过返回 `400 invalid_request`），其它路由保持 axum 默认 2 MiB 限制。
+- 门户可见性：owner 可见本租户全部申请，member 仅本人提交的；详情/附件越权或跨租户统一 `404 not_found`。列表与审计只含附件元数据，附件内容仅由下载端点按需读取。
+- 审核通过单事务：订单 `FOR UPDATE` → 非 `pending` 返回 `409` → 更新 `approved`/`reviewed_by`/`reviewed_at`/`review_remark` → `append_entry(kind=recharge_approve, amount=+order.amount, idempotency_key="recharge:{order_id}", ref_id=order_id)` → 审计 `recharge_approved` → 返回 `{order,wallet}`；重复审核由状态守卫拒绝，账本幂等键兜底不重复入账。驳回仅更新订单状态并审计 `recharge_rejected`，不写账本、不动钱包。
+- 手动调账单事务：租户存在（`404`）→ 钱包 `FOR UPDATE`（`404`）→ 校验 `amount != 0`、`reason` 1~500、幂等键 8~128（缺省生成 `adjust:{uuid}`）→ 负数先校验 `balance + amount >= 0`（否则 `409`）→ `append_entry(kind=adjust, ref_id=idempotency_key)` → 审计 `wallet_adjusted`（Duplicate 时返回既有账本行且不重复审计）。钱包写入仍只经 `append_entry`。
+- 审计：`recharge_submitted`、`recharge_approved`、`recharge_rejected`（`target_type='recharge_order'`）与 `wallet_adjusted`（`target_type='wallet'`），带 `request_id` 与来源 `ip_address`，`detail` 含金额/余额/备注，不含附件内容或敏感信息。
 
 ## 本地门禁
 

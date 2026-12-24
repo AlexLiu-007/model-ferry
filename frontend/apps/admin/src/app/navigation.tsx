@@ -152,5 +152,6 @@ export const PLACEHOLDER_NAV_ITEMS = NAV_ITEMS.filter(
     item.path !== '/admin-users' &&
     item.path !== '/tenants' &&
     item.path !== '/users' &&
-    item.path !== '/wallets'
+    item.path !== '/wallets' &&
+    item.path !== '/recharges'
 );

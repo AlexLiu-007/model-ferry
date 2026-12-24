@@ -1,4 +1,8 @@
-import { LogoutOutlined, TeamOutlined } from '@ant-design/icons';
+import {
+  LogoutOutlined,
+  TeamOutlined,
+  WalletOutlined
+} from '@ant-design/icons';
 import {
   App,
   Avatar,
@@ -49,6 +53,11 @@ export function PortalLayout() {
 
   const menuItems = [
     { key: '/', icon: <TeamOutlined aria-hidden="true" />, label: '概览' },
+    {
+      key: '/recharge',
+      icon: <WalletOutlined aria-hidden="true" />,
+      label: '充值'
+    },
     ...(user.role === 'owner'
       ? [
           {

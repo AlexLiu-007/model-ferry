@@ -435,6 +435,17 @@ impl PortalAuthService {
     }
 
     pub async fn authenticate(&self, token: &str) -> Result<AuthenticatedPortalUser, PortalError> {
+        let user = self.authenticate_session(token).await?;
+        if let Some(error) = session_status_error(&user.user_status, &user.tenant_status) {
+            return Err(error);
+        }
+        Ok(user)
+    }
+
+    pub async fn authenticate_session(
+        &self,
+        token: &str,
+    ) -> Result<AuthenticatedPortalUser, PortalError> {
         let claims = self
             .issuer
             .validate(token)
@@ -443,7 +454,7 @@ impl PortalAuthService {
             return Err(PortalError::Unauthorized);
         }
         let subject = Uuid::parse_str(&claims.sub).map_err(|_| PortalError::Unauthorized)?;
-        let session = repository::find_active_session(&self.pool, &claims.jti, subject)
+        let session = repository::find_session(&self.pool, &claims.jti, subject)
             .await
             .map_err(PortalError::internal)?
             .ok_or(PortalError::Unauthorized)?;
@@ -456,6 +467,7 @@ impl PortalAuthService {
             email: session.email,
             display_name: session.display_name,
             role: session.role,
+            user_status: session.user_status,
             tenant_name: session.tenant_name,
             tenant_slug: session.tenant_slug,
             tenant_status: session.tenant_status,
@@ -535,6 +547,16 @@ impl PortalAuthService {
     }
 }
 
+pub fn session_status_error(user_status: &str, tenant_status: &str) -> Option<PortalError> {
+    if user_status != "active" {
+        return Some(PortalError::AccountDisabled);
+    }
+    if tenant_status != "active" {
+        return Some(PortalError::Forbidden);
+    }
+    None
+}
+
 async fn hash_password_blocking(password: String) -> Result<String, PortalError> {
     tokio::task::spawn_blocking(move || hash_password(&password))
         .await
@@ -550,4 +572,26 @@ async fn verify_password_blocking(
         .await
         .map_err(PortalError::internal)?
         .map_err(PortalError::internal)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_status_maps_disabled_entities_to_403() {
+        assert!(session_status_error("active", "active").is_none());
+        assert!(matches!(
+            session_status_error("disabled", "active"),
+            Some(PortalError::AccountDisabled)
+        ));
+        assert!(matches!(
+            session_status_error("disabled", "disabled"),
+            Some(PortalError::AccountDisabled)
+        ));
+        assert!(matches!(
+            session_status_error("active", "disabled"),
+            Some(PortalError::Forbidden)
+        ));
+    }
 }

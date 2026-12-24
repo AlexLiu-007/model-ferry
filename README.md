@@ -81,7 +81,7 @@ openssl pkcs8 -topk8 -nocrypt -in login.pem -outform DER | openssl base64 -A
 cargo run -p mf-admin -- migrate
 ```
 
-`migrate` 子命令执行迁移后退出，不启动 HTTP。设置 `DB_AUTO_MIGRATE=false` 可关闭启动自动迁移。当前内嵌迁移版本为 `0001~0008`：`0007_portal_registration.sql` 为 `users` 补充门户登录/注册字段与每租户唯一 owner 索引，新增 `tenant_member_invites`、`portal_sessions` 两表并扩展凭证 purpose；`0008_user_disabled_reason.sql` 为 `users` 增加可空的 `disabled_reason`（`manual`/`tenant_disabled`）及中文注释；已应用的 `0001~0007` 不再修改。
+`migrate` 子命令执行迁移后退出，不启动 HTTP。设置 `DB_AUTO_MIGRATE=false` 可关闭启动自动迁移。当前内嵌迁移版本为 `0001~0009`：`0007_portal_registration.sql` 为 `users` 补充门户登录/注册字段与每租户唯一 owner 索引，新增 `tenant_member_invites`、`portal_sessions` 两表并扩展凭证 purpose；`0008_user_disabled_reason.sql` 为 `users` 增加可空的 `disabled_reason`（`manual`/`tenant_disabled`）及中文注释；`0009_recharge_orders.sql` 新增 `recharge_orders` 与 `recharge_attachments`（充值申请单与凭证附件，含 CHECK/外键/索引与中文注释）；已应用的 `0001~0008` 不再修改。
 
 `migrate` 不会创建管理员。`serve` 启动时在迁移步骤完成后检查 `admin_users`：仅当表为空时创建一个 `role=super_admin`、`status=active`、显示名为 `超级管理员` 的管理员，用户名、邮箱和密码取 `ADMIN_INITIAL_*` 或对应的内置默认值。邮箱按输入原样保存，密码以带随机盐的 Argon2id PHC 字符串写入 `password_hash`，并在同一事务内写入 `admin_seeded` 审计（`detail.source=auto_init`）。重复启动或表非空时跳过并输出说明日志；修改环境变量不会覆盖既有管理员。启动日志不包含初始密码或哈希。
 
@@ -248,13 +248,13 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 
 - **租户**：`GET /tenants`（`keyword` 匹配 name/slug，`status` 过滤）、`GET/PATCH/DELETE /tenants/{id}`、`GET /tenants/{id}/disabled-users`（该租户 `status='disabled'` 用户，`tenant_disabled` 在前、`manual` 在后，再按邮箱）。建租户 + 零余额钱包的服务函数保留供门户注册复用，但管理端不再提供 `POST /tenants`（返回 405）。`PATCH /tenants/{id}` 的 `status` 实际变更时同事务处理成员：`active→disabled` 将该租户全部 `active` 用户置 `disabled` 且 `disabled_reason='tenant_disabled'`（原本手动禁用者不覆盖）；`disabled→active` 可带 `restore_user_ids`，先校验 id 全部属于该租户（否则 `400 invalid_request` 并回滚），仅将所选且当前 `disabled` 的用户恢复为 `active` 并清空原因；未提供或空数组不恢复，同状态变更不级联/不恢复。删除守卫：存在用户、存在账本记录、或钱包 `balance`/`frozen` 非零时返回 `409 conflict`，否则事务内先删钱包再删租户并返回 204。
 - **用户**：C 端租户用户，与管理端 `admin_users` 隔离；租户由门户开放注册创建，成员由租户 owner 邀请注册，管理端不再创建用户（`POST /users` 返回 405）。`GET /users`（`tenant_id`/`status`/`keyword`，items 带 `tenant_name`、`role`、`registered_via`、`status`、`disabled_reason`、`registered_at`、`last_login_at`）、`GET /users/{id}`、`DELETE /users/{id}`（前端不暴露；被 `quota_ledger.user_id` 引用时返回 `409 conflict`）。`PATCH /users/{id}` 仅接受 `{"status":"active|disabled"}`，携带其它字段（如 `email`、`display_name`、`tenant_id`）返回 `400 invalid_request`；手动禁用写 `disabled_reason='manual'`，启用清空原因。
-- **钱包 / 账本（只读）**：`GET /wallets`（`tenant_id`/`currency` 过滤）、`GET /tenants/{id}/wallet`、`GET /tenants/{id}/wallet/ledger`（`created_at DESC, id DESC` 分页）。**本 REQ 不提供任何余额或账本写接口**。
+- **钱包 / 账本（读取）**：`GET /wallets`（`tenant_id`/`currency` 过滤）、`GET /tenants/{id}/wallet`、`GET /tenants/{id}/wallet/ledger`（`created_at DESC, id DESC` 分页）；余额写入仅通过充值审核与手动调账（见下文「充值审核与调账」）。
 - **账本追加**：`modules/wallets/ledger.rs::append_entry(tx, entry)` 是钱包余额的唯一写入路径：钱包行 `FOR UPDATE` 锁定后，先 `INSERT quota_ledger ... ON CONFLICT (idempotency_key) DO NOTHING`，幂等命中不重复入账、返回既有账本行与当前钱包；成功插入才 `UPDATE wallets` 加余额、`version + 1`、刷新 `updated_at` 并回填 `balance_after`。`amount` 不可为 0，任意时刻满足 `wallets.balance = SUM(quota_ledger.amount)`（按钱包）。REQ-008 充值审核/调账复用此函数。
 - **审计**：写接口在同一事务写 `audit_logs`：`tenant_created/tenant_updated/tenant_deleted/tenant_disabled/tenant_enabled/users_restored`、`user_created/user_updated/user_deleted`，`target_type` 为 `tenant`/`user`，含 `request_id` 与来源 `ip_address`；级联/恢复 detail 记录 `cascaded_users`、`user_ids`、`restored`，`user_updated` 记录 `disabled_reason`，不含敏感信息。
 
 ## 门户 API（`/api/portal/v1`）
 
-门户面由租户用户使用，与管理端账号/会话完全隔离：admin JWT（`role=admin|super_admin`）调用门户接口返回 `401 unauthorized`，门户 JWT（`role=owner|member`）调用管理端接口同样返回 `401 unauthorized`。门户令牌沿用 `JWT_SECRET`（HS256、`iss=model-ferry`），会话落在 `portal_sessions`，校验时要求会话未撤销未过期、用户与租户均为 `active`。
+门户面由租户用户使用，与管理端账号/会话完全隔离：admin JWT（`role=admin|super_admin`）调用门户接口返回 `401 unauthorized`，门户 JWT（`role=owner|member`）调用管理端接口同样返回 `401 unauthorized`。门户令牌沿用 `JWT_SECRET`（HS256、`iss=model-ferry`），会话落在 `portal_sessions`。已认证端点的 401/403 语义：令牌缺失/无效、jti 无会话、会话已撤销或过期 → `401 unauthorized`；会话有效但用户被禁用 → `403 account_disabled`；会话有效但租户被禁用 → `403 forbidden`；`POST /auth/logout` 允许被禁用的用户撤销自身会话。
 
 公开端点（无需令牌）：
 
@@ -281,6 +281,38 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 - 邀请 token 为 32 字节随机数的 base64url，数据库只存 SHA-256；成员注册使用 `UPDATE ... WHERE status='pending' AND expires_at > now() AND lower(email)=lower($1)` 原子消费，重放/过期/撤销/邮箱不匹配统一 `400 invalid_request`。
 - 公开端点按来源 IP 做 60 秒内存滑窗限流：`credential-challenge`、`registration-info`、`register/tenant`、`register/member` 合计 30 次/分钟/IP，`login` 10 次/分钟/IP，超限返回 `429 too_many_requests`；窗口过后自动恢复。限流状态在进程内，多副本部署时为每副本独立计数，生产环境仍应由网关/Ingress 提供全局限流兜底。
 - 门户写操作审计：`tenant_registered`、`portal_user_registered`、`member_invite_created`、`member_invite_revoked`、`member_invite_accepted`、`portal_login_success`、`portal_login_failed`、`portal_logout`，均带 `request_id` 与来源 `ip_address`，`detail` 不含 token 原文、密码或密文。
+
+## 充值审核与调账（REQ-008）
+
+线下转账充值：租户用户在门户提交充值申请（含凭证附件），管理员在后台核对后审核入账或驳回，并可按需手动调账。迁移 `0009_recharge_orders.sql` 新增 `recharge_orders`（`amount > 0`、`status IN ('pending','approved','rejected')`、租户/提交人/审核人外键、三个索引）与 `recharge_attachments`（`order_id` 级联外键、`content bytea`、索引），全部表/列带中文注释；`0001~0008` 未改动。
+
+金额一律为最小货币单位整数（分）：`0 < amount ≤ 1_000_000_000_000`；`transfer_ref` 1~128 字符（trim 后非空）；`remark` ≤500；单个申请最多 3 个附件，每个解码后 ≤2 MiB，类型仅 `image/png`、`image/jpeg`、`image/webp`、`application/pdf`（也接受 `png`/`jpeg`/`webp`/`pdf` 简写并归一化）；附件以 base64 上传、存 PG `bytea`，不引入对象存储。
+
+门户端点（`PortalAuth`，owner/member 均可提交；owner 可见本租户全部，member 仅本人提交的，越权统一 `404 not_found`）：
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/api/portal/v1/recharge-orders` | 提交充值申请 `{amount,transfer_ref,remark?,attachments?:[{file_name,content_type,content_base64}]}`，`201` |
+| GET | `/api/portal/v1/recharge-orders?status&page&page_size` | 本人/本租户申请分页，items 不含附件内容 |
+| GET | `/api/portal/v1/recharge-orders/{id}` | 详情 + 附件元数据 `{id,file_name,content_type,size_bytes}` |
+| GET | `/api/portal/v1/recharge-orders/{id}/attachments/{attachment_id}` | 附件原始字节（`Content-Type` 原类型，`Content-Disposition: attachment`，RFC 5987 文件名） |
+
+管理端点（`AdminAuth`，任意 active 管理员）：
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/admin/v1/recharge-orders?status&tenant_id&keyword&page&page_size` | 列表；`keyword` 模糊匹配 `transfer_ref`、租户名、提交人邮箱；items 含 `tenant_name`/`submitted_by_email` |
+| GET | `/api/admin/v1/recharge-orders/{id}` | 详情 + 附件元数据 |
+| GET | `/api/admin/v1/recharge-orders/{id}/attachments/{attachment_id}` | 附件下载（同上响应头） |
+| POST | `/api/admin/v1/recharge-orders/{id}/approve` | 审核通过 `{review_remark?}`；订单行锁 + 钱包入账同事务，返回 `{order,wallet:{balance,version}}`；非 `pending` 或重复审核 `409 conflict` |
+| POST | `/api/admin/v1/recharge-orders/{id}/reject` | 驳回 `{review_remark}`（1~500 必填）；非 `pending` `409 conflict`；不动钱包 |
+| POST | `/api/admin/v1/tenants/{id}/wallet/adjust` | 手动调账 `{amount,reason,idempotency_key?}`；`amount != 0`、`reason` 1~500、可省略幂等键时生成 `adjust:{uuid}`；扣减后余额不得为负（否则 `409 conflict`）；租户/钱包不存在 `404` |
+
+- 审核通过写 `quota_ledger(kind='recharge_approve', amount=+amount, ref_id=order_id, idempotency_key='recharge:{order_id}')`；重复幂等键不会重复入账。调账写 `kind='adjust'`，`ref_id` 与幂等键相同；提供 `idempotency_key` 时重复请求返回既有账本行（`200`）且不重复审计。
+- 钱包写入只经 `modules/wallets/ledger.rs::append_entry`；审核与调账均在单个事务内完成订单/钱包/账本/审计，保持 `wallets.balance = SUM(quota_ledger.amount)`。
+- 审计动作：`recharge_submitted`（portal）、`recharge_approved`、`recharge_rejected`（`target_type='recharge_order'`）、`wallet_adjusted`（`target_type='wallet'`），均带 `request_id` 与来源 `ip_address`；`detail` 不含附件内容。
+- 附件下载需鉴权并流式返回 PG 中的字节；附件元数据可公开给有权限的调用方，但内容不进入列表、审计或日志。
+- 请求体上限：充值提交路由局部放宽到 12 MiB（3 个附件 × 2 MiB 解码后经 base64 膨胀 ≈8 MiB 加 JSON 开销），单文件解码后仍受 2 MiB 校验；其它路由保持 axum 默认 2 MiB。
 
 ## 优雅停机
 

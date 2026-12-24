@@ -5,6 +5,7 @@ import { HomePage } from '../pages/HomePage';
 import { LoginPage } from '../pages/LoginPage';
 import { MembersPage } from '../pages/MembersPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
+import { RechargePage } from '../pages/RechargePage';
 import { RegisterPage } from '../pages/RegisterPage';
 
 export function AppRoutes() {
@@ -18,6 +19,7 @@ export function AppRoutes() {
         <Route element={<PortalLayout />}>
           <Route index element={<HomePage />} />
           <Route path="/members" element={<MembersPage />} />
+          <Route path="/recharge" element={<RechargePage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Route>
