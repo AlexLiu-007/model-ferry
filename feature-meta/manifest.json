@@ -1,10 +1,10 @@
 {
-  "req": "REQ-005",
-  "branch": "feature/REQ-005",
+  "req": "REQ-013",
+  "branch": "feature/REQ-013",
   "agent_id": "ba-lead",
   "session_id": "session-0049ad98-0de6-4df9-bcfe-b87fd589c8f9",
   "owner": "ba-lead",
   "base_branch": "develop",
-  "created_at": "2026-12-24T09:37:27+08:00",
-  "demand_dir": "BA/demands/REQ-005-admin-frontend-login"
+  "created_at": "2026-12-24T10:42:21+08:00",
+  "demand_dir": "BA/demands/REQ-013-super-admin-init"
 }
