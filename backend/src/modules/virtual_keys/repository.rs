@@ -1,0 +1,221 @@
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+use sqlx::{FromRow, PgConnection};
+use uuid::Uuid;
+
+#[derive(Clone, Debug, FromRow, Serialize)]
+pub struct KeySummary {
+    pub id: Uuid,
+    pub name: String,
+    pub key_prefix: String,
+    pub status: String,
+    pub created_by: Uuid,
+    pub created_by_name: String,
+    pub assigned_user_id: Option<Uuid>,
+    pub assigned_user_name: Option<String>,
+    pub last_used_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, FromRow)]
+pub struct KeyCreatedRow {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub created_by: Uuid,
+    pub assigned_user_id: Option<Uuid>,
+    pub name: String,
+    pub key_prefix: String,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, FromRow)]
+pub struct KeyState {
+    pub id: Uuid,
+    pub created_by: Uuid,
+    pub assigned_user_id: Option<Uuid>,
+    pub name: String,
+    pub key_prefix: String,
+    pub status: String,
+    pub disabled_at: Option<DateTime<Utc>>,
+}
+
+const SUMMARY_SELECT: &str = "SELECT k.id, k.name, k.key_prefix, k.status, k.created_by, \
+            creator.display_name AS created_by_name, k.assigned_user_id, \
+            assignee.display_name AS assigned_user_name, k.last_used_at, \
+            k.created_at, k.updated_at \
+     FROM virtual_keys k \
+     JOIN users creator ON creator.id = k.created_by \
+     LEFT JOIN users assignee ON assignee.id = k.assigned_user_id";
+
+const KEY_STATE_COLUMNS: &str =
+    "id, created_by, assigned_user_id, name, key_prefix, status, disabled_at";
+
+pub async fn lock_tenant(
+    connection: &mut PgConnection,
+    tenant_id: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar("SELECT id FROM tenants WHERE id = $1 FOR UPDATE")
+        .bind(tenant_id)
+        .fetch_optional(connection)
+        .await
+}
+
+pub async fn tenant_exists(
+    connection: &mut PgConnection,
+    tenant_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM tenants WHERE id = $1)")
+        .bind(tenant_id)
+        .fetch_one(connection)
+        .await
+}
+
+pub async fn user_belongs_to_tenant(
+    connection: &mut PgConnection,
+    tenant_id: Uuid,
+    user_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND tenant_id = $2)")
+        .bind(user_id)
+        .bind(tenant_id)
+        .fetch_one(connection)
+        .await
+}
+
+pub async fn count_keys(
+    connection: &mut PgConnection,
+    tenant_id: Uuid,
+    status: Option<&str>,
+    keyword_pattern: Option<&str>,
+    viewer: Option<Uuid>,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM virtual_keys k \
+         WHERE k.tenant_id = $1 \
+           AND ($2::text IS NULL OR k.status = $2) \
+           AND ($3::text IS NULL OR k.name ILIKE $3 OR k.key_prefix ILIKE $3) \
+           AND ($4::uuid IS NULL OR k.created_by = $4 OR k.assigned_user_id = $4)",
+    )
+    .bind(tenant_id)
+    .bind(status)
+    .bind(keyword_pattern)
+    .bind(viewer)
+    .fetch_one(connection)
+    .await
+}
+
+pub async fn list_keys(
+    connection: &mut PgConnection,
+    tenant_id: Uuid,
+    status: Option<&str>,
+    keyword_pattern: Option<&str>,
+    viewer: Option<Uuid>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<KeySummary>, sqlx::Error> {
+    let query = format!(
+        "{SUMMARY_SELECT} \
+         WHERE k.tenant_id = $1 \
+           AND ($2::text IS NULL OR k.status = $2) \
+           AND ($3::text IS NULL OR k.name ILIKE $3 OR k.key_prefix ILIKE $3) \
+           AND ($4::uuid IS NULL OR k.created_by = $4 OR k.assigned_user_id = $4) \
+         ORDER BY k.created_at DESC, k.id DESC LIMIT $5 OFFSET $6"
+    );
+    sqlx::query_as::<_, KeySummary>(&query)
+        .bind(tenant_id)
+        .bind(status)
+        .bind(keyword_pattern)
+        .bind(viewer)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(connection)
+        .await
+}
+
+pub async fn find_key_summary(
+    connection: &mut PgConnection,
+    tenant_id: Uuid,
+    key_id: Uuid,
+) -> Result<Option<KeySummary>, sqlx::Error> {
+    let query = format!("{SUMMARY_SELECT} WHERE k.tenant_id = $1 AND k.id = $2");
+    sqlx::query_as::<_, KeySummary>(&query)
+        .bind(tenant_id)
+        .bind(key_id)
+        .fetch_optional(connection)
+        .await
+}
+
+pub async fn find_key_for_update(
+    connection: &mut PgConnection,
+    tenant_id: Uuid,
+    key_id: Uuid,
+) -> Result<Option<KeyState>, sqlx::Error> {
+    let query = format!(
+        "SELECT {KEY_STATE_COLUMNS} FROM virtual_keys \
+         WHERE id = $1 AND tenant_id = $2 FOR UPDATE"
+    );
+    sqlx::query_as::<_, KeyState>(&query)
+        .bind(key_id)
+        .bind(tenant_id)
+        .fetch_optional(connection)
+        .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn insert_key(
+    connection: &mut PgConnection,
+    tenant_id: Uuid,
+    created_by: Uuid,
+    assigned_user_id: Option<Uuid>,
+    name: &str,
+    key_hash: &[u8],
+    key_prefix: &str,
+) -> Result<KeyCreatedRow, sqlx::Error> {
+    sqlx::query_as::<_, KeyCreatedRow>(
+        "INSERT INTO virtual_keys \
+         (tenant_id, created_by, assigned_user_id, name, key_hash, key_prefix, status) \
+         VALUES ($1, $2, $3, $4, $5, $6, 'active') \
+         RETURNING id, tenant_id, created_by, assigned_user_id, name, key_prefix, status, created_at",
+    )
+    .bind(tenant_id)
+    .bind(created_by)
+    .bind(assigned_user_id)
+    .bind(name)
+    .bind(key_hash)
+    .bind(key_prefix)
+    .fetch_one(connection)
+    .await
+}
+
+pub async fn update_key(
+    connection: &mut PgConnection,
+    key_id: Uuid,
+    name: &str,
+    status: &str,
+    assigned_user_id: Option<Uuid>,
+    disabled_at: Option<DateTime<Utc>>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE virtual_keys \
+         SET name = $2, status = $3, assigned_user_id = $4, disabled_at = $5, updated_at = now() \
+         WHERE id = $1",
+    )
+    .bind(key_id)
+    .bind(name)
+    .bind(status)
+    .bind(assigned_user_id)
+    .bind(disabled_at)
+    .execute(connection)
+    .await
+    .map(|_| ())
+}
+
+pub async fn delete_key(connection: &mut PgConnection, key_id: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM virtual_keys WHERE id = $1")
+        .bind(key_id)
+        .execute(connection)
+        .await
+        .map(|_| ())
+}

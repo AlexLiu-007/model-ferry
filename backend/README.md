@@ -108,7 +108,7 @@ backend/src/modules/<feature>/
 - 租户禁用级联：`PATCH /tenants/{id}` 的 `status` 实际变为 `disabled` 时，同事务将该租户全部 `active` 用户置 `disabled` 并写 `disabled_reason='tenant_disabled'`（手动禁用者不覆盖）；`disabled→active` 且提供非空 `restore_user_ids` 时先校验 id 全部属于该租户（否则 `400 invalid_request` 回滚），仅恢复所选且当前 `disabled` 的用户并清空原因；同一状态变更不级联/不恢复。`GET /tenants/{id}/disabled-users` 返回该租户被禁用用户（`tenant_disabled` 在前、`manual` 在后，再按邮箱）。
 - 用户手动启停维护原因：`PATCH /users/{id}` 禁用写 `disabled_reason='manual'`、启用清空；`UserSummary` 与门户 `TenantMemberSummary` 均返回 `disabled_reason`。
 - 钱包余额的唯一写入路径是 `modules/wallets/ledger.rs::append_entry`：钱包行 `FOR UPDATE` → `INSERT quota_ledger ... ON CONFLICT (idempotency_key) DO NOTHING`（冲突不重复入账）→ 成功才 `UPDATE wallets` 余额/`version + 1`/`updated_at` 并回填 `balance_after`；`amount` 不可为 0，不变量为 `wallets.balance = SUM(quota_ledger.amount)`。禁止任何 handler/service 直接改余额，REQ-008 充值/调账复用该函数。
-- 迁移 `0006_tenant_user_wallet.sql` 建立 `tenants/users/wallets/quota_ledger` 四表（含中文表/列注释）；`0007_portal_registration.sql` 追加门户注册字段/表；`0008_user_disabled_reason.sql` 为 `users` 增加可空 `disabled_reason`（`manual`/`tenant_disabled` CHECK）与中文注释；`0009_recharge_orders.sql` 新增充值申请与凭证附件两表；`0001~0008` 保持不变。
+- 迁移 `0006_tenant_user_wallet.sql` 建立 `tenants/users/wallets/quota_ledger` 四表（含中文表/列注释）；`0007_portal_registration.sql` 追加门户注册字段/表；`0008_user_disabled_reason.sql` 为 `users` 增加可空 `disabled_reason`（`manual`/`tenant_disabled` CHECK）与中文注释；`0009_recharge_orders.sql` 新增充值申请与凭证附件两表；`0010_virtual_keys.sql` 新增租户 API Key 表 `virtual_keys`；`0001~0009` 保持不变。
 
 ## 充值审核与调账
 
@@ -120,6 +120,17 @@ backend/src/modules/<feature>/
 - 审核通过单事务：订单 `FOR UPDATE` → 非 `pending` 返回 `409` → 更新 `approved`/`reviewed_by`/`reviewed_at`/`review_remark` → `append_entry(kind=recharge_approve, amount=+order.amount, idempotency_key="recharge:{order_id}", ref_id=order_id)` → 审计 `recharge_approved` → 返回 `{order,wallet}`；重复审核由状态守卫拒绝，账本幂等键兜底不重复入账。驳回仅更新订单状态并审计 `recharge_rejected`，不写账本、不动钱包。
 - 手动调账单事务：租户存在（`404`）→ 钱包 `FOR UPDATE`（`404`）→ 校验 `amount != 0`、`reason` 1~500、幂等键 8~128（缺省生成 `adjust:{uuid}`）→ 负数先校验 `balance + amount >= 0`（否则 `409`）→ `append_entry(kind=adjust, ref_id=idempotency_key)` → 审计 `wallet_adjusted`（Duplicate 时返回既有账本行且不重复审计）。钱包写入仍只经 `append_entry`。
 - 审计：`recharge_submitted`、`recharge_approved`、`recharge_rejected`（`target_type='recharge_order'`）与 `wallet_adjusted`（`target_type='wallet'`），带 `request_id` 与来源 `ip_address`，`detail` 含金额/余额/备注，不含附件内容或敏感信息。
+
+## 租户 API Key（虚拟密钥）
+
+- 模块：`modules/virtual_keys/{mod,dto,repository,service,validation}.rs`；路由 `api/routes/portal/keys.rs`（挂 `/api/portal/v1/keys`）与 `api/routes/admin/keys.rs`（挂 `/api/admin/v1/tenants/{id}/keys`）。
+- 迁移 `0010_virtual_keys.sql`：`virtual_keys`（`tenant_id`/`created_by`/`assigned_user_id` 外键，`key_hash bytea UNIQUE`，`status IN ('active','disabled')` CHECK，`(tenant_id, created_at DESC)`、`(created_by)`、`(assigned_user_id)` 三个索引，全部表/列中文注释）；`0001~0009` 未改动；不建 usage 表（D3）。
+- 生成：`validation::generate_key_from_bytes([u8;32]) -> (secret, key_prefix, key_hash)`，`generate_key()` 用 `ring::rand::SystemRandom` 取随机字节；`sk-mf-` + base64url 无填充（49 字符），`key_prefix = secret[..12]`，`key_hash = SHA-256(secret)`（`ring::digest`）。明文仅出现在创建响应，库/列表/详情/审计/日志均不含明文或哈希。
+- 校验常量在 `modules/virtual_keys/validation.rs`：`MAX_KEYS_PER_TENANT=100`、name 1~64 字符（trim 后非空、无控制字符）、status ∈ {active,disabled}；`visible_to`（owner 全部；member `created_by=me OR assigned_user_id=Some(me)`）、`can_manage`（owner 任意；member 仅自己创建）、`can_assign`（仅 owner）、`next_disabled_at`（disabled 写 now、恢复 active 清空）。
+- 创建事务：`SELECT id FROM tenants WHERE id=$1 FOR UPDATE` → 计数 ≥100 → `409` → assigned 同租户校验（否则 400）→ INSERT（只有 `key_hash`/`key_prefix`）→ 审计 `virtual_key_created` → 返回明文一次。
+- 更新/删除：`SELECT ... FOR UPDATE`（本租户）→ 不可见 `404` → 可见但无权 `403` → 校验 → UPDATE/DELETE → 审计，同一事务。member 传 `assigned_user_id`（创建 400 / 更新 403）。
+- admin：只读列表（租户不存在 404）+ `PATCH {status}` 启停（key 不属于该租户 404）；审计 `virtual_key_updated`，`actor_type='admin'`；不提供创建/删除/分配/改名。
+- 审计动作：`virtual_key_created` / `virtual_key_updated` / `virtual_key_deleted`，`target_type='virtual_key'`，带 `request_id` 与 `ip_address`，`detail` 不含 secret/key_hash。
 
 ## 本地门禁
 

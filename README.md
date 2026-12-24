@@ -81,7 +81,7 @@ openssl pkcs8 -topk8 -nocrypt -in login.pem -outform DER | openssl base64 -A
 cargo run -p mf-admin -- migrate
 ```
 
-`migrate` 子命令执行迁移后退出，不启动 HTTP。设置 `DB_AUTO_MIGRATE=false` 可关闭启动自动迁移。当前内嵌迁移版本为 `0001~0009`：`0007_portal_registration.sql` 为 `users` 补充门户登录/注册字段与每租户唯一 owner 索引，新增 `tenant_member_invites`、`portal_sessions` 两表并扩展凭证 purpose；`0008_user_disabled_reason.sql` 为 `users` 增加可空的 `disabled_reason`（`manual`/`tenant_disabled`）及中文注释；`0009_recharge_orders.sql` 新增 `recharge_orders` 与 `recharge_attachments`（充值申请单与凭证附件，含 CHECK/外键/索引与中文注释）；已应用的 `0001~0008` 不再修改。
+`migrate` 子命令执行迁移后退出，不启动 HTTP。设置 `DB_AUTO_MIGRATE=false` 可关闭启动自动迁移。当前内嵌迁移版本为 `0001~0010`：`0007_portal_registration.sql` 为 `users` 补充门户登录/注册字段与每租户唯一 owner 索引，新增 `tenant_member_invites`、`portal_sessions` 两表并扩展凭证 purpose；`0008_user_disabled_reason.sql` 为 `users` 增加可空的 `disabled_reason`（`manual`/`tenant_disabled`）及中文注释；`0009_recharge_orders.sql` 新增 `recharge_orders` 与 `recharge_attachments`（充值申请单与凭证附件，含 CHECK/外键/索引与中文注释）；`0010_virtual_keys.sql` 新增 `virtual_keys`（租户 API Key，`status CHECK(active,disabled)`、`key_hash` 唯一、三个索引与中文注释）；已应用的 `0001~0009` 不再修改。
 
 `migrate` 不会创建管理员。`serve` 启动时在迁移步骤完成后检查 `admin_users`：仅当表为空时创建一个 `role=super_admin`、`status=active`、显示名为 `超级管理员` 的管理员，用户名、邮箱和密码取 `ADMIN_INITIAL_*` 或对应的内置默认值。邮箱按输入原样保存，密码以带随机盐的 Argon2id PHC 字符串写入 `password_hash`，并在同一事务内写入 `admin_seeded` 审计（`detail.source=auto_init`）。重复启动或表非空时跳过并输出说明日志；修改环境变量不会覆盖既有管理员。启动日志不包含初始密码或哈希。
 
@@ -313,6 +313,36 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 - 审计动作：`recharge_submitted`（portal）、`recharge_approved`、`recharge_rejected`（`target_type='recharge_order'`）、`wallet_adjusted`（`target_type='wallet'`），均带 `request_id` 与来源 `ip_address`；`detail` 不含附件内容。
 - 附件下载需鉴权并流式返回 PG 中的字节；附件元数据可公开给有权限的调用方，但内容不进入列表、审计或日志。
 - 请求体上限：充值提交路由局部放宽到 12 MiB（3 个附件 × 2 MiB 解码后经 base64 膨胀 ≈8 MiB 加 JSON 开销），单文件解码后仍受 2 MiB 校验；其它路由保持 axum 默认 2 MiB。
+
+## 租户 API Key（REQ-019）
+
+虚拟 API Key 归属租户（`tenant_id`），`created_by` 记录创建者；迁移 `0010_virtual_keys.sql` 新增 `virtual_keys`（`tenant_id`/`created_by`/`assigned_user_id` 外键、`key_hash bytea UNIQUE`、`status IN ('active','disabled')`、`disabled_at`/`last_used_at`、`(tenant_id, created_at DESC)`/`(created_by)`/`(assigned_user_id)` 索引），全部表/列带中文注释；`0001~0009` 未改动，不建 usage 表。
+
+- Key 格式：`sk-mf-` + 32 随机字节的 base64url 无填充（共 49 字符）；`key_prefix` 为前 12 字符（如 `sk-mf-AbCdEf`）仅用于展示；库中只存完整密钥的 SHA-256 哈希（32 字节，唯一）。**明文仅在创建响应中返回一次**，列表/详情/审计/日志均不含明文或哈希。
+- 每租户上限 100；创建在事务内以 `SELECT id FROM tenants WHERE id=$1 FOR UPDATE` 串行化同租户创建后计数，超限 `409 conflict`。
+- 状态变更：`disabled` 且原为 `active` 时写 `disabled_at=now()`；恢复 `active` 清空；`updated_at` 显式刷新。
+- `assigned_user_id` 必须属于同一租户（否则 `400 invalid_request`）；仅 owner 可分配，member 创建时携带（含 null）→ `400`，更新时携带 → `403 forbidden`。
+
+门户端点（`PortalAuth`，owner/member）：
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| POST | `/api/portal/v1/keys` | 创建 `{name, assigned_user_id?}`，`201` 返回 `{id,name,key,key_prefix,status,tenant_id,created_by,assigned_user_id,created_at}`；`key` 仅此一次 |
+| GET | `/api/portal/v1/keys?status&page&page_size&keyword` | owner 本租户全部；member 仅 `created_by=me OR assigned_user_id=me`；keyword 模糊匹配 name/key_prefix |
+| GET | `/api/portal/v1/keys/{id}` | `{key: KeySummary}`；不可见或跨租户 `404 not_found` |
+| PATCH | `/api/portal/v1/keys/{id}` | `{name?, status?, assigned_user_id?: uuid\|null}`；owner 任意字段；member 仅自己创建且仅 name/status，携带 assigned → `403`；可见但非自己创建 → `403`；不可见 → `404`；空/未知字段 `400` |
+| DELETE | `/api/portal/v1/keys/{id}` | owner 任意本租户；member 仅自己创建；可见无权 `403`、不可见 `404`；`204` |
+
+管理端点（`AdminAuth`，任意 active 管理员；只读 + 启停，无创建/删除/分配/改名）：
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/admin/v1/tenants/{id}/keys?status&page&page_size` | 同 `KeySummary` 列表；租户不存在 `404` |
+| PATCH | `/api/admin/v1/tenants/{id}/keys/{key_id}` | `{status}`（必填 active/disabled）；key 不属于该租户或不存在 `404`；返回更新后 `KeySummary` |
+
+- `KeySummary{id,name,key_prefix,status,created_by,created_by_name,assigned_user_id,assigned_user_name,last_used_at,created_at,updated_at}`（JOIN users 取创建者/分配对象显示名；永不返回 secret/key_hash）。
+- 权限矩阵：owner 可创建（可分配同租户用户/空）、查看全部、改名/启停/分配/取消分配/删除任意本租户 Key；member 可创建（不可分配）、可见 `created_by=me OR assigned_user_id=me`、仅可对自己创建的 Key 改名/启停/删除（不可分配）；可见但非自己创建 → `403 forbidden`；不可见/跨租户 → `404 not_found`。
+- 审计：`virtual_key_created`（name/key_prefix/assigned_user_id）、`virtual_key_updated`（changed_fields/name/status/assigned_user_id，admin 为 operator admin）、`virtual_key_deleted`（name/key_prefix），`target_type='virtual_key'`，带 `request_id` 与来源 `ip_address`；绝不含 key 明文或哈希。
 
 ## 优雅停机
 

@@ -26,6 +26,7 @@ import { formatAmountYuan } from '../../api/wallets';
 import { describeApiError, showApiError } from '../../app/feedback';
 import { EnableTenantModal } from './EnableTenantModal';
 import { TenantFormModal, type TenantFormValues } from './TenantFormModal';
+import { TenantKeysDrawer } from './TenantKeysDrawer';
 import { TenantMembersDrawer } from './TenantMembersDrawer';
 import { PAGE_SIZE_OPTIONS, TENANT_STATUS_LABELS } from './constants';
 
@@ -41,6 +42,7 @@ export function TenantsPage() {
   const [viewingMembers, setViewingMembers] = useState<TenantRecord | null>(
     null
   );
+  const [viewingKeys, setViewingKeys] = useState<TenantRecord | null>(null);
   const [enablingTenant, setEnablingTenant] = useState<TenantRecord | null>(
     null
   );
@@ -203,6 +205,13 @@ export function TenantsPage() {
           >
             成员
           </Button>
+          <Button
+            type="link"
+            size="small"
+            onClick={() => setViewingKeys(record)}
+          >
+            API Key
+          </Button>
           <Button type="link" size="small" onClick={() => setEditing(record)}>
             编辑
           </Button>
@@ -327,6 +336,10 @@ export function TenantsPage() {
       <TenantMembersDrawer
         tenant={viewingMembers}
         onClose={() => setViewingMembers(null)}
+      />
+      <TenantKeysDrawer
+        tenant={viewingKeys}
+        onClose={() => setViewingKeys(null)}
       />
       <EnableTenantModal
         tenant={enablingTenant}

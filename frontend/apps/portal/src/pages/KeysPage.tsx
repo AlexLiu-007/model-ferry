@@ -1,0 +1,610 @@
+import { CopyOutlined, PlusOutlined } from '@ant-design/icons';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Alert,
+  App,
+  Button,
+  Card,
+  Form,
+  Input,
+  Modal,
+  Popconfirm,
+  Select,
+  Space,
+  Table,
+  Tag,
+  Typography,
+  type TableProps
+} from 'antd';
+import dayjs from 'dayjs';
+import { useState } from 'react';
+import { PageContainer } from '@model-ferry/shared-ui';
+import {
+  listMembersRequest,
+  type TenantMemberRecord
+} from '../api/invites';
+import {
+  createKey,
+  deleteKey,
+  listKeys,
+  updateKey,
+  type CreatedKey,
+  type KeyStatus,
+  type KeySummary
+} from '../api/keys';
+import { describeApiError, showApiError } from '../app/feedback';
+import { useAuth } from '../auth/useAuth';
+
+const { Text } = Typography;
+
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
+
+const STATUS_META: Record<KeyStatus, { label: string; color: string }> = {
+  active: { label: '启用', color: 'green' },
+  disabled: { label: '停用', color: 'default' }
+};
+
+const STATUS_OPTIONS = (
+  Object.keys(STATUS_META) as KeyStatus[]
+).map((value) => ({ label: STATUS_META[value].label, value }));
+
+const formatTime = (value: string | null | undefined): string =>
+  value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '—';
+
+const memberOptions = (members: TenantMemberRecord[]) =>
+  members.map((member) => ({
+    label: `${member.display_name}（${member.email}）`,
+    value: member.id
+  }));
+
+const copySecret = async (secret: string): Promise<void> => {
+  if (!navigator.clipboard?.writeText) {
+    throw new Error('当前环境不支持自动复制，请手动复制密钥');
+  }
+  await navigator.clipboard.writeText(secret);
+};
+
+interface CreateKeyFormValues {
+  name: string;
+  assigned_user_id?: string;
+}
+
+function CreateKeyModal({
+  open,
+  isOwner,
+  members,
+  onClose
+}: {
+  open: boolean;
+  isOwner: boolean;
+  members: TenantMemberRecord[];
+  onClose: () => void;
+}) {
+  const { notification } = App.useApp();
+  const queryClient = useQueryClient();
+  const [form] = Form.useForm<CreateKeyFormValues>();
+  const [created, setCreated] = useState<CreatedKey | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const createMutation = useMutation({ mutationFn: createKey });
+
+  const handleClose = () => {
+    setCreated(null);
+    setCopied(false);
+    form.resetFields();
+    onClose();
+  };
+
+  const handleSubmit = async (values: CreateKeyFormValues) => {
+    try {
+      const result = await createMutation.mutateAsync({
+        name: values.name.trim(),
+        ...(isOwner && values.assigned_user_id
+          ? { assigned_user_id: values.assigned_user_id }
+          : {})
+      });
+      setCreated(result);
+      setCopied(false);
+      await queryClient.invalidateQueries({ queryKey: ['portal-keys'] });
+    } catch (error) {
+      showApiError(notification, error, '创建 API Key 失败');
+    }
+  };
+
+  const handleCopy = async () => {
+    if (!created) {
+      return;
+    }
+    try {
+      await copySecret(created.key);
+      setCopied(true);
+      notification.success({ message: '密钥已复制' });
+    } catch (error) {
+      notification.error({
+        message: '复制失败',
+        description: error instanceof Error ? error.message : undefined
+      });
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      title={created ? 'API Key 已创建' : '创建 API Key'}
+      okText={created ? '完成' : '创建'}
+      cancelText="取消"
+      confirmLoading={createMutation.isPending}
+      onOk={() => {
+        if (created) {
+          handleClose();
+        } else {
+          form.submit();
+        }
+      }}
+      onCancel={handleClose}
+      destroyOnHidden
+    >
+      {created ? (
+        <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+          <Alert
+            type="warning"
+            showIcon
+            message="该密钥仅显示一次，关闭后将无法再次查看，请立即保存。"
+          />
+          <Space.Compact style={{ width: '100%' }}>
+            <Input
+              readOnly
+              value={created.key}
+              aria-label="API Key"
+              style={{ fontFamily: 'monospace' }}
+            />
+            <Button
+              icon={<CopyOutlined aria-hidden="true" />}
+              onClick={() => void handleCopy()}
+            >
+              {copied ? '已复制' : '复制'}
+            </Button>
+          </Space.Compact>
+        </Space>
+      ) : (
+        <Form<CreateKeyFormValues>
+          form={form}
+          layout="vertical"
+          requiredMark={false}
+          preserve={false}
+          onFinish={handleSubmit}
+        >
+          <Form.Item
+            label="名称"
+            name="name"
+            rules={[
+              { required: true, whitespace: true, message: '请输入 Key 名称' },
+              { max: 64, message: '名称不能超过 64 个字符' }
+            ]}
+          >
+            <Input
+              maxLength={64}
+              autoComplete="off"
+              placeholder="例如 prod-gateway"
+              aria-label="Key 名称"
+            />
+          </Form.Item>
+          {isOwner && (
+            <Form.Item label="分配给成员（可选）" name="assigned_user_id">
+              <Select
+                allowClear
+                placeholder="不分配"
+                aria-label="分配给成员"
+                options={memberOptions(members)}
+              />
+            </Form.Item>
+          )}
+        </Form>
+      )}
+    </Modal>
+  );
+}
+
+function AssignKeyModal({
+  record,
+  members,
+  onClose
+}: {
+  record: KeySummary | null;
+  members: TenantMemberRecord[];
+  onClose: () => void;
+}) {
+  const { notification } = App.useApp();
+  const queryClient = useQueryClient();
+  const [assignee, setAssignee] = useState<string | undefined>(
+    record?.assigned_user_id ?? undefined
+  );
+
+  const assignMutation = useMutation({
+    mutationFn: (input: { id: string; assigned_user_id: string | null }) =>
+      updateKey(input.id, { assigned_user_id: input.assigned_user_id })
+  });
+
+  const handleSubmit = async () => {
+    if (!record) {
+      return;
+    }
+    try {
+      await assignMutation.mutateAsync({
+        id: record.id,
+        assigned_user_id: assignee ?? null
+      });
+      notification.success({
+        message: assignee ? '已分配 Key' : '已取消分配'
+      });
+      await queryClient.invalidateQueries({ queryKey: ['portal-keys'] });
+      onClose();
+    } catch (error) {
+      showApiError(notification, error, '更新分配失败');
+    }
+  };
+
+  return (
+    <Modal
+      open={record !== null}
+      title={record ? `分配 API Key · ${record.name}` : '分配 API Key'}
+      okText="保存"
+      cancelText="取消"
+      confirmLoading={assignMutation.isPending}
+      onOk={() => void handleSubmit()}
+      onCancel={onClose}
+      destroyOnHidden
+    >
+      <Space direction="vertical" size="small" style={{ width: '100%' }}>
+        <Text type="secondary">清空选择即取消分配。</Text>
+        <Select
+          allowClear
+          style={{ width: '100%' }}
+          placeholder="不分配"
+          aria-label="分配给成员"
+          value={assignee}
+          options={memberOptions(members)}
+          onChange={(value) => setAssignee(value ?? undefined)}
+        />
+      </Space>
+    </Modal>
+  );
+}
+
+function RenameKeyModal({
+  record,
+  onClose
+}: {
+  record: KeySummary | null;
+  onClose: () => void;
+}) {
+  const { notification } = App.useApp();
+  const queryClient = useQueryClient();
+  const [form] = Form.useForm<{ name: string }>();
+
+  const renameMutation = useMutation({
+    mutationFn: (input: { id: string; name: string }) =>
+      updateKey(input.id, { name: input.name })
+  });
+
+  const handleSubmit = async (values: { name: string }) => {
+    if (!record) {
+      return;
+    }
+    try {
+      await renameMutation.mutateAsync({
+        id: record.id,
+        name: values.name.trim()
+      });
+      notification.success({ message: '名称已更新' });
+      await queryClient.invalidateQueries({ queryKey: ['portal-keys'] });
+      onClose();
+    } catch (error) {
+      showApiError(notification, error, '更新名称失败');
+    }
+  };
+
+  return (
+    <Modal
+      open={record !== null}
+      title="修改 Key 名称"
+      okText="保存"
+      cancelText="取消"
+      confirmLoading={renameMutation.isPending}
+      onOk={() => form.submit()}
+      onCancel={onClose}
+      destroyOnHidden
+    >
+      <Form<{ name: string }>
+        form={form}
+        layout="vertical"
+        requiredMark={false}
+        preserve={false}
+        initialValues={{ name: record?.name ?? '' }}
+        onFinish={handleSubmit}
+      >
+        <Form.Item
+          label="名称"
+          name="name"
+          rules={[
+            { required: true, whitespace: true, message: '请输入 Key 名称' },
+            { max: 64, message: '名称不能超过 64 个字符' }
+          ]}
+        >
+          <Input
+            maxLength={64}
+            autoComplete="off"
+            aria-label="Key 名称"
+          />
+        </Form.Item>
+      </Form>
+    </Modal>
+  );
+}
+
+export function KeysPage() {
+  const { notification } = App.useApp();
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [status, setStatus] = useState<KeyStatus | undefined>(undefined);
+  const [searchText, setSearchText] = useState('');
+  const [keyword, setKeyword] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [assigning, setAssigning] = useState<KeySummary | null>(null);
+  const [renaming, setRenaming] = useState<KeySummary | null>(null);
+
+  const isOwner = user?.role === 'owner';
+
+  const listQuery = useQuery({
+    queryKey: ['portal-keys', page, pageSize, status, keyword],
+    queryFn: () =>
+      listKeys({ status, page, page_size: pageSize, keyword: keyword || undefined })
+  });
+
+  const membersQuery = useQuery({
+    queryKey: ['portal-members', 'all'],
+    queryFn: () => listMembersRequest({ page: 1, pageSize: 100 }),
+    enabled: isOwner
+  });
+
+  const statusMutation = useMutation({
+    mutationFn: (input: { id: string; status: KeyStatus }) =>
+      updateKey(input.id, { status: input.status })
+  });
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => deleteKey(id)
+  });
+
+  if (!user) {
+    return null;
+  }
+
+  const invalidateList = () =>
+    queryClient.invalidateQueries({ queryKey: ['portal-keys'] });
+
+  const handleToggleStatus = async (record: KeySummary) => {
+    const next: KeyStatus = record.status === 'active' ? 'disabled' : 'active';
+    try {
+      await statusMutation.mutateAsync({ id: record.id, status: next });
+      notification.success({
+        message: next === 'active' ? 'Key 已启用' : 'Key 已停用'
+      });
+      await invalidateList();
+    } catch (error) {
+      showApiError(notification, error, '更新 Key 状态失败');
+    }
+  };
+
+  const handleDelete = async (record: KeySummary) => {
+    try {
+      await deleteMutation.mutateAsync(record.id);
+      notification.success({ message: 'Key 已删除' });
+      await invalidateList();
+    } catch (error) {
+      showApiError(notification, error, '删除 Key 失败');
+    }
+  };
+
+  const columns: TableProps<KeySummary>['columns'] = [
+    { title: '名称', dataIndex: 'name', key: 'name' },
+    {
+      title: '前缀',
+      dataIndex: 'key_prefix',
+      key: 'key_prefix',
+      render: (value: string) => (
+        <Text code style={{ fontFamily: 'monospace' }}>
+          {value}
+        </Text>
+      )
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      key: 'status',
+      render: (value: KeyStatus) => {
+        const meta = STATUS_META[value];
+        return <Tag color={meta?.color}>{meta?.label ?? value}</Tag>;
+      }
+    },
+    { title: '创建者', dataIndex: 'created_by_name', key: 'created_by_name' },
+    {
+      title: '分配对象',
+      dataIndex: 'assigned_user_name',
+      key: 'assigned_user_name',
+      render: (value: string | null) => value ?? '—'
+    },
+    {
+      title: '最近使用',
+      dataIndex: 'last_used_at',
+      key: 'last_used_at',
+      render: (value: string | null) => formatTime(value)
+    },
+    {
+      title: '创建时间',
+      dataIndex: 'created_at',
+      key: 'created_at',
+      render: (value: string) => formatTime(value)
+    },
+    {
+      title: '操作',
+      key: 'actions',
+      render: (_, record) => {
+        const manageable = isOwner || record.created_by === user.id;
+        if (!manageable) {
+          return <Text type="secondary">只读（分配给您的 Key）</Text>;
+        }
+        return (
+          <Space size="small">
+            <Button
+              type="link"
+              size="small"
+              onClick={() => void handleToggleStatus(record)}
+            >
+              {record.status === 'active' ? '停用' : '启用'}
+            </Button>
+            <Button
+              type="link"
+              size="small"
+              onClick={() => setRenaming(record)}
+            >
+              改名
+            </Button>
+            {isOwner && (
+              <Button
+                type="link"
+                size="small"
+                onClick={() => setAssigning(record)}
+              >
+                分配
+              </Button>
+            )}
+            <Popconfirm
+              title="确认删除该 Key？"
+              description="删除后使用该密钥的调用将立即失效，且不可恢复"
+              okText="删除"
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              onConfirm={() => handleDelete(record)}
+            >
+              <Button type="link" size="small" danger>
+                删除
+              </Button>
+            </Popconfirm>
+          </Space>
+        );
+      }
+    }
+  ];
+
+  const listError = listQuery.isError
+    ? describeApiError(listQuery.error, '加载 API Key 列表失败')
+    : null;
+
+  const members = membersQuery.data?.items ?? [];
+
+  return (
+    <PageContainer
+      title="API Key"
+      subtitle="管理租户 API Key；密钥明文仅在创建时显示一次"
+      extra={
+        <Button
+          type="primary"
+          icon={<PlusOutlined aria-hidden="true" />}
+          onClick={() => setCreateOpen(true)}
+        >
+          创建 Key
+        </Button>
+      }
+    >
+      <Card
+        title="租户 API Key"
+        className="portal-card"
+        extra={
+          <Space size="small">
+            <Select
+              allowClear
+              value={status}
+              placeholder="状态"
+              aria-label="筛选 Key 状态"
+              options={STATUS_OPTIONS}
+              style={{ width: 120 }}
+              onChange={(value) => {
+                setStatus(value);
+                setPage(1);
+              }}
+            />
+            <Input.Search
+              allowClear
+              value={searchText}
+              onChange={(event) => setSearchText(event.target.value)}
+              onSearch={(value) => {
+                setKeyword(value.trim());
+                setPage(1);
+              }}
+              placeholder="搜索名称或前缀"
+              aria-label="搜索 API Key"
+              enterButton="搜索"
+              style={{ width: 280 }}
+            />
+          </Space>
+        }
+      >
+        <Text type="secondary">
+          租户管理员可管理本租户全部 Key；成员可管理自己创建的 Key，分配给自己的 Key 仅可查看。
+        </Text>
+        {listError && (
+          <Alert
+            className="portal-error"
+            type="error"
+            showIcon
+            message={listError.message}
+            description={listError.description}
+          />
+        )}
+        <Table<KeySummary>
+          rowKey="id"
+          columns={columns}
+          dataSource={listQuery.data?.items ?? []}
+          loading={listQuery.isFetching}
+          locale={{ emptyText: '暂无 API Key' }}
+          pagination={{
+            current: page,
+            pageSize,
+            total: listQuery.data?.total ?? 0,
+            showSizeChanger: true,
+            pageSizeOptions: PAGE_SIZE_OPTIONS,
+            showTotal: (total) => `共 ${total} 条`,
+            onChange: (nextPage, nextPageSize) => {
+              if (nextPageSize !== pageSize) {
+                setPageSize(nextPageSize);
+                setPage(1);
+              } else {
+                setPage(nextPage);
+              }
+            }
+          }}
+        />
+      </Card>
+      <CreateKeyModal
+        open={createOpen}
+        isOwner={isOwner}
+        members={members}
+        onClose={() => setCreateOpen(false)}
+      />
+      <AssignKeyModal
+        key={assigning?.id ?? 'none'}
+        record={assigning}
+        members={members}
+        onClose={() => setAssigning(null)}
+      />
+      <RenameKeyModal
+        key={renaming?.id ?? 'none'}
+        record={renaming}
+        onClose={() => setRenaming(null)}
+      />
+    </PageContainer>
+  );
+}

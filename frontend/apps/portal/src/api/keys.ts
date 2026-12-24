@@ -1,0 +1,110 @@
+import { httpClient } from './http';
+
+export type KeyStatus = 'active' | 'disabled';
+
+export interface KeySummary {
+  id: string;
+  name: string;
+  key_prefix: string;
+  status: KeyStatus;
+  created_by: string;
+  created_by_name: string;
+  assigned_user_id: string | null;
+  assigned_user_name: string | null;
+  last_used_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KeyListResponse {
+  items: KeySummary[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface KeyListParams {
+  status?: KeyStatus;
+  page?: number;
+  page_size?: number;
+  keyword?: string;
+}
+
+export interface CreatedKey {
+  id: string;
+  name: string;
+  key: string;
+  key_prefix: string;
+  status: KeyStatus;
+  tenant_id: string;
+  created_by: string;
+  assigned_user_id: string | null;
+  created_at: string;
+}
+
+export interface KeyDetailResponse {
+  key: KeySummary;
+}
+
+export interface CreateKeyInput {
+  name: string;
+  assigned_user_id?: string;
+}
+
+export interface UpdateKeyInput {
+  name?: string;
+  status?: KeyStatus;
+  assigned_user_id?: string | null;
+}
+
+const KEYS_PATH = '/api/portal/v1/keys';
+
+const toQuery = (params: Record<string, string | undefined>): string => {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value) {
+      query.set(key, value);
+    }
+  }
+  return query.toString();
+};
+
+export const listKeys = ({
+  status,
+  page,
+  page_size,
+  keyword
+}: KeyListParams = {}): Promise<KeyListResponse> =>
+  httpClient.request<KeyListResponse>(
+    `${KEYS_PATH}?${toQuery({
+      status,
+      page: String(page ?? 1),
+      page_size: String(page_size ?? 20),
+      keyword
+    })}`
+  );
+
+export const createKey = (input: CreateKeyInput): Promise<CreatedKey> =>
+  httpClient.request<CreatedKey>(KEYS_PATH, {
+    method: 'POST',
+    body: input
+  });
+
+export const getKey = (id: string): Promise<KeyDetailResponse> =>
+  httpClient.request<KeyDetailResponse>(
+    `${KEYS_PATH}/${encodeURIComponent(id)}`
+  );
+
+export const updateKey = (
+  id: string,
+  input: UpdateKeyInput
+): Promise<KeySummary> =>
+  httpClient.request<KeySummary>(`${KEYS_PATH}/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: input
+  });
+
+export const deleteKey = (id: string): Promise<void> =>
+  httpClient.request<void>(`${KEYS_PATH}/${encodeURIComponent(id)}`, {
+    method: 'DELETE'
+  });
