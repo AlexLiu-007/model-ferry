@@ -2,6 +2,7 @@ import { httpClient } from './http';
 
 export type MemberRole = 'owner' | 'member';
 export type MemberStatus = 'active' | 'disabled';
+export type DisabledReason = 'manual' | 'tenant_disabled';
 
 export interface TenantMemberRecord {
   id: string;
@@ -9,6 +10,7 @@ export interface TenantMemberRecord {
   display_name: string;
   role: MemberRole;
   status: MemberStatus;
+  disabled_reason: DisabledReason | null;
   registered_at: string;
   last_login_at: string | null;
 }

@@ -13,6 +13,7 @@ pub struct UserSummary {
     pub role: String,
     pub registered_via: String,
     pub status: String,
+    pub disabled_reason: Option<String>,
     pub registered_at: DateTime<Utc>,
     pub last_login_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
@@ -26,6 +27,7 @@ pub struct TenantMemberSummary {
     pub display_name: String,
     pub role: String,
     pub status: String,
+    pub disabled_reason: Option<String>,
     pub registered_at: DateTime<Utc>,
     pub last_login_at: Option<DateTime<Utc>>,
 }
@@ -39,8 +41,8 @@ fn like_pattern(keyword: &str) -> String {
 }
 
 const SUMMARY_SELECT: &str = "SELECT u.id, u.tenant_id, t.name AS tenant_name, u.email, \
-     u.display_name, u.role, u.registered_via, u.status, u.registered_at, u.last_login_at, \
-     u.created_at, u.updated_at \
+     u.display_name, u.role, u.registered_via, u.status, u.disabled_reason, u.registered_at, \
+     u.last_login_at, u.created_at, u.updated_at \
      FROM users u JOIN tenants t ON t.id = u.tenant_id";
 
 pub async fn count_users(
@@ -116,7 +118,8 @@ pub async fn list_tenant_members(
 ) -> Result<Vec<TenantMemberSummary>, sqlx::Error> {
     let pattern = keyword.map(like_pattern);
     sqlx::query_as::<_, TenantMemberSummary>(
-        "SELECT u.id, u.email, u.display_name, u.role, u.status, u.registered_at, u.last_login_at \
+        "SELECT u.id, u.email, u.display_name, u.role, u.status, u.disabled_reason, \
+                u.registered_at, u.last_login_at \
          FROM users u \
          WHERE u.tenant_id = $1 \
            AND ($2::text IS NULL OR u.email ILIKE $2 OR u.display_name ILIKE $2) \
@@ -188,14 +191,16 @@ pub async fn update_user(
     connection: &mut PgConnection,
     id: Uuid,
     status: &str,
+    disabled_reason: Option<&str>,
 ) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar(
-        "UPDATE users SET status = $2, updated_at = now() \
+        "UPDATE users SET status = $2, disabled_reason = $3, updated_at = now() \
          WHERE id = $1 \
          RETURNING id",
     )
     .bind(id)
     .bind(status)
+    .bind(disabled_reason)
     .fetch_optional(connection)
     .await
 }

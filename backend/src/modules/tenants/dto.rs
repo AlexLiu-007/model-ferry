@@ -1,5 +1,8 @@
 use crate::modules::tenants::repository::TenantSummary;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use sqlx::FromRow;
+use uuid::Uuid;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,6 +32,8 @@ pub struct UpdateTenantRequest {
     pub remark: Option<String>,
     #[serde(default)]
     pub status: Option<String>,
+    #[serde(default)]
+    pub restore_user_ids: Option<Vec<Uuid>>,
 }
 
 impl UpdateTenantRequest {
@@ -39,6 +44,7 @@ impl UpdateTenantRequest {
             || self.contact_phone.is_some()
             || self.remark.is_some()
             || self.status.is_some()
+            || self.restore_user_ids.is_some()
     }
 }
 
@@ -56,4 +62,20 @@ pub struct TenantListResponse {
     pub total: i64,
     pub page: i64,
     pub page_size: i64,
+}
+
+#[derive(Clone, Debug, FromRow, Serialize)]
+pub struct DisabledUserItem {
+    pub id: Uuid,
+    pub email: String,
+    pub display_name: String,
+    pub role: String,
+    pub status: String,
+    pub disabled_reason: Option<String>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Serialize)]
+pub struct DisabledUsersResponse {
+    pub items: Vec<DisabledUserItem>,
 }

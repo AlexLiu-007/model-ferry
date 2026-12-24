@@ -81,7 +81,7 @@ openssl pkcs8 -topk8 -nocrypt -in login.pem -outform DER | openssl base64 -A
 cargo run -p mf-admin -- migrate
 ```
 
-`migrate` 子命令执行迁移后退出，不启动 HTTP。设置 `DB_AUTO_MIGRATE=false` 可关闭启动自动迁移。当前内嵌迁移版本为 `0001~0007`：`0007_portal_registration.sql` 为 `users` 补充门户登录/注册字段与每租户唯一 owner 索引，新增 `tenant_member_invites`、`portal_sessions` 两表并扩展凭证 purpose；已应用的 `0001~0006` 不再修改。
+`migrate` 子命令执行迁移后退出，不启动 HTTP。设置 `DB_AUTO_MIGRATE=false` 可关闭启动自动迁移。当前内嵌迁移版本为 `0001~0008`：`0007_portal_registration.sql` 为 `users` 补充门户登录/注册字段与每租户唯一 owner 索引，新增 `tenant_member_invites`、`portal_sessions` 两表并扩展凭证 purpose；`0008_user_disabled_reason.sql` 为 `users` 增加可空的 `disabled_reason`（`manual`/`tenant_disabled`）及中文注释；已应用的 `0001~0007` 不再修改。
 
 `migrate` 不会创建管理员。`serve` 启动时在迁移步骤完成后检查 `admin_users`：仅当表为空时创建一个 `role=super_admin`、`status=active`、显示名为 `超级管理员` 的管理员，用户名、邮箱和密码取 `ADMIN_INITIAL_*` 或对应的内置默认值。邮箱按输入原样保存，密码以带随机盐的 Argon2id PHC 字符串写入 `password_hash`，并在同一事务内写入 `admin_seeded` 审计（`detail.source=auto_init`）。重复启动或表非空时跳过并输出说明日志；修改环境变量不会覆盖既有管理员。启动日志不包含初始密码或哈希。
 
@@ -246,11 +246,11 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 
 `/api/admin/v1/tenants`、`/api/admin/v1/users`、`/api/admin/v1/wallets` 使用 Bearer 管理员会话，**任意 active 管理员（`admin` 或 `super_admin`）**均可访问；未登录返回 `401 unauthorized`。列表统一返回 `{"items","total","page","page_size"}`，`page` 默认 1、`page_size` 默认 20 且上限 100，按 `created_at DESC, id DESC` 排序。请求体使用 `deny_unknown_fields`，未知字段返回 `400 invalid_request`。
 
-- **租户**：`GET /tenants`（`keyword` 匹配 name/slug，`status` 过滤）、`GET/PATCH/DELETE /tenants/{id}`。建租户 + 零余额钱包的服务函数保留供门户注册复用，但管理端不再提供 `POST /tenants`（返回 405）。删除守卫：存在用户、存在账本记录、或钱包 `balance`/`frozen` 非零时返回 `409 conflict`，否则事务内先删钱包再删租户并返回 204。
-- **用户**：C 端租户用户，与管理端 `admin_users` 隔离；租户由门户开放注册创建，成员由租户 owner 邀请注册，管理端不再创建用户（`POST /users` 返回 405）。`GET /users`（`tenant_id`/`status`/`keyword`，items 带 `tenant_name`、`role`、`registered_via`、`registered_at`、`last_login_at`）、`GET /users/{id}`、`DELETE /users/{id}`（前端不暴露；被 `quota_ledger.user_id` 引用时返回 `409 conflict`）。`PATCH /users/{id}` 仅接受 `{"status":"active|disabled"}`，携带其它字段（如 `email`、`display_name`、`tenant_id`）返回 `400 invalid_request`。
+- **租户**：`GET /tenants`（`keyword` 匹配 name/slug，`status` 过滤）、`GET/PATCH/DELETE /tenants/{id}`、`GET /tenants/{id}/disabled-users`（该租户 `status='disabled'` 用户，`tenant_disabled` 在前、`manual` 在后，再按邮箱）。建租户 + 零余额钱包的服务函数保留供门户注册复用，但管理端不再提供 `POST /tenants`（返回 405）。`PATCH /tenants/{id}` 的 `status` 实际变更时同事务处理成员：`active→disabled` 将该租户全部 `active` 用户置 `disabled` 且 `disabled_reason='tenant_disabled'`（原本手动禁用者不覆盖）；`disabled→active` 可带 `restore_user_ids`，先校验 id 全部属于该租户（否则 `400 invalid_request` 并回滚），仅将所选且当前 `disabled` 的用户恢复为 `active` 并清空原因；未提供或空数组不恢复，同状态变更不级联/不恢复。删除守卫：存在用户、存在账本记录、或钱包 `balance`/`frozen` 非零时返回 `409 conflict`，否则事务内先删钱包再删租户并返回 204。
+- **用户**：C 端租户用户，与管理端 `admin_users` 隔离；租户由门户开放注册创建，成员由租户 owner 邀请注册，管理端不再创建用户（`POST /users` 返回 405）。`GET /users`（`tenant_id`/`status`/`keyword`，items 带 `tenant_name`、`role`、`registered_via`、`status`、`disabled_reason`、`registered_at`、`last_login_at`）、`GET /users/{id}`、`DELETE /users/{id}`（前端不暴露；被 `quota_ledger.user_id` 引用时返回 `409 conflict`）。`PATCH /users/{id}` 仅接受 `{"status":"active|disabled"}`，携带其它字段（如 `email`、`display_name`、`tenant_id`）返回 `400 invalid_request`；手动禁用写 `disabled_reason='manual'`，启用清空原因。
 - **钱包 / 账本（只读）**：`GET /wallets`（`tenant_id`/`currency` 过滤）、`GET /tenants/{id}/wallet`、`GET /tenants/{id}/wallet/ledger`（`created_at DESC, id DESC` 分页）。**本 REQ 不提供任何余额或账本写接口**。
 - **账本追加**：`modules/wallets/ledger.rs::append_entry(tx, entry)` 是钱包余额的唯一写入路径：钱包行 `FOR UPDATE` 锁定后，先 `INSERT quota_ledger ... ON CONFLICT (idempotency_key) DO NOTHING`，幂等命中不重复入账、返回既有账本行与当前钱包；成功插入才 `UPDATE wallets` 加余额、`version + 1`、刷新 `updated_at` 并回填 `balance_after`。`amount` 不可为 0，任意时刻满足 `wallets.balance = SUM(quota_ledger.amount)`（按钱包）。REQ-008 充值审核/调账复用此函数。
-- **审计**：写接口在同一事务写 `audit_logs`：`tenant_created/tenant_updated/tenant_deleted`、`user_created/user_updated/user_deleted`，`target_type` 为 `tenant`/`user`，含 `request_id` 与来源 `ip_address`，`detail` 仅记录名称/slug/邮箱/变更字段名，不含敏感信息。
+- **审计**：写接口在同一事务写 `audit_logs`：`tenant_created/tenant_updated/tenant_deleted/tenant_disabled/tenant_enabled/users_restored`、`user_created/user_updated/user_deleted`，`target_type` 为 `tenant`/`user`，含 `request_id` 与来源 `ip_address`；级联/恢复 detail 记录 `cascaded_users`、`user_ids`、`restored`，`user_updated` 记录 `disabled_reason`，不含敏感信息。
 
 ## 门户 API（`/api/portal/v1`）
 
@@ -272,7 +272,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 |------|------|------|
 | GET | `/api/portal/v1/auth/me` | 当前用户与租户信息 |
 | POST | `/api/portal/v1/auth/logout` | 撤销当前会话，`204` |
-| GET | `/api/portal/v1/tenant/members` | 本租户成员分页列表（仅 owner） |
+| GET | `/api/portal/v1/tenant/members` | 本租户成员分页列表（仅 owner），items 含 `disabled_reason` |
 | POST | `/api/portal/v1/tenant/member-invites` | owner 邀请未注册邮箱（默认 7 天，3600~2592000 秒），`201 {id,email,token,url,expires_at}`；token 仅在本次响应返回 |
 | GET | `/api/portal/v1/tenant/member-invites` | 邀请记录分页（不含 token，仅 owner） |
 | DELETE | `/api/portal/v1/tenant/member-invites/{id}` | 撤销 pending/expired 邀请 `204`；accepted 返回 `409 conflict` |

@@ -1,4 +1,5 @@
 import { httpClient } from './http';
+import type { DisabledReason } from './tenants';
 
 export type UserStatus = 'active' | 'disabled';
 export type UserRole = 'owner' | 'member';
@@ -13,6 +14,7 @@ export interface UserRecord {
   role: UserRole;
   registered_via: RegisteredVia;
   status: UserStatus;
+  disabled_reason: DisabledReason | null;
   registered_at: string;
   last_login_at: string | null;
   created_at: string;

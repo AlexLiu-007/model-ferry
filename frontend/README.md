@@ -144,8 +144,8 @@ npm run dev:portal
 |---|---|---|
 | `/login` | 仅未登录；已有有效会话自动回 `/` | 管理员登录 |
 | `/` | 需要登录 | 仪表盘：真实欢迎/角色、会话与账号状态、快捷入口（修改密码；超管另有管理员账号管理）与最近活动空态 |
-| `/tenants` | 需要登录（任意 active 管理员） | 租户管理（列表、keyword/status 筛选、分页、编辑、启停、删除、只读成员抽屉；无新建入口，删除冲突展示后端原因） |
-| `/users` | 需要登录（任意 active 管理员） | 用户管理（只读列表、租户/状态/关键词筛选、分页、启停开关；展示角色与注册时间，无新建/编辑/删除入口；PATCH 仅提交 `status`） |
+| `/tenants` | 需要登录（任意 active 管理员） | 租户管理（列表、keyword/status 筛选、分页、编辑、启停、删除、只读成员抽屉；停用前确认会连带禁用启用中成员，启用弹窗列出被禁用成员并按默认勾选规则选择恢复；无新建入口，删除冲突展示后端原因） |
+| `/users` | 需要登录（任意 active 管理员） | 用户管理（只读列表、租户/状态/关键词筛选、分页、启停开关；展示角色、注册时间与禁用原因标签（手动禁用/租户禁用连带/—），无新建/编辑/删除入口；PATCH 仅提交 `status`） |
 | `/wallets` | 需要登录（任意 active 管理员） | 钱包列表（余额/冻结/信用额度/版本，金额只读格式化为元）与账本只读抽屉；无任何余额修改入口 |
 | `/admin-users` | 需要登录且 `role=super_admin`；普通 `admin` 显示 403「仅超级管理员可访问」且不请求账号列表 | 管理员账号管理（列表、搜索、分页、新增、编辑、启停、重置密码） |
 | `/recharges`、`/channels`、`/models`、`/usage-logs`、`/settings` | 需要登录 | “开发中”占位页 |
@@ -176,7 +176,7 @@ npm run dev:portal
 | `/register?token=...` | 仅未登录 | 成员邀请注册；成功后跳 `/login` |
 | `/login` | 仅未登录 | 邮箱 + 密码（凭证信封，purpose=`portal_login`）；成功存 `mf_portal_token` 并进入 `/` |
 | `/` | 需要登录 | 租户概览：租户名/标识/状态、角色（owner/member）、显示名、邮箱；owner 显示「成员管理」入口 |
-| `/members` | 需要登录且 `role=owner`；member 显示无权限提示且不请求数据 | 租户成员只读列表（分页/搜索）；「邀请成员」弹窗（生成链接、展示过期时间、复制）；邀请记录（pending/accepted/revoked/expired）与撤销（仅 pending/expired） |
+| `/members` | 需要登录且 `role=owner`；member 显示无权限提示且不请求数据 | 租户成员只读列表（分页/搜索，展示禁用原因标签）；「邀请成员」弹窗（生成链接、展示过期时间、`Space.Compact` 复制输入框）；邀请记录（pending/accepted/revoked/expired）与撤销（仅 pending/expired） |
 
 portal 接口（`/api/portal/v1`）：`GET /auth/credential-challenge?purpose=tenant_register|member_register|portal_login`、`POST /auth/register/tenant`、`GET /auth/registration-info?token=`、`POST /auth/register/member`、`POST /auth/login`、`GET /auth/me`、`POST /auth/logout`、`GET /tenant/members`、`GET/POST /tenant/member-invites`、`DELETE /tenant/member-invites/{id}`。错误体沿用统一 `{error:{code,message,request_id}}`，公开端点限流超限返回 429 `too_many_requests`。
 
@@ -218,7 +218,7 @@ npm run preview:admin
 
 - `npm run typecheck`：严格的 TypeScript 检查，包含测试与 Vite 配置。
 - `npm run lint`：ESLint flat config，开启 typescript-eslint、react-hooks、`no-console`（禁止 `console.log`）、`no-debugger` 与未使用变量检查。
-- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 15 条测试：
+- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 18 条测试：
   1. 登录失败展示后端 message、错误码与 request_id，按钮恢复；随后成功写入 token 并进入仪表盘；
   2. 未登录守卫重定向 `/login`，已有 token 通过 `/auth/me` 恢复用户并离开登录页；
   3. 登出请求携带 Bearer，清理 token、用户与 React Query 缓存后回到登录页；
@@ -233,7 +233,10 @@ npm run preview:admin
   12. 金额最小单位格式化为元；
   13. 账本抽屉只读展示流水与分页；
   14. 钱包页只读展示余额且无余额修改入口；
-  15. REQ-017 管理端收敛：租户页无新建入口且可查看只读成员，用户页无新建/编辑/删除、展示角色与注册时间，启停仅 PATCH `{status}`。
+  15. REQ-017 管理端收敛：租户页无新建入口且可查看只读成员，用户页无新建/编辑/删除、展示角色与注册时间，启停仅 PATCH `{status}`；
+  16. 停用租户前展示连带禁用与手动禁用不受影响的固定确认文案；
+  17. 启用租户弹窗默认只勾选租户禁用连带成员，提交所选恢复 id（含 `restore_user_ids`）；
+  18. 用户页以标签展示手动禁用与租户禁用连带原因。
 - `npm run test:portal`：Vitest + jsdom + Testing Library 共 3 条测试：
   1. 租户注册表单校验必填与密码确认，并仅提交加密凭证信封（含 WebCrypto 往返解密）；
   2. 邀请链接有效时预填只读邮箱，无效时提示并隐藏表单；

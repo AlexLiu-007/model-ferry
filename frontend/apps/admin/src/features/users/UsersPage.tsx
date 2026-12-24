@@ -105,6 +105,20 @@ export function UsersPage() {
       )
     },
     {
+      title: '禁用原因',
+      dataIndex: 'disabled_reason',
+      key: 'disabled_reason',
+      render: (value: UserRecord['disabled_reason']) => {
+        if (value === 'manual') {
+          return <Tag>手动禁用</Tag>;
+        }
+        if (value === 'tenant_disabled') {
+          return <Tag color="orange">租户禁用连带</Tag>;
+        }
+        return '—';
+      }
+    },
+    {
       title: '注册时间',
       dataIndex: 'registered_at',
       key: 'registered_at',

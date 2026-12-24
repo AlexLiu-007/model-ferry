@@ -1,6 +1,7 @@
 import { httpClient } from './http';
 
 export type TenantStatus = 'active' | 'disabled';
+export type DisabledReason = 'manual' | 'tenant_disabled';
 
 export interface TenantRecord {
   id: string;
@@ -36,6 +37,21 @@ export interface UpdateTenantInput {
   contact_phone?: string;
   remark?: string;
   status?: TenantStatus;
+  restore_user_ids?: string[];
+}
+
+export interface DisabledUserItem {
+  id: string;
+  email: string;
+  display_name: string;
+  role: 'owner' | 'member';
+  status: TenantStatus;
+  disabled_reason: DisabledReason | null;
+  updated_at: string;
+}
+
+export interface DisabledUsersResponse {
+  items: DisabledUserItem[];
 }
 
 export const TENANTS_PATH = '/api/admin/v1/tenants';
@@ -77,3 +93,10 @@ export const deleteTenantRequest = (id: string): Promise<void> =>
   httpClient.request<void>(`${TENANTS_PATH}/${encodeURIComponent(id)}`, {
     method: 'DELETE'
   });
+
+export const listDisabledTenantUsers = (
+  id: string
+): Promise<DisabledUsersResponse> =>
+  httpClient.request<DisabledUsersResponse>(
+    `${TENANTS_PATH}/${encodeURIComponent(id)}/disabled-users`
+  );

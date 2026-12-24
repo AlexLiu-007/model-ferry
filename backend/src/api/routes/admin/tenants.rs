@@ -18,6 +18,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/", get(list))
         .route("/{id}", get(find).patch(update).delete(delete_tenant))
+        .route("/{id}/disabled-users", get(disabled_users))
 }
 
 async fn list(
@@ -58,6 +59,22 @@ async fn find(
     let service = TenantsService::new(&state);
     match service.find(tenant_id).await {
         Ok(found) => Json(found).into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
+}
+
+async fn disabled_users(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    _admin: AdminAuth,
+    path: Result<Path<Uuid>, PathRejection>,
+) -> Response {
+    let Ok(Path(tenant_id)) = path else {
+        return DomainError::InvalidRequest.into_response(&request_id.0);
+    };
+    let service = TenantsService::new(&state);
+    match service.disabled_users(tenant_id).await {
+        Ok(response) => Json(response).into_response(),
         Err(error) => error.into_response(&request_id.0),
     }
 }

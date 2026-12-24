@@ -1,13 +1,43 @@
 use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
 use crate::modules::common::{is_unique_violation, DomainError};
-use crate::modules::tenants::dto::{CreateTenantRequest, TenantListResponse, UpdateTenantRequest};
+use crate::modules::tenants::dto::{
+    CreateTenantRequest, DisabledUsersResponse, TenantListResponse, UpdateTenantRequest,
+};
 use crate::modules::tenants::repository::{self, NewTenant, TenantSummary};
 use crate::modules::tenants::validation;
 use crate::state::AppState;
-use serde_json::json;
+use serde_json::{json, Value};
 use sqlx::{PgConnection, PgPool};
+use std::collections::HashSet;
 use std::net::IpAddr;
 use uuid::Uuid;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TenantStatusChange {
+    DisableCascade,
+    EnableRestore,
+    Unchanged,
+}
+
+pub fn classify_status_change(current: &str, next: Option<&str>) -> TenantStatusChange {
+    match next {
+        Some("disabled") if current != "disabled" => TenantStatusChange::DisableCascade,
+        Some("active") if current == "disabled" => TenantStatusChange::EnableRestore,
+        _ => TenantStatusChange::Unchanged,
+    }
+}
+
+pub fn normalize_restore_ids(ids: &[Uuid]) -> Vec<Uuid> {
+    let mut seen = HashSet::with_capacity(ids.len());
+    ids.iter().copied().filter(|id| seen.insert(*id)).collect()
+}
+
+pub fn users_restored_detail(user_ids: &[Uuid], restored: u64) -> Value {
+    json!({
+        "user_ids": user_ids.iter().map(Uuid::to_string).collect::<Vec<_>>(),
+        "restored": restored,
+    })
+}
 
 pub async fn insert_tenant_with_wallet(
     connection: &mut PgConnection,
@@ -148,6 +178,21 @@ impl TenantsService {
         Ok(created)
     }
 
+    pub async fn disabled_users(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<DisabledUsersResponse, DomainError> {
+        let mut connection = self.pool.acquire().await.map_err(DomainError::internal)?;
+        repository::find_tenant(&mut connection, tenant_id)
+            .await
+            .map_err(DomainError::internal)?
+            .ok_or(DomainError::NotFound)?;
+        let items = repository::list_disabled_users(&mut connection, tenant_id)
+            .await
+            .map_err(DomainError::internal)?;
+        Ok(DisabledUsersResponse { items })
+    }
+
     pub async fn update(
         &self,
         actor_id: Uuid,
@@ -185,10 +230,25 @@ impl TenantsService {
             }
         }
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
-        repository::find_tenant_for_update(&mut transaction, target_id)
+        let current = repository::find_tenant_for_update(&mut transaction, target_id)
             .await
             .map_err(DomainError::internal)?
             .ok_or(DomainError::NotFound)?;
+        let transition = classify_status_change(&current.status, request.status.as_deref());
+        let restore_ids = request
+            .restore_user_ids
+            .as_deref()
+            .map(normalize_restore_ids)
+            .unwrap_or_default();
+        if transition == TenantStatusChange::EnableRestore && !restore_ids.is_empty() {
+            let matched =
+                repository::count_tenant_users_by_ids(&mut transaction, target_id, &restore_ids)
+                    .await
+                    .map_err(DomainError::internal)?;
+            if matched != restore_ids.len() as i64 {
+                return Err(DomainError::InvalidRequest);
+            }
+        }
         if let Some(slug) = &request.slug {
             if repository::slug_exists_for_other_tenant(&mut transaction, Some(target_id), slug)
                 .await
@@ -229,13 +289,16 @@ impl TenantsService {
         if request.status.is_some() {
             changed_fields.push("status");
         }
+        if request.restore_user_ids.is_some() {
+            changed_fields.push("restore_user_ids");
+        }
         let target_id_string = updated.id.to_string();
         let audit = AuditEntry {
             actor_type: "admin",
             actor_id: Some(actor_id),
             action: "tenant_updated",
             target_type: "tenant",
-            target_id: Some(target_id_string),
+            target_id: Some(target_id_string.clone()),
             detail: json!({ "name": &updated.name, "slug": &updated.slug, "changed_fields": changed_fields }),
             request_id: Some(request_id),
             ip_address: client_ip,
@@ -243,6 +306,67 @@ impl TenantsService {
         insert_audit_on(&mut transaction, &audit)
             .await
             .map_err(DomainError::internal)?;
+        match transition {
+            TenantStatusChange::DisableCascade => {
+                let cascaded_users = repository::disable_active_users(&mut transaction, target_id)
+                    .await
+                    .map_err(DomainError::internal)?;
+                let cascade_audit = AuditEntry {
+                    actor_type: "admin",
+                    actor_id: Some(actor_id),
+                    action: "tenant_disabled",
+                    target_type: "tenant",
+                    target_id: Some(target_id_string.clone()),
+                    detail: json!({
+                        "slug": &updated.slug,
+                        "cascaded_users": cascaded_users,
+                    }),
+                    request_id: Some(request_id),
+                    ip_address: client_ip,
+                };
+                insert_audit_on(&mut transaction, &cascade_audit)
+                    .await
+                    .map_err(DomainError::internal)?;
+            }
+            TenantStatusChange::EnableRestore => {
+                let enable_audit = AuditEntry {
+                    actor_type: "admin",
+                    actor_id: Some(actor_id),
+                    action: "tenant_enabled",
+                    target_type: "tenant",
+                    target_id: Some(target_id_string.clone()),
+                    detail: json!({ "slug": &updated.slug }),
+                    request_id: Some(request_id),
+                    ip_address: client_ip,
+                };
+                insert_audit_on(&mut transaction, &enable_audit)
+                    .await
+                    .map_err(DomainError::internal)?;
+                if !restore_ids.is_empty() {
+                    let restored = repository::restore_disabled_users(
+                        &mut transaction,
+                        target_id,
+                        &restore_ids,
+                    )
+                    .await
+                    .map_err(DomainError::internal)?;
+                    let restore_audit = AuditEntry {
+                        actor_type: "admin",
+                        actor_id: Some(actor_id),
+                        action: "users_restored",
+                        target_type: "tenant",
+                        target_id: Some(target_id_string.clone()),
+                        detail: users_restored_detail(&restore_ids, restored),
+                        request_id: Some(request_id),
+                        ip_address: client_ip,
+                    };
+                    insert_audit_on(&mut transaction, &restore_audit)
+                        .await
+                        .map_err(DomainError::internal)?;
+                }
+            }
+            TenantStatusChange::Unchanged => {}
+        }
         let refreshed = repository::find_tenant(&mut transaction, target_id)
             .await
             .map_err(DomainError::internal)?
@@ -291,5 +415,78 @@ impl TenantsService {
             .map_err(DomainError::internal)?;
         transaction.commit().await.map_err(DomainError::internal)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_status_transitions() {
+        assert_eq!(
+            classify_status_change("active", Some("disabled")),
+            TenantStatusChange::DisableCascade
+        );
+        assert_eq!(
+            classify_status_change("disabled", Some("active")),
+            TenantStatusChange::EnableRestore
+        );
+        assert_eq!(
+            classify_status_change("disabled", Some("disabled")),
+            TenantStatusChange::Unchanged
+        );
+        assert_eq!(
+            classify_status_change("active", Some("active")),
+            TenantStatusChange::Unchanged
+        );
+        assert_eq!(
+            classify_status_change("disabled", None),
+            TenantStatusChange::Unchanged
+        );
+    }
+
+    #[test]
+    fn normalizes_restore_ids_dedup_and_order() {
+        let first = Uuid::from_u128(1);
+        let second = Uuid::from_u128(2);
+        assert!(normalize_restore_ids(&[]).is_empty());
+        assert_eq!(
+            normalize_restore_ids(&[first, second, first, first, second]),
+            vec![first, second]
+        );
+    }
+
+    #[test]
+    fn builds_users_restored_audit_detail() {
+        let first = Uuid::from_u128(7);
+        let second = Uuid::from_u128(9);
+        assert_eq!(
+            users_restored_detail(&[first, second], 1),
+            json!({
+                "user_ids": [first.to_string(), second.to_string()],
+                "restored": 1,
+            })
+        );
+    }
+
+    #[test]
+    fn update_request_has_fields_including_restore_ids() {
+        let empty = UpdateTenantRequest {
+            name: None,
+            slug: None,
+            contact_email: None,
+            contact_phone: None,
+            remark: None,
+            status: None,
+            restore_user_ids: None,
+        };
+        assert!(!empty.has_fields());
+
+        let restore_only = UpdateTenantRequest {
+            restore_user_ids: Some(vec![]),
+            ..empty
+        };
+        assert!(restore_only.has_fields());
     }
 }
