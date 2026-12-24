@@ -21,10 +21,16 @@ import {
   type BreadcrumbProps,
   type MenuProps
 } from 'antd';
+import { useQuery } from '@tanstack/react-query';
 import { useState, type KeyboardEvent } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AppLogo } from '@model-ferry/shared-ui';
 import { formatDisplayName } from '@model-ferry/shared-utils';
+import {
+  DEFAULT_PLATFORM_NAME,
+  PLATFORM_NAME_KEY,
+  getSettings
+} from '../api/settings';
 import { showApiError } from '../app/feedback';
 import {
   getNavigationGroupLabel,
@@ -63,6 +69,19 @@ function AdminShell() {
   const [loggingOut, setLoggingOut] = useState(false);
   const [searchValue, setSearchValue] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+
+  const settingsQuery = useQuery({
+    queryKey: ['settings'],
+    queryFn: getSettings
+  });
+  const platformNameSetting = settingsQuery.data?.items.find(
+    (item) => item.key === PLATFORM_NAME_KEY
+  );
+  const platformName =
+    typeof platformNameSetting?.value === 'string' &&
+    platformNameSetting.value.trim().length > 0
+      ? platformNameSetting.value
+      : DEFAULT_PLATFORM_NAME;
 
   if (!user) {
     return null;
@@ -221,6 +240,9 @@ function AdminShell() {
               }
               onClick={() => setCollapsed((value) => !value)}
             />
+            <span className="header-platform">
+              {platformName}
+            </span>
             <nav aria-label="面包屑" className="header-breadcrumb">
               <Breadcrumb items={breadcrumbItems} />
             </nav>

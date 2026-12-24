@@ -49,6 +49,38 @@ const emptyUsageOverview = {
   days: []
 };
 
+const emptySettingsResponse = {
+  items: [
+    {
+      key: 'platform_name',
+      value: '模渡',
+      type: 'string',
+      description: '平台显示名称',
+      default_value: '模渡',
+      updated_by: null,
+      updated_at: null
+    },
+    {
+      key: 'portal_registration_enabled',
+      value: true,
+      type: 'boolean',
+      description: '门户注册开关',
+      default_value: true,
+      updated_by: null,
+      updated_at: null
+    },
+    {
+      key: 'portal_invite_enabled',
+      value: true,
+      type: 'boolean',
+      description: '成员邀请开关',
+      default_value: true,
+      updated_by: null,
+      updated_at: null
+    }
+  ]
+};
+
 const jsonResponse = (
   body: unknown,
   status = 200,
@@ -201,6 +233,9 @@ it('登录失败提示后端错误，随后成功写入 token 并进入仪表盘
     if (url === '/api/admin/v1/usage/overview') {
       return jsonResponse(emptyUsageOverview);
     }
+    if (url === '/api/admin/v1/settings') {
+      return jsonResponse(emptySettingsResponse);
+    }
     throw new Error(`unexpected fetch ${method} ${url}`);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -228,13 +263,14 @@ it('登录失败提示后端错误，随后成功写入 token 并进入仪表盘
     'token-login-success'
   );
   expect(screen.getByText('运营管理端建设中')).toBeInTheDocument();
-  expect(fetchMock).toHaveBeenCalledTimes(5);
+  expect(fetchMock).toHaveBeenCalledTimes(6);
   expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
     '/api/admin/v1/auth/credential-challenge?purpose=login',
     '/api/admin/v1/auth/login',
     '/api/admin/v1/auth/credential-challenge?purpose=login',
     '/api/admin/v1/auth/login',
-    '/api/admin/v1/usage/overview'
+    '/api/admin/v1/usage/overview',
+    '/api/admin/v1/settings'
   ]);
 
   expect(loginBodies).toHaveLength(2);
@@ -266,14 +302,15 @@ it('未登录守卫重定向登录页，已有 token 时通过 /auth/me 恢复�
   window.localStorage.setItem('mf_admin_token', 'token-restored');
   fetchMock
     .mockResolvedValueOnce(jsonResponse(adminUser))
-    .mockResolvedValueOnce(jsonResponse(emptyUsageOverview));
+    .mockResolvedValueOnce(jsonResponse(emptyUsageOverview))
+    .mockResolvedValueOnce(jsonResponse(emptySettingsResponse));
   renderApp('/login');
 
   expect(
     await screen.findByText('欢迎回来，平台管理员')
   ).toBeInTheDocument();
   expect(screen.getByText('Admin@Example.com')).toBeInTheDocument();
-  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(fetchMock).toHaveBeenCalledTimes(3);
   const [url, init] = fetchMock.mock.calls[0];
   expect(url).toBe('/api/admin/v1/auth/me');
   expect(init?.method).toBe('GET');
@@ -289,6 +326,7 @@ it('退出登录携带 Bearer 并清理 token、用户与查询缓存后回到�
     .fn<typeof fetch>()
     .mockResolvedValueOnce(jsonResponse(adminUser))
     .mockResolvedValueOnce(jsonResponse(emptyUsageOverview))
+    .mockResolvedValueOnce(jsonResponse(emptySettingsResponse))
     .mockResolvedValueOnce(new Response(null, { status: 204 }));
   vi.stubGlobal('fetch', fetchMock);
 
@@ -309,9 +347,9 @@ it('退出登录携带 Bearer 并清理 token、用户与查询缓存后回到�
   expect(window.localStorage.getItem('mf_admin_token')).toBeNull();
   expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
   expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
-  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(fetchMock).toHaveBeenCalledTimes(4);
 
-  const [url, init] = fetchMock.mock.calls[2];
+  const [url, init] = fetchMock.mock.calls[3];
   expect(url).toBe('/api/admin/v1/auth/logout');
   expect(init?.method).toBe('POST');
   expect(new Headers(init?.headers).get('Authorization')).toBe(

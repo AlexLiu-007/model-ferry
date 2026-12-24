@@ -4,6 +4,7 @@ import {
   ClusterOutlined,
   DashboardOutlined,
   FileSearchOutlined,
+  HistoryOutlined,
   SafetyCertificateOutlined,
   SettingOutlined,
   TeamOutlined,
@@ -117,6 +118,13 @@ export const NAV_GROUPS: NavigationGroup[] = [
         superAdminOnly: true
       },
       {
+        key: '/audit-logs',
+        label: '审计日志',
+        path: '/audit-logs',
+        group: 'system',
+        icon: <HistoryOutlined aria-hidden="true" />
+      },
+      {
         key: '/settings',
         label: '系统设置',
         path: '/settings',
@@ -156,5 +164,7 @@ export const PLACEHOLDER_NAV_ITEMS = NAV_ITEMS.filter(
     item.path !== '/recharges' &&
     item.path !== '/channels' &&
     item.path !== '/models' &&
-    item.path !== '/usage-logs'
+    item.path !== '/usage-logs' &&
+    item.path !== '/audit-logs' &&
+    item.path !== '/settings'
 );

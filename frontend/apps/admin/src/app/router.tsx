@@ -5,9 +5,11 @@ import {
   RequireSuperAdmin
 } from '../components/RouteGuards';
 import { AdminUsersPage } from '../features/admin-users/AdminUsersPage';
+import { AuditLogsPage } from '../features/audit/AuditLogsPage';
 import { ChannelsPage } from '../features/channels/ChannelsPage';
 import { ModelsPage } from '../features/models/ModelsPage';
 import { RechargesPage } from '../features/recharges/RechargesPage';
+import { SettingsPage } from '../features/settings/SettingsPage';
 import { TenantsPage } from '../features/tenants/TenantsPage';
 import { UsageLogsPage } from '../features/usage/UsageLogsPage';
 import { UsersPage } from '../features/users/UsersPage';
@@ -43,6 +45,8 @@ export function AppRoutes() {
           <Route path="/channels" element={<ChannelsPage />} />
           <Route path="/models" element={<ModelsPage />} />
           <Route path="/usage-logs" element={<UsageLogsPage />} />
+          <Route path="/audit-logs" element={<AuditLogsPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
           {PLACEHOLDER_NAV_ITEMS.map((item) => (
             <Route
               key={item.path}
