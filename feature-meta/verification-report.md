@@ -1,77 +1,62 @@
-# REQ-007 验证报告
+# REQ-018 验证报告
 
 ## 结论
 
-开发完成，门禁全绿，待 QA Pre-merge。片①②与文档/feature-meta 均提交在 `feature/REQ-007`，未 push。
+开发完成，双端门禁全绿，待 QA Pre-merge。改动提交在 `feature/REQ-018`，未 push。
 
 ## 分支与提交
 
-- 分支：`feature/REQ-007`（基线 `develop @ be16a8b`，BA 分配 `12aa5a6`）
-- 片①：`183d332` `[Dev] REQ-007 迁移 0006 + 后端租户/用户/钱包 CRUD 与账本追加 (关联: REQ-007)`
-- 片②：`7a37857` `[Dev] REQ-007 前端租户/用户/钱包页面 (关联: REQ-007)`
-- 文档：`c67d62d` `[Dev] REQ-007 更新 README/CHANGELOG/后端/前端文档 (关联: REQ-007)`
-- feature-meta：随后独立提交（同一 REQ 前缀）
-- 改动统计（`git diff --stat be16a8b..HEAD`，截至文档提交 `c67d62d`，不含 feature-meta 三文件）：`47 files changed, 4126 insertions(+), 9 deletions(-)`。
+- 分支：`feature/REQ-018`（基线 `45e9454`，父 `develop @ de7103c`）
+- 提交：`[Dev] REQ-018 迁移 0008 + 租户禁用级联/启用选择恢复 + admin 弹窗/原因列 + BUG-019/020 修复 (关联: REQ-018)`（哈希见 `git log -1`）
+- 改动统计：见 `git diff --stat 45e9454..HEAD`。
 
-## 迁移
+## 迁移与契约
 
-- 新增 `backend/migrations/0006_tenant_user_wallet.sql`：`tenants`、`users`、`wallets`、`quota_ledger` 四表；`tenants.slug UNIQUE`、`users_lower_email_key` 表达式唯一索引、`users_tenant_id_idx`、`wallets.tenant_id UNIQUE`、`quota_ledger.idempotency_key UNIQUE`、`quota_ledger_wallet_created_idx`/`quota_ledger_tenant_created_idx`、status/kind CHECK；四表与全部列带中文 `COMMENT`。
-- `0001~0005` 未改动（`git status` 无变更）。
-- 未引入新依赖、未引入 Redis。
+- 新增 `backend/migrations/0008_user_disabled_reason.sql`：`users.disabled_reason text` 可空 + `CHECK (disabled_reason IN ('manual','tenant_disabled'))` + 中文列注释；`0001~0007` 未改，无新表。
+- `PATCH /api/admin/v1/tenants/{id}`：`status` 实际变更时同事务级联/恢复；`restore_user_ids` 纳入 `has_fields`；跨租户 id 返回 `400 invalid_request` 并回滚；同状态不处理。
+- 新增 `GET /api/admin/v1/tenants/{id}/disabled-users`；`UserSummary`/`TenantMemberSummary` 增加 `disabled_reason`。
+- `PATCH /api/admin/v1/users/{id}` 禁用写 `manual`、启用清空；审计 `user_updated` 增加 `disabled_reason`。
+- 审计动作：`tenant_disabled`（`cascaded_users`）、`tenant_enabled`、`users_restored`（`user_ids`/`restored`），均带 `request_id`/`ip_address`。
 
-## 已跑命令与结果
+## 前端
 
-后端（worktree 根，`CARGO_TARGET_DIR=E:\Work\Anchnet_Project\Rust\model-ferry\code\target`）：
-- `cargo fmt --check` → exit 0
-- `cargo clippy --all-targets -- -D warnings` → exit 0（无警告）
-- `cargo build` → exit 0
-- `cargo test --workspace` → exit 0：`mf-admin` lib 11 passed、`tests/http.rs` 5 passed、`tests/shutdown.rs` 1 passed、`mf-config` 3 passed、`mf-store` 2 passed、`gateway` 1 passed；总计 23 passed（既有 19 + 新增 4；既有测试未删除/未放宽断言）
+- admin：停用固定确认文案；`EnableTenantModal` 拉取 disabled-users、`tenant_disabled` 默认勾选、manual/NULL 默认不勾、全选/清空/已选数、空选提交 `[]`、加载/提交禁用按钮；用户页「禁用原因」Tag。
+- portal：邀请链接 `Space.Compact`（BUG-020）；成员列表禁用原因 Tag。
+- BUG-019：移除 admin 既有用例的 10s 单测超时覆盖，使用 `vite.config.ts` 的 30s `testTimeout`；`npm run test:admin` 18/18。
 
-前端（`feature-REQ-007/frontend`）：
-- `npm ci` → exit 0（344 packages）
-- `npm run typecheck` → exit 0
-- `npm run lint` → exit 0（`--max-warnings=0`）
-- `npm run test:admin` → exit 0：2 test files，14 passed（既有 11 + 新增 3）
-- `npm run build:admin` → exit 0（`dist/` 已 ignore）
+## 门禁（最后一次编辑后执行）
 
-## 新增测试清单
+- `cargo fmt --all -- --check`：exit 0
+- `cargo clippy --workspace --all-targets -- -D warnings`：exit 0
+- `cargo build --workspace`：exit 0
+- `cargo test --workspace`：exit 0；lib 20 + http 5 + shutdown 1 + mf-config 3 + mf-store 2 = 31（既有 26 + 新增 5）
+- `npm run typecheck`：exit 0
+- `npm run lint`：exit 0
+- `npm run test:admin`：exit 0；4 文件 18 测试（既有 15 + 新增 3）
+- `npm run test:portal`：exit 0；3 测试
+- `npm run build:admin`：exit 0
+- `npm run build:portal`：exit 0
 
-后端（4 条，预算 ≤5）：
-1. `modules::tenants::validation::tests::tenant_field_boundaries` — 租户 name/slug/contact_email/contact_phone/remark/status 边界。
-2. `modules::users::validation::tests::user_field_boundaries` — email（含 ≤254 与大小写）/display_name/status 边界。
-3. `modules::wallets::ledger::tests::apply_plan_is_idempotent_and_keeps_ledger_sum_invariant` — ledger 纯函数：`+100`/`-30` 余额与 version、`balance_after`、幂等重放不变、`balance == SUM(amount)`、amount=0 拒绝、溢出拒绝。
-4. `tests/http.rs::tenant_user_wallet_routes_require_active_admin` — `/tenants`、`/users`、`/wallets` 及钱包/账本只读路由未登录 401；`POST /wallets`、`PATCH /tenants/{id}/wallet` 无写路由（404/405）。
+说明：共享 `code/target` 的 `mf-admin.exe` 被运行中进程占用，后端门禁在 worktree 本地 `target/` 执行；前端命令经 Node/npm CLI 执行（PATH 含 Windows 格式 node 目录）。
 
-前端（3 条，预算 ≤3，`src/test/req007.test.tsx`）：
-1. 金额最小单位→元格式化（0/正/负/NaN）。
-2. 账本抽屉只读渲染流水、分页与无修改余额按钮。
-3. `/wallets` 真实页面（非占位）、普通 admin 可访问、无新建钱包/修改余额入口。
+## 新增测试
 
-## 异步验证待执行
+- 后端 5：状态变更分类、restore id 去重/保序、`users_restored` 审计 detail、`has_fields` 含 `restore_user_ids`、用户状态→`manual` 原因映射。
+- admin 3：停用确认固定文案、启用弹窗默认勾选与所选 `restore_user_ids` 提交、用户页原因 Tag。
 
-| 项 | 原因 | 命令/方式 | 预期 | 状态 |
-|---|---|---|---|---|
-| 真实 PG 应用迁移 0006 | 本片门禁不连真实 DB；单测不依赖 PG | 隔离 PG（.aw/tmp/REQ-007/pg, 端口 55527）执行 `mf-admin migrate`，`psql \d+` 四表 + `_sqlx_migrations` + `col_description` | version 6 success=true；四表/约束/索引/中文注释齐全；0001~0005 字节不变 | 待 QA |
-| 租户/用户 CRUD + 删除守卫 + 审计 IP | 需要真实 DB 与管理员 token | QA TC-002/TC-003 脚本（curl + psql；REQ-006 凭证信封登录，super_admin 与普通 admin 各一） | 201/400/404/409/204 符合契约；自动建零余额钱包；`lower(email)` 重复 409；删除守卫 409；审计 `tenant_*`/`user_*` 带非空 `ip_address` | 待 QA |
-| 账本 `append_entry` 真实 SQL 路径 | 单测仅验证纯函数计划；`append_entry` 需事务与 PG 行锁 | QA 隔离库调用/临时集成测试：`+100 topup` → `-30 adjust` → 同 `idempotency_key` 重放，查 `wallets.balance/version` 与 `SUM(quota_ledger.amount)` | balance 100→70、version 逐次 +1、balance_after 对应、重放仅一条账本且余额不变、balance=SUM | 待 QA |
-| 前端三页浏览器 E2E | 无浏览器自动化门禁 | QA TC-005：前端构建连 :18110 后端，admin 与普通 admin 登录走 `/tenants`、`/users`、`/wallets`，截图至 `.aw/exports/REQ-007/` | 非占位、侧栏三项可见、CRUD 与 409 提示正确、账本抽屉只读、无改余额入口、未登录跳登录、0 console/page error | 待 QA |
+## 未验证 / 异步验证待执行
+
+- 真实 PG 迁移 0008、级联/恢复 SQL、跨租户 400 回滚、审计 IP（QA 隔离实例）。
+- 403/404/400/401 权限矩阵与 disabled-users 排序。
+- 浏览器 E2E（admin 弹窗勾选/恢复、portal 原因 Tag、BUG-020 dev console=0、BUG-019 CPU 并发）与截图。
+- REQ-017 portal 路由回归由 QA/CI 覆盖。
 
 ## 偏离
 
-- 门禁 `CARGO_TARGET_DIR=code/target` 复用共享构建产物时，`code/target/debug/mf-admin.exe` 被一个正在运行的本地进程（PID 35392，`./target/debug/mf-admin.exe`）锁定导致链接失败；将该文件重命名为 `code/target/debug/mf-admin.exe.locked`（运行中进程不受影响）后，后续门禁均按要求使用 `code/target` 跑通。未改 `code` 源码。
-- 实现上将三模块共享的 `DomainError` 放在 `backend/src/modules/common.rs`，`tenants/users/wallets/error.rs` 以 `pub use` 复用（仍保留 design-summary 要求的每模块 `error.rs` 文件），避免三份重复错误映射。
-- `GET/PATCH` 租户更新后的余额字段通过同事务重查钱包 join 返回（`UPDATE ... RETURNING` 不含 join）。
-- 无其它偏离；未实现 REQ-008 充值/调账 API、portal 登录/密码、余额写接口。
+无。
 
 ## 风险
 
-- 账本 `append_entry` 的真实 SQL 顺序（`FOR UPDATE` → `ON CONFLICT (idempotency_key) DO NOTHING` → 成功才 `UPDATE wallets` 并回填 `balance_after`）仅经代码审查与纯函数测试，需 QA 隔离 PG 验证并发/幂等实测。
-- 真实 PG 迁移注释/约束与 `lower(email)` 冲突错误映射需 QA 核对。
-- 前端 `npm run build:admin` 出现 Vite chunk >500kB 警告（既有体量，非错误）。
-- 租户 PATCH 不支持用 `null` 清空 `contact_email`/`contact_phone`（文档未要求；后续如需可扩展为双重 Option）。
-
-## Handoff 给 BA
-
-- 代码与文档提交完成，工作区干净；请转 QA 按 TC-001~TC-006 执行异步验证（PG 迁移/HTTP 集成/浏览器 E2E）。
-- 关注点：TC-004 账本真实 SQL 幂等与不变量、TC-002/003 删除守卫 409 与审计 IP、TC-005 占位路由替换与无余额写入口。
-- 报告路径：`feature-meta/{status,traceability,verification-report}.md`。
+- 启用恢复校验与更新在同一事务，跨租户 id 整单失败；路由顺序依赖 axum 0.8 静态段优先，需 QA 路由实测。
+- NULL 原因的 disabled 用户按手动禁用处理（默认不勾、可勾选恢复），旧数据无需回填。
+- BUG-019 为超时缓解（30s），极端资源竞争仍可能抖动，需 QA 记录。

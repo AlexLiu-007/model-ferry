@@ -1,3 +1,4 @@
+use crate::modules::tenants::dto::DisabledUserItem;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::{FromRow, PgConnection};
@@ -223,4 +224,61 @@ pub async fn delete_tenant(connection: &mut PgConnection, id: Uuid) -> Result<bo
         .execute(connection)
         .await?;
     Ok(result.rows_affected() == 1)
+}
+
+pub async fn disable_active_users(
+    connection: &mut PgConnection,
+    tenant_id: Uuid,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE users SET status = 'disabled', disabled_reason = 'tenant_disabled', updated_at = now() \
+         WHERE tenant_id = $1 AND status = 'active'",
+    )
+    .bind(tenant_id)
+    .execute(connection)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+pub async fn count_tenant_users_by_ids(
+    connection: &mut PgConnection,
+    tenant_id: Uuid,
+    user_ids: &[Uuid],
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT count(*) FROM users WHERE tenant_id = $1 AND id = ANY($2)")
+        .bind(tenant_id)
+        .bind(user_ids)
+        .fetch_one(connection)
+        .await
+}
+
+pub async fn restore_disabled_users(
+    connection: &mut PgConnection,
+    tenant_id: Uuid,
+    user_ids: &[Uuid],
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE users SET status = 'active', disabled_reason = NULL, updated_at = now() \
+         WHERE tenant_id = $1 AND id = ANY($2) AND status = 'disabled'",
+    )
+    .bind(tenant_id)
+    .bind(user_ids)
+    .execute(connection)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+pub async fn list_disabled_users(
+    connection: &mut PgConnection,
+    tenant_id: Uuid,
+) -> Result<Vec<DisabledUserItem>, sqlx::Error> {
+    sqlx::query_as::<_, DisabledUserItem>(
+        "SELECT id, email, display_name, role, status, disabled_reason, updated_at \
+         FROM users \
+         WHERE tenant_id = $1 AND status = 'disabled' \
+         ORDER BY CASE WHEN disabled_reason = 'tenant_disabled' THEN 0 ELSE 1 END, email, id",
+    )
+    .bind(tenant_id)
+    .fetch_all(connection)
+    .await
 }

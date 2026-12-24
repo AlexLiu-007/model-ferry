@@ -141,21 +141,15 @@ function InviteModal({
             showIcon
             message={`已为 ${created.email} 生成一次性邀请链接`}
           />
-          <Input
-            readOnly
-            value={created.url}
-            aria-label="邀请链接"
-            addonAfter={
-              <Button
-                type="link"
-                size="small"
-                icon={<CopyOutlined aria-hidden="true" />}
-                onClick={() => void handleCopy()}
-              >
-                复制
-              </Button>
-            }
-          />
+          <Space.Compact style={{ width: '100%' }}>
+            <Input readOnly value={created.url} aria-label="邀请链接" />
+            <Button
+              icon={<CopyOutlined aria-hidden="true" />}
+              onClick={() => void handleCopy()}
+            >
+              复制
+            </Button>
+          </Space.Compact>
           <Text type="secondary">
             过期时间：{formatTime(created.expires_at)}（仅可使用一次）
           </Text>
@@ -282,6 +276,20 @@ export function MembersPage() {
           {value === 'active' ? '启用' : '停用'}
         </Tag>
       )
+    },
+    {
+      title: '禁用原因',
+      dataIndex: 'disabled_reason',
+      key: 'disabled_reason',
+      render: (value: TenantMemberRecord['disabled_reason']) => {
+        if (value === 'manual') {
+          return <Tag>手动禁用</Tag>;
+        }
+        if (value === 'tenant_disabled') {
+          return <Tag color="orange">租户禁用连带</Tag>;
+        }
+        return '—';
+      }
     },
     {
       title: '注册时间',

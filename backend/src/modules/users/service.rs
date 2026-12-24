@@ -9,6 +9,13 @@ use sqlx::PgPool;
 use std::net::IpAddr;
 use uuid::Uuid;
 
+pub fn manual_disabled_reason(status: &str) -> Option<&'static str> {
+    match status {
+        "disabled" => Some("manual"),
+        _ => None,
+    }
+}
+
 pub struct UsersService {
     pool: PgPool,
 }
@@ -97,7 +104,14 @@ impl UsersService {
             .await
             .map_err(DomainError::internal)?
             .ok_or(DomainError::NotFound)?;
-        match repository::update_user(&mut transaction, target_id, status).await {
+        match repository::update_user(
+            &mut transaction,
+            target_id,
+            status,
+            manual_disabled_reason(status),
+        )
+        .await
+        {
             Ok(Some(_)) => {}
             Ok(None) => return Err(DomainError::NotFound),
             Err(error) => return Err(DomainError::internal(error)),
@@ -113,7 +127,11 @@ impl UsersService {
             action: "user_updated",
             target_type: "user",
             target_id: Some(target_id_string),
-            detail: json!({ "email": &updated.email, "changed_fields": ["status"] }),
+            detail: json!({
+                "email": &updated.email,
+                "changed_fields": ["status"],
+                "disabled_reason": &updated.disabled_reason,
+            }),
             request_id: Some(request_id),
             ip_address: client_ip,
         };
@@ -200,4 +218,15 @@ pub async fn list_tenant_members(
         page,
         page_size,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_status_to_manual_disabled_reason() {
+        assert_eq!(manual_disabled_reason("disabled"), Some("manual"));
+        assert_eq!(manual_disabled_reason("active"), None);
+    }
 }

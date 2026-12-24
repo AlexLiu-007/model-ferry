@@ -500,7 +500,7 @@ it('超级管理员可搜索分页并查看空态', async () => {
   fireEvent.change(searchInput, { target: { value: 'zzz' } });
   fireEvent.click(screen.getByRole('button', { name: /搜\s*索/ }));
   expect(await screen.findByText('暂无管理员账号')).toBeInTheDocument();
-}, 10000);
+});
 
 it('普通管理员可从顶栏修改密码并保持当前登录会话', async () => {
   window.localStorage.setItem('mf_admin_token', 'token-ops');

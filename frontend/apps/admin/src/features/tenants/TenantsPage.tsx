@@ -24,12 +24,13 @@ import {
 } from '../../api/tenants';
 import { formatAmountYuan } from '../../api/wallets';
 import { describeApiError, showApiError } from '../../app/feedback';
+import { EnableTenantModal } from './EnableTenantModal';
 import { TenantFormModal, type TenantFormValues } from './TenantFormModal';
 import { TenantMembersDrawer } from './TenantMembersDrawer';
 import { PAGE_SIZE_OPTIONS, TENANT_STATUS_LABELS } from './constants';
 
 export function TenantsPage() {
-  const { notification } = App.useApp();
+  const { modal, notification } = App.useApp();
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -38,6 +39,9 @@ export function TenantsPage() {
   const [status, setStatus] = useState<TenantStatus | undefined>(undefined);
   const [editing, setEditing] = useState<TenantRecord | null>(null);
   const [viewingMembers, setViewingMembers] = useState<TenantRecord | null>(
+    null
+  );
+  const [enablingTenant, setEnablingTenant] = useState<TenantRecord | null>(
     null
   );
 
@@ -51,8 +55,21 @@ export function TenantsPage() {
       updateTenantRequest(id, input)
   });
   const statusMutation = useMutation({
-    mutationFn: ({ id, next }: { id: string; next: TenantStatus }) =>
-      updateTenantRequest(id, { status: next })
+    mutationFn: ({
+      id,
+      status,
+      restoreUserIds
+    }: {
+      id: string;
+      status: TenantStatus;
+      restoreUserIds?: string[];
+    }) =>
+      updateTenantRequest(id, {
+        status,
+        ...(restoreUserIds !== undefined
+          ? { restore_user_ids: restoreUserIds }
+          : {})
+      })
   });
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteTenantRequest(id)
@@ -105,13 +122,28 @@ export function TenantsPage() {
     }
   };
 
-  const handleToggleStatus = async (record: TenantRecord) => {
-    const next: TenantStatus = record.status === 'active' ? 'disabled' : 'active';
+  const handleDisable = async (record: TenantRecord) => {
     try {
-      await statusMutation.mutateAsync({ id: record.id, next });
-      notification.success({
-        message: next === 'disabled' ? '租户已停用' : '租户已启用'
+      await statusMutation.mutateAsync({ id: record.id, status: 'disabled' });
+      notification.success({ message: '租户已停用' });
+      await invalidateList();
+    } catch (error) {
+      showApiError(notification, error, '更新租户状态失败');
+    }
+  };
+
+  const handleEnable = async (restoreUserIds: string[]) => {
+    if (!enablingTenant) {
+      return;
+    }
+    try {
+      await statusMutation.mutateAsync({
+        id: enablingTenant.id,
+        status: 'active',
+        restoreUserIds
       });
+      notification.success({ message: '租户已启用' });
+      setEnablingTenant(null);
       await invalidateList();
     } catch (error) {
       showApiError(notification, error, '更新租户状态失败');
@@ -174,24 +206,34 @@ export function TenantsPage() {
           <Button type="link" size="small" onClick={() => setEditing(record)}>
             编辑
           </Button>
-          <Popconfirm
-            title={
-              record.status === 'active'
-                ? '确认停用该租户？'
-                : '确认启用该租户？'
-            }
-            okText="确认"
-            cancelText="取消"
-            onConfirm={() => handleToggleStatus(record)}
-          >
+          {record.status === 'active' ? (
             <Button
               type="link"
               size="small"
-              danger={record.status === 'active'}
+              danger
+              onClick={() =>
+                modal.confirm({
+                  title: '停用租户',
+                  content:
+                    '停用后将连带禁用该租户下所有启用中的成员；手动禁用的成员保持不变。',
+                  okText: '确认停用',
+                  cancelText: '取消',
+                  okButtonProps: { danger: true },
+                  onOk: () => handleDisable(record)
+                })
+              }
             >
-              {record.status === 'active' ? '停用' : '启用'}
+              停用
             </Button>
-          </Popconfirm>
+          ) : (
+            <Button
+              type="link"
+              size="small"
+              onClick={() => setEnablingTenant(record)}
+            >
+              启用
+            </Button>
+          )}
           <Popconfirm
             title="确认删除该租户？"
             description="删除后不可恢复，存在用户、账本或非零余额时无法删除"
@@ -285,6 +327,13 @@ export function TenantsPage() {
       <TenantMembersDrawer
         tenant={viewingMembers}
         onClose={() => setViewingMembers(null)}
+      />
+      <EnableTenantModal
+        tenant={enablingTenant}
+        open={enablingTenant !== null}
+        submitting={statusMutation.isPending}
+        onCancel={() => setEnablingTenant(null)}
+        onSubmit={handleEnable}
       />
     </PageContainer>
   );
