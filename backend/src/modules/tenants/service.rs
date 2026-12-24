@@ -5,9 +5,35 @@ use crate::modules::tenants::repository::{self, NewTenant, TenantSummary};
 use crate::modules::tenants::validation;
 use crate::state::AppState;
 use serde_json::json;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use std::net::IpAddr;
 use uuid::Uuid;
+
+pub async fn insert_tenant_with_wallet(
+    connection: &mut PgConnection,
+    name: &str,
+    slug: &str,
+    contact_email: Option<&str>,
+    contact_phone: Option<&str>,
+    remark: &str,
+) -> Result<TenantSummary, DomainError> {
+    let new_tenant = NewTenant {
+        name,
+        slug,
+        contact_email,
+        contact_phone,
+        remark,
+    };
+    let created = match repository::insert_tenant(connection, &new_tenant).await {
+        Ok(created) => created,
+        Err(error) if is_unique_violation(&error) => return Err(DomainError::Conflict),
+        Err(error) => return Err(DomainError::internal(error)),
+    };
+    repository::insert_wallet(connection, created.id)
+        .await
+        .map_err(DomainError::internal)?;
+    Ok(created)
+}
 
 pub struct TenantsService {
     pool: PgPool,
@@ -95,21 +121,15 @@ impl TenantsService {
         {
             return Err(DomainError::Conflict);
         }
-        let new_tenant = NewTenant {
-            name: &request.name,
-            slug: &request.slug,
-            contact_email: request.contact_email.as_deref(),
-            contact_phone: request.contact_phone.as_deref(),
-            remark: &remark,
-        };
-        let created = match repository::insert_tenant(&mut transaction, &new_tenant).await {
-            Ok(created) => created,
-            Err(error) if is_unique_violation(&error) => return Err(DomainError::Conflict),
-            Err(error) => return Err(DomainError::internal(error)),
-        };
-        repository::insert_wallet(&mut transaction, created.id)
-            .await
-            .map_err(DomainError::internal)?;
+        let created = insert_tenant_with_wallet(
+            &mut transaction,
+            &request.name,
+            &request.slug,
+            request.contact_email.as_deref(),
+            request.contact_phone.as_deref(),
+            &remark,
+        )
+        .await?;
         let target_id = created.id.to_string();
         let audit = AuditEntry {
             actor_type: "admin",

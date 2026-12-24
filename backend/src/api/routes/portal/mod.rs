@@ -1,6 +1,21 @@
+use crate::api::middleware::rate_limit::RateLimiter;
 use crate::state::AppState;
 use axum::Router;
+use std::sync::Arc;
+use std::time::Duration;
+
+pub mod auth;
+pub mod tenant;
+
+const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
+const REGISTRATION_RATE_LIMIT: usize = 30;
+const LOGIN_RATE_LIMIT: usize = 10;
 
 pub fn router() -> Router<AppState> {
+    let registration_limiter =
+        Arc::new(RateLimiter::new(REGISTRATION_RATE_LIMIT, RATE_LIMIT_WINDOW));
+    let login_limiter = Arc::new(RateLimiter::new(LOGIN_RATE_LIMIT, RATE_LIMIT_WINDOW));
     Router::new()
+        .nest("/auth", auth::router(registration_limiter, login_limiter))
+        .nest("/tenant", tenant::router())
 }

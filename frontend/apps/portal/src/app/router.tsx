@@ -1,0 +1,26 @@
+import { Route, Routes } from 'react-router-dom';
+import { PublicOnlyRoute, RequireAuth } from '../components/RouteGuards';
+import { PortalLayout } from '../layouts/PortalLayout';
+import { HomePage } from '../pages/HomePage';
+import { LoginPage } from '../pages/LoginPage';
+import { MembersPage } from '../pages/MembersPage';
+import { NotFoundPage } from '../pages/NotFoundPage';
+import { RegisterPage } from '../pages/RegisterPage';
+
+export function AppRoutes() {
+  return (
+    <Routes>
+      <Route element={<PublicOnlyRoute />}>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/register" element={<RegisterPage />} />
+      </Route>
+      <Route element={<RequireAuth />}>
+        <Route element={<PortalLayout />}>
+          <Route index element={<HomePage />} />
+          <Route path="/members" element={<MembersPage />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Route>
+      </Route>
+    </Routes>
+  );
+}

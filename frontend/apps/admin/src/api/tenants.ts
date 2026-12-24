@@ -29,14 +29,6 @@ export interface TenantListParams {
   status?: TenantStatus;
 }
 
-export interface CreateTenantInput {
-  name: string;
-  slug: string;
-  contact_email?: string;
-  contact_phone?: string;
-  remark?: string;
-}
-
 export interface UpdateTenantInput {
   name?: string;
   slug?: string;
@@ -68,14 +60,6 @@ export const listTenantsRequest = ({
     `${TENANTS_PATH}?${query.toString()}`
   );
 };
-
-export const createTenantRequest = (
-  input: CreateTenantInput
-): Promise<TenantRecord> =>
-  httpClient.request<TenantRecord>(TENANTS_PATH, {
-    method: 'POST',
-    body: input
-  });
 
 export const updateTenantRequest = (
   id: string,

@@ -18,14 +18,16 @@ backend/src/
 │   ├── error.rs                 # ApiError → 统一错误包 { "error": { code, message, request_id } }
 │   ├── middleware/
 │   │   ├── mod.rs
+│   │   ├── bearer.rs            # Authorization: Bearer 令牌提取（admin/portal 共用）
 │   │   ├── client_ip.rs         # TCP peer / TRUSTED_PROXIES / XFF 解析与 ClientIp 扩展
+│   │   ├── rate_limit.rs        # portal 公开端点 per-IP 60s 内存滑窗限流（可注入时钟）
 │   │   └── request_id.rs        # x-request-id 解析/生成、响应头与日志
 │   └── routes/
 │       ├── mod.rs               # /livez、/readyz + 挂载三个接口面 + 404/405 兜底
 │       ├── health.rs            # livez / readyz
 │       ├── fallback.rs          # 404 / 405 统一错误包
 │       ├── admin/mod.rs         # 接口面① admin-frontend → /api/admin/v1
-│       ├── portal/mod.rs        # 接口面② portal-frontend → /api/portal/v1
+│       ├── portal/{mod,auth,tenant}.rs  # 接口面② portal-frontend → /api/portal/v1（注册/登录/成员邀请）
 │       └── gateway/mod.rs       # 接口面③ gateway 数据面 → /internal/gateway/v1
 └── modules/                     # 业务功能模块（垂直切片，可被三个接口面复用）
     └── mod.rs                   # 模块注册与约定；后续在此挂载 auth/tenants/channels/wallets/...
@@ -40,7 +42,7 @@ backend/src/
 | gateway | gateway 数据面（Phase 3） | `/internal/gateway/v1` | `api/routes/gateway/` | 独立路由与服务间凭据，不暴露给前端 |
 
 - 每个接口面在各自 `mod.rs` 提供 `router() -> Router<AppState>`，由 `api/routes/mod.rs` 统一 `nest` 到上表前缀。
-- 本 REQ 三个 router 均为空（合法请求返回 404 统一错误包，不泄露内部信息）；后续 REQ 在对应面新增真实端点。
+- admin 与 portal 已有真实端点；gateway 仍为空（合法请求返回 404 统一错误包，不泄露内部信息），由 Phase 3 补充。
 - 禁止跨面挂载路由或共用鉴权中间件；HTTP DTO 与路由适配留在各自 `api/routes/<surface>/`。
 - `/livez`、`/readyz` 是进程级健康检查，固定在根路径，不属于任何接口面。
 
@@ -87,12 +89,23 @@ backend/src/modules/<feature>/
 - `mf_store::run_migrations` 在迁移后校验 `_sqlx_migrations`：内嵌版本必须全部已应用且 `success=true`，数据库存在二进制未知版本视为二进制过旧；`migrate` 子命令与启动 auto-migrate 路径不一致即失败，成功时日志列出版本。
 - 迁移文件必须保持 LF 行尾（`.gitattributes` 统一、CI 检查 CRLF）；本地开发库的 checksum 基线重建流程见根 `README.md`。
 
+## 门户注册、成员邀请与限流
+
+- 模块：`modules/portal_auth`（租户/成员注册、登录、`me`/`logout`、会话校验）、`modules/tenant_invites`（成员邀请创建/列表/撤销、邀请原子消费、owner 成员列表）；路由在 `api/routes/portal/{auth,tenant}.rs`，共 11 个端点，挂载到 `/api/portal/v1`。
+- 迁移 `0007_portal_registration.sql`：`users` 增加 `password_hash`/`role`/`registered_via`/`registered_at`/`last_login_at` 与部分唯一索引 `users_tenant_owner_key`（每租户至多一个 owner）；新表 `tenant_member_invites`、`portal_sessions`；`credential_challenges.purpose` 扩展为 7 值（新增 `tenant_register`/`member_register`/`portal_login`）。`users.tenant_id` 保持 `NOT NULL`，`0001~0006` 不变。
+- 开放租户注册在单事务内完成：字段校验 → 建租户（slug 缺省 `t-` + 8 位小写字母数字，冲突最多重试 3 次）→ 零余额钱包（CNY）→ `role=owner` 用户（Argon2id `password_hash`、`registered_via='portal_signup'`）→ 审计；不自动登录。建租户 + 钱包复用 `modules/tenants/service.rs::insert_tenant_with_wallet`，管理端 `POST /api/admin/v1/tenants` 与 `POST /api/admin/v1/users` 路由已移除。
+- 成员邀请 token 为 32 字节随机 base64url，仅创建时返回原文，库中只存 SHA-256；接受时使用 `UPDATE ... WHERE status='pending' AND expires_at > now() AND lower(email)=lower($1)` 原子消费并创建 `role=member`/`registered_via='member_invite'` 用户。`registration-info` 与成员注册对未知/已用/撤销/过期/邮箱不匹配统一 `400 invalid_request`。
+- 鉴权隔离：`PortalAuth` 只接受 `role=owner|member` 且要求 `portal_sessions` 有效会话、用户与租户 `active`；`AdminAuth` 只接受 `role=admin|super_admin` 且要求 `admin_sessions`。两类令牌互调对方接口均返回 `401 unauthorized`。非 owner 调用成员/邀请接口返回 `403 forbidden`。
+- 限流：`api/middleware/rate_limit.rs` 按 `ClientIp` 做 60 秒内存滑窗，仅挂在 portal 公开路由上；`credential-challenge`/`registration-info`/`register/tenant`/`register/member` 合计 30 次/分钟，`login` 10 次/分钟，超限返回 `429 too_many_requests`。计数为单进程内存，多副本各自计数，生产由网关/Ingress 兜底（不引入 Redis）。
+- 成员邀请链接由可选配置 `PORTAL_PUBLIC_URL` 拼接为 `{base}/register?token=...`（自动去除结尾 `/`）；未配置时返回相对路径 `/register?token=...`。
+- portal 审计动作：`tenant_registered`、`portal_user_registered`、`member_invite_created`、`member_invite_revoked`、`member_invite_accepted`、`portal_login_success`、`portal_login_failed`、`portal_logout`，全部带 `request_id` 与 `ip_address`，`detail` 不含 token 原文、密码或密文。
+
 ## 租户 / 用户 / 钱包与账本
 
 - 模块：`modules/tenants`、`modules/users`、`modules/wallets`（含 `ledger.rs`），路由在 `api/routes/admin/{tenants,users,wallets}.rs` 并挂载到 `/api/admin/v1`；三个模块均使用 `AdminAuth`（任意 active 管理员），不套 `RequireSuperAdmin`。
 - 写操作在同一事务内写 `audit_logs`（`tenant_created/updated/deleted`、`user_created/updated/deleted`），带 `request_id` 与来源 IP，`detail` 不含敏感信息。
 - 钱包余额的唯一写入路径是 `modules/wallets/ledger.rs::append_entry`：钱包行 `FOR UPDATE` → `INSERT quota_ledger ... ON CONFLICT (idempotency_key) DO NOTHING`（冲突不重复入账）→ 成功才 `UPDATE wallets` 余额/`version + 1`/`updated_at` 并回填 `balance_after`；`amount` 不可为 0，不变量为 `wallets.balance = SUM(quota_ledger.amount)`。禁止任何 handler/service 直接改余额，REQ-008 充值/调账复用该函数。
-- 迁移 `0006_tenant_user_wallet.sql` 建立 `tenants/users/wallets/quota_ledger` 四表（含中文表/列注释）；`0001~0005` 保持不变。
+- 迁移 `0006_tenant_user_wallet.sql` 建立 `tenants/users/wallets/quota_ledger` 四表（含中文表/列注释）；`0007_portal_registration.sql` 追加门户注册字段/表；`0001~0006` 保持不变。
 
 ## 本地门禁
 

@@ -4,10 +4,15 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use thiserror::Error;
 
 pub const DUMMY_PASSWORD_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$K05rWv+A8tdKJAN+xy968Q$wGKcZPqXZy87W6FEpSIGv64M8gaJXUzCPSFiFOHnaA0";
+pub const MAX_PASSWORD_BYTES: usize = 1024;
 
 #[derive(Debug, Error)]
 #[error("password hashing failed: {0}")]
 pub struct PasswordError(#[from] argon2::password_hash::Error);
+
+pub fn password_is_valid(password: &str) -> bool {
+    !password.is_empty() && password.len() <= MAX_PASSWORD_BYTES
+}
 
 pub fn hash_password(password: &str) -> Result<String, PasswordError> {
     let salt = SaltString::generate(&mut OsRng);
@@ -39,5 +44,8 @@ mod tests {
             verify_password("model-ferry-dummy-password", DUMMY_PASSWORD_HASH)
                 .expect("verify dummy password")
         );
+        assert!(password_is_valid(password));
+        assert!(!password_is_valid(""));
+        assert!(!password_is_valid(&"x".repeat(MAX_PASSWORD_BYTES + 1)));
     }
 }

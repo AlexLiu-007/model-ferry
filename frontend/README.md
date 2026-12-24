@@ -1,6 +1,6 @@
 # ModelFerry Frontend
 
-ModelFerry 运营管理端（admin）前端工作区，承载管理员登录、鉴权守卫、运营主布局与后续租户、渠道、计费、模型路由和用量分析页面。
+ModelFerry 前端工作区，包含运营管理端（admin）与租户门户（portal）两个独立应用，共享 `shared-http`/`shared-ui`/`shared-utils`。admin 承载管理员登录与租户/用户/钱包等运营页面；portal 承载租户开放注册、成员邀请与租户登录。
 
 ## 技术栈
 
@@ -28,19 +28,32 @@ frontend/
 ├── tsconfig.base.json               共享 TypeScript 严格配置
 ├── eslint.config.js                 ESLint flat config
 ├── apps/
-│   └── admin/                       运营管理端应用
+│   ├── admin/                       运营管理端应用（端口 5173，token key `mf_admin_token`）
+│   │   ├── .env.example             Vite 环境变量模板
+│   │   ├── index.html
+│   │   ├── vite.config.ts           开发代理、构建与 Vitest 配置
+│   │   └── src/
+│   │       ├── main.tsx
+│   │       ├── api/                 HTTP 客户端接入与 auth 业务 API
+│   │       ├── app/                 路由、导航、Provider、错误反馈、样式
+│   │       ├── auth/                AuthContext、token 存储、useAuth
+│   │       ├── components/          路由守卫与加载态
+│   │       ├── features/            业务功能模块（dashboard 概览、租户、用户、钱包、管理员账号、共享修改密码）
+│   │       ├── layouts/             AdminLayout
+│   │       ├── pages/               登录、仪表盘、占位页、404
+│   │       └── test/                Vitest setup 与组件测试
+│   └── portal/                      租户门户应用（端口 5174，token key `mf_portal_token`）
 │       ├── .env.example             Vite 环境变量模板
 │       ├── index.html
 │       ├── vite.config.ts           开发代理、构建与 Vitest 配置
 │       └── src/
 │           ├── main.tsx
-│           ├── api/                 HTTP 客户端接入与 auth 业务 API
-│           ├── app/                 路由、导航、Provider、错误反馈、样式
+│           ├── api/                 http、凭证信封、认证与成员邀请 API
+│           ├── app/                 路由、Provider、错误反馈、样式
 │           ├── auth/                AuthContext、token 存储、useAuth
 │           ├── components/          路由守卫与加载态
-│           ├── features/            业务功能模块（dashboard 概览、租户、用户、钱包、管理员账号、共享修改密码）
-│           ├── layouts/             AdminLayout
-│           ├── pages/               登录、仪表盘、占位页、404
+│           ├── layouts/             PortalLayout
+│           ├── pages/               登录、注册（租户/成员邀请）、概览、成员管理、404
 │           └── test/                Vitest setup 与组件测试
 └── packages/
     ├── shared-http/                 通用 fetch 封装与 ApiError
@@ -61,9 +74,13 @@ frontend/
 | `npm run dev:admin` | 启动 admin Vite 开发服务器，默认 `http://127.0.0.1:5173` |
 | `npm run build:admin` | 先做 TypeScript 检查，再构建 admin 到 `apps/admin/dist/` |
 | `npm run preview:admin` | 预览生产构建，默认 `http://127.0.0.1:4173` |
-| `npm run typecheck` | `tsc --noEmit` 检查 admin 与 workspace 共享源码 |
-| `npm run lint` | ESLint 检查 admin、packages 与 flat config，警告即失败 |
+| `npm run dev:portal` | 启动 portal Vite 开发服务器，默认 `http://127.0.0.1:5174` |
+| `npm run build:portal` | 先做 TypeScript 检查，再构建 portal 到 `apps/portal/dist/` |
+| `npm run preview:portal` | 预览 portal 生产构建，默认 `http://127.0.0.1:4174` |
+| `npm run typecheck` | `tsc --noEmit` 检查 admin、portal 与 workspace 共享源码 |
+| `npm run lint` | ESLint 检查 admin、portal、packages 与 flat config，警告即失败 |
 | `npm run test:admin` | 运行 admin 的 Vitest 组件测试 |
+| `npm run test:portal` | 运行 portal 的 Vitest 组件测试 |
 | `npm test` | 同 `npm run test:admin` |
 
 ## 本地开发
@@ -100,9 +117,19 @@ npm run dev:admin
 
 如果后端不在默认地址，修改 `apps/admin/.env` 的 `VITE_PROXY_TARGET`，例如 `http://127.0.0.1:18085`。修改环境变量后需要重启 Vite。
 
+### 3. 启动 portal 前端
+
+```powershell
+cd frontend
+Copy-Item apps/portal/.env.example apps/portal/.env
+npm run dev:portal
+```
+
+浏览器访问 `http://127.0.0.1:5174`。portal 同样将 `/api` 代理到 `VITE_PROXY_TARGET`（默认 `http://127.0.0.1:8080`），接口前缀为 `/api/portal/v1`，token 存于 `localStorage` 的 `mf_portal_token`。成员邀请链接由后端 `PORTAL_PUBLIC_URL` 拼接（未配置时为相对路径 `/register?token=...`）。
+
 ## 环境变量
 
-环境文件位于 `apps/admin/.env`，模板为 `apps/admin/.env.example`。不要提交真实环境文件或凭据。
+环境文件位于 `apps/admin/.env` 与 `apps/portal/.env`，模板分别为各自目录下的 `.env.example`。不要提交真实环境文件或凭据；两个应用的变量语义一致。
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
@@ -117,11 +144,11 @@ npm run dev:admin
 |---|---|---|
 | `/login` | 仅未登录；已有有效会话自动回 `/` | 管理员登录 |
 | `/` | 需要登录 | 仪表盘：真实欢迎/角色、会话与账号状态、快捷入口（修改密码；超管另有管理员账号管理）与最近活动空态 |
-| `/tenants` | 需要登录（任意 active 管理员） | 租户管理（列表、keyword/status 筛选、分页、新建、编辑、启停、删除；删除冲突展示后端原因） |
-| `/users` | 需要登录（任意 active 管理员） | 用户管理（列表、租户/状态/关键词筛选、分页、新建、编辑、启停、删除；无密码字段） |
+| `/tenants` | 需要登录（任意 active 管理员） | 租户管理（列表、keyword/status 筛选、分页、编辑、启停、删除、只读成员抽屉；无新建入口，删除冲突展示后端原因） |
+| `/users` | 需要登录（任意 active 管理员） | 用户管理（只读列表、租户/状态/关键词筛选、分页、启停开关；展示角色与注册时间，无新建/编辑/删除入口；PATCH 仅提交 `status`） |
 | `/wallets` | 需要登录（任意 active 管理员） | 钱包列表（余额/冻结/信用额度/版本，金额只读格式化为元）与账本只读抽屉；无任何余额修改入口 |
 | `/admin-users` | 需要登录且 `role=super_admin`；普通 `admin` 显示 403「仅超级管理员可访问」且不请求账号列表 | 管理员账号管理（列表、搜索、分页、新增、编辑、启停、重置密码） |
-| `/tenants`、`/users`、`/recharges`、`/channels`、`/models`、`/usage-logs`、`/settings` | 需要登录 | “开发中”占位页 |
+| `/recharges`、`/channels`、`/models`、`/usage-logs`、`/settings` | 需要登录 | “开发中”占位页 |
 | `*` | 需要登录 | 404 页面 |
 
 侧边栏按「工作台（仪表盘）」「运营（租户管理、用户管理、钱包、充值审核、渠道管理、模型与路由、用量日志）」「系统（管理员账号、系统设置）」分组，当前路由为浅蓝 pill 高亮；折叠后显示图标与 `title`，展开态显示 Model Ferry / 模渡横版 Logo。顶栏提供面包屑、仅过滤当前角色可见页面的导航搜索（无结果空态）、通知空态「暂无通知」与用户菜单；普通管理员搜索不到「管理员账号」。
@@ -141,11 +168,23 @@ npm run dev:admin
 
 凭证加密依赖安全上下文（HTTPS 或 `localhost`）中的 `crypto.subtle`。浏览器不支持 WebCrypto 时前端直接提示错误且不发送请求，绝不回退明文；生产部署必须使用 HTTPS。挑战 TTL 120 秒、一次性消费，失败后重新提交会重新获取挑战。
 
+### portal 路由与接口
+
+| 路由 | 访问控制 | 页面 |
+|---|---|---|
+| `/register` | 仅未登录；已登录自动回 `/` | 无 token 时为租户开放注册表单（公司名称、可选标识/联系人信息、显示名、邮箱、密码+确认）；`?token=` 时先调用 `registration-info`，有效则显示成员注册表单（邮箱预填只读、显示名、密码+确认），无效/过期提示联系租户管理员重新生成 |
+| `/register?token=...` | 仅未登录 | 成员邀请注册；成功后跳 `/login` |
+| `/login` | 仅未登录 | 邮箱 + 密码（凭证信封，purpose=`portal_login`）；成功存 `mf_portal_token` 并进入 `/` |
+| `/` | 需要登录 | 租户概览：租户名/标识/状态、角色（owner/member）、显示名、邮箱；owner 显示「成员管理」入口 |
+| `/members` | 需要登录且 `role=owner`；member 显示无权限提示且不请求数据 | 租户成员只读列表（分页/搜索）；「邀请成员」弹窗（生成链接、展示过期时间、复制）；邀请记录（pending/accepted/revoked/expired）与撤销（仅 pending/expired） |
+
+portal 接口（`/api/portal/v1`）：`GET /auth/credential-challenge?purpose=tenant_register|member_register|portal_login`、`POST /auth/register/tenant`、`GET /auth/registration-info?token=`、`POST /auth/register/member`、`POST /auth/login`、`GET /auth/me`、`POST /auth/logout`、`GET /tenant/members`、`GET/POST /tenant/member-invites`、`DELETE /tenant/member-invites/{id}`。错误体沿用统一 `{error:{code,message,request_id}}`，公开端点限流超限返回 429 `too_many_requests`。
+
 ## 主题与品牌资产
 
-设计令牌集中定义在 `apps/admin/src/app/providers.tsx`（Ant Design 5 `ConfigProvider` 主题）与 `apps/admin/src/app/styles.css`（CSS 变量）：主色科技蓝 `#1677E8`、辅助浅蓝 `#36C5F0`、深色/文字海军蓝 `#102B50`、白 `#FFFFFF`、页面底 `#F5F9FD`、次级文字 `#5B6B82`、低对比边框 `#E3ECF7`、12px 圆角与轻阴影。品牌蓝渐变仅用于 Logo、登录品牌块与 Dashboard Hero 等小面积区域；旧的 Indigo/金色方案已移除。
+设计令牌集中定义在 `apps/admin/src/app/providers.tsx` 与 `apps/portal/src/app/providers.tsx`（Ant Design 5 `ConfigProvider` 主题）及各自 `styles.css`（CSS 变量）：主色科技蓝 `#1677E8`、辅助浅蓝 `#36C5F0`、深色/文字海军蓝 `#102B50`、白 `#FFFFFF`、页面底 `#F5F9FD`、次级文字 `#5B6B82`、低对比边框 `#E3ECF7`、12px 圆角与轻阴影。品牌蓝渐变仅用于 Logo、登录品牌块与 Dashboard Hero 等小面积区域；旧的 Indigo/金色方案已移除。
 
-品牌资产位于 `apps/admin/public/brand/`：
+品牌资产位于 `apps/admin/public/brand/` 与 `apps/portal/public/brand/`（内容一致）：
 
 - `logo-icon.svg`、`logo-lockup-light.svg`、`logo-lockup-dark.svg`（登录与浅色侧栏使用浅色锁定版，折叠侧栏使用图标）；
 - `logo-mono.svg`、`logo-mono-black.svg`、`logo-mono-white.svg`；
@@ -162,9 +201,11 @@ npm run typecheck
 npm run lint
 npm run test:admin
 npm run build:admin
+npm run test:portal
+npm run build:portal
 ```
 
-构建产物在 `apps/admin/dist/`，包含 `index.html` 与 `assets/` 下的哈希静态资源。生产环境将 `dist/` 交给静态服务器，并把 `/api/admin/v1` 反向代理到 `mf-admin`；若 API 使用其他源，在构建前设置 `VITE_API_BASE_URL`。前端使用 HTML5 History 路由，静态服务器需把未知的非资源路径回退到 `index.html`（`/api` 路径除外）。
+构建产物在 `apps/admin/dist/` 与 `apps/portal/dist/`，包含 `index.html` 与 `assets/` 下的哈希静态资源。生产环境将 `dist/` 交给静态服务器，并把 `/api/admin/v1`（admin）与 `/api/portal/v1`（portal）反向代理到 `mf-admin`；若 API 使用其他源，在构建前设置 `VITE_API_BASE_URL`。前端使用 HTML5 History 路由，静态服务器需把未知的非资源路径回退到 `index.html`（`/api` 路径除外）。
 
 本地验证生产构建：
 
@@ -177,7 +218,7 @@ npm run preview:admin
 
 - `npm run typecheck`：严格的 TypeScript 检查，包含测试与 Vite 配置。
 - `npm run lint`：ESLint flat config，开启 typescript-eslint、react-hooks、`no-console`（禁止 `console.log`）、`no-debugger` 与未使用变量检查。
-- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 11 条测试：
+- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 15 条测试：
   1. 登录失败展示后端 message、错误码与 request_id，按钮恢复；随后成功写入 token 并进入仪表盘；
   2. 未登录守卫重定向 `/login`，已有 token 通过 `/auth/me` 恢复用户并离开登录页；
   3. 登出请求携带 Bearer，清理 token、用户与 React Query 缓存后回到登录页；
@@ -188,6 +229,14 @@ npm run preview:admin
   8. 普通管理员 Dashboard 展示真实会话状态、最近活动空态，可从快捷入口打开共享修改密码弹窗，且搜索不暴露超级管理员入口；
   9. WebCrypto 信封以 `challenge_id` 为 AAD 且篡改后无法解密；
   10. WebCrypto 不可用时拒绝登录且不发送请求；
-  11. 管理员创建与重置密码只提交加密信封，登录/改密请求体不含明文密码。
+  11. 管理员创建与重置密码只提交加密信封，登录/改密请求体不含明文密码；
+  12. 金额最小单位格式化为元；
+  13. 账本抽屉只读展示流水与分页；
+  14. 钱包页只读展示余额且无余额修改入口；
+  15. REQ-017 管理端收敛：租户页无新建入口且可查看只读成员，用户页无新建/编辑/删除、展示角色与注册时间，启停仅 PATCH `{status}`。
+- `npm run test:portal`：Vitest + jsdom + Testing Library 共 3 条测试：
+  1. 租户注册表单校验必填与密码确认，并仅提交加密凭证信封（含 WebCrypto 往返解密）；
+  2. 邀请链接有效时预填只读邮箱，无效时提示并隐藏表单；
+  3. owner 可生成邀请链接并复制，member 访问成员管理提示无权限且不请求数据。
 
-本阶段不包含 Playwright/E2E、portal 前端、真实业务页面、i18n 语言切换、主题切换或前端 CI 流水线。管理员新增/编辑/启停/重置密码弹窗与真实后端联调由 QA/BA 手工验收覆盖。
+本阶段不包含 Playwright/E2E、真实业务页面、i18n 语言切换、主题切换或前端 CI 流水线。portal 开放注册/邀请/登录与 admin 收敛的真实后端联调、浏览器 E2E 由 QA/BA 验收覆盖。

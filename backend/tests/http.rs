@@ -145,6 +145,18 @@ async fn credential_endpoints_reject_plaintext_and_invalid_purpose() {
             "/api/admin/v1/auth/login",
             r#"{"identifier":"admin","password":"Plain#2026","credential":{"challenge_id":"x","key_id":"v1","encrypted_key":"x","iv":"x","ciphertext":"x"}}"#,
         ),
+        (
+            "/api/portal/v1/auth/login",
+            r#"{"email":"owner@acme.test","password":"Plain#2026"}"#,
+        ),
+        (
+            "/api/portal/v1/auth/register/tenant",
+            r#"{"name":"Acme","email":"owner@acme.test","display_name":"Owner","password":"Plain#2026"}"#,
+        ),
+        (
+            "/api/portal/v1/auth/register/member",
+            r#"{"token":"token","email":"new@acme.test","display_name":"New","password":"Plain#2026"}"#,
+        ),
     ] {
         let response = app
             .clone()
@@ -228,7 +240,6 @@ async fn tenant_user_wallet_routes_require_active_admin() {
     let app = test_app();
     for (method, uri) in [
         ("GET", "/api/admin/v1/tenants"),
-        ("POST", "/api/admin/v1/tenants"),
         (
             "GET",
             "/api/admin/v1/tenants/00000000-0000-0000-0000-000000000000",
@@ -242,7 +253,6 @@ async fn tenant_user_wallet_routes_require_active_admin() {
             "/api/admin/v1/tenants/00000000-0000-0000-0000-000000000000/wallet/ledger",
         ),
         ("GET", "/api/admin/v1/users"),
-        ("POST", "/api/admin/v1/users"),
         ("GET", "/api/admin/v1/wallets"),
     ] {
         let request = Request::builder()
@@ -262,6 +272,8 @@ async fn tenant_user_wallet_routes_require_active_admin() {
     }
 
     for (method, uri) in [
+        ("POST", "/api/admin/v1/tenants"),
+        ("POST", "/api/admin/v1/users"),
         ("POST", "/api/admin/v1/wallets"),
         (
             "PATCH",

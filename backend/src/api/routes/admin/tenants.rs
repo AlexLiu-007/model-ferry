@@ -1,8 +1,9 @@
 use crate::api::middleware::client_ip::ClientIp;
 use crate::api::middleware::request_id::RequestId;
-use crate::api::routes::admin::{parse_i64, AdminAuth};
+use crate::api::routes::admin::AdminAuth;
+use crate::api::routes::parse_i64;
 use crate::modules::common::DomainError;
-use crate::modules::tenants::dto::{CreateTenantRequest, ListTenantsQuery, UpdateTenantRequest};
+use crate::modules::tenants::dto::{ListTenantsQuery, UpdateTenantRequest};
 use crate::modules::tenants::service::TenantsService;
 use crate::state::AppState;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
@@ -15,7 +16,7 @@ use uuid::Uuid;
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/", get(list).post(create))
+        .route("/", get(list))
         .route("/{id}", get(find).patch(update).delete(delete_tenant))
 }
 
@@ -41,26 +42,6 @@ async fn list(
         .await
     {
         Ok(response) => Json(response).into_response(),
-        Err(error) => error.into_response(&request_id.0),
-    }
-}
-
-async fn create(
-    State(state): State<AppState>,
-    Extension(request_id): Extension<RequestId>,
-    Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
-    payload: Result<Json<CreateTenantRequest>, JsonRejection>,
-) -> Response {
-    let Ok(Json(request)) = payload else {
-        return DomainError::InvalidRequest.into_response(&request_id.0);
-    };
-    let service = TenantsService::new(&state);
-    match service
-        .create(admin.0.user.id, request, &request_id.0, client_ip.0)
-        .await
-    {
-        Ok(created) => (StatusCode::CREATED, Json(created)).into_response(),
         Err(error) => error.into_response(&request_id.0),
     }
 }

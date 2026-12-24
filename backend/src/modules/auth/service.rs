@@ -3,9 +3,11 @@ use crate::modules::auth::credential::{
 };
 use crate::modules::auth::dto::{LoginResponse, MeResponse};
 use crate::modules::auth::error::AuthError;
-use crate::modules::auth::password::{hash_password, verify_password, DUMMY_PASSWORD_HASH};
+use crate::modules::auth::password::{
+    hash_password, password_is_valid, verify_password, DUMMY_PASSWORD_HASH,
+};
 use crate::modules::auth::repository::{self, AdminUser, AuditEntry, NewSession};
-use crate::modules::auth::token::TokenIssuer;
+use crate::modules::auth::token::{admin_role_allowed, TokenIssuer};
 use crate::state::AppState;
 use mf_config::Config;
 use mf_store::DbPools;
@@ -17,7 +19,6 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 const MAX_IDENTIFIER_CHARS: usize = 320;
-const MAX_PASSWORD_BYTES: usize = 1024;
 pub const SUPER_ADMIN_ROLE: &str = "super_admin";
 pub const INITIAL_ADMIN_DISPLAY_NAME: &str = "超级管理员";
 
@@ -94,8 +95,7 @@ impl AuthService {
         let identifier = identifier.trim().to_owned();
         if identifier.is_empty()
             || identifier.chars().count() > MAX_IDENTIFIER_CHARS
-            || password.is_empty()
-            || password.len() > MAX_PASSWORD_BYTES
+            || !password_is_valid(&password)
         {
             return Err(AuthError::InvalidRequest);
         }
@@ -170,12 +170,18 @@ impl AuthService {
             .issuer
             .validate(token)
             .map_err(|_| AuthError::Unauthorized)?;
+        if !admin_role_allowed(&claims.role) {
+            return Err(AuthError::Unauthorized);
+        }
         let subject = Uuid::parse_str(&claims.sub).map_err(|_| AuthError::Unauthorized)?;
         let session = repository::find_active_session(&self.pool, &claims.jti)
             .await
             .map_err(AuthError::internal)?
             .ok_or(AuthError::Unauthorized)?;
-        if session.session_admin_user_id != subject || session.id != subject {
+        if !admin_role_allowed(&session.role)
+            || session.session_admin_user_id != subject
+            || session.id != subject
+        {
             return Err(AuthError::Unauthorized);
         }
         let session_id = session.session_id;

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 264 72" role="img" aria-label="Model Ferry 模渡">
+  <defs>
+    <linearGradient id="mf-wave" x1="6" y1="20" x2="58" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#36C5F0"/>
+      <stop offset="0.6" stop-color="#1677E8"/>
+      <stop offset="1" stop-color="#1677E8"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(0 4)">
+    <path d="M8 46 C10 34 14 21 22 21 C28 21 31 32 32 39 C33 46 39 21 46 21 C53 21 56 34 57 43" fill="none" stroke="url(#mf-wave)" stroke-width="9.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M12 53 C20 49 27 49 34 53 C41 57 48 56 55 51" fill="none" stroke="#A9DDF7" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="78" y="37" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="30" font-weight="700" fill="#FFFFFF" letter-spacing="-0.4">Model Ferry</text>
+  <text x="79" y="60" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="17" font-weight="500" fill="#A9DDF7" letter-spacing="5">模渡</text>
+</svg>

@@ -1,9 +1,5 @@
 import { Form, Input, Modal } from 'antd';
-import type {
-  CreateTenantInput,
-  TenantRecord,
-  UpdateTenantInput
-} from '../../api/tenants';
+import type { TenantRecord } from '../../api/tenants';
 
 export interface TenantFormValues {
   name: string;
@@ -14,18 +10,14 @@ export interface TenantFormValues {
 }
 
 interface TenantFormModalProps {
-  mode: 'create' | 'edit';
   open: boolean;
   record: TenantRecord | null;
   submitting: boolean;
   onCancel: () => void;
-  onSubmit: (
-    values: TenantFormValues
-  ) => Promise<CreateTenantInput | UpdateTenantInput | void>;
+  onSubmit: (values: TenantFormValues) => Promise<void>;
 }
 
 export function TenantFormModal({
-  mode,
   open,
   record,
   submitting,
@@ -33,22 +25,19 @@ export function TenantFormModal({
   onSubmit
 }: TenantFormModalProps) {
   const [form] = Form.useForm<TenantFormValues>();
-  const isCreate = mode === 'create';
-  const initialValues = isCreate
-    ? {}
-    : {
-        name: record?.name ?? '',
-        slug: record?.slug ?? '',
-        contact_email: record?.contact_email ?? '',
-        contact_phone: record?.contact_phone ?? '',
-        remark: record?.remark ?? ''
-      };
+  const initialValues = {
+    name: record?.name ?? '',
+    slug: record?.slug ?? '',
+    contact_email: record?.contact_email ?? '',
+    contact_phone: record?.contact_phone ?? '',
+    remark: record?.remark ?? ''
+  };
 
   return (
     <Modal
       open={open}
-      title={isCreate ? '新建租户' : '编辑租户'}
-      okText={isCreate ? '创建租户' : '保存修改'}
+      title="编辑租户"
+      okText="保存修改"
       cancelText="取消"
       confirmLoading={submitting}
       onOk={() => form.submit()}
@@ -56,7 +45,7 @@ export function TenantFormModal({
       destroyOnHidden
     >
       <Form
-        key={isCreate ? 'create' : (record?.id ?? 'edit')}
+        key={record?.id ?? 'edit'}
         form={form}
         layout="vertical"
         initialValues={initialValues}

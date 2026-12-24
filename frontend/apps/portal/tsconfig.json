@@ -1,0 +1,28 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": [
+      "vite/client",
+      "node"
+    ],
+    "baseUrl": ".",
+    "paths": {
+      "@model-ferry/shared-http": [
+        "../../packages/shared-http/src/index.ts"
+      ],
+      "@model-ferry/shared-ui": [
+        "../../packages/shared-ui/src/index.tsx"
+      ],
+      "@model-ferry/shared-utils": [
+        "../../packages/shared-utils/src/index.ts"
+      ]
+    }
+  },
+  "include": [
+    "src",
+    "vite.config.ts",
+    "../../packages/shared-http/src",
+    "../../packages/shared-ui/src",
+    "../../packages/shared-utils/src"
+  ]
+}

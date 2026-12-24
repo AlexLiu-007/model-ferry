@@ -1,4 +1,3 @@
-import { PlusOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
@@ -16,21 +15,17 @@ import dayjs from 'dayjs';
 import { useState } from 'react';
 import { PageContainer } from '@model-ferry/shared-ui';
 import {
-  createTenantRequest,
   deleteTenantRequest,
   listTenantsRequest,
   updateTenantRequest,
-  type CreateTenantInput,
   type TenantRecord,
   type TenantStatus,
   type UpdateTenantInput
 } from '../../api/tenants';
 import { formatAmountYuan } from '../../api/wallets';
 import { describeApiError, showApiError } from '../../app/feedback';
-import {
-  TenantFormModal,
-  type TenantFormValues
-} from './TenantFormModal';
+import { TenantFormModal, type TenantFormValues } from './TenantFormModal';
+import { TenantMembersDrawer } from './TenantMembersDrawer';
 import { PAGE_SIZE_OPTIONS, TENANT_STATUS_LABELS } from './constants';
 
 export function TenantsPage() {
@@ -41,17 +36,16 @@ export function TenantsPage() {
   const [searchText, setSearchText] = useState('');
   const [keyword, setKeyword] = useState('');
   const [status, setStatus] = useState<TenantStatus | undefined>(undefined);
-  const [createOpen, setCreateOpen] = useState(false);
   const [editing, setEditing] = useState<TenantRecord | null>(null);
+  const [viewingMembers, setViewingMembers] = useState<TenantRecord | null>(
+    null
+  );
 
   const listQuery = useQuery({
     queryKey: ['tenants', page, pageSize, keyword, status],
     queryFn: () => listTenantsRequest({ page, pageSize, keyword, status })
   });
 
-  const createMutation = useMutation({
-    mutationFn: (input: CreateTenantInput) => createTenantRequest(input)
-  });
   const editMutation = useMutation({
     mutationFn: ({ id, input }: { id: string; input: UpdateTenantInput }) =>
       updateTenantRequest(id, input)
@@ -75,25 +69,6 @@ export function TenantsPage() {
   const normalizeOptional = (value?: string) => {
     const trimmed = value?.trim();
     return trimmed ? trimmed : undefined;
-  };
-
-  const handleCreateSubmit = async (values: TenantFormValues) => {
-    const input: CreateTenantInput = {
-      name: values.name.trim(),
-      slug: values.slug.trim(),
-      contact_email: normalizeOptional(values.contact_email),
-      contact_phone: normalizeOptional(values.contact_phone),
-      remark: values.remark?.trim()
-    };
-    try {
-      await createMutation.mutateAsync(input);
-      notification.success({ message: '租户已创建' });
-      setCreateOpen(false);
-      setPage(1);
-      await invalidateList();
-    } catch (error) {
-      showApiError(notification, error, '创建租户失败');
-    }
   };
 
   const handleEditSubmit = async (values: TenantFormValues) => {
@@ -189,6 +164,13 @@ export function TenantsPage() {
       key: 'actions',
       render: (_, record) => (
         <Space size="small">
+          <Button
+            type="link"
+            size="small"
+            onClick={() => setViewingMembers(record)}
+          >
+            成员
+          </Button>
           <Button type="link" size="small" onClick={() => setEditing(record)}>
             编辑
           </Button>
@@ -234,16 +216,7 @@ export function TenantsPage() {
   return (
     <PageContainer
       title="租户管理"
-      subtitle="管理计费主体及其基础信息与状态"
-      extra={
-        <Button
-          type="primary"
-          icon={<PlusOutlined aria-hidden="true" />}
-          onClick={() => setCreateOpen(true)}
-        >
-          新建租户
-        </Button>
-      }
+      subtitle="查看计费主体，支持编辑、启停与删除；租户注册由门户开放完成"
     >
       <div className="admin-users-toolbar">
         <Input.Search
@@ -303,20 +276,15 @@ export function TenantsPage() {
         }}
       />
       <TenantFormModal
-        mode="create"
-        open={createOpen}
-        record={null}
-        submitting={createMutation.isPending}
-        onCancel={() => setCreateOpen(false)}
-        onSubmit={handleCreateSubmit}
-      />
-      <TenantFormModal
-        mode="edit"
         open={editing !== null}
         record={editing}
         submitting={editMutation.isPending}
         onCancel={() => setEditing(null)}
         onSubmit={handleEditSubmit}
+      />
+      <TenantMembersDrawer
+        tenant={viewingMembers}
+        onClose={() => setViewingMembers(null)}
       />
     </PageContainer>
   );
