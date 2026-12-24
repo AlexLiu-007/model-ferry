@@ -14,6 +14,7 @@ pub struct AdminUser {
     pub role: String,
     pub status: String,
     pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
     pub password_hash: String,
 }
 
@@ -29,6 +30,7 @@ pub struct ActiveSession {
     pub role: String,
     pub status: String,
     pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
     pub password_hash: String,
 }
 
@@ -42,6 +44,7 @@ impl ActiveSession {
             role: self.role,
             status: self.status,
             created_at: self.created_at,
+            updated_at: self.updated_at,
             password_hash: self.password_hash,
         }
     }
@@ -69,7 +72,7 @@ pub async fn find_user_by_identifier(
     identifier: &str,
 ) -> Result<Option<AdminUser>, sqlx::Error> {
     sqlx::query_as::<_, AdminUser>(
-        "SELECT id, username, email, display_name, role, status, created_at, password_hash \
+        "SELECT id, username, email, display_name, role, status, created_at, updated_at, password_hash \
          FROM admin_users \
          WHERE username = $1 OR lower(email) = lower($1) \
          ORDER BY CASE WHEN username = $1 THEN 0 ELSE 1 END, created_at ASC \
@@ -86,7 +89,7 @@ pub async fn find_active_session(
 ) -> Result<Option<ActiveSession>, sqlx::Error> {
     sqlx::query_as::<_, ActiveSession>(
         "SELECT s.id AS session_id, s.admin_user_id AS session_admin_user_id, s.token_jti, \
-                u.id, u.username, u.email, u.display_name, u.role, u.status, u.created_at, \
+                u.id, u.username, u.email, u.display_name, u.role, u.status, u.created_at, u.updated_at, \
                 u.password_hash \
          FROM admin_sessions s \
          JOIN admin_users u ON u.id = s.admin_user_id \
@@ -104,7 +107,7 @@ pub async fn insert_audit(pool: &PgPool, entry: &AuditEntry<'_>) -> Result<(), s
     insert_audit_on(&mut connection, entry).await
 }
 
-async fn insert_audit_on(
+pub(crate) async fn insert_audit_on(
     connection: &mut PgConnection,
     entry: &AuditEntry<'_>,
 ) -> Result<(), sqlx::Error> {

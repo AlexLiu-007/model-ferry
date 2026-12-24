@@ -59,6 +59,22 @@ impl ApiError {
         )
     }
 
+    pub fn forbidden() -> Self {
+        Self::new(StatusCode::FORBIDDEN, "forbidden", "forbidden")
+    }
+
+    pub fn conflict() -> Self {
+        Self::new(StatusCode::CONFLICT, "conflict", "conflict")
+    }
+
+    pub fn cannot_modify_self() -> Self {
+        Self::new(
+            StatusCode::BAD_REQUEST,
+            "cannot_modify_self",
+            "cannot modify own role or status",
+        )
+    }
+
     pub fn invalid_credentials() -> Self {
         Self::new(
             StatusCode::UNAUTHORIZED,
