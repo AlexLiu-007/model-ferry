@@ -7,7 +7,8 @@ import {
   SafetyCertificateOutlined,
   SettingOutlined,
   TeamOutlined,
-  UserOutlined
+  UserOutlined,
+  WalletOutlined
 } from '@ant-design/icons';
 import type { ReactNode } from 'react';
 
@@ -65,6 +66,13 @@ export const NAV_GROUPS: NavigationGroup[] = [
         path: '/users',
         group: 'operations',
         icon: <UserOutlined aria-hidden="true" />
+      },
+      {
+        key: '/wallets',
+        label: '钱包',
+        path: '/wallets',
+        group: 'operations',
+        icon: <WalletOutlined aria-hidden="true" />
       },
       {
         key: '/recharges',
@@ -139,5 +147,10 @@ export const getNavigationGroupLabel = (
 ): string => GROUP_LABELS[item.group];
 
 export const PLACEHOLDER_NAV_ITEMS = NAV_ITEMS.filter(
-  (item) => item.path !== '/' && item.path !== '/admin-users'
+  (item) =>
+    item.path !== '/' &&
+    item.path !== '/admin-users' &&
+    item.path !== '/tenants' &&
+    item.path !== '/users' &&
+    item.path !== '/wallets'
 );
