@@ -38,7 +38,7 @@ frontend/
 │   │       ├── app/                 路由、导航、Provider、错误反馈、样式
 │   │       ├── auth/                AuthContext、token 存储、useAuth
 │   │       ├── components/          路由守卫与加载态
-│   │       ├── features/            业务功能模块（dashboard 概览、租户、用户、钱包与调账、充值审核、管理员账号、共享修改密码）
+│   │       ├── features/            业务功能模块（dashboard 概览、租户、用户、钱包与调账、充值审核、渠道与供应商/密钥池、管理员账号、共享修改密码）
 │   │       ├── layouts/             AdminLayout
 │   │       ├── pages/               登录、仪表盘、占位页、404
 │   │       ├── utils/               金额元/分严格转换工具（money.ts）
@@ -151,7 +151,8 @@ npm run dev:portal
 | `/wallets` | 需要登录（任意 active 管理员） | 钱包列表（余额/冻结/信用额度/版本，余额展示为元）与账本只读抽屉；操作列「调账」打开调账弹窗（金额元可正可负、原因必填、可选 8~128 字符幂等键），成功后刷新钱包与账本 |
 | `/recharges` | 需要登录（任意 active 管理员） | 充值审核：状态/租户/关键字筛选与分页列表（金额格式化为 `1,234.56` 元、状态 Tag），详情抽屉展示订单与凭证并可下载凭证；待审核订单可通过（确认弹窗，提交 JSON 对象）或驳回（备注 1~500 字必填） |
 | `/admin-users` | 需要登录且 `role=super_admin`；普通 `admin` 显示 403「仅超级管理员可访问」且不请求账号列表 | 管理员账号管理（列表、搜索、分页、新增、编辑、启停、重置密码） |
-| `/channels`、`/models`、`/usage-logs`、`/settings` | 需要登录 | “开发中”占位页 |
+| `/channels` | 需要登录（任意 active 管理员） | 渠道管理：Tabs 切换「渠道」与「供应商」；渠道 Tab 支持供应商/状态/关键字筛选、分页列表（名称、供应商、Base URL、权重、状态、密钥数）、新建/编辑（供应商下拉、名称、Base URL、权重 0~1000、状态、备注）与删除确认（有密钥返回 409 并提示），行内提供「密钥池」抽屉与「连通性测试」占位提示；供应商 Tab 支持状态/关键字筛选、分页列表（标识、名称、状态、渠道数）与新建/编辑/删除确认（被渠道引用返回 409 并提示）。密钥池抽屉展示标签、`••••`+末 4 位、优先级分组、权重、启停开关与过期时间，支持新建密钥（密钥为密码输入框，仅创建/轮换时提交，保存后不回显）与编辑（密钥留空不轮换），列表与详情永不显示明文或密文 |
+| `/models`、`/usage-logs`、`/settings` | 需要登录 | “开发中”占位页 |
 | `*` | 需要登录 | 404 页面 |
 
 侧边栏按「工作台（仪表盘）」「运营（租户管理、用户管理、钱包、充值审核、渠道管理、模型与路由、用量日志）」「系统（管理员账号、系统设置）」分组，当前路由为浅蓝 pill 高亮；折叠后显示图标与 `title`，展开态显示 Model Ferry / 模渡横版 Logo。顶栏提供面包屑、仅过滤当前角色可见页面的导航搜索（无结果空态）、通知空态「暂无通知」与用户菜单；普通管理员搜索不到「管理员账号」。
@@ -170,6 +171,9 @@ npm run dev:portal
 - `POST /api/admin/v1/recharge-orders/{id}/approve`：请求体必须为 JSON 对象（无备注时为 `{}`，有备注时为 `{review_remark}`），通过后订单入账并返回 `{order, wallet}`；重复或非待审核返回 409。`POST /api/admin/v1/recharge-orders/{id}/reject`：请求体 `{review_remark}`（1~500 字必填），不产生账本变动。
 - `GET /api/admin/v1/tenants/{id}/keys?status&page&page_size`：租户 Key 只读列表（同 KeySummary 字段，不含明文/哈希；租户不存在 404）。`PATCH /api/admin/v1/tenants/{id}/keys/{key_id}` 请求体 `{status}`（active/disabled）用于启停；不提供 admin 创建/删除/分配/改名。
 - `POST /api/admin/v1/tenants/{id}/wallet/adjust`：`{amount, reason, idempotency_key?}`，`amount` 为有符号整数分（`0` 非法，负数不得使余额为负，越界返回 409），`reason` 1~500 字必填，`idempotency_key` 可选 8~128 字符且不含空白；成功返回 `{wallet, ledger}`。
+- `GET/POST /api/admin/v1/providers` 与 `GET/PATCH/DELETE /api/admin/v1/providers/{id}`：供应商分页/状态/关键字列表（含 `channel_count`）、新建（`code` 唯一且不可修改）、编辑与删除（被渠道引用返回 409）。
+- `GET/POST /api/admin/v1/channels` 与 `GET/PATCH/DELETE /api/admin/v1/channels/{id}`：渠道分页列表（支持 `provider_id`/`status`/`keyword`，含 `provider_code`/`provider_name`/`key_count`）、新建/编辑（`base_url` 必须 `http(s)://` 且 ≤255、`weight` 0~1000）、删除（有密钥返回 409）与连通性测试占位 `POST /api/admin/v1/channels/{id}/test` → `{channel_id,status:"not_implemented",message}`（不发起外部请求）。
+- `GET/POST /api/admin/v1/channels/{id}/keys` 与 `PATCH/DELETE /api/admin/v1/channels/{id}/keys/{key_id}`：渠道密钥池分页列表（支持 `status`/`priority_group`，仅返回 `secret_last4`，响应永不含明文或密文）、新建（`label` 同渠道唯一、`secret` 8~512 仅提交一次）、编辑（`secret` 提供则轮换、`expires_at` 显式 `null` 清空）与删除。
 
 任意已携带 token 的请求返回 401 时，共享 HTTP 客户端触发统一的会话清理。错误提示展示后端 `error.message`，并在副标题中给出错误码与 `request_id`。网络异常归一化为 `network_error`。
 
@@ -229,7 +233,7 @@ npm run preview:admin
 
 - `npm run typecheck`：严格的 TypeScript 检查，包含测试与 Vite 配置。
 - `npm run lint`：ESLint flat config，开启 typescript-eslint、react-hooks、`no-console`（禁止 `console.log`）、`no-debugger` 与未使用变量检查。
-- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 21 条测试：
+- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 23 条测试：
   1. 登录失败展示后端 message、错误码与 request_id，按钮恢复；随后成功写入 token 并进入仪表盘；
   2. 未登录守卫重定向 `/login`，已有 token 通过 `/auth/me` 恢复用户并离开登录页；
   3. 登出请求携带 Bearer，清理 token、用户与 React Query 缓存后回到登录页；
@@ -250,14 +254,17 @@ npm run preview:admin
   18. 用户页以标签展示手动禁用与租户禁用连带原因；
   19. REQ-008 充值审核页：通过确认弹窗发送 JSON 对象 `{}`，驳回备注为空时拦截、填写后提交 `{review_remark}`；
   20. REQ-008 调账弹窗：金额非零/合法性、原因必填与幂等键长度校验，提交负向金额（元转分）并刷新提示；
-  21. REQ-019 租户 Key 抽屉：只读展示租户 API Key 且无创建/删除/分配入口，启停开关仅 PATCH `{status}` 并刷新。
-- `npm run test:portal`：Vitest + jsdom + Testing Library 共 7 条测试：
+  21. REQ-019 租户 Key 抽屉：只读展示租户 API Key 且无创建/删除/分配入口，启停开关仅 PATCH `{status}` 并刷新；
+  22. REQ-009 渠道/供应商表单：拦截越界权重、非法 `base_url` 与非法供应商标识 `code`；
+  23. REQ-009 渠道密钥池：列表只显示 `••••`+末 4 位且不渲染 secret，创建密钥请求体包含 `secret`，连通性测试显示占位提示。
+- `npm run test:portal`：Vitest + jsdom + Testing Library 共 8 条测试：
   1. 租户注册表单校验必填与密码确认，并仅提交加密凭证信封（含 WebCrypto 往返解密）；
   2. 邀请链接有效时预填只读邮箱，无效时提示并隐藏表单；
   3. owner 可生成邀请链接并复制，member 访问成员管理提示无权限且不请求数据；
   4. REQ-008 金额工具：`formatCents` 千分位与两位小数、`parseYuanToCents` 严格字符串解析（整数/小数/负数/非法输入）；
   5. REQ-008 充值表单：金额与流水号校验、超大凭证拒绝（>2 MiB），以及金额 1000.00 提交为 100000 分；
   6. REQ-019 创建 Key 成功后在同一弹窗展示一次性密钥并可复制，关闭后列表仅显示前缀且明文不进入 DOM/localStorage；
-  7. REQ-019 角色操作矩阵：owner 拥有全部操作，member 仅自己创建的 Key 可操作、分配给自己的只读，且 member 创建弹窗无分配下拉、owner 有。
+  7. REQ-019 角色操作矩阵：owner 拥有全部操作，member 仅自己创建的 Key 可操作、分配给自己的只读，且 member 创建弹窗无分配下拉、owner 有；
+  8. BUG-023：`/keys` 同时挂载分配与改名弹窗（fallback key 分别为 `assign-none`/`rename-none`）时不产生 duplicate-key console error。
 
 本阶段不包含 Playwright/E2E、i18n 语言切换、主题切换或前端 CI 流水线。portal 开放注册/邀请/登录、充值申请与 admin 充值审核/调账的真实后端联调、浏览器 E2E 由 QA/BA 验收覆盖。

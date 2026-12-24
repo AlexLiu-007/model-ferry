@@ -939,6 +939,7 @@ dependencies = [
 name = "mf-config"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "thiserror",
 ]
 

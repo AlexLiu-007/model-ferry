@@ -5,6 +5,7 @@ import {
   RequireSuperAdmin
 } from '../components/RouteGuards';
 import { AdminUsersPage } from '../features/admin-users/AdminUsersPage';
+import { ChannelsPage } from '../features/channels/ChannelsPage';
 import { RechargesPage } from '../features/recharges/RechargesPage';
 import { TenantsPage } from '../features/tenants/TenantsPage';
 import { UsersPage } from '../features/users/UsersPage';
@@ -37,6 +38,7 @@ export function AppRoutes() {
           <Route path="/users" element={<UsersPage />} />
           <Route path="/wallets" element={<WalletsPage />} />
           <Route path="/recharges" element={<RechargesPage />} />
+          <Route path="/channels" element={<ChannelsPage />} />
           {PLACEHOLDER_NAV_ITEMS.map((item) => (
             <Route
               key={item.path}

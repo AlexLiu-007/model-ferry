@@ -55,6 +55,7 @@ cargo run -p mf-admin
 | `TRUSTED_PROXIES` | 否 | 空 | 逗号分隔的可信反向代理 IPv4/IPv6 地址或 CIDR；仅当 TCP peer 命中时才采信 `X-Forwarded-For`/`X-Real-IP`，默认完全忽略转发头，防止来源 IP 伪造 |
 | `AUTH_LOGIN_PRIVATE_KEY` | 非 dev 必填 | dev 临时生成 | 凭证加密私钥：PKCS8 DER 的 base64 单行，或 PEM（`-----BEGIN PRIVATE KEY-----`）。所有副本必须共享同一把私钥；不得提交到仓库或写入日志 |
 | `AUTH_LOGIN_KEY_ID` | 否 | `v1` | 凭证加密密钥标识；挑战响应中的 `key_id` 必须与服务端一致，多副本必须一致 |
+| `CHANNEL_SECRET_KEY` | prod 必填 | dev/test 留空派生 | 渠道密钥 AES-256-GCM 加密密钥：标准 base64 编码的 32 字节；`APP_ENV=prod` 缺失或格式非法时启动失败。dev/test 留空时由 `JWT_SECRET` 按 `SHA-256("model-ferry:channel-secret:v1:" || JWT_SECRET)` 派生并输出 WARNING。轮换该值（或派生场景的 `JWT_SECRET`）会使既有渠道密钥无法解密，需通过 `PATCH /api/admin/v1/channels/{id}/keys/{key_id}` 重录 secret |
 | `ADMIN_INITIAL_USERNAME` | 否 | `admin` | 初始超级管理员用户名；去除首尾空白后必须为 1~64 个字符 |
 | `ADMIN_INITIAL_EMAIL` | 否 | `admin@model-ferry.local` | 初始超级管理员邮箱；必须匹配 `^\S+@\S+$`，按输入原样保存，按小写比较唯一性 |
 | `ADMIN_INITIAL_PASSWORD` | 否 | `model_ferry@123` | 初始超级管理员密码；至少 8 个字符。仅用于首次创建时的 Argon2id 哈希，不会写入日志 |
@@ -75,13 +76,15 @@ openssl pkcs8 -topk8 -nocrypt -in login.pem -outform DER | openssl base64 -A
 
 也可直接使用 `openssl genpkey` 生成的 PEM 内容。`APP_ENV=dev` 且未配置时启动会临时生成 RSA-2048 并输出 WARN，重启后旧密文失效；非 dev 缺失或私钥非法时启动 fail-fast。多副本必须共享同一私钥与 `AUTH_LOGIN_KEY_ID`，否则挑战无法跨实例消费。挑战记录只保存 SHA-256 哈希，TTL 120 秒且一次性消费。
 
+`CHANNEL_SECRET_KEY` 仅接受标准 base64 解码后恰好 32 字节的值（可用 `openssl rand -base64 32` 生成）；`APP_ENV=prod` 缺失或非法时启动 fail-fast，不回退到 JWT 派生。dev/test 留空时按上述域分离公式从 `JWT_SECRET` 派生（启动输出 WARNING，生产仍建议显式配置）。该密钥只用于渠道密钥池的 AES-256-GCM 加密，不进入任何 API 响应或审计；轮换密钥（显式值或派生源 `JWT_SECRET`）后旧密文无法解密，当前版本不支持自动重加密，需按渠道密钥重录 secret。
+
 ## 迁移
 
 ```bash
 cargo run -p mf-admin -- migrate
 ```
 
-`migrate` 子命令执行迁移后退出，不启动 HTTP。设置 `DB_AUTO_MIGRATE=false` 可关闭启动自动迁移。当前内嵌迁移版本为 `0001~0010`：`0007_portal_registration.sql` 为 `users` 补充门户登录/注册字段与每租户唯一 owner 索引，新增 `tenant_member_invites`、`portal_sessions` 两表并扩展凭证 purpose；`0008_user_disabled_reason.sql` 为 `users` 增加可空的 `disabled_reason`（`manual`/`tenant_disabled`）及中文注释；`0009_recharge_orders.sql` 新增 `recharge_orders` 与 `recharge_attachments`（充值申请单与凭证附件，含 CHECK/外键/索引与中文注释）；`0010_virtual_keys.sql` 新增 `virtual_keys`（租户 API Key，`status CHECK(active,disabled)`、`key_hash` 唯一、三个索引与中文注释）；已应用的 `0001~0009` 不再修改。
+`migrate` 子命令执行迁移后退出，不启动 HTTP。设置 `DB_AUTO_MIGRATE=false` 可关闭启动自动迁移。当前内嵌迁移版本为 `0001~0011`：`0007_portal_registration.sql` 为 `users` 补充门户登录/注册字段与每租户唯一 owner 索引，新增 `tenant_member_invites`、`portal_sessions` 两表并扩展凭证 purpose；`0008_user_disabled_reason.sql` 为 `users` 增加可空的 `disabled_reason`（`manual`/`tenant_disabled`）及中文注释；`0009_recharge_orders.sql` 新增 `recharge_orders` 与 `recharge_attachments`（充值申请单与凭证附件，含 CHECK/外键/索引与中文注释）；`0010_virtual_keys.sql` 新增 `virtual_keys`（租户 API Key，`status CHECK(active,disabled)`、`key_hash` 唯一、三个索引与中文注释）；`0011_providers_channels.sql` 新增 `providers`、`channels`、`channel_keys`（供应商、渠道与加密密钥池，含 CHECK/外键/唯一索引/中文注释）；已应用的 `0001~0010` 不再修改。
 
 `migrate` 不会创建管理员。`serve` 启动时在迁移步骤完成后检查 `admin_users`：仅当表为空时创建一个 `role=super_admin`、`status=active`、显示名为 `超级管理员` 的管理员，用户名、邮箱和密码取 `ADMIN_INITIAL_*` 或对应的内置默认值。邮箱按输入原样保存，密码以带随机盐的 Argon2id PHC 字符串写入 `password_hash`，并在同一事务内写入 `admin_seeded` 审计（`detail.source=auto_init`）。重复启动或表非空时跳过并输出说明日志；修改环境变量不会覆盖既有管理员。启动日志不包含初始密码或哈希。
 
@@ -343,6 +346,23 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 - `KeySummary{id,name,key_prefix,status,created_by,created_by_name,assigned_user_id,assigned_user_name,last_used_at,created_at,updated_at}`（JOIN users 取创建者/分配对象显示名；永不返回 secret/key_hash）。
 - 权限矩阵：owner 可创建（可分配同租户用户/空）、查看全部、改名/启停/分配/取消分配/删除任意本租户 Key；member 可创建（不可分配）、可见 `created_by=me OR assigned_user_id=me`、仅可对自己创建的 Key 改名/启停/删除（不可分配）；可见但非自己创建 → `403 forbidden`；不可见/跨租户 → `404 not_found`。
 - 审计：`virtual_key_created`（name/key_prefix/assigned_user_id）、`virtual_key_updated`（changed_fields/name/status/assigned_user_id，admin 为 operator admin）、`virtual_key_deleted`（name/key_prefix），`target_type='virtual_key'`，带 `request_id` 与来源 `ip_address`；绝不含 key 明文或哈希。
+
+## 供应商、渠道与渠道密钥池（REQ-009）
+
+迁移 `0011_providers_channels.sql` 新增 `providers`、`channels`、`channel_keys` 三表（外键、`status`/`priority_group`/`weight` CHECK、`code` 唯一与 `(provider_id,lower(name))`/`(channel_id,lower(label))` 唯一索引、中文注释）；`0001~0010` 未改动。后端模块为 `modules/providers` 与 `modules/channels`（含 `crypto.rs` 与 `keys.rs`），路由挂载在 `/api/admin/v1`，均要求任意 active 管理员。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET/POST | `/api/admin/v1/providers` | 分页列表 `{items,total,page,page_size}`（含 `channel_count`）；创建 `{code,name,status?,remark?}`，`code` 唯一且创建后不可改 |
+| GET/PATCH/DELETE | `/api/admin/v1/providers/{id}` | 详情；PATCH `{name?,status?,remark?}`；被渠道引用删除 `409 conflict` |
+| GET/POST | `/api/admin/v1/channels` | `?provider_id&status&keyword&page&page_size`；创建 `{provider_id,name,base_url,weight?,status?,remark?}`，供应商不存在 `400`，同供应商 `lower(name)` 冲突 `409` |
+| GET/PATCH/DELETE | `/api/admin/v1/channels/{id}` | PATCH 全部字段可选；`base_url` 必须 `http://`/`https://` 且 ≤255、`weight 0..1000`；有密钥删除 `409` |
+| GET/POST | `/api/admin/v1/channels/{id}/keys` | 列表（仅 `secret_last4`）；创建 `{label,secret,priority_group?,weight?,status?,expires_at?}`，`secret` 8..512 字符 |
+| PATCH/DELETE | `/api/admin/v1/channels/{id}/keys/{key_id}` | PATCH 可轮换 `secret`、`expires_at` 显式 `null` 清空；同渠道 `lower(label)` 冲突 `409`；跨渠道 `404` |
+| POST | `/api/admin/v1/channels/{id}/test` | 连通性测试占位：`200 {"channel_id","status":"not_implemented","message":"连通性测试占位：网关数据面接入后启用"}`，不发起外部请求 |
+
+- 渠道密钥仅以 AES-256-GCM 密文存储，格式 `v1:` + base64(随机 12 字节 nonce || ciphertext+tag)；API/列表/审计/日志只返回 `secret_last4`，永不含明文或密文。加密密钥来自 `CHANNEL_SECRET_KEY`（prod 必填，dev/test 可由 `JWT_SECRET` 派生），轮换后需重录 secret（见上文环境变量说明）。
+- 审计动作 `provider_*`、`channel_*`、`channel_key_*`（各 created/updated/deleted，共 9 个），`target_type` 分别为 `provider`/`channel`/`channel_key`，全部带 `request_id` 与 `ip_address`，`detail` 不含 secret/ciphertext。
 
 ## 优雅停机
 
