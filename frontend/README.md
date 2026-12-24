@@ -1,0 +1,160 @@
+# ModelFerry Frontend
+
+ModelFerry 运营管理端（admin）前端工作区，承载管理员登录、鉴权守卫、运营主布局与后续租户、渠道、计费、模型路由和用量分析页面。
+
+## 技术栈
+
+工作区使用 **npm workspaces** 管理，锁文件为 `package-lock.json`（lockfileVersion 3）。实际安装版本由锁文件固定：
+
+| 分类 | 依赖 | 版本 |
+|---|---|---|
+| 界面 | React / React DOM | 19.3.1 |
+| 语言 | TypeScript | 5.9.3 |
+| 构建 | Vite / `@vitejs/plugin-react` | 7.3.8 / 5.2.0 |
+| 组件 | Ant Design / `@ant-design/icons` | 5.29.3 / 5.6.1 |
+| React 19 兼容 | `@ant-design/v5-patch-for-react-19` | 1.0.3 |
+| 路由 | `react-router-dom` | 6.30.6 |
+| 服务端状态 | `@tanstack/react-query` | 5.108.9 |
+| 日期 | `dayjs` | 1.11.23 |
+| 测试 | Vitest / jsdom / Testing Library | 4.1.12 / 27.4.0 / React 16.3.3 |
+| 规范 | ESLint / typescript-eslint / react-hooks | 9.39.5 / 8.77.0 / 7.1.1 |
+
+## 目录结构
+
+```text
+frontend/
+├── package.json                     npm workspaces 与根脚本
+├── package-lock.json                依赖锁文件
+├── tsconfig.base.json               共享 TypeScript 严格配置
+├── eslint.config.js                 ESLint flat config
+├── apps/
+│   └── admin/                       运营管理端应用
+│       ├── .env.example             Vite 环境变量模板
+│       ├── index.html
+│       ├── vite.config.ts           开发代理、构建与 Vitest 配置
+│       └── src/
+│           ├── main.tsx
+│           ├── api/                 HTTP 客户端接入与 auth 业务 API
+│           ├── app/                 路由、导航、Provider、错误反馈、样式
+│           ├── auth/                AuthContext、token 存储、useAuth
+│           ├── components/          路由守卫与加载态
+│           ├── features/            业务功能模块（当前为 dashboard 概览）
+│           ├── layouts/             AdminLayout
+│           ├── pages/               登录、仪表盘、占位页、404
+│           └── test/                Vitest setup 与组件测试
+└── packages/
+    ├── shared-http/                 通用 fetch 封装与 ApiError
+    ├── shared-ui/                   AppLogo、PageContainer
+    └── shared-utils/                展示名与数值格式化
+```
+
+`shared-http` 只提供 baseURL、JSON、Bearer 注入、401 统一回调和错误归一化，不包含 admin 路径或业务端点。认证端点位于 `apps/admin/src/api/auth.ts`。`shared-ui` 与 `shared-utils` 不包含业务状态。
+
+## 根脚本
+
+在 `frontend/` 目录执行：
+
+| 命令 | 说明 |
+|---|---|
+| `npm install` | 安装整个 workspace 的依赖 |
+| `npm ci` | 按 `package-lock.json` 可复现安装 |
+| `npm run dev:admin` | 启动 admin Vite 开发服务器，默认 `http://127.0.0.1:5173` |
+| `npm run build:admin` | 先做 TypeScript 检查，再构建 admin 到 `apps/admin/dist/` |
+| `npm run preview:admin` | 预览生产构建，默认 `http://127.0.0.1:4173` |
+| `npm run typecheck` | `tsc --noEmit` 检查 admin 与 workspace 共享源码 |
+| `npm run lint` | ESLint 检查 admin、packages 与 flat config，警告即失败 |
+| `npm run test:admin` | 运行 admin 的 Vitest 组件测试 |
+| `npm test` | 同 `npm run test:admin` |
+
+## 本地开发
+
+### 1. 启动后端
+
+后端位于仓库根目录的 `backend/`（Rust 包 `mf-admin`），需要可用的 PostgreSQL。参考仓库根目录 `.env.example` 配置 `DB_PRIMARY_URL`，并设置至少 32 字符的 `JWT_SECRET`。首次启动创建种子管理员时同时设置：
+
+```text
+HTTP_ADDR=127.0.0.1:8080
+ADMIN_SEED_USERNAME=admin
+ADMIN_SEED_EMAIL=Admin@Example.com
+ADMIN_SEED_PASSWORD=<至少 8 位的本地测试密码>
+```
+
+在仓库根目录执行：
+
+```powershell
+cargo run -p mf-admin
+```
+
+后端健康检查为 `GET /livez` 与 `GET /readyz`，admin API 前缀为 `/api/admin/v1`。
+
+### 2. 启动 admin 前端
+
+```powershell
+cd frontend
+npm ci
+Copy-Item apps/admin/.env.example apps/admin/.env
+npm run dev:admin
+```
+
+浏览器访问 `http://127.0.0.1:5173`。Vite 将 `/api` 代理到 `VITE_PROXY_TARGET`，默认 `http://127.0.0.1:8080`。未登录访问 `/` 或其他受保护路由会跳转 `/login`；登录后由 `GET /api/admin/v1/auth/me` 校验会话。
+
+如果后端不在默认地址，修改 `apps/admin/.env` 的 `VITE_PROXY_TARGET`，例如 `http://127.0.0.1:18085`。修改环境变量后需要重启 Vite。
+
+## 环境变量
+
+环境文件位于 `apps/admin/.env`，模板为 `apps/admin/.env.example`。不要提交真实环境文件或凭据。
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `VITE_API_BASE_URL` | 空 | 生产环境 API 源或前缀。留空表示与前端同源，请求路径以 `/api/admin/v1` 开头；若前后端分域可填 `https://api.example.com` 或统一前缀 |
+| `VITE_PROXY_TARGET` | `http://127.0.0.1:8080` | 仅开发服务器使用，`/api` 请求转发到此后端地址 |
+
+`VITE_API_BASE_URL` 在构建时注入；`VITE_PROXY_TARGET` 由 Vite 开发代理读取。认证 token 存于 `localStorage` 的 `mf_admin_token`，符合当前 MVP 约定，不使用 Cookie。
+
+## 认证与路由
+
+| 路由 | 访问控制 | 页面 |
+|---|---|---|
+| `/login` | 仅未登录；已有有效会话自动回 `/` | 管理员登录 |
+| `/` | 需要登录 | 仪表盘占位与 4 个统计卡 |
+| `/tenants`、`/users`、`/recharges`、`/channels`、`/models`、`/usage-logs`、`/settings` | 需要登录 | “开发中”占位页 |
+| `*` | 需要登录 | 404 页面 |
+
+接口契约：
+
+- `POST /api/admin/v1/auth/login`：`{identifier, password}` → `{access_token, token_type, expires_in, user}`；失败时读取统一错误包 `{error:{code,message,request_id}}`。
+- `GET /api/admin/v1/auth/me`：携带 `Authorization: Bearer <token>` 恢复当前用户；失败时清除本地会话并返回登录页。
+- `POST /api/admin/v1/auth/logout`：携带 Bearer token，成功返回 204。无论接口成功、失败或超时，前端都会清除 token、用户信息与 React Query 缓存并跳转 `/login`。
+
+任意已携带 token 的请求返回 401 时，共享 HTTP 客户端触发统一的会话清理。错误提示展示后端 `error.message`，并在副标题中给出错误码与 `request_id`。网络异常归一化为 `network_error`。
+
+## 构建与部署
+
+```powershell
+cd frontend
+npm ci
+npm run typecheck
+npm run lint
+npm run test:admin
+npm run build:admin
+```
+
+构建产物在 `apps/admin/dist/`，包含 `index.html` 与 `assets/` 下的哈希静态资源。生产环境将 `dist/` 交给静态服务器，并把 `/api/admin/v1` 反向代理到 `mf-admin`；若 API 使用其他源，在构建前设置 `VITE_API_BASE_URL`。前端使用 HTML5 History 路由，静态服务器需把未知的非资源路径回退到 `index.html`（`/api` 路径除外）。
+
+本地验证生产构建：
+
+```powershell
+npm run build:admin
+npm run preview:admin
+```
+
+## 质量与测试
+
+- `npm run typecheck`：严格的 TypeScript 检查，包含测试与 Vite 配置。
+- `npm run lint`：ESLint flat config，开启 typescript-eslint、react-hooks、`no-console`（禁止 `console.log`）、`no-debugger` 与未使用变量检查。
+- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端，共 3 条测试：
+  1. 登录失败展示后端 message、错误码与 request_id，按钮恢复；随后成功写入 token 并进入仪表盘；
+  2. 未登录守卫重定向 `/login`，已有 token 通过 `/auth/me` 恢复用户并离开登录页；
+  3. 登出请求携带 Bearer，清理 token、用户与 React Query 缓存后回到登录页。
+
+本阶段不包含 Playwright/E2E、portal 前端、真实业务页面、i18n 语言切换、主题切换或前端 CI 流水线。
