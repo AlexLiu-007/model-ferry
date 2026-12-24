@@ -8,6 +8,7 @@ import { MembersPage } from '../pages/MembersPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
 import { RechargePage } from '../pages/RechargePage';
 import { RegisterPage } from '../pages/RegisterPage';
+import { UsagePage } from '../pages/UsagePage';
 
 export function AppRoutes() {
   return (
@@ -22,6 +23,7 @@ export function AppRoutes() {
           <Route path="/members" element={<MembersPage />} />
           <Route path="/keys" element={<KeysPage />} />
           <Route path="/recharge" element={<RechargePage />} />
+          <Route path="/usage" element={<UsagePage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Route>

@@ -4,13 +4,20 @@ import {
   KeyOutlined,
   SafetyCertificateOutlined
 } from '@ant-design/icons';
+import { useQuery } from '@tanstack/react-query';
 import { Alert, Button, Card, Col, Empty, Row, Space, Tag } from 'antd';
 import dayjs from 'dayjs';
 import { useNavigate } from 'react-router-dom';
 import { PageContainer } from '@model-ferry/shared-ui';
 import { formatDisplayName } from '@model-ferry/shared-utils';
+import { getUsageOverview } from '../../api/usage';
 import { useAuth } from '../../auth/useAuth';
 import { useChangePassword } from '../auth/ChangePasswordProvider';
+import {
+  formatInteger,
+  formatMicroAmount,
+  formatSuccessRate
+} from '../usage/format';
 
 export function DashboardOverview() {
   const { user } = useAuth();
@@ -23,6 +30,27 @@ export function DashboardOverview() {
   const isSuperAdmin = user?.role === 'super_admin';
   const roleLabel = isSuperAdmin ? '超级管理员' : '管理员';
   const accountStatus = user?.status === 'disabled' ? '已停用' : '正常';
+
+  const usageQuery = useQuery({
+    queryKey: ['usage-overview', '7d'],
+    queryFn: () => getUsageOverview()
+  });
+  const overview = usageQuery.data;
+  const hasUsage = (overview?.requests ?? 0) > 0;
+  const usageItems = [
+    { label: '请求数', value: formatInteger(overview?.requests ?? 0) },
+    { label: '总 Token', value: formatInteger(overview?.total_tokens ?? 0) },
+    { label: '成本', value: formatMicroAmount(overview?.cost_micro ?? 0) },
+    {
+      label: '毛利',
+      value: formatMicroAmount(overview?.profit_micro ?? 0)
+    },
+    {
+      label: '成功率',
+      value: formatSuccessRate(overview?.success_rate ?? 0)
+    },
+    { label: '平均首包', value: `${overview?.avg_ttft_ms ?? 0} ms` }
+  ];
 
   return (
     <PageContainer
@@ -41,6 +69,25 @@ export function DashboardOverview() {
           <Tag color="blue">{roleLabel}</Tag>
           <span>{today}</span>
         </div>
+      </Card>
+      <Card
+        className="dashboard-card dashboard-usage"
+        title="用量概览（近 7 天）"
+        extra={<span className="dashboard-usage__range">UTC 日界</span>}
+      >
+        <Row gutter={[16, 16]} className="usage-kpi-grid">
+          {usageItems.map((item) => (
+            <Col xs={12} sm={8} xl={4} key={item.label}>
+              <div className="usage-kpi-item">
+                <span className="usage-kpi-label">{item.label}</span>
+                <strong className="usage-kpi-value">{item.value}</strong>
+              </div>
+            </Col>
+          ))}
+        </Row>
+        {!hasUsage && (
+          <p className="dashboard-card__hint usage-kpi-hint">暂无用量数据</p>
+        )}
       </Card>
       <Row gutter={[20, 20]} className="dashboard-row">
         <Col xs={24} lg={12}>

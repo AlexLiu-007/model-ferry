@@ -1,4 +1,5 @@
 import {
+  BarChartOutlined,
   KeyOutlined,
   LogoutOutlined,
   TeamOutlined,
@@ -54,6 +55,11 @@ export function PortalLayout() {
 
   const menuItems = [
     { key: '/', icon: <TeamOutlined aria-hidden="true" />, label: '概览' },
+    {
+      key: '/usage',
+      icon: <BarChartOutlined aria-hidden="true" />,
+      label: '用量与账单'
+    },
     {
       key: '/recharge',
       icon: <WalletOutlined aria-hidden="true" />,

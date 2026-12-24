@@ -9,6 +9,7 @@ import { ChannelsPage } from '../features/channels/ChannelsPage';
 import { ModelsPage } from '../features/models/ModelsPage';
 import { RechargesPage } from '../features/recharges/RechargesPage';
 import { TenantsPage } from '../features/tenants/TenantsPage';
+import { UsageLogsPage } from '../features/usage/UsageLogsPage';
 import { UsersPage } from '../features/users/UsersPage';
 import { WalletsPage } from '../features/wallets/WalletsPage';
 import { AdminLayout } from '../layouts/AdminLayout';
@@ -41,6 +42,7 @@ export function AppRoutes() {
           <Route path="/recharges" element={<RechargesPage />} />
           <Route path="/channels" element={<ChannelsPage />} />
           <Route path="/models" element={<ModelsPage />} />
+          <Route path="/usage-logs" element={<UsageLogsPage />} />
           {PLACEHOLDER_NAV_ITEMS.map((item) => (
             <Route
               key={item.path}
