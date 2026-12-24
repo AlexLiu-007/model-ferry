@@ -11,6 +11,7 @@ use axum::Router;
 use std::future::Future;
 use uuid::Uuid;
 
+pub mod recharge;
 pub mod tenants;
 pub mod users;
 pub mod wallets;
@@ -46,6 +47,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .nest("/auth", auth::router())
         .nest("/admin-users", admin_users::router())
+        .nest("/recharge-orders", recharge::router())
         .nest(
             "/tenants",
             tenants::router().merge(wallets::tenant_router()),

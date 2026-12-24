@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub mod auth;
+pub mod recharge;
 pub mod tenant;
 
 const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
@@ -17,5 +18,6 @@ pub fn router() -> Router<AppState> {
     let login_limiter = Arc::new(RateLimiter::new(LOGIN_RATE_LIMIT, RATE_LIMIT_WINDOW));
     Router::new()
         .nest("/auth", auth::router(registration_limiter, login_limiter))
+        .nest("/recharge-orders", recharge::router())
         .nest("/tenant", tenant::router())
 }
