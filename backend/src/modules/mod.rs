@@ -11,4 +11,5 @@ pub mod recharge;
 pub mod tenant_invites;
 pub mod tenants;
 pub mod users;
+pub mod virtual_keys;
 pub mod wallets;
