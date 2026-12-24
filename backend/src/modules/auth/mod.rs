@@ -5,4 +5,4 @@ pub mod repository;
 pub mod service;
 pub mod token;
 
-pub use service::{seed_admin_if_needed, AuthService, AuthenticatedAdmin};
+pub use service::{initialize_super_admin, AuthService, AuthenticatedAdmin, SUPER_ADMIN_ROLE};

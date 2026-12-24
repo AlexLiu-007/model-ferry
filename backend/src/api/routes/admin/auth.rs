@@ -16,6 +16,12 @@ use uuid::Uuid;
 
 pub struct AdminAuth(pub AuthenticatedAdmin);
 
+impl AdminAuth {
+    pub fn is_super_admin(&self) -> bool {
+        self.0.is_super_admin()
+    }
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/login", post(login))

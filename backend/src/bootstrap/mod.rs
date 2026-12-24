@@ -35,10 +35,10 @@ pub async fn run_serve(config: Config, pools: DbPools) -> anyhow::Result<()> {
         mf_store::run_migrations(pools.writer()).await?;
         info!("migrations applied");
     }
-    crate::modules::auth::seed_admin_if_needed(&pools, &config)
+    crate::modules::auth::initialize_super_admin(&pools, &config)
         .await
         .map_err(anyhow::Error::new)
-        .context("failed to seed administrator")?;
+        .context("failed to initialize super administrator")?;
     let shutdown_timeout = Duration::from_secs(config.shutdown_timeout_secs);
     let listener = TcpListener::bind(config.http_addr)
         .await

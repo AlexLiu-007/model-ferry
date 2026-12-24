@@ -46,14 +46,15 @@ impl AuthError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::auth::service::{seed_decision, SeedDecision};
+    use crate::modules::auth::service::{initial_admin_decision, InitialAdminDecision};
 
     #[test]
-    fn seed_decision_and_error_mapping() {
-        assert_eq!(seed_decision(false, false), SeedDecision::SkipNotConfigured);
-        assert_eq!(seed_decision(false, true), SeedDecision::SkipNotConfigured);
-        assert_eq!(seed_decision(true, true), SeedDecision::SkipExisting);
-        assert_eq!(seed_decision(true, false), SeedDecision::Create);
+    fn initial_admin_decision_and_error_mapping() {
+        assert_eq!(initial_admin_decision(false), InitialAdminDecision::Create);
+        assert_eq!(
+            initial_admin_decision(true),
+            InitialAdminDecision::SkipExisting
+        );
 
         assert_eq!(
             AuthError::InvalidRequest.api_error(),
