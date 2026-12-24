@@ -5,13 +5,18 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+argon2.workspace = true
 axum.workspace = true
+chrono.workspace = true
 dotenvy.workspace = true
+jsonwebtoken.workspace = true
 mf-config.workspace = true
 mf-obs.workspace = true
 mf-store.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true

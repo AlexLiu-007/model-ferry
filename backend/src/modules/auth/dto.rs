@@ -1,0 +1,70 @@
+use crate::modules::auth::repository::AdminUser;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoginRequest {
+    pub identifier: String,
+    pub password: String,
+}
+
+#[derive(Serialize)]
+pub struct LoginResponse {
+    pub access_token: String,
+    pub token_type: &'static str,
+    pub expires_in: u64,
+    pub user: LoginUser,
+}
+
+#[derive(Serialize)]
+pub struct LoginUser {
+    pub id: Uuid,
+    pub username: String,
+    pub email: String,
+    pub display_name: String,
+    pub role: String,
+}
+
+#[derive(Serialize)]
+pub struct MeResponse {
+    pub id: Uuid,
+    pub username: String,
+    pub email: String,
+    pub display_name: String,
+    pub role: String,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+}
+
+impl LoginResponse {
+    pub fn new(access_token: String, expires_in: u64, user: &AdminUser) -> Self {
+        Self {
+            access_token,
+            token_type: "Bearer",
+            expires_in,
+            user: LoginUser {
+                id: user.id,
+                username: user.username.clone(),
+                email: user.email.clone(),
+                display_name: user.display_name.clone(),
+                role: user.role.clone(),
+            },
+        }
+    }
+}
+
+impl From<&AdminUser> for MeResponse {
+    fn from(user: &AdminUser) -> Self {
+        Self {
+            id: user.id,
+            username: user.username.clone(),
+            email: user.email.clone(),
+            display_name: user.display_name.clone(),
+            role: user.role.clone(),
+            status: user.status.clone(),
+            created_at: user.created_at,
+        }
+    }
+}

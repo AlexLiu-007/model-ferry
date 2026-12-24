@@ -19,6 +19,10 @@
 - Schema comments for `admin_users`, `admin_sessions` and `audit_logs` (3 table comments and 23 column comments) via the new `0002_schema_comments.sql` migration; the applied `0001_admin_foundation.sql` is unchanged.
 - Schema comment convention in `backend/README.md`: new tables/columns must ship `COMMENT ON` Chinese descriptions in the same migration, applied migrations are immutable, and missing comments are defects (ADR-001 §11.4).
 - `admin_users.email` via `0003_admin_users_email.sql`: `text NOT NULL`, original casing preserved on storage, case-insensitive uniqueness through a `lower(email)` unique index, `^\S+@\S+$` shape CHECK rejecting whitespace/missing `@`, and a Chinese column comment (24/24 column comments); `0001`/`0002` are unchanged.
+- REQ-004 admin authentication configuration: required redacted `JWT_SECRET` (minimum 32 characters), `JWT_TTL_SECONDS` (default 28800, positive), and all-or-none `ADMIN_SEED_USERNAME`/`ADMIN_SEED_EMAIL`/`ADMIN_SEED_PASSWORD` validation with fail-fast errors naming variables.
+- REQ-004 seed administrator on `mf-admin` serve after migrations: only on an empty `admin_users` table with complete seed variables, Argon2id PHC password hash, original-case email, `role=admin`, `status=active`, transactional `admin_seeded` audit; idempotent across restarts, skipped when unconfigured or non-empty, never run by `migrate`.
+- REQ-004 admin auth API under `/api/admin/v1/auth`: `POST /login` (username or case-insensitive email, HS256 JWT with `jti`/`iss=model-ferry`, `admin_sessions` row and `login_success` audit in one transaction), `GET /me` (signature/expiry plus live primary session and active-account checks), `POST /logout` (204, revokes only the current session with `logout` audit).
+- REQ-004 unified auth errors (`invalid_request` 400, `invalid_credentials` 401, `account_disabled` 403, `unauthorized` 401, `internal_error` 500) with request IDs and no password, JWT secret or token in logs, responses or audit details.
 
 ### Fixed
 

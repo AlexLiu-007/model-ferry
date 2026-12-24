@@ -14,8 +14,11 @@ edition = "2021"
 
 [workspace.dependencies]
 anyhow = "1"
+argon2 = { version = "0.5", features = ["std"] }
 axum = "0.8"
+chrono = { version = "0.4", features = ["serde"] }
 dotenvy = "0.15"
+jsonwebtoken = "9"
 mf-config = { path = "crates/mf-config" }
 mf-obs = { path = "crates/mf-obs" }
 mf-store = { path = "crates/mf-store" }
@@ -26,4 +29,4 @@ thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "net", "time", "io-util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["v4", "serde"] }

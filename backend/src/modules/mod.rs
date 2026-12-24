@@ -2,3 +2,5 @@
 //!
 //! 每个模块按 `modules/<feature>/{mod.rs,service.rs,repository.rs,dto.rs,error.rs}` 组织；
 //! 写操作使用 `DbPools::writer()`，读操作使用 `DbPools::reader()`。
+
+pub mod auth;
