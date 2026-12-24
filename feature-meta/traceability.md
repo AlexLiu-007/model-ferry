@@ -1,20 +1,31 @@
-# REQ-002 追溯性矩阵
+# REQ-003 追溯性矩阵
 
-- 分支：`feature/REQ-002`（基线 `develop @ f52ee72`，BA 分配提交 `a2ac334`）
-- 实现提交：`fb5e4a4`（迁移）、`55c9454`（Schema 约定 + CHANGELOG）
+- 需求：REQ-003 迁移嵌入构建与行尾一致性修复（BUG-004/005）+ 管理账号 email 字段
+- 分支：`feature/REQ-003`（基线 `develop @ a72850d`，BA 分配提交 `df5d940`）
+- 实现提交：`0aa97af`（BUG-004）、`a3d1d6b`（BUG-005）、`83a9160`（迁移 0003）、`35bd654`（README/CHANGELOG/CI）
+- 新增自动化测试：1 条（预算 ≤2）；既有 4 条全部保持 PASS
 
 | AC | 代码位置 | 自动化测试 | 手工/异步验证 | 状态 |
 |----|----------|------------|---------------|------|
-| AC-001 新迁移可升级现有库且不破坏已应用迁移 | `backend/migrations/0002_schema_comments.sql`（新增，仅 `COMMENT ON`）；`backend/migrations/0001_admin_foundation.sql` 未修改（blob `239f23c631446eca26e25919ed923182228078ba` 与 `f52ee72` 一致） | 不新增（按 D3 决策 / 任务卡约束） | 隔离临时 PG 17.10（端口 55452）：空库 `mf-admin migrate` exit 0，`_sqlx_migrations` 含 0001、0002 且 `success=t`；模拟升级（删 version=2 记录后重跑 migrate）exit 0，0001 checksum 不变，0002 重新应用成功；真实库 `model-ferry` 仅只读查询（当前仍只有 0001，未写入） | 已验证（空库 + 隔离升级模拟）；真实克隆库升级由 QA TC-001 执行 |
-| AC-002 三张表的表注释与全部列注释完整、语义清晰 | `backend/migrations/0002_schema_comments.sql`：3 条表注释 + 23 条列注释（`admin_users` 8、`admin_sessions` 6、`audit_logs` 9，逐列对照 0001 DDL） | 不新增（D3） | `pg_attribute` + `col_description`：每表 columns/missing = 8/0、6/0、9/0，合计 23 列缺失 0；空/NULL 明细 0 行；非中文或占位符 0 行；全部注释已打印人工阅读（密码哈希、角色、状态、过期/撤销时间、JSONB 详情、请求 ID、各时间戳语义均与列含义一致） | 已验证（完整性 + 中文/占位符机器断言；语义由人工阅读，QA 复核） |
-| AC-003 规范文档已更新 | `backend/README.md`「Schema 注释约定」；`CHANGELOG.md` Unreleased/Added 两条 | 不自动化（手工静态核对） | README 三条约定齐全（建表/加列必须同迁移 `COMMENT ON` 中文注释；迁移发布后不可修改只能新增；缺注释视为缺陷 P2），另注明 `sqlx::migrate!` 编译期嵌入需重建二进制；与 `BA/decisions/ADR-001-modelferry-architecture.md` §11.4 一致；CHANGELOG Unreleased 已记录 | 已验证（静态核对） |
-| AC-004 工程门禁不退化 | 未改 Rust 源码、未改依赖、未新增测试 | `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 均 exit 0（4 条既有测试 PASS） | `git diff --check` exit 0；0002 非 COMMENT 语句行数为 0；无 TODO/FIXME/占位符；`Cargo.toml`/`Cargo.lock` 无 diff；`cargo build -p mf-admin` exit 0（重建二进制以嵌入 0002） | 已验证 |
+| AC-001 BUG-004：迁移变更触发重编译并被新二进制应用 | `crates/mf-store/build.rs`（对 `backend/migrations` 目录、目录内每个 `*.sql`、`build.rs` 输出 `cargo:rerun-if-changed`，仅 std，无注释）；`crates/mf-store/src/lib.rs` `apply_and_verify_migrations` 使用 `sqlx::migrate!("../../backend/migrations")` | 不新增（按任务卡/设计，构建行为由脚本验证） | TC-001 在从 develop 复制的 warm target 上实测：warm1 日志 `Compiling mf-store`、`Compiling mf-admin`，Finished 12.39s；warm2 0.38s 无 `Compiling mf-store`。新增 LF `backend/migrations/0099_probe.sql`（`SELECT 1;`，不改 Rust、不 clean）后普通 `cargo build -p mf-admin` 日志含 `Compiling mf-store`、`Compiling mf-admin`（5.32s）；对空库 `mf_probe` 执行 `mf-admin migrate` exit 0，日志 `applied=[1, 2, 3, 99]`，`_sqlx_migrations` 含 `99 | t` 及 1/2/3。删除 probe 后重建（4.99s，再次 `Compiling mf-store`），对空库 `mf_probe_clean` migrate exit 0，`applied=[1, 2, 3]`、无 99；最终工作区/索引无 0099 | 已验证（隔离 PG 17.10）；QA 复验待执行 |
+| AC-002 迁移后一致性校验（migrate + 启动 fail-fast） | `crates/mf-store/src/lib.rs`：`StoreError::MigrationVerification(String)`；`run_migrations` → `apply_and_verify_migrations`（执行迁移、查询 `SELECT version, success FROM _sqlx_migrations ORDER BY version`、与 `migrator.iter()` 内嵌版本比较、成功 `info!(?applied, "migration versions verified")`）；纯函数 `verify_migration_state(embedded, applied)`；`backend/src/bootstrap/mod.rs` 的 `run_migrate`/`run_serve` 以 `?` 传播，`main` 失败 exit 1 | `crates/mf-store/src/lib.rs::tests::verify_migration_state_reports_applied_unknown_and_missing_versions`：全部 applied+success → Ok；未知 999 → Err 且消息含 999、outdated、已应用版本列表；内嵌缺失 3 → Err；失败记录 3 → Err（均 PASS） | TC-002/TC-007 隔离库实测：`mf_consistency_ok` 连续两次 migrate 均 exit 0，日志 `applied=[1, 2, 3]`，记录 1/2/3 均 success=t；`mf_consistency_unknown` 手工插入 version 999 后 migrate exit 1，`fatal: database migration verification failed: embedded versions [1, 2, 3], applied versions [1, 2, 3, 999]; database has applied migrations unknown to this binary (binary is outdated): [999]`；`mf_consistency_failed`（version 3 success=false）exit 1；`mf_consistency_missing`（删除 version 3 记录）exit 1。`mf_startup_bad`（含 999）以 `DB_AUTO_MIGRATE=true` 启动：exit 1，输出同上并含 999，18081 未监听；`mf_startup_ok` 空库启动：`/livez` 200、`/readyz` 200，migrate 记录 1/2/3 success=t | 已验证（单测 + 隔离 PG）；QA 复验待执行 |
+| AC-003 行尾统一 LF 且迁移语义不变 | `.gitattributes`：`* text=auto eol=lf` + `*.sql/*.rs/*.toml/*.md/*.yml/*.yaml/*.json/*.sh text eol=lf` + `Dockerfile text eol=lf`；`.github/workflows/ci.yml` 新增 `Check migration line endings` 步骤（`git ls-files --eol` 查 `w/crlf` + `git grep -IlF $'\r'` 查原始 CR 字节） | 脚本验证（TC-003） | `git check-attr text eol` 三个迁移均为 `text: set`、`eol: lf`；`git ls-files --eol -- backend/migrations` 三个文件均 `i/lf w/lf attr/text eol=lf`；工作区逐字节 CRLF=0/孤立 CR=0（0001 915B、0002 2908B、0003 427B，均以 LF 结尾）。新 clone `.aw/tmp/REQ-003/eol-clone` 设 `core.autocrlf=true`、删除后强制 `git checkout -- backend/migrations`：三个文件 CRLF=0（915/2908/427B）。`git diff --ignore-cr-at-eol a72850d..HEAD -- 0001 0002` 为空（0 行），原始 diff 亦为空，blob 与基线一致（`239f23c6…`、`3455806a…`）；0003 不在基线。CI 脚本在 clone 中用 bash 实跑：干净树 pass；向 0003 追加 CRLF 字节后 `git grep` 检出 CR 并 exit 1（`w/mixed`）；还原则 pass | 本地已验证；远程 Linux CI 未执行 |
+| AC-004 真实库迁移基线重建（Post-merge） | `README.md`「本地开发库 checksum 基线重建（仅空库，需先备份）」记录完整流程；应用代码无任何自动 DROP/清空逻辑 | 不自动化（需真实库备份与手工操作） | Dev 本轮未连接、未修改真实库 `model-ferry`；仅记录流程。真实库仍为旧 CRLF checksum 基线，待 Post-merge QA 按 README 备份→确认三表 0 行→清空→`cargo clean -p mf-store` 重建→migrate→核对 1/2/3 checksum 与注释 3/3、24/24→`/readyz` 200 | 未执行（Post-merge QA，预期） |
+| AC-005 工程门禁与文档不退化 | `README.md`、`backend/README.md`、`CHANGELOG.md` Unreleased、`.github/workflows/ci.yml` | `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo build --workspace`、`cargo test --workspace` | 四条命令均 exit 0；clippy 0 warning；测试 5 passed / 0 failed（既有 4 + 新增 1）；`git diff --check` exit 0；`Cargo.toml`/`Cargo.lock` 相对基线 diff 0 行（无新依赖）；无 0099 残留；新代码无解释性注释/TODO/FIXME/调试输出（build.rs 仅输出 cargo 指令） | 已验证（本地）；远程 CI 未执行 |
+| AC-006 admin_users.email（迁移 0003） | `backend/migrations/0003_admin_users_email.sql`：`ADD COLUMN email text NOT NULL`；`ADD CONSTRAINT admin_users_email_shape_check CHECK (email ~ '^\S+@\S+$')`；`CREATE UNIQUE INDEX admin_users_email_lower_key ON public.admin_users (lower(email))`；`COMMENT ON COLUMN public.admin_users.email IS '管理员邮箱：…'`（4 条语句，LF，427B） | 不新增（DB 约束行为由隔离库脚本验证）；纯函数单测不涉及 | TC-004 隔离 PG 实测：fresh `mf_email_fresh` migrate exit 0，版本 `1:true / 2:true / 3:true`；升级 `mf_email_upgrade` 先手工执行 0001/0002 并写入对应 LF SHA-384 checksum 的 version 1/2 记录，再 migrate exit 0，只新增 version 3 且 checksum 与 LF 文件一致；另建 `mf_email_upgrade_probe` 复现并在迁移前确认仅 version 1、2 记录且 `admin_users` 无 email 列（0），migrate exit 0（日志 `applied=[1, 2, 3]`）后记录 `1|t / 2|t / 3|t`、email 列与中文注释各 1。列：`text`、`NO`、无默认值；索引 `CREATE UNIQUE INDEX admin_users_email_lower_key ... USING btree (lower(email))`；CHECK 定义 `CHECK ((email ~ '^\S+@\S+$'::text))`；列注释原文回读为要求的中文注释。事务内正向插入 `Admin@Example.com` 与 `User.Name+Tag@Sub.Example.COM` 均逐字符原样回存（`exact_case_preserved=t`）。负向（ON_ERROR_STOP=1）均非 0：大小写不同重复 `admin@example.com`、精确重复 → SQLSTATE 23505 `admin_users_email_lower_key`；空串、纯空格、前导空格、Tab、纯 Tab、尾部换行、内部换行、无 `@`、空本地部分、空域名部分 → 23514 `admin_users_email_shape_check`；NULL、省略 email → 23502 not-null。全部回滚，`admin_users` 行数 0，索引/约束/注释仍在。表注释 3/3；列注释 `admin_users 9/9`、`admin_sessions 6/6`、`audit_logs 9/9` 合计 24/24（新增 email 注释，原 23 条完整）。| 已验证（隔离 PG）；真实库 Post-merge 待 QA |
 
-## 新增自动化测试清单
+## 新增自动化测试清单（共 5 条，PASS）
 
-本 REQ 无新增自动化测试（决策 D3：纯 DDL 元数据变更，由 QA/SQL 在 PostgreSQL 上验证）；既有 4 条测试保持通过：
+1. `crates/mf-store/src/lib.rs::tests::verify_migration_state_reports_applied_unknown_and_missing_versions`（**新增**，1 条）
+2. `crates/mf-store/src/lib.rs::tests::writer_and_reader_targets`（既有）
+3. `backend/tests/http.rs::livez_ok_and_readyz_unavailable_without_database`（既有）
+4. `backend/tests/http.rs::error_envelope_and_request_id_propagation`（既有）
+5. `backend/tests/shutdown.rs::shutdown_timeout_starts_only_after_signal`（既有）
 
-1. `crates/mf-store/src/lib.rs::tests::writer_and_reader_targets`
-2. `backend/tests/http.rs::livez_ok_and_readyz_unavailable_without_database`
-3. `backend/tests/http.rs::error_envelope_and_request_id_propagation`
-4. `backend/tests/shutdown.rs::shutdown_timeout_starts_only_after_signal`
+## 关键证据位置
+
+- 构建日志：`.aw/tmp/REQ-003/dev-logs/{warm1,warm2,probe-build,restore-build}.log`
+- 迁移日志：`.aw/tmp/REQ-003/dev-logs/{probe-migrate,consistency-unknown,consistency-failed,consistency-missing,startup-bad.out,startup-bad.err,startup-ok.out,startup-ok.err,email-fresh-migrate,email-upgrade-migrate}.log`
+- 门禁日志：`.aw/tmp/REQ-003/dev-logs/{fmt,clippy,build,test}.log`
+- 临时 PG 数据：`.aw/tmp/REQ-003/dev-pg`（端口 55473，自验后停止）
+- 新 clone 字节验证：`.aw/tmp/REQ-003/eol-clone`（自验用，不提交）
