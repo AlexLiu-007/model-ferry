@@ -141,6 +141,17 @@ backend/src/modules/<feature>/
 - 响应与审计：渠道密钥响应仅含 `secret_last4`，任何列表/详情/审计/日志均不含明文或密文。审计动作 `provider_created`/`provider_updated`/`provider_deleted`、`channel_created`/`channel_updated`/`channel_deleted`、`channel_key_created`/`channel_key_updated`/`channel_key_deleted`，`target_type` 分别为 `provider`/`channel`/`channel_key`，全部携带 `request_id` 与 `ip_address`，`detail` 不含 secret/ciphertext（轮换仅记录 `secret_rotated: true`）。
 - 测试：新增 9 条无数据库单测（AES-GCM 往返与随机 nonce、篡改/错误密钥拒绝、last4 与 JWT 派生确定性、配置解析与 prod 必填、provider code/name、channel base_url/weight、key label/secret/priority 与删除守卫、label LIKE 转义、PATCH `expires_at` 缺省/null 区分），既有 49 条保持通过。
 
+## 模型、路由、价格与分组
+
+- 模块：`modules/models/{mod,dto,repository,service,validation}.rs`、`modules/route_targets/…`、`modules/prices/…`、`modules/groups/…`；路由 `api/routes/admin/{models,route_targets,prices,groups}.rs`，targets 路由与 models 一起 nest 到 `/api/admin/v1/models`；prices/groups 为顶层资源，挂 `/api/admin/v1/prices`、`/api/admin/v1/groups`；全部要求 `AdminAuth`（任意 active 管理员）。
+- 迁移 `0012_models_routes_prices.sql`：新增 `model_aliases`（`UNIQUE lower(name)`、`status` CHECK、status 索引）、`route_targets`（`alias_id`/`channel_id` 外键、`priority`/`weight` 0~1000、`transform IN ('passthrough','canonical')`、`capabilities text[]`、`UNIQUE(alias_id, channel_id, lower(upstream_model))`、alias/channel 索引）、`model_prices`（`alias_id UNIQUE` 外键、`currency` 3 位、十个价格字段与 `per_request` 非负 CHECK、`tiers jsonb`、currency 索引）与 `groups`（`UNIQUE lower(name)`、`multiplier_bp 1..=100000` CHECK、status 索引），全部表/列带中文注释；`0001~0011` 未改动，不建 usage 表。
+- 接口（19 个）：`GET/POST /models`、`GET/PATCH/DELETE /models/{id}`（keyword 匹配 name/owned_by，items 含 `target_count`；存在路由目标或价格行删除 `409`）；`GET/POST /models/{id}/targets`、`PATCH/DELETE /models/{id}/targets/{target_id}`（列表 `{items}` 含 `channel_name`/`provider_code`/`channel_status` 并按 priority 升序；创建时别名/渠道不存在或不合法 `400`；跨别名或不存在 `404`）；`GET/POST /prices`、`GET/PATCH/DELETE /prices/{id}`（alias 不存在 `400`、同别名重复 `409`）；`GET/POST /groups`、`GET/PATCH/DELETE /groups/{id}`。分页统一 `{items,total,page,page_size}`（沿用既有校验：page ≥1、page_size 1~100）；keyword 使用 ILIKE + LIKE 转义（`modules/common.rs::like_pattern`）。
+- 校验（纯函数 + 单测）：模型名/上游模型名 trim 后 1~128 字符、字符集 `[A-Za-z0-9._:/-]`；`owned_by` ≤64、`description` ≤500；`priority`/`weight` 0..=1000（默认 100/1）；`transform` ∈ {passthrough, canonical}；`capabilities` 去重（保留首次顺序）、≤20 项、每项 trim 1..=64；`currency` 3 位大写（默认 USD）且价格字段 0..=1_000_000_000_000；`tiers` JSON 数组 ≤10 项、项为对象且值仅 string/number/bool；`multiplier_bp` 1..=100000、分组名 1..=64。
+- 单位与语义：价格全部为整数微货币单位（1e-6 货币）；`sale_*_per_million`/`cost_*_per_million` 按每百万 token 计（如 `2500000` = 2.5 单位/百万 token），`per_request` 为每次请求固定费；`multiplier_bp` 为万分比（`10000 = 1.0×`）。`priority` **数值升序 = 优先级从高到低**，同优先级内按 `weight` 加权（ADR-001 §5.2）。`tiers` MVP 仅存储并校验结构，不参与计费。
+- 审计动作 `model_alias_created/updated/deleted`、`route_target_created/updated/deleted`、`model_price_created/updated/deleted`、`group_created/updated/deleted`（共 12 个），`target_type` 分别为 `model_alias`/`route_target`/`model_price`/`group`，全部携带 `request_id` 与 `ip_address`，`detail` 含关键字段摘要与 `changed_fields`。
+- 错误语义：校验失败 `400`、资源不存在 `404`、唯一冲突（23505）/删除守卫（alias 有路由目标或价格行，显式检查 + FK 23503 兜底）`409`；响应价格字段均为整数。
+- 测试：新增 9 条无数据库单测（LIKE 转义、模型名与删除守卫、上游模型/priority/weight/transform、capabilities 去重与上限、currency、价格整数边界、tiers 结构、价格默认值、分组名与 multiplier_bp），既有 58 条保持通过。
+
 ## 本地门禁
 
 在仓库根目录执行：

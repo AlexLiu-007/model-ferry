@@ -1,0 +1,308 @@
+use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
+use crate::modules::common::{is_foreign_key_violation, is_unique_violation, DomainError};
+use crate::modules::models::dto::{
+    CreateModelAliasRequest, ListModelAliasesQuery, ModelAliasListResponse, UpdateModelAliasRequest,
+};
+use crate::modules::models::repository::{
+    self, ModelAliasSummary, ModelAliasUpdate, NewModelAlias,
+};
+use crate::modules::models::validation;
+use crate::state::AppState;
+use serde_json::json;
+use sqlx::PgPool;
+use std::net::IpAddr;
+use uuid::Uuid;
+
+const DEFAULT_STATUS: &str = "active";
+
+pub struct ModelsService {
+    pool: PgPool,
+}
+
+impl ModelsService {
+    pub fn new(state: &AppState) -> Self {
+        Self {
+            pool: state.db.writer().clone(),
+        }
+    }
+
+    pub async fn list(
+        &self,
+        query: ListModelAliasesQuery,
+        page: i64,
+        page_size: i64,
+    ) -> Result<ModelAliasListResponse, DomainError> {
+        if page < 1 || !(1..=100).contains(&page_size) {
+            return Err(DomainError::InvalidRequest);
+        }
+        if let Some(status) = query.status.as_deref() {
+            if !validation::status_is_valid(status) {
+                return Err(DomainError::InvalidRequest);
+            }
+        }
+        let offset = (page - 1)
+            .checked_mul(page_size)
+            .ok_or(DomainError::InvalidRequest)?;
+        let keyword = query
+            .keyword
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
+        let total = repository::count_model_aliases(
+            &mut transaction,
+            keyword.as_deref(),
+            query.status.as_deref(),
+        )
+        .await
+        .map_err(DomainError::internal)?;
+        let items = repository::list_model_aliases(
+            &mut transaction,
+            keyword.as_deref(),
+            query.status.as_deref(),
+            page_size,
+            offset,
+        )
+        .await
+        .map_err(DomainError::internal)?;
+        transaction.commit().await.map_err(DomainError::internal)?;
+        Ok(ModelAliasListResponse {
+            items,
+            total,
+            page,
+            page_size,
+        })
+    }
+
+    pub async fn find(&self, id: Uuid) -> Result<ModelAliasSummary, DomainError> {
+        let mut connection = self.pool.acquire().await.map_err(DomainError::internal)?;
+        repository::find_model_alias(&mut connection, id)
+            .await
+            .map_err(DomainError::internal)?
+            .ok_or(DomainError::NotFound)
+    }
+
+    pub async fn create(
+        &self,
+        actor_id: Uuid,
+        request: CreateModelAliasRequest,
+        request_id: &str,
+        client_ip: Option<IpAddr>,
+    ) -> Result<ModelAliasSummary, DomainError> {
+        let name = request.name.trim().to_owned();
+        if !validation::name_is_valid(&name) {
+            return Err(DomainError::InvalidRequest);
+        }
+        let status = request
+            .status
+            .as_deref()
+            .unwrap_or(DEFAULT_STATUS)
+            .to_owned();
+        if !validation::status_is_valid(&status) {
+            return Err(DomainError::InvalidRequest);
+        }
+        let owned_by = request.owned_by.unwrap_or_default();
+        if !validation::owned_by_is_valid(&owned_by) {
+            return Err(DomainError::InvalidRequest);
+        }
+        let description = request.description.unwrap_or_default();
+        if !validation::description_is_valid(&description) {
+            return Err(DomainError::InvalidRequest);
+        }
+        let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
+        if repository::name_exists_for_other_alias(&mut transaction, &name, None)
+            .await
+            .map_err(DomainError::internal)?
+        {
+            return Err(DomainError::Conflict);
+        }
+        let created = match repository::insert_model_alias(
+            &mut transaction,
+            &NewModelAlias {
+                name: &name,
+                owned_by: &owned_by,
+                description: &description,
+                status: &status,
+            },
+        )
+        .await
+        {
+            Ok(created) => created,
+            Err(error) if is_unique_violation(&error) => return Err(DomainError::Conflict),
+            Err(error) => return Err(DomainError::internal(error)),
+        };
+        let audit = AuditEntry {
+            actor_type: "admin",
+            actor_id: Some(actor_id),
+            action: "model_alias_created",
+            target_type: "model_alias",
+            target_id: Some(created.id.to_string()),
+            detail: json!({
+                "name": &created.name,
+                "owned_by": &created.owned_by,
+                "status": &created.status,
+            }),
+            request_id: Some(request_id),
+            ip_address: client_ip,
+        };
+        insert_audit_on(&mut transaction, &audit)
+            .await
+            .map_err(DomainError::internal)?;
+        transaction.commit().await.map_err(DomainError::internal)?;
+        Ok(created)
+    }
+
+    pub async fn update(
+        &self,
+        actor_id: Uuid,
+        target_id: Uuid,
+        request: UpdateModelAliasRequest,
+        request_id: &str,
+        client_ip: Option<IpAddr>,
+    ) -> Result<ModelAliasSummary, DomainError> {
+        if !request.has_fields() {
+            return Err(DomainError::InvalidRequest);
+        }
+        let name = match request.name.as_deref() {
+            Some(value) => {
+                let trimmed = value.trim();
+                if !validation::name_is_valid(trimmed) {
+                    return Err(DomainError::InvalidRequest);
+                }
+                Some(trimmed.to_owned())
+            }
+            None => None,
+        };
+        if let Some(owned_by) = &request.owned_by {
+            if !validation::owned_by_is_valid(owned_by) {
+                return Err(DomainError::InvalidRequest);
+            }
+        }
+        if let Some(description) = &request.description {
+            if !validation::description_is_valid(description) {
+                return Err(DomainError::InvalidRequest);
+            }
+        }
+        if let Some(status) = &request.status {
+            if !validation::status_is_valid(status) {
+                return Err(DomainError::InvalidRequest);
+            }
+        }
+        let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
+        if !repository::lock_model_alias(&mut transaction, target_id)
+            .await
+            .map_err(DomainError::internal)?
+        {
+            return Err(DomainError::NotFound);
+        }
+        if let Some(name) = &name {
+            if repository::name_exists_for_other_alias(&mut transaction, name, Some(target_id))
+                .await
+                .map_err(DomainError::internal)?
+            {
+                return Err(DomainError::Conflict);
+            }
+        }
+        match repository::update_model_alias(
+            &mut transaction,
+            target_id,
+            &ModelAliasUpdate {
+                name: name.as_deref(),
+                owned_by: request.owned_by.as_deref(),
+                description: request.description.as_deref(),
+                status: request.status.as_deref(),
+            },
+        )
+        .await
+        {
+            Ok(()) => {}
+            Err(error) if is_unique_violation(&error) => return Err(DomainError::Conflict),
+            Err(error) => return Err(DomainError::internal(error)),
+        }
+        let updated = repository::find_model_alias(&mut transaction, target_id)
+            .await
+            .map_err(DomainError::internal)?
+            .ok_or(DomainError::NotFound)?;
+        let mut changed_fields = Vec::new();
+        if name.is_some() {
+            changed_fields.push("name");
+        }
+        if request.owned_by.is_some() {
+            changed_fields.push("owned_by");
+        }
+        if request.description.is_some() {
+            changed_fields.push("description");
+        }
+        if request.status.is_some() {
+            changed_fields.push("status");
+        }
+        let audit = AuditEntry {
+            actor_type: "admin",
+            actor_id: Some(actor_id),
+            action: "model_alias_updated",
+            target_type: "model_alias",
+            target_id: Some(updated.id.to_string()),
+            detail: json!({
+                "name": &updated.name,
+                "owned_by": &updated.owned_by,
+                "status": &updated.status,
+                "changed_fields": changed_fields,
+            }),
+            request_id: Some(request_id),
+            ip_address: client_ip,
+        };
+        insert_audit_on(&mut transaction, &audit)
+            .await
+            .map_err(DomainError::internal)?;
+        transaction.commit().await.map_err(DomainError::internal)?;
+        Ok(updated)
+    }
+
+    pub async fn delete(
+        &self,
+        actor_id: Uuid,
+        target_id: Uuid,
+        request_id: &str,
+        client_ip: Option<IpAddr>,
+    ) -> Result<(), DomainError> {
+        let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
+        if !repository::lock_model_alias(&mut transaction, target_id)
+            .await
+            .map_err(DomainError::internal)?
+        {
+            return Err(DomainError::NotFound);
+        }
+        let current = repository::find_model_alias(&mut transaction, target_id)
+            .await
+            .map_err(DomainError::internal)?
+            .ok_or(DomainError::NotFound)?;
+        let (target_count, price_count) = repository::reference_counts(&mut transaction, target_id)
+            .await
+            .map_err(DomainError::internal)?;
+        if !validation::deletion_allowed(target_count, price_count) {
+            return Err(DomainError::Conflict);
+        }
+        match repository::delete_model_alias(&mut transaction, target_id).await {
+            Ok(_) => {}
+            Err(error) if is_foreign_key_violation(&error) => return Err(DomainError::Conflict),
+            Err(error) => return Err(DomainError::internal(error)),
+        }
+        let audit = AuditEntry {
+            actor_type: "admin",
+            actor_id: Some(actor_id),
+            action: "model_alias_deleted",
+            target_type: "model_alias",
+            target_id: Some(current.id.to_string()),
+            detail: json!({
+                "name": &current.name,
+                "owned_by": &current.owned_by,
+            }),
+            request_id: Some(request_id),
+            ip_address: client_ip,
+        };
+        insert_audit_on(&mut transaction, &audit)
+            .await
+            .map_err(DomainError::internal)?;
+        transaction.commit().await.map_err(DomainError::internal)?;
+        Ok(())
+    }
+}

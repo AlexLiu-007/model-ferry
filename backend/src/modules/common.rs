@@ -54,6 +54,14 @@ pub fn is_foreign_key_violation(error: &sqlx::Error) -> bool {
         .is_some_and(|code| code.as_ref() == "23503")
 }
 
+pub fn like_pattern(keyword: &str) -> String {
+    let escaped = keyword
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    format!("%{escaped}%")
+}
+
 pub const MAX_EMAIL_CHARS: usize = 254;
 
 pub fn email_is_valid(email: &str) -> bool {
@@ -68,4 +76,15 @@ pub fn email_is_valid(email: &str) -> bool {
 
 pub fn email_shape_is_valid(email: &str) -> bool {
     email_is_valid(email) && !email.chars().any(char::is_control)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn like_pattern_escapes_wildcards_and_backslashes() {
+        assert_eq!(like_pattern("gpt-4o"), "%gpt-4o%");
+        assert_eq!(like_pattern(r"a%b_c\d"), r"%a\%b\_c\\d%");
+    }
 }

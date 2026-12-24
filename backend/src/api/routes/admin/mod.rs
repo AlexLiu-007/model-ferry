@@ -12,9 +12,13 @@ use std::future::Future;
 use uuid::Uuid;
 
 pub mod channels;
+pub mod groups;
 pub mod keys;
+pub mod models;
+pub mod prices;
 pub mod providers;
 pub mod recharge;
+pub mod route_targets;
 pub mod tenants;
 pub mod users;
 pub mod wallets;
@@ -51,6 +55,9 @@ pub fn router() -> Router<AppState> {
         .nest("/auth", auth::router())
         .nest("/admin-users", admin_users::router())
         .nest("/channels", channels::router())
+        .nest("/groups", groups::router())
+        .nest("/models", models::router().merge(route_targets::router()))
+        .nest("/prices", prices::router())
         .nest("/providers", providers::router())
         .nest("/recharge-orders", recharge::router())
         .nest(

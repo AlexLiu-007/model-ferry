@@ -84,7 +84,7 @@ openssl pkcs8 -topk8 -nocrypt -in login.pem -outform DER | openssl base64 -A
 cargo run -p mf-admin -- migrate
 ```
 
-`migrate` 子命令执行迁移后退出，不启动 HTTP。设置 `DB_AUTO_MIGRATE=false` 可关闭启动自动迁移。当前内嵌迁移版本为 `0001~0011`：`0007_portal_registration.sql` 为 `users` 补充门户登录/注册字段与每租户唯一 owner 索引，新增 `tenant_member_invites`、`portal_sessions` 两表并扩展凭证 purpose；`0008_user_disabled_reason.sql` 为 `users` 增加可空的 `disabled_reason`（`manual`/`tenant_disabled`）及中文注释；`0009_recharge_orders.sql` 新增 `recharge_orders` 与 `recharge_attachments`（充值申请单与凭证附件，含 CHECK/外键/索引与中文注释）；`0010_virtual_keys.sql` 新增 `virtual_keys`（租户 API Key，`status CHECK(active,disabled)`、`key_hash` 唯一、三个索引与中文注释）；`0011_providers_channels.sql` 新增 `providers`、`channels`、`channel_keys`（供应商、渠道与加密密钥池，含 CHECK/外键/唯一索引/中文注释）；已应用的 `0001~0010` 不再修改。
+`migrate` 子命令执行迁移后退出，不启动 HTTP。设置 `DB_AUTO_MIGRATE=false` 可关闭启动自动迁移。当前内嵌迁移版本为 `0001~0012`：`0007_portal_registration.sql` 为 `users` 补充门户登录/注册字段与每租户唯一 owner 索引，新增 `tenant_member_invites`、`portal_sessions` 两表并扩展凭证 purpose；`0008_user_disabled_reason.sql` 为 `users` 增加可空的 `disabled_reason`（`manual`/`tenant_disabled`）及中文注释；`0009_recharge_orders.sql` 新增 `recharge_orders` 与 `recharge_attachments`（充值申请单与凭证附件，含 CHECK/外键/索引与中文注释）；`0010_virtual_keys.sql` 新增 `virtual_keys`（租户 API Key，`status CHECK(active,disabled)`、`key_hash` 唯一、三个索引与中文注释）；`0011_providers_channels.sql` 新增 `providers`、`channels`、`channel_keys`（供应商、渠道与加密密钥池，含 CHECK/外键/唯一索引/中文注释）；`0012_models_routes_prices.sql` 新增 `model_aliases`、`route_targets`、`model_prices`、`groups`（模型别名、路由目标、模型价格与分组倍率，含 CHECK/FK/唯一及二级索引与中文注释）；已应用的 `0001~0011` 不再修改。
 
 `migrate` 不会创建管理员。`serve` 启动时在迁移步骤完成后检查 `admin_users`：仅当表为空时创建一个 `role=super_admin`、`status=active`、显示名为 `超级管理员` 的管理员，用户名、邮箱和密码取 `ADMIN_INITIAL_*` 或对应的内置默认值。邮箱按输入原样保存，密码以带随机盐的 Argon2id PHC 字符串写入 `password_hash`，并在同一事务内写入 `admin_seeded` 审计（`detail.source=auto_init`）。重复启动或表非空时跳过并输出说明日志；修改环境变量不会覆盖既有管理员。启动日志不包含初始密码或哈希。
 
@@ -363,6 +363,26 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 
 - 渠道密钥仅以 AES-256-GCM 密文存储，格式 `v1:` + base64(随机 12 字节 nonce || ciphertext+tag)；API/列表/审计/日志只返回 `secret_last4`，永不含明文或密文。加密密钥来自 `CHANNEL_SECRET_KEY`（prod 必填，dev/test 可由 `JWT_SECRET` 派生），轮换后需重录 secret（见上文环境变量说明）。
 - 审计动作 `provider_*`、`channel_*`、`channel_key_*`（各 created/updated/deleted，共 9 个），`target_type` 分别为 `provider`/`channel`/`channel_key`，全部带 `request_id` 与 `ip_address`，`detail` 不含 secret/ciphertext。
+
+## 模型、路由、价格与分组（REQ-010）
+
+迁移 `0012_models_routes_prices.sql` 新增 `model_aliases`、`route_targets`、`model_prices`、`groups` 四表（`lower(name)` 唯一索引、`route_targets` 的 `(alias_id, channel_id, lower(upstream_model))` 唯一索引与 alias/channel 外键、priority/weight/transform/status/currency 与价格非负 CHECK、二级索引、中文注释）；`0001~0011` 未改动，不建 usage 表。后端模块为 `modules/models`、`modules/route_targets`、`modules/prices`、`modules/groups`，路由挂载在 `/api/admin/v1`，均要求任意 active 管理员（admin JWT），portal token 与无 token 一律 `401`。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET/POST | `/api/admin/v1/models` | 分页列表 `{items,total,page,page_size}`（`?keyword&status&page&page_size`，keyword 匹配 name/owned_by，items 含 `target_count`）；创建 `{name,owned_by?,description?,status?}`，`lower(name)` 冲突 `409` |
+| GET/PATCH/DELETE | `/api/admin/v1/models/{id}` | 详情；PATCH `{name?,owned_by?,description?,status?}`（空 body `400`）；存在路由目标或价格行删除 `409 conflict` |
+| GET/POST | `/api/admin/v1/models/{id}/targets` | 列表 `{items}`（含 `channel_name`/`provider_code`/`channel_status`，按 priority 升序；别名不存在 `404`）；创建 `{channel_id,upstream_model,priority?,weight?,transform?,capabilities?}`，别名/渠道不存在或不合法 `400`，同别名+渠道+小写上游模型冲突 `409` |
+| PATCH/DELETE | `/api/admin/v1/models/{id}/targets/{target_id}` | PATCH 全部字段可选（空 body `400`）；跨别名或不存在 `404`；DELETE `204`/`404` |
+| GET/POST | `/api/admin/v1/prices` | 分页列表（`?keyword&page&page_size`，keyword 匹配别名名/币种，items 含 `alias_name`）；创建 `{alias_id,currency?,sale_*,cost_*,per_request?,tiers?}`，别名不存在 `400`、同别名重复 `409` |
+| GET/PATCH/DELETE | `/api/admin/v1/prices/{id}` | 详情；PATCH 部分字段（空 body `400`）；删除 `204`/`404` |
+| GET/POST | `/api/admin/v1/groups` | 分页列表（`?keyword&status&page&page_size`）；创建 `{name,multiplier_bp,description?,status?}`，`lower(name)` 冲突 `409` |
+| GET/PATCH/DELETE | `/api/admin/v1/groups/{id}` | 详情；PATCH 部分字段（空 body `400`）；删除 `204`/`404` |
+
+- 校验：模型名/上游模型名 trim 后 1~128 字符，仅 `[A-Za-z0-9._:/-]`；`priority` 0~1000（默认 100，**数值升序 = 高优先级**）、`weight` 0~1000（默认 1）、`transform ∈ {passthrough(默认), canonical}`；`capabilities` 去重后 ≤20 项、每项 trim 后 1~64 字符（默认 `[]`）；`currency` 3 位大写字母（默认 `USD`）。
+- 价格单位：全部整数微货币单位（1e-6 货币）——`sale_*_per_million`/`cost_*_per_million` 为每百万 token，`per_request` 为每次请求固定费；范围 0~1_000_000_000_000（如 `2500000` = 2.5 单位/百万 token）。`tiers` 为 JSON 数组（≤10 项，项为对象且值为 string/number/bool），MVP 仅存储与校验结构。
+- 分组：`multiplier_bp` 为万分比整数，`10000 = 1.0×`，范围 1~100000。
+- 审计：`model_alias_*`/`route_target_*`/`model_price_*`/`group_*`（各 created/updated/deleted，共 12 个），`target_type` 分别为 `model_alias`/`route_target`/`model_price`/`group`，全部带 `request_id` 与来源 `ip_address`，`detail` 含关键字段摘要与 `changed_fields`。
 
 ## 优雅停机
 
