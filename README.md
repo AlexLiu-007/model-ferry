@@ -187,6 +187,32 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 - 成功返回 `204 No Content`，将当前会话的 `revoked_at` 设为 `now()` 并在同一事务内写入 `logout` 审计（关联 `actor_id`、`request_id`，不含令牌或密码）。
 - 登出只撤销当前会话；同一管理员的另一个独立登录会话仍可访问 `/me`。已撤销或过期的令牌再次访问 `/me` 或重复登出均返回 `401 unauthorized`。
 
+### 修改当前管理员密码
+
+`POST /api/admin/v1/auth/change-password`，请求头 `Authorization: Bearer <access_token>`，请求体 `{"current_password":"...","new_password":"..."}`，任意已登录管理员（包括内置 `admin` 修改默认密码）均可调用。
+
+- `new_password` 至少 8 个字符且不得与 `current_password` 相同；`current_password` 校验失败、两者相同或新密码过短均返回 `400 invalid_request`。
+- 成功返回 `204 No Content`：在同一事务内更新 Argon2id 密码哈希、撤销该管理员除当前会话外的全部会话（当前令牌继续有效）并写入 `admin_password_changed` 审计；审计与响应不含密码或哈希。
+
+### 管理员账号管理（仅 super_admin）
+
+`/api/admin/v1/admin-users` 下所有接口要求已登录且 `role=super_admin`：未登录返回 `401 unauthorized`，普通 `admin` 返回 `403 forbidden`。内置账号以 `username` 精确等于 `admin` 识别，**列表永不返回该账号，编辑或重置密码以它为目标的请求一律返回 `404 not_found`**；接口使用 primary（读写一致），不返回 `password_hash`。
+
+- **列表** `GET /api/admin/v1/admin-users?page=1&page_size=20&keyword=...`
+  - `page` 默认 1 且必须 ≥1，`page_size` 默认 20 且必须在 1~100 之间，越界或非法返回 `400 invalid_request`；按 `created_at DESC, id ASC` 稳定排序。
+  - `keyword` 对 `username`、`email`、`display_name` 做不区分大小写的模糊匹配，并始终排除内置 `admin`。
+  - 返回 `200`：`{"items":[{"id","username","email","display_name","role","status","created_at","updated_at"}],"total","page","page_size"}`。
+- **创建** `POST /api/admin/v1/admin-users`，请求体 `{"username","email","display_name","password","role"}`。
+  - 校验：`username` 3~64 位且仅含字母数字与 `._-`；`email` 满足 `^\S+@\S+$` 且原样保留大小写；`display_name` 非空白且 ≤64；`password` ≥8；`role` 为 `admin` 或 `super_admin`。不满足或保留用户名精确为 `admin` 返回 `400 invalid_request`。
+  - `username` 唯一，`lower(email)` 唯一（大小写不敏感）；重复返回 `409 conflict`，并覆盖并发唯一键冲突。密码以 Argon2id 哈希保存。
+  - 成功返回 `201` 与不含哈希的管理员对象；同事务写 `admin_user_created` 审计（仅记录目标 `username`/`role`，不含密码/哈希/令牌）。
+- **编辑/启停** `PATCH /api/admin/v1/admin-users/{id}`，请求体可含 `display_name`、`email`、`role`、`status`（`active` 或 `disabled`）中的任意字段。
+  - 无任何可识别字段或字段非法返回 `400 invalid_request`；目标不存在或为内置 `admin` 返回 `404 not_found`；不能修改自己的 `role` 或 `status`，否则返回 `400 cannot_modify_self`；`email` 与其他账号冲突返回 `409 conflict`。
+  - 成功返回 `200` 与更新后对象（显式刷新 `updated_at`），同事务写 `admin_user_updated` 审计（记录变更字段名，不含密码）。
+- **重置密码** `POST /api/admin/v1/admin-users/{id}/reset-password`，请求体 `{"new_password":"..."}`。
+  - 新密码不足 8 个字符返回 `400 invalid_request`；目标不存在或为内置 `admin` 返回 `404 not_found`。
+  - 成功返回 `204 No Content`：同事务更新 Argon2id 哈希、将目标全部会话标记为 `revoked_at=now()` 并写入 `admin_password_reset` 审计；目标旧令牌立即失效，审计不含密码/哈希。
+
 ## 优雅停机
 
 正常服务阶段不设超时。只有收到 Ctrl+C 或 SIGTERM 后才停止接受新连接并开始 drain 计时，等待在途请求结束；超过 `SHUTDOWN_TIMEOUT_SECS`（默认 25s）则强制结束，退出码 0。未收到信号时服务持续运行。
