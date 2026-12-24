@@ -1,4 +1,5 @@
 import {
+  KeyOutlined,
   LogoutOutlined,
   TeamOutlined,
   WalletOutlined
@@ -57,6 +58,11 @@ export function PortalLayout() {
       key: '/recharge',
       icon: <WalletOutlined aria-hidden="true" />,
       label: '充值'
+    },
+    {
+      key: '/keys',
+      icon: <KeyOutlined aria-hidden="true" />,
+      label: 'API Key'
     },
     ...(user.role === 'owner'
       ? [
