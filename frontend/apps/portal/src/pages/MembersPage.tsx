@@ -1,0 +1,473 @@
+import { CopyOutlined, PlusOutlined } from '@ant-design/icons';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Alert,
+  App,
+  Button,
+  Card,
+  Form,
+  Input,
+  Modal,
+  Popconfirm,
+  Result,
+  Select,
+  Space,
+  Table,
+  Tag,
+  Typography,
+  type TableProps
+} from 'antd';
+import dayjs from 'dayjs';
+import { useState } from 'react';
+import { PageContainer } from '@model-ferry/shared-ui';
+import {
+  createInviteRequest,
+  listInvitesRequest,
+  listMembersRequest,
+  revokeInviteRequest,
+  type CreatedInvite,
+  type InviteRecord,
+  type InviteStatus,
+  type TenantMemberRecord
+} from '../api/invites';
+import { describeApiError, showApiError } from '../app/feedback';
+import { useAuth } from '../auth/useAuth';
+
+const { Text } = Typography;
+
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
+
+const INVITE_STATUS_META: Record<
+  InviteStatus,
+  { label: string; color: string }
+> = {
+  pending: { label: '待接受', color: 'processing' },
+  accepted: { label: '已接受', color: 'success' },
+  revoked: { label: '已撤销', color: 'default' },
+  expired: { label: '已过期', color: 'warning' }
+};
+
+const INVITE_STATUS_OPTIONS = (
+  Object.keys(INVITE_STATUS_META) as InviteStatus[]
+).map((value) => ({ label: INVITE_STATUS_META[value].label, value }));
+
+const ROLE_LABELS: Record<string, string> = {
+  owner: '租户管理员',
+  member: '成员'
+};
+
+const formatTime = (value: string | null | undefined): string =>
+  value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--';
+
+interface InviteFormValues {
+  email: string;
+}
+
+const copyLink = async (url: string): Promise<void> => {
+  if (!navigator.clipboard?.writeText) {
+    throw new Error('当前环境不支持自动复制，请手动复制邀请链接');
+  }
+  await navigator.clipboard.writeText(url);
+};
+
+function InviteModal({
+  open,
+  onClose
+}: {
+  open: boolean;
+  onClose: () => void;
+}) {
+  const { notification } = App.useApp();
+  const queryClient = useQueryClient();
+  const [form] = Form.useForm<InviteFormValues>();
+  const [created, setCreated] = useState<CreatedInvite | null>(null);
+
+  const createMutation = useMutation({
+    mutationFn: (email: string) => createInviteRequest({ email })
+  });
+
+  const handleClose = () => {
+    setCreated(null);
+    form.resetFields();
+    onClose();
+  };
+
+  const handleSubmit = async (values: InviteFormValues) => {
+    try {
+      const result = await createMutation.mutateAsync(values.email.trim());
+      setCreated(result);
+      await queryClient.invalidateQueries({ queryKey: ['portal-invites'] });
+    } catch (error) {
+      showApiError(notification, error, '生成邀请链接失败');
+    }
+  };
+
+  const handleCopy = async () => {
+    if (!created) {
+      return;
+    }
+    try {
+      await copyLink(created.url);
+      notification.success({ message: '邀请链接已复制' });
+    } catch (error) {
+      notification.error({
+        message: '复制失败',
+        description: error instanceof Error ? error.message : undefined
+      });
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      title={created ? '邀请链接已生成' : '邀请成员'}
+      okText={created ? '完成' : '生成邀请链接'}
+      cancelText="取消"
+      confirmLoading={createMutation.isPending}
+      onOk={() => {
+        if (created) {
+          handleClose();
+        } else {
+          form.submit();
+        }
+      }}
+      onCancel={handleClose}
+      destroyOnHidden
+    >
+      {created ? (
+        <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+          <Alert
+            type="success"
+            showIcon
+            message={`已为 ${created.email} 生成一次性邀请链接`}
+          />
+          <Input
+            readOnly
+            value={created.url}
+            aria-label="邀请链接"
+            addonAfter={
+              <Button
+                type="link"
+                size="small"
+                icon={<CopyOutlined aria-hidden="true" />}
+                onClick={() => void handleCopy()}
+              >
+                复制
+              </Button>
+            }
+          />
+          <Text type="secondary">
+            过期时间：{formatTime(created.expires_at)}（仅可使用一次）
+          </Text>
+        </Space>
+      ) : (
+        <Form<InviteFormValues>
+          form={form}
+          layout="vertical"
+          requiredMark={false}
+          preserve={false}
+          onFinish={handleSubmit}
+        >
+          <Form.Item
+            label="成员邮箱"
+            name="email"
+            rules={[
+              { required: true, message: '请输入成员邮箱' },
+              { pattern: /^\S+@\S+$/, message: '请输入有效的邮箱地址' },
+              { max: 254, message: '邮箱不能超过 254 个字符' }
+            ]}
+            extra="仅支持尚未注册的邮箱，邀请链接默认 7 天内有效。"
+          >
+            <Input
+              maxLength={254}
+              autoComplete="off"
+              placeholder="new@example.com"
+              aria-label="成员邮箱"
+            />
+          </Form.Item>
+        </Form>
+      )}
+    </Modal>
+  );
+}
+
+export function MembersPage() {
+  const { notification } = App.useApp();
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const [inviteOpen, setInviteOpen] = useState(false);
+
+  const [memberPage, setMemberPage] = useState(1);
+  const [memberPageSize, setMemberPageSize] = useState(20);
+  const [memberSearchText, setMemberSearchText] = useState('');
+  const [memberKeyword, setMemberKeyword] = useState('');
+
+  const [invitePage, setInvitePage] = useState(1);
+  const [invitePageSize, setInvitePageSize] = useState(20);
+  const [inviteStatus, setInviteStatus] = useState<InviteStatus | undefined>(
+    undefined
+  );
+
+  const isOwner = user?.role === 'owner';
+
+  const membersQuery = useQuery({
+    queryKey: ['portal-members', memberPage, memberPageSize, memberKeyword],
+    queryFn: () =>
+      listMembersRequest({
+        page: memberPage,
+        pageSize: memberPageSize,
+        keyword: memberKeyword
+      }),
+    enabled: isOwner
+  });
+
+  const invitesQuery = useQuery({
+    queryKey: ['portal-invites', invitePage, invitePageSize, inviteStatus],
+    queryFn: () =>
+      listInvitesRequest({
+        page: invitePage,
+        pageSize: invitePageSize,
+        status: inviteStatus
+      }),
+    enabled: isOwner
+  });
+
+  const revokeMutation = useMutation({
+    mutationFn: (id: string) => revokeInviteRequest(id)
+  });
+
+  if (!user) {
+    return null;
+  }
+
+  if (!isOwner) {
+    return (
+      <Result
+        status="403"
+        title="无权限"
+        subTitle="仅租户管理员可访问成员管理"
+      />
+    );
+  }
+
+  const handleRevoke = async (record: InviteRecord) => {
+    try {
+      await revokeMutation.mutateAsync(record.id);
+      notification.success({ message: '邀请已撤销' });
+      await queryClient.invalidateQueries({ queryKey: ['portal-invites'] });
+    } catch (error) {
+      showApiError(notification, error, '撤销邀请失败');
+    }
+  };
+
+  const memberColumns: TableProps<TenantMemberRecord>['columns'] = [
+    { title: '邮箱', dataIndex: 'email', key: 'email' },
+    { title: '显示名称', dataIndex: 'display_name', key: 'display_name' },
+    {
+      title: '角色',
+      dataIndex: 'role',
+      key: 'role',
+      render: (value: string) => (
+        <Tag color={value === 'owner' ? 'blue' : 'default'}>
+          {ROLE_LABELS[value] ?? value}
+        </Tag>
+      )
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      key: 'status',
+      render: (value: string) => (
+        <Tag color={value === 'active' ? 'green' : 'default'}>
+          {value === 'active' ? '启用' : '停用'}
+        </Tag>
+      )
+    },
+    {
+      title: '注册时间',
+      dataIndex: 'registered_at',
+      key: 'registered_at',
+      render: (value: string) => formatTime(value)
+    },
+    {
+      title: '最近登录',
+      dataIndex: 'last_login_at',
+      key: 'last_login_at',
+      render: (value: string | null) => formatTime(value)
+    }
+  ];
+
+  const inviteColumns: TableProps<InviteRecord>['columns'] = [
+    { title: '邮箱', dataIndex: 'email', key: 'email' },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      key: 'status',
+      render: (value: InviteStatus) => {
+        const meta = INVITE_STATUS_META[value];
+        return <Tag color={meta?.color}>{meta?.label ?? value}</Tag>;
+      }
+    },
+    {
+      title: '过期时间',
+      dataIndex: 'expires_at',
+      key: 'expires_at',
+      render: (value: string) => formatTime(value)
+    },
+    {
+      title: '创建时间',
+      dataIndex: 'created_at',
+      key: 'created_at',
+      render: (value: string) => formatTime(value)
+    },
+    {
+      title: '操作',
+      key: 'actions',
+      render: (_, record) =>
+        record.status === 'pending' || record.status === 'expired' ? (
+          <Popconfirm
+            title="确认撤销该邀请？"
+            description="撤销后邀请链接将立即失效"
+            okText="撤销"
+            cancelText="取消"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => handleRevoke(record)}
+          >
+            <Button type="link" size="small" danger>
+              撤销
+            </Button>
+          </Popconfirm>
+        ) : (
+          '--'
+        )
+    }
+  ];
+
+  const membersError = membersQuery.isError
+    ? describeApiError(membersQuery.error, '加载成员列表失败')
+    : null;
+  const invitesError = invitesQuery.isError
+    ? describeApiError(invitesQuery.error, '加载邀请记录失败')
+    : null;
+
+  return (
+    <PageContainer
+      title="成员管理"
+      subtitle="邀请成员加入租户并查看邀请记录"
+      extra={
+        <Button
+          type="primary"
+          icon={<PlusOutlined aria-hidden="true" />}
+          onClick={() => setInviteOpen(true)}
+        >
+          邀请成员
+        </Button>
+      }
+    >
+      <Card
+        title="租户成员"
+        className="portal-card"
+        extra={
+          <Input.Search
+            allowClear
+            value={memberSearchText}
+            onChange={(event) => setMemberSearchText(event.target.value)}
+            onSearch={(value) => {
+              setMemberKeyword(value.trim());
+              setMemberPage(1);
+            }}
+            placeholder="搜索邮箱或显示名称"
+            aria-label="搜索成员"
+            enterButton="搜索"
+            style={{ width: 320 }}
+          />
+        }
+      >
+        {membersError && (
+          <Alert
+            className="portal-error"
+            type="error"
+            showIcon
+            message={membersError.message}
+            description={membersError.description}
+          />
+        )}
+        <Table<TenantMemberRecord>
+          rowKey="id"
+          columns={memberColumns}
+          dataSource={membersQuery.data?.items ?? []}
+          loading={membersQuery.isFetching}
+          locale={{ emptyText: '暂无成员' }}
+          pagination={{
+            current: memberPage,
+            pageSize: memberPageSize,
+            total: membersQuery.data?.total ?? 0,
+            showSizeChanger: true,
+            pageSizeOptions: PAGE_SIZE_OPTIONS,
+            showTotal: (total) => `共 ${total} 条`,
+            onChange: (nextPage, nextPageSize) => {
+              if (nextPageSize !== memberPageSize) {
+                setMemberPageSize(nextPageSize);
+                setMemberPage(1);
+              } else {
+                setMemberPage(nextPage);
+              }
+            }
+          }}
+        />
+      </Card>
+      <Card
+        title="邀请记录"
+        className="portal-card"
+        extra={
+          <Select
+            allowClear
+            value={inviteStatus}
+            placeholder="邀请状态"
+            aria-label="筛选邀请状态"
+            options={INVITE_STATUS_OPTIONS}
+            style={{ width: 140 }}
+            onChange={(value) => {
+              setInviteStatus(value);
+              setInvitePage(1);
+            }}
+          />
+        }
+      >
+        {invitesError && (
+          <Alert
+            className="portal-error"
+            type="error"
+            showIcon
+            message={invitesError.message}
+            description={invitesError.description}
+          />
+        )}
+        <Table<InviteRecord>
+          rowKey="id"
+          columns={inviteColumns}
+          dataSource={invitesQuery.data?.items ?? []}
+          loading={invitesQuery.isFetching}
+          locale={{ emptyText: '暂无邀请记录' }}
+          pagination={{
+            current: invitePage,
+            pageSize: invitePageSize,
+            total: invitesQuery.data?.total ?? 0,
+            showSizeChanger: true,
+            pageSizeOptions: PAGE_SIZE_OPTIONS,
+            showTotal: (total) => `共 ${total} 条`,
+            onChange: (nextPage, nextPageSize) => {
+              if (nextPageSize !== invitePageSize) {
+                setInvitePageSize(nextPageSize);
+                setInvitePage(1);
+              } else {
+                setInvitePage(nextPage);
+              }
+            }
+          }}
+        />
+      </Card>
+      <InviteModal open={inviteOpen} onClose={() => setInviteOpen(false)} />
+    </PageContainer>
+  );
+}

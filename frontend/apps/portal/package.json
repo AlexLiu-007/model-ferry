@@ -1,0 +1,25 @@
+{
+  "name": "@model-ferry/portal",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p tsconfig.json && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ant-design/icons": "^5.6.1",
+    "@ant-design/v5-patch-for-react-19": "^1.0.3",
+    "@model-ferry/shared-http": "*",
+    "@model-ferry/shared-ui": "*",
+    "@model-ferry/shared-utils": "*",
+    "@tanstack/react-query": "^5.108.9",
+    "antd": "^5.29.3",
+    "dayjs": "^1.11.18",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^6.30.6"
+  }
+}

@@ -1,0 +1,97 @@
+import { LogoutOutlined, TeamOutlined } from '@ant-design/icons';
+import {
+  App,
+  Avatar,
+  Button,
+  Layout,
+  Menu,
+  Space,
+  Tag,
+  Typography
+} from 'antd';
+import { useState } from 'react';
+import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { AppLogo } from '@model-ferry/shared-ui';
+import { showApiError } from '../app/feedback';
+import { useAuth } from '../auth/useAuth';
+
+const { Header, Content } = Layout;
+const { Text } = Typography;
+
+const ROLE_LABELS: Record<string, string> = {
+  owner: '租户管理员',
+  member: '成员'
+};
+
+export function PortalLayout() {
+  const { user, tenant, logout } = useAuth();
+  const { notification } = App.useApp();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  if (!user || !tenant) {
+    return null;
+  }
+
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await logout();
+      navigate('/login', { replace: true });
+    } catch (error) {
+      showApiError(notification, error, '退出登录失败');
+      navigate('/login', { replace: true });
+    } finally {
+      setLoggingOut(false);
+    }
+  };
+
+  const menuItems = [
+    { key: '/', icon: <TeamOutlined aria-hidden="true" />, label: '概览' },
+    ...(user.role === 'owner'
+      ? [
+          {
+            key: '/members',
+            icon: <TeamOutlined aria-hidden="true" />,
+            label: '成员管理'
+          }
+        ]
+      : [])
+  ];
+
+  return (
+    <Layout className="portal-shell">
+      <Header className="portal-header">
+        <div className="portal-header__left">
+          <AppLogo src="/brand/logo-lockup-light.svg" markSrc="/brand/logo-icon.svg" />
+          <Menu
+            mode="horizontal"
+            selectedKeys={[location.pathname]}
+            items={menuItems}
+            onClick={({ key }) => navigate(key)}
+            className="portal-nav"
+          />
+        </div>
+        <Space size="middle" className="portal-header__right">
+          <Tag color="blue">{ROLE_LABELS[user.role] ?? user.role}</Tag>
+          <Space size="small" className="portal-user">
+            <Avatar size="small">{user.display_name.slice(0, 1).toUpperCase()}</Avatar>
+            <Text strong>{user.display_name}</Text>
+            <Text type="secondary">{tenant.name}</Text>
+          </Space>
+          <Button
+            icon={<LogoutOutlined aria-hidden="true" />}
+            loading={loggingOut}
+            onClick={() => void handleLogout()}
+          >
+            退出登录
+          </Button>
+        </Space>
+      </Header>
+      <Content className="portal-content">
+        <Outlet />
+      </Content>
+    </Layout>
+  );
+}
