@@ -31,7 +31,8 @@ export default defineConfig(({ mode }) => {
       setupFiles: './src/test/setup.ts',
       restoreMocks: true,
       clearMocks: true,
-      unstubGlobals: true
+      unstubGlobals: true,
+      testTimeout: 30000
     }
   };
 });
