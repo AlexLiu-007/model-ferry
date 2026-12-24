@@ -15,12 +15,15 @@
 | 命令 | exit | 结果 |
 |------|------|------|
 | `cargo fmt --all -- --check` | 0 | 通过 |
-| `cargo test -p mf-config -p mf-admin --offline` | 0 | `mf-admin` lib 8、http 4、shutdown 1；`mf-config` 3；全部通过 |
+| `cargo clippy --workspace --all-targets --offline -- -D warnings` | 0 | 通过，0 warning |
+| `cargo build --workspace --offline` | 0 | 通过 |
+| `cargo test --workspace --offline` | 0 | 18 passed / 0 failed：`mf-admin` lib 8、http 4、shutdown 1；`mf-config` 3；`mf-store` 2（基线 14 + 新增 4） |
 | `npm run typecheck` | 0 | 通过 |
 | `npm run lint` | 0 | 0 warning |
 | `npm run test:admin` | 0 | **11 passed / 0 failed**（既有 8 适配 + 新增 3） |
+| `npm run build:admin` | 0 | 通过（既有 AntD chunk >500kB 提示） |
 
-后续门禁（clippy/build/前端 build）以本文件追加或 QA 复跑为准；环境中 `gcc` DLL 搜索需将 MSYS2 `mingw64/bin` 置于 PATH 最前，否则 ring 构建失败。
+环境注意：本机 `gcc` 的 DLL 搜索需将 `D:\ProgramData\msys64\mingw64\bin` 与 `usr\bin` 置于 PATH 最前，否则 `ring` 构建会因 `cc1.exe` 加载到 pgsql 的旧 DLL 失败；`frontend/node_modules` 通过本地目录联接复用已安装依赖（gitignore，不提交）。
 
 ## 测试详情
 

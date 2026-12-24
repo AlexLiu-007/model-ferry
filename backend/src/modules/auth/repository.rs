@@ -118,7 +118,7 @@ pub(crate) async fn insert_audit_on(
     sqlx::query(
         "INSERT INTO audit_logs \
          (actor_type, actor_id, action, target_type, target_id, detail, request_id, ip_address) \
-         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, CAST($8 AS inet))",
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, CAST($8::text AS inet))",
     )
     .bind(entry.actor_type)
     .bind(entry.actor_id)

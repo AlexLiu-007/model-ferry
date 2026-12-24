@@ -334,12 +334,8 @@ mod tests {
         let unbound = UnboundKey::new(&AES_256_GCM, &aes_key).expect("aes key");
         let key = LessSafeKey::new(unbound);
         let nonce = Nonce::assume_unique_for_key(iv);
-        key.seal_in_place_append_tag(
-            nonce,
-            Aad::from(challenge_id.as_bytes()),
-            &mut in_out,
-        )
-        .expect("seal");
+        key.seal_in_place_append_tag(nonce, Aad::from(challenge_id.as_bytes()), &mut in_out)
+            .expect("seal");
         let encrypted_key = public
             .encrypt(&mut OsRng, Oaep::new::<Sha256>(), &aes_key)
             .expect("rsa encrypt");
