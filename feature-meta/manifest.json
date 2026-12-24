@@ -1,10 +1,10 @@
 {
-  "req": "REQ-016",
-  "branch": "feature/REQ-016",
+  "req": "REQ-006",
+  "branch": "feature/REQ-006",
   "agent_id": "ba-lead",
   "session_id": "01a2a61e-28fc-7337-9ced-269705087f8b",
   "owner": "ba-lead",
   "base_branch": "develop",
-  "created_at": "2026-12-24T13:57:26+08:00",
-  "demand_dir": "BA/demands/REQ-016-admin-visual-refresh"
+  "created_at": "2026-12-24T15:13:06+08:00",
+  "demand_dir": "BA/demands/REQ-006-client-ip-recording"
 }
