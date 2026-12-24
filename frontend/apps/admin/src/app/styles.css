@@ -778,6 +778,73 @@ input {
   line-height: 1.65;
 }
 
+.dashboard-usage.ant-card {
+  margin-bottom: 20px;
+}
+
+.dashboard-usage__range {
+  color: var(--mf-text-secondary);
+  font-size: 12px;
+}
+
+.usage-kpi-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border: 1px solid var(--mf-border);
+  border-radius: var(--mf-radius);
+  background: var(--mf-bg-subtle, #f7fafe);
+}
+
+.usage-kpi-label {
+  color: var(--mf-text-secondary);
+  font-size: 12px;
+}
+
+.usage-kpi-value {
+  color: var(--mf-navy);
+  font-size: 20px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-kpi-hint {
+  margin-top: 12px;
+  margin-bottom: 0;
+}
+
+.usage-toolbar {
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: flex-start;
+}
+
+.usage-toolbar .ant-input-search,
+.usage-toolbar .ant-input {
+  width: 260px;
+}
+
+.usage-toolbar .ant-select {
+  min-width: 160px;
+}
+
+.usage-json {
+  max-height: 220px;
+  margin: 0;
+  overflow: auto;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.usage-drawer__section-title {
+  margin: 20px 0 12px;
+  color: var(--mf-navy);
+  font-size: 15px;
+  font-weight: 650;
+}
+
 .placeholder-surface,
 .not-found-page {
   max-width: 1480px;

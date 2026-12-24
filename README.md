@@ -384,6 +384,25 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 - 分组：`multiplier_bp` 为万分比整数，`10000 = 1.0×`，范围 1~100000。
 - 审计：`model_alias_*`/`route_target_*`/`model_price_*`/`group_*`（各 created/updated/deleted，共 12 个），`target_type` 分别为 `model_alias`/`route_target`/`model_price`/`group`，全部带 `request_id` 与来源 `ip_address`，`detail` 含关键字段摘要与 `changed_fields`。
 
+## 用量日志、仪表盘与报表（REQ-011）
+
+迁移 `0013_usage_logs.sql` 新增 `usage_requests`（一次请求一行，`request_id` UNIQUE、`tenant_id` 外键；key/channel/user 快照列可空且**无外键**；`status`/`error_class`/tokens/成本/耗时/`attempt_count` CHECK；6 个索引）与 `usage_attempts`（上游尝试明细，`UNIQUE(request_id, attempt_index)`，不建到 `usage_requests` 的 FK；2 个索引），全部表/列带中文注释；`0001~0012` 未改动。本 REQ 为**纯只读查询面**：网关写入方不在本 REQ，无写端点、不写审计；全部读查询固定走 `DbPools::reader()`（`DB_REPLICA_URL` 未配置回退 primary 并告警）。后端模块 `modules/usage`，路由挂 `/api/admin/v1/usage`（`AdminAuth`）与 `/api/portal/v1/usage`（`PortalAuth`），共 8 个 GET 端点。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/admin/v1/usage/requests` | 分页列表 `{items,total,page,page_size}`；`?keyword&tenant_id&model&status&key_prefix&from&to&page&page_size`，items 含 `tenant_name`，按 `created_at DESC, request_id DESC` |
+| GET | `/api/admin/v1/usage/requests/{request_id}` | 请求全字段 + `price_snapshot`/`raw_usage` + `attempts[]`（attempt_index 升序）；不存在 `404` |
+| GET | `/api/admin/v1/usage/overview` | KPI totals + `days[]`（UTC 日界、仅有数据日期升序）；`?from&to`，默认近 7 天 |
+| GET | `/api/admin/v1/usage/report` | 维度聚合；`?from&to&tenant_id&group_by=key|tenant|model|channel&page&page_size`，默认 key、近 30 天 |
+| GET | `/api/portal/v1/usage/requests` | 同 admin 列表（无 `tenant_id`），固定本租户；member 仅见自己创建或被分配 key 的用量 |
+| GET | `/api/portal/v1/usage/requests/{request_id}` | 详情 + attempts；跨租户或成员不可见 `404` |
+| GET | `/api/portal/v1/usage/overview` | KPI + days（本租户 + 可见性），默认近 7 天 |
+| GET | `/api/portal/v1/usage/report` | 聚合；`group_by=key|model`（默认 key），默认近 30 天 |
+
+- 校验与口径：`from`/`to` 为 RFC3339，`from>to` 或跨度 >366 天 `400`；`page` ≥1、`page_size` 1..=100（越界 `400`）；`keyword` 按 `like_pattern` 转义后 ILIKE 匹配 `request_id`/`key_prefix`/`key_name`。基于 `usage_requests` 聚合：`success_rate = success_count/requests`（空 `0.0`）、`profit_micro = cost_micro - upstream_cost_micro`（饱和减法）、`avg_ttft_ms` 仅统计成功且有首包的请求（空 0）、`avg_duration_ms` 空 0；`report` 排序 `cost_micro DESC, requests DESC, 维度值 ASC`，`key` 维度按 `(key_id, key_prefix)` 分组且 `key_name = max(key_name)`，非当前维度字段省略。单位：token 整数、成本为微货币单位（1e-6）、延迟/耗时为毫秒。
+- portal 可见性：owner 见租户全部；member 仅见当前 `virtual_keys` 中 `created_by=me OR assigned_user_id=me` 的 key（硬删 key 的历史用量对 member 不可见，owner 仍可见）。
+- 前端/仪表盘卡片见 `frontend/README.md`（含 admin 与 portal 路由、接口契约与测试）。
+
 ## 优雅停机
 
 正常服务阶段不设超时。只有收到 Ctrl+C 或 SIGTERM 后才停止接受新连接并开始 drain 计时，等待在途请求结束；超过 `SHUTDOWN_TIMEOUT_SECS`（默认 25s）则强制结束，退出码 0。未收到信号时服务持续运行。

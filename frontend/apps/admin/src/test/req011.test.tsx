@@ -1,0 +1,314 @@
+import {
+  configure,
+  fireEvent,
+  render,
+  screen,
+  waitFor
+} from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { expect, it, vi } from 'vitest';
+import type {
+  UsageAttemptItem,
+  UsageOverview,
+  UsageRequestItem
+} from '../api/usage';
+import { AppProviders, createAppQueryClient } from '../app/providers';
+import { AppRoutes } from '../app/router';
+
+configure({ asyncUtilTimeout: 8000 });
+
+const jsonResponse = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', 'x-request-id': 'req-011' }
+  });
+
+const renderAdmin = (initialEntry: string) =>
+  render(
+    <MemoryRouter
+      initialEntries={[initialEntry]}
+      future={{ v7_relativeSplatPath: true, v7_startTransition: true }}
+    >
+      <AppProviders queryClient={createAppQueryClient()}>
+        <AppRoutes />
+      </AppProviders>
+    </MemoryRouter>
+  );
+
+const adminUser = {
+  id: 'admin-1',
+  username: 'admin',
+  email: 'admin@example.com',
+  display_name: '平台管理员',
+  role: 'admin',
+  status: 'active',
+  created_at: '2026-12-25T01:00:00Z'
+};
+
+const emptyOverview: UsageOverview = {
+  requests: 0,
+  success_count: 0,
+  error_count: 0,
+  canceled_count: 0,
+  success_rate: 0,
+  prompt_tokens: 0,
+  completion_tokens: 0,
+  total_tokens: 0,
+  cost_micro: 0,
+  upstream_cost_micro: 0,
+  profit_micro: 0,
+  avg_ttft_ms: 0,
+  avg_duration_ms: 0,
+  days: []
+};
+
+const requestItem: UsageRequestItem = {
+  request_id: 'req-1',
+  tenant_id: 'tenant-1',
+  tenant_name: 'Acme',
+  key_id: 'key-1',
+  key_prefix: 'sk-mf-Abcd',
+  key_name: 'prod-key',
+  user_id: 'user-1',
+  model: 'gpt-4o',
+  channel_id: 'channel-1',
+  channel_name: 'openai-main',
+  status: 'success',
+  error_class: null,
+  http_status: 200,
+  prompt_tokens: 100,
+  completion_tokens: 50,
+  cached_input_tokens: 10,
+  cache_write_tokens: 0,
+  reasoning_tokens: 0,
+  total_tokens: 150,
+  cost_micro: 2500000,
+  upstream_cost_micro: 1000000,
+  currency: 'USD',
+  estimated: false,
+  ttft_ms: 120,
+  duration_ms: 800,
+  attempt_count: 1,
+  error_message: '',
+  created_at: '2026-12-25T01:00:00Z'
+};
+
+const attempt: UsageAttemptItem = {
+  attempt_index: 1,
+  channel_id: 'channel-2',
+  channel_name: 'openai-backup',
+  upstream_model: 'gpt-4o-upstream',
+  status: 'success',
+  error_class: null,
+  http_status: 200,
+  prompt_tokens: 100,
+  completion_tokens: 50,
+  cached_input_tokens: 0,
+  cache_write_tokens: 0,
+  reasoning_tokens: 0,
+  total_tokens: 150,
+  cost_micro: 1000000,
+  upstream_cost_micro: 800000,
+  ttft_ms: 90,
+  duration_ms: 700,
+  error_message: '',
+  raw_usage: {},
+  created_at: '2026-12-25T01:00:01Z'
+};
+
+const requestDetail = {
+  ...requestItem,
+  price_snapshot: {},
+  raw_usage: {},
+  attempts: [attempt]
+};
+
+const reportItem = {
+  key_id: 'key-1',
+  key_prefix: 'sk-mf-Abcd',
+  key_name: 'prod-key',
+  requests: 1,
+  prompt_tokens: 100,
+  completion_tokens: 50,
+  total_tokens: 150,
+  cost_micro: 2500000,
+  upstream_cost_micro: 1000000,
+  profit_micro: 1500000
+};
+
+const tenantsResponse = {
+  items: [
+    {
+      id: 'tenant-1',
+      name: 'Acme',
+      slug: 'acme',
+      status: 'active',
+      contact_email: null,
+      contact_phone: null,
+      remark: '',
+      balance: 0,
+      created_at: '2026-12-24T01:00:00Z',
+      updated_at: '2026-12-24T01:00:00Z'
+    }
+  ],
+  total: 1,
+  page: 1,
+  page_size: 100
+};
+
+const stubDashboardFetch = (overview: UsageOverview): string[] => {
+  const urls: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      urls.push(url);
+      if (url === '/api/admin/v1/auth/me') {
+        return jsonResponse(adminUser);
+      }
+      if (url.startsWith('/api/admin/v1/usage/overview')) {
+        return jsonResponse(overview);
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    })
+  );
+  return urls;
+};
+
+it('仪表盘用量 KPI 空数据展示零值与空态文案', async () => {
+  const urls = stubDashboardFetch(emptyOverview);
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  renderAdmin('/');
+  expect(
+    await screen.findByText('欢迎回来，平台管理员')
+  ).toBeInTheDocument();
+  expect(await screen.findByText('暂无用量数据')).toBeInTheDocument();
+  expect(screen.getByText('用量概览（近 7 天）')).toBeInTheDocument();
+  expect(screen.getByText('请求数')).toBeInTheDocument();
+  expect(screen.getByText('总 Token')).toBeInTheDocument();
+  expect(screen.getByText('成功率')).toBeInTheDocument();
+  expect(screen.getByText('平均首包')).toBeInTheDocument();
+  expect(urls).toContain('/api/admin/v1/usage/overview');
+}, 20000);
+
+it('用量日志页渲染 Tabs，筛选发送查询参数并展示空态', async () => {
+  const requestsUrls: string[] = [];
+  const reportUrls: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/admin/v1/auth/me') {
+        return jsonResponse(adminUser);
+      }
+      if (url.startsWith('/api/admin/v1/usage/requests?')) {
+        requestsUrls.push(url);
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+      }
+      if (url.startsWith('/api/admin/v1/usage/report?')) {
+        reportUrls.push(url);
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+      }
+      if (url.startsWith('/api/admin/v1/tenants?')) {
+        return jsonResponse(tenantsResponse);
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    })
+  );
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  renderAdmin('/usage-logs');
+  expect(
+    await screen.findByRole('heading', { name: '用量日志' })
+  ).toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: '请求日志' })).toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: '账单报表' })).toBeInTheDocument();
+  expect(await screen.findByText('暂无用量记录')).toBeInTheDocument();
+  expect(requestsUrls[0]).toBe(
+    '/api/admin/v1/usage/requests?page=1&page_size=20'
+  );
+
+  fireEvent.change(screen.getByLabelText('搜索用量日志'), {
+    target: { value: 'req-1' }
+  });
+  fireEvent.click(screen.getByRole('button', { name: /搜\s*索/ }));
+  await waitFor(() =>
+    expect(requestsUrls.at(-1)).toBe(
+      '/api/admin/v1/usage/requests?page=1&page_size=20&keyword=req-1'
+    )
+  );
+
+  fireEvent.click(screen.getByRole('tab', { name: '账单报表' }));
+  expect(await screen.findByText('暂无账单数据')).toBeInTheDocument();
+  expect(reportUrls[0]).toBe(
+    '/api/admin/v1/usage/report?page=1&page_size=20&group_by=key'
+  );
+}, 20000);
+
+it('请求详情抽屉展示请求字段与上游尝试', async () => {
+  const detailUrls: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/admin/v1/auth/me') {
+        return jsonResponse(adminUser);
+      }
+      if (url.startsWith('/api/admin/v1/usage/requests?')) {
+        return jsonResponse({
+          items: [requestItem],
+          total: 1,
+          page: 1,
+          page_size: 20
+        });
+      }
+      if (url === '/api/admin/v1/usage/requests/req-1') {
+        detailUrls.push(url);
+        return jsonResponse(requestDetail);
+      }
+      if (url.startsWith('/api/admin/v1/usage/report?')) {
+        return jsonResponse({
+          items: [reportItem],
+          total: 1,
+          page: 1,
+          page_size: 20
+        });
+      }
+      if (url.startsWith('/api/admin/v1/tenants?')) {
+        return jsonResponse(tenantsResponse);
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    })
+  );
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  renderAdmin('/usage-logs');
+  expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: '详情' }));
+  expect(await screen.findByText('上游尝试')).toBeInTheDocument();
+  expect(await screen.findByText('openai-backup')).toBeInTheDocument();
+  expect(screen.getByText('gpt-4o-upstream')).toBeInTheDocument();
+  expect(detailUrls).toEqual(['/api/admin/v1/usage/requests/req-1']);
+  expect(screen.queryByText('暂无上游尝试')).not.toBeInTheDocument();
+
+  const drawerClose = document.querySelector<HTMLButtonElement>(
+    '.ant-drawer-close'
+  );
+  if (!drawerClose) {
+    throw new Error('drawer close button missing');
+  }
+  fireEvent.click(drawerClose);
+  await waitFor(() =>
+    expect(screen.queryByText('上游尝试')).not.toBeInTheDocument()
+  );
+
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  fireEvent.click(screen.getByRole('tab', { name: '账单报表' }));
+  expect(await screen.findByText('sk-mf-Abcd · prod-key')).toBeInTheDocument();
+  expect(errorSpy.mock.calls.flat().join(' ')).not.toContain(
+    "'index' parameter of 'rowKey'"
+  );
+  errorSpy.mockRestore();
+}, 20000);

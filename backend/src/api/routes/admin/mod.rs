@@ -20,6 +20,7 @@ pub mod providers;
 pub mod recharge;
 pub mod route_targets;
 pub mod tenants;
+pub mod usage;
 pub mod users;
 pub mod wallets;
 
@@ -66,6 +67,7 @@ pub fn router() -> Router<AppState> {
                 .merge(keys::tenant_router())
                 .merge(wallets::tenant_router()),
         )
+        .nest("/usage", usage::router())
         .nest("/users", users::router())
         .nest("/wallets", wallets::router())
 }

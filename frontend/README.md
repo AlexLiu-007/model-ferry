@@ -38,7 +38,7 @@ frontend/
 │   │       ├── app/                 路由、导航、Provider、错误反馈、样式
 │   │       ├── auth/                AuthContext、token 存储、useAuth
 │   │       ├── components/          路由守卫与加载态
-│   │       ├── features/            业务功能模块（dashboard 概览、租户、用户、钱包与调账、充值审核、渠道与供应商/密钥池、模型与路由/价格/分组、管理员账号、共享修改密码）
+│   │       ├── features/            业务功能模块（dashboard 概览/用量 KPI、用量日志与账单报表、租户、用户、钱包与调账、充值审核、渠道与供应商/密钥池、模型与路由/价格/分组、管理员账号、共享修改密码）
 │   │       ├── layouts/             AdminLayout
 │   │       ├── pages/               登录、仪表盘、占位页、404
 │   │       ├── utils/               金额元/分严格转换工具（money.ts）
@@ -54,7 +54,7 @@ frontend/
 │           ├── auth/                AuthContext、token 存储、useAuth
 │           ├── components/          路由守卫与加载态
 │           ├── layouts/             PortalLayout
-│           ├── pages/               登录、注册（租户/成员邀请）、概览、成员管理、充值、404
+│           ├── pages/               登录、注册（租户/成员邀请）、概览、用量与账单、成员管理、充值、404
 │           ├── utils/               金额元/分严格转换工具（money.ts）
 │           └── test/                Vitest setup 与组件测试
 └── packages/
@@ -145,7 +145,7 @@ npm run dev:portal
 | 路由 | 访问控制 | 页面 |
 |---|---|---|
 | `/login` | 仅未登录；已有有效会话自动回 `/` | 管理员登录 |
-| `/` | 需要登录 | 仪表盘：真实欢迎/角色、会话与账号状态、快捷入口（修改密码；超管另有管理员账号管理）与最近活动空态 |
+| `/` | 需要登录 | 仪表盘：真实欢迎/角色、会话与账号状态、近 7 天用量 KPI（请求数/总 Token/成本/毛利/成功率/平均首包，空数据为 0 并显示「暂无用量数据」）、快捷入口（修改密码；超管另有管理员账号管理）与最近活动空态 |
 | `/tenants` | 需要登录（任意 active 管理员） | 租户管理（列表、keyword/status 筛选、分页、编辑、启停、删除、只读成员抽屉与 API Key 抽屉；API Key 抽屉只读展示租户全部 Key（名称/前缀/状态/创建者/分配对象/最近使用/创建时间）并仅提供启用/停用开关（状态筛选、分页），无创建/删除/分配/改名入口；停用前确认会连带禁用启用中成员，启用弹窗列出被禁用成员并按默认勾选规则选择恢复；无新建入口，删除冲突展示后端原因） |
 | `/users` | 需要登录（任意 active 管理员） | 用户管理（只读列表、租户/状态/关键词筛选、分页、启停开关；展示角色、注册时间与禁用原因标签（手动禁用/租户禁用连带/—），无新建/编辑/删除入口；PATCH 仅提交 `status`） |
 | `/wallets` | 需要登录（任意 active 管理员） | 钱包列表（余额/冻结/信用额度/版本，余额展示为元）与账本只读抽屉；操作列「调账」打开调账弹窗（金额元可正可负、原因必填、可选 8~128 字符幂等键），成功后刷新钱包与账本 |
@@ -153,7 +153,8 @@ npm run dev:portal
 | `/admin-users` | 需要登录且 `role=super_admin`；普通 `admin` 显示 403「仅超级管理员可访问」且不请求账号列表 | 管理员账号管理（列表、搜索、分页、新增、编辑、启停、重置密码） |
 | `/channels` | 需要登录（任意 active 管理员） | 渠道管理：Tabs 切换「渠道」与「供应商」；渠道 Tab 支持供应商/状态/关键字筛选、分页列表（名称、供应商、Base URL、权重、状态、密钥数）、新建/编辑（供应商下拉、名称、Base URL、权重 0~1000、状态、备注）与删除确认（有密钥返回 409 并提示），行内提供「密钥池」抽屉与「连通性测试」占位提示；供应商 Tab 支持状态/关键字筛选、分页列表（标识、名称、状态、渠道数）与新建/编辑/删除确认（被渠道引用返回 409 并提示）。密钥池抽屉展示标签、`••••`+末 4 位、优先级分组、权重、启停开关与过期时间，支持新建密钥（密钥为密码输入框，仅创建/轮换时提交，保存后不回显）与编辑（密钥留空不轮换），列表与详情永不显示明文或密文 |
 | `/models` | 需要登录（任意 active 管理员） | 模型与路由：Tabs 切换「模型别名」「价格」「分组」；模型别名 Tab 支持关键字/状态筛选与分页列表（名称、归属方、状态、路由目标数、更新时间），新建/编辑（名称校验、`owned_by`、描述、状态）与删除确认（存在路由目标或价格返回 409 并提示），行内「路由目标」抽屉展示渠道名/供应商/上游模型/优先级/权重/变换/能力覆盖，支持新建（渠道下拉来自 `/channels`，优先/权重 0~1000、变换 passthrough/canonical、能力覆盖 ≤20 项）、编辑、删除；价格 Tab 支持关键字筛选与分页列表（别名、币种、售价输入/输出、每请求固定费），新建/编辑弹窗（别名下拉、币种、售价与成本共 10 个微单位字段、每请求固定费，辅助文案 `1000000 = 1 单位/百万 token`）与删除确认；分组 Tab 支持关键字/状态筛选与分页列表（名称、倍率如 `1.2×`/`0.8×`、状态），新建/编辑弹窗（名称、倍率 0.0001~10.0 且最多 4 位小数，换算为 `multiplier_bp` 万分比整数）与删除确认 |
-| `/usage-logs`、`/settings` | 需要登录 | “开发中”占位页 |
+| `/usage-logs` | 需要登录（任意 active 管理员） | 用量日志：Tabs「请求日志」「账单报表」。请求日志支持关键字/模型/状态/租户/日期范围筛选与分页列表（请求 ID、Key、租户、模型、状态、Token、成本、耗时、创建时间），行点击或「详情」打开抽屉展示请求全字段、价格快照/原始用量与上游尝试（attempt_index/渠道/上游模型/状态/错误分类/HTTP/Token/成本/首包/耗时，空态「暂无上游尝试」）；账单报表支持按 Key/租户/模型/渠道切换维度、租户/日期范围筛选与分页，空态「暂无账单数据」 |
+| `/settings` | 需要登录 | “开发中”占位页 |
 | `*` | 需要登录 | 404 页面 |
 
 侧边栏按「工作台（仪表盘）」「运营（租户管理、用户管理、钱包、充值审核、渠道管理、模型与路由、用量日志）」「系统（管理员账号、系统设置）」分组，当前路由为浅蓝 pill 高亮；折叠后显示图标与 `title`，展开态显示 Model Ferry / 模渡横版 Logo。顶栏提供面包屑、仅过滤当前角色可见页面的导航搜索（无结果空态）、通知空态「暂无通知」与用户菜单；普通管理员搜索不到「管理员账号」。
@@ -179,6 +180,7 @@ npm run dev:portal
 - `GET/POST /api/admin/v1/models/{id}/targets` 与 `PATCH/DELETE /api/admin/v1/models/{id}/targets/{target_id}`：路由目标列表（含 `channel_name`/`provider_code`/`channel_status`）、新建/编辑（`channel_id`、`upstream_model` 1~128、`priority` 0~1000 默认 100 且**升序 = 高优先**、`weight` 0~1000 默认 1、`transform` passthrough/canonical、`capabilities` ≤20 项去重；同别名+渠道+小写上游模型 409）与删除。
 - `GET/POST /api/admin/v1/prices` 与 `GET/PATCH/DELETE /api/admin/v1/prices/{id}`：模型价格分页列表（支持 `keyword`，含 `alias_name`）、新建（按 `alias_id` 唯一，别名不存在 400；同别名重复 409）/编辑/删除；字段为 `currency`（3 位大写，默认 USD）、`sale_*` 与 `cost_*` 各 5 个整数微货币单位/百万 token 字段（`sale_input/output/cached_input/cache_write/reasoning_per_million`、`cost_*` 同）、`per_request`（微货币单位/次）与 `tiers`，取值范围 0~1000000000000；前端辅助文案 `1000000 = 1 单位/百万 token`。
 - `GET/POST /api/admin/v1/groups` 与 `GET/PATCH/DELETE /api/admin/v1/groups/{id}`：分组分页列表（支持 `keyword`/`status`）、新建/编辑（`name` 1~64 小写唯一 409；`multiplier_bp` 万分比整数 1~100000，10000 = 1.0×；前端输入 0.0001~10.0 且最多 4 位小数并换算为 `multiplier_bp`，如 `0.8` → 8000）与删除。
+- `GET /api/admin/v1/usage/requests?keyword&tenant_id&model&status&key_prefix&from&to&page&page_size`、`GET /api/admin/v1/usage/requests/{request_id}`：用量请求分页列表与详情（含 `attempts[]`，按 `attempt_index` 升序）；`GET /api/admin/v1/usage/overview?from&to` 返回 KPI totals 与 `days[]`；`GET /api/admin/v1/usage/report?from&to&tenant_id&group_by&page&page_size` 返回按 Key/租户/模型/渠道聚合的报表。token/cost 字段均为整数（`cost_micro`/`upstream_cost_micro`/`profit_micro` 为微货币单位），前端仅展示时换算；日期范围以 RFC3339 UTC 传递，overview 默认近 7 天、report 默认近 30 天、requests 不限，分页 `page_size` 10/20/50/100。
 
 任意已携带 token 的请求返回 401 时，共享 HTTP 客户端触发统一的会话清理。错误提示展示后端 `error.message`，并在副标题中给出错误码与 `request_id`。网络异常归一化为 `network_error`。
 
@@ -195,8 +197,9 @@ npm run dev:portal
 | `/members` | 需要登录且 `role=owner`；member 显示无权限提示且不请求数据 | 租户成员只读列表（分页/搜索，展示禁用原因标签）；「邀请成员」弹窗（生成链接、展示过期时间、`Space.Compact` 复制输入框）；邀请记录（pending/accepted/revoked/expired）与撤销（仅 pending/expired） |
 | `/keys` | 需要登录（owner/member 均可见，后端按角色过滤） | 租户 API Key 管理：列表（名称、等宽前缀、状态 Tag、创建者、分配对象、最近使用、创建时间）、状态筛选/关键字搜索/分页；「创建 Key」弹窗（名称；owner 另有可清空的「分配给成员（可选）」下拉，选项含 owner 自己；提交成功后同一弹窗切换为一次性密钥视图：明文 + 复制按钮 + 「仅显示一次」警告，关闭后 state 清空、不写 localStorage、列表只显示前缀）；操作列按权限：owner 全部操作（启用/停用、改名、分配/取消分配、删除），member 仅自己创建的 Key 可启用/停用、改名、删除，分配给自己的 Key 显示只读提示且无操作按钮；改名/分配弹窗与删除确认均带 loading，成功后刷新列表 |
 | `/recharge` | 需要登录（owner/member 均可见） | 充值申请表单（金额元文本严格解析为整数分、流水号 1~128 字、备注 ≤500 字、凭证上传 ≤3 个且单个 ≤2 MiB、支持 PNG/JPEG/WEBP/PDF，提交前读为 base64）；订单列表（状态筛选、分页、待审核/已通过/已驳回 Tag）与详情抽屉（字段与凭证下载）；owner 可见本租户全部订单，member 仅见本人提交（后端过滤） |
+| `/usage` | 需要登录（owner/member 均可见，后端按 Key 可见性收敛） | 用量与账单：近 7 天 KPI（请求数/总 Token/成本/成功率/平均首包，空数据为 0 并显示「暂无用量数据」）；Tabs「请求日志」「账单（按 Key）」。请求日志支持关键字/模型/状态/日期范围筛选、分页列表与详情抽屉（请求字段 + 上游尝试，空态「暂无上游尝试」）；账单支持按 Key/模型切换维度、日期范围筛选与分页，空态「暂无账单数据」；member 只渲染后端返回的可见 Key 数据，前端不额外隐藏 |
 
-portal 接口（`/api/portal/v1`）：`GET /auth/credential-challenge?purpose=tenant_register|member_register|portal_login`、`POST /auth/register/tenant`、`GET /auth/registration-info?token=`、`POST /auth/register/member`、`POST /auth/login`、`GET /auth/me`、`POST /auth/logout`、`GET /tenant/members`、`GET/POST /tenant/member-invites`、`DELETE /tenant/member-invites/{id}`、`GET/POST /recharge-orders`、`GET /recharge-orders/{id}`、`GET /recharge-orders/{id}/attachments/{attachment_id}`、`GET/POST /keys`、`GET/PATCH/DELETE /keys/{id}`。充值订单金额与钱包余额一律以整数分传输与保存，前端仅在展示/输入时按 `formatCents` / `parseYuanToCents`（严格字符串解析，禁止 `parseFloat*100`）转换为元；凭证限制为每单 ≤3 个、单个解码后 ≤2 MiB、MIME 仅 `image/png|jpeg|webp|application/pdf`。错误体沿用统一 `{error:{code,message,request_id}}`，公开端点限流超限返回 429 `too_many_requests`。
+portal 接口（`/api/portal/v1`）：`GET /auth/credential-challenge?purpose=tenant_register|member_register|portal_login`、`POST /auth/register/tenant`、`GET /auth/registration-info?token=`、`POST /auth/register/member`、`POST /auth/login`、`GET /auth/me`、`POST /auth/logout`、`GET /tenant/members`、`GET/POST /tenant/member-invites`、`DELETE /tenant/member-invites/{id}`、`GET/POST /recharge-orders`、`GET /recharge-orders/{id}`、`GET /recharge-orders/{id}/attachments/{attachment_id}`、`GET/POST /keys`、`GET/PATCH/DELETE /keys/{id}`、`GET /usage/requests`、`GET /usage/requests/{request_id}`、`GET /usage/overview`、`GET /usage/report`。充值订单金额与钱包余额一律以整数分传输与保存，前端仅在展示/输入时按 `formatCents` / `parseYuanToCents`（严格字符串解析，禁止 `parseFloat*100`）转换为元；凭证限制为每单 ≤3 个、单个解码后 ≤2 MiB、MIME 仅 `image/png|jpeg|webp|application/pdf`。错误体沿用统一 `{error:{code,message,request_id}}`，公开端点限流超限返回 429 `too_many_requests`。
 
 API Key 相关：`POST /keys` 请求体 `{name, assigned_user_id?}`（member 传 `assigned_user_id` 返回 400），响应中的 `key` 明文仅此一次返回，前端只在创建成功弹窗内持有该值，关闭即丢弃；列表/详情只含 `key_prefix`。`GET /keys?status&page&page_size&keyword` 返回 `{items,total,page,page_size}`；owner 见本租户全部，member 见「自己创建 + 分配给自己的」。`PATCH /keys/{id}` 接受 `{name?, status?, assigned_user_id?: uuid|null}`（显式 `null` 表示取消分配，仅 owner 可传；member 传或修改非自己创建的 Key 返回 403）。`DELETE /keys/{id}` owner 可删任意本租户 Key，member 仅可删自己创建的。前端权限矩阵：owner = 全部操作；member 自己创建 = 启用/停用、改名、删除；member 仅被分配 = 只读提示。
 
@@ -238,7 +241,7 @@ npm run preview:admin
 
 - `npm run typecheck`：严格的 TypeScript 检查，包含测试与 Vite 配置。
 - `npm run lint`：ESLint flat config，开启 typescript-eslint、react-hooks、`no-console`（禁止 `console.log`）、`no-debugger` 与未使用变量检查。
-- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 27 条测试：
+- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 30 条测试：
   1. 登录失败展示后端 message、错误码与 request_id，按钮恢复；随后成功写入 token 并进入仪表盘；
   2. 未登录守卫重定向 `/login`，已有 token 通过 `/auth/me` 恢复用户并离开登录页；
   3. 登出请求携带 Bearer，清理 token、用户与 React Query 缓存后回到登录页；
@@ -266,7 +269,10 @@ npm run preview:admin
   25. REQ-010 价格表单：拦截负值并展示微单位辅助文案 `1000000 = 1 单位/百万 token`；
   26. REQ-010 分组列表展示倍率 `1.2×`/`0.8×`，新建分组提交时换算为万分比整数（1.5 → 15000，0.8 → 8000）；
   27. REQ-010 路由目标抽屉：展示渠道名/上游模型/能力覆盖与空态。
-- `npm run test:portal`：Vitest + jsdom + Testing Library 共 8 条测试：
+  28. REQ-011 仪表盘用量 KPI：空数据渲染 0 与「暂无用量数据」；
+  29. REQ-011 `/usage-logs`：Tabs 渲染、关键字筛选发送查询参数、请求与账单空态；
+  30. REQ-011 请求详情抽屉：展示请求字段与上游尝试。
+- `npm run test:portal`：Vitest + jsdom + Testing Library 共 9 条测试：
   1. 租户注册表单校验必填与密码确认，并仅提交加密凭证信封（含 WebCrypto 往返解密）；
   2. 邀请链接有效时预填只读邮箱，无效时提示并隐藏表单；
   3. owner 可生成邀请链接并复制，member 访问成员管理提示无权限且不请求数据；
@@ -274,6 +280,7 @@ npm run preview:admin
   5. REQ-008 充值表单：金额与流水号校验、超大凭证拒绝（>2 MiB），以及金额 1000.00 提交为 100000 分；
   6. REQ-019 创建 Key 成功后在同一弹窗展示一次性密钥并可复制，关闭后列表仅显示前缀且明文不进入 DOM/localStorage；
   7. REQ-019 角色操作矩阵：owner 拥有全部操作，member 仅自己创建的 Key 可操作、分配给自己的只读，且 member 创建弹窗无分配下拉、owner 有；
-  8. BUG-023：`/keys` 同时挂载分配与改名弹窗（fallback key 分别为 `assign-none`/`rename-none`）时不产生 duplicate-key console error。
+  8. BUG-023：`/keys` 同时挂载分配与改名弹窗（fallback key 分别为 `assign-none`/`rename-none`）时不产生 duplicate-key console error；
+  9. REQ-011 `/usage`：member 可见 KPI、请求行与「账单（按 Key）」空态，导航含「用量与账单」。
 
 本阶段不包含 Playwright/E2E、i18n 语言切换、主题切换或前端 CI 流水线。portal 开放注册/邀请/登录、充值申请与 admin 充值审核/调账的真实后端联调、浏览器 E2E 由 QA/BA 验收覆盖。

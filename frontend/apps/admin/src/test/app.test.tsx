@@ -32,6 +32,23 @@ const adminUser = {
   created_at: '2026-12-24T01:00:00Z'
 };
 
+const emptyUsageOverview = {
+  requests: 0,
+  success_count: 0,
+  error_count: 0,
+  canceled_count: 0,
+  success_rate: 0,
+  prompt_tokens: 0,
+  completion_tokens: 0,
+  total_tokens: 0,
+  cost_micro: 0,
+  upstream_cost_micro: 0,
+  profit_micro: 0,
+  avg_ttft_ms: 0,
+  avg_duration_ms: 0,
+  days: []
+};
+
 const jsonResponse = (
   body: unknown,
   status = 200,
@@ -181,6 +198,9 @@ it('登录失败提示后端错误，随后成功写入 token 并进入仪表盘
         user: adminUser
       });
     }
+    if (url === '/api/admin/v1/usage/overview') {
+      return jsonResponse(emptyUsageOverview);
+    }
     throw new Error(`unexpected fetch ${method} ${url}`);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -208,12 +228,13 @@ it('登录失败提示后端错误，随后成功写入 token 并进入仪表盘
     'token-login-success'
   );
   expect(screen.getByText('运营管理端建设中')).toBeInTheDocument();
-  expect(fetchMock).toHaveBeenCalledTimes(4);
+  expect(fetchMock).toHaveBeenCalledTimes(5);
   expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
     '/api/admin/v1/auth/credential-challenge?purpose=login',
     '/api/admin/v1/auth/login',
     '/api/admin/v1/auth/credential-challenge?purpose=login',
-    '/api/admin/v1/auth/login'
+    '/api/admin/v1/auth/login',
+    '/api/admin/v1/usage/overview'
   ]);
 
   expect(loginBodies).toHaveLength(2);
@@ -243,14 +264,16 @@ it('未登录守卫重定向登录页，已有 token 时通过 /auth/me 恢复�
   first.unmount();
 
   window.localStorage.setItem('mf_admin_token', 'token-restored');
-  fetchMock.mockResolvedValueOnce(jsonResponse(adminUser));
+  fetchMock
+    .mockResolvedValueOnce(jsonResponse(adminUser))
+    .mockResolvedValueOnce(jsonResponse(emptyUsageOverview));
   renderApp('/login');
 
   expect(
     await screen.findByText('欢迎回来，平台管理员')
   ).toBeInTheDocument();
   expect(screen.getByText('Admin@Example.com')).toBeInTheDocument();
-  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
   const [url, init] = fetchMock.mock.calls[0];
   expect(url).toBe('/api/admin/v1/auth/me');
   expect(init?.method).toBe('GET');
@@ -265,6 +288,7 @@ it('退出登录携带 Bearer 并清理 token、用户与查询缓存后回到�
   const fetchMock = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(jsonResponse(adminUser))
+    .mockResolvedValueOnce(jsonResponse(emptyUsageOverview))
     .mockResolvedValueOnce(new Response(null, { status: 204 }));
   vi.stubGlobal('fetch', fetchMock);
 
@@ -285,9 +309,9 @@ it('退出登录携带 Bearer 并清理 token、用户与查询缓存后回到�
   expect(window.localStorage.getItem('mf_admin_token')).toBeNull();
   expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
   expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
-  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(fetchMock).toHaveBeenCalledTimes(3);
 
-  const [url, init] = fetchMock.mock.calls[1];
+  const [url, init] = fetchMock.mock.calls[2];
   expect(url).toBe('/api/admin/v1/auth/logout');
   expect(init?.method).toBe('POST');
   expect(new Headers(init?.headers).get('Authorization')).toBe(
@@ -360,6 +384,9 @@ it('管理员账号菜单仅超级管理员可见，普通管理员直访显示 
     if (url === '/api/admin/v1/auth/me') {
       return jsonResponse(regularAdminUser);
     }
+    if (url === '/api/admin/v1/usage/overview') {
+      return jsonResponse(emptyUsageOverview);
+    }
     throw new Error(`unexpected fetch ${url}`);
   });
   vi.stubGlobal('fetch', regularFetch);
@@ -399,6 +426,9 @@ it('管理员账号菜单仅超级管理员可见，普通管理员直访显示 
         page: 1,
         page_size: 20
       });
+    }
+    if (url === '/api/admin/v1/usage/overview') {
+      return jsonResponse(emptyUsageOverview);
     }
     throw new Error(`unexpected fetch ${url}`);
   });
@@ -521,6 +551,9 @@ it('普通管理员可从顶栏修改密码并保持当前登录会话', async (
       );
       return new Response(null, { status: 204 });
     }
+    if (url === '/api/admin/v1/usage/overview') {
+      return jsonResponse(emptyUsageOverview);
+    }
     throw new Error(`unexpected fetch ${method} ${url}`);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -626,6 +659,9 @@ it('超级管理员侧栏分组、面包屑、页面搜索与通知空态', asyn
         page_size: 20
       });
     }
+    if (url === '/api/admin/v1/usage/overview') {
+      return jsonResponse(emptyUsageOverview);
+    }
     throw new Error(`unexpected fetch ${url}`);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -686,6 +722,9 @@ it('普通管理员 Dashboard 展示真实会话与空态，搜索不暴露超�
     const url = String(input);
     if (url === '/api/admin/v1/auth/me') {
       return jsonResponse(regularAdminUser);
+    }
+    if (url === '/api/admin/v1/usage/overview') {
+      return jsonResponse(emptyUsageOverview);
     }
     throw new Error(`unexpected fetch ${url}`);
   });
