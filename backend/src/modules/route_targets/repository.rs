@@ -1,0 +1,192 @@
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+use sqlx::{FromRow, PgConnection};
+use uuid::Uuid;
+
+#[derive(Clone, Debug, FromRow, Serialize)]
+pub struct RouteTargetSummary {
+    pub id: Uuid,
+    pub alias_id: Uuid,
+    pub channel_id: Uuid,
+    pub channel_name: String,
+    pub provider_code: String,
+    pub channel_status: String,
+    pub upstream_model: String,
+    pub priority: i32,
+    pub weight: i32,
+    pub transform: String,
+    pub capabilities: Vec<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+pub struct NewRouteTarget<'a> {
+    pub alias_id: Uuid,
+    pub channel_id: Uuid,
+    pub upstream_model: &'a str,
+    pub priority: i32,
+    pub weight: i32,
+    pub transform: &'a str,
+    pub capabilities: &'a [String],
+}
+
+pub struct RouteTargetUpdate<'a> {
+    pub channel_id: Option<Uuid>,
+    pub upstream_model: Option<&'a str>,
+    pub priority: Option<i32>,
+    pub weight: Option<i32>,
+    pub transform: Option<&'a str>,
+    pub capabilities: Option<&'a [String]>,
+}
+
+const SUMMARY_COLUMNS: &str = "rt.id, rt.alias_id, rt.channel_id, c.name AS channel_name, \
+     p.code AS provider_code, c.status AS channel_status, rt.upstream_model, \
+     rt.priority, rt.weight, rt.transform, rt.capabilities, rt.created_at, rt.updated_at";
+
+const SUMMARY_JOINS: &str = "FROM route_targets rt \
+     JOIN channels c ON c.id = rt.channel_id \
+     JOIN providers p ON p.id = c.provider_id";
+
+pub async fn alias_exists(connection: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM model_aliases WHERE id = $1)")
+        .bind(id)
+        .fetch_one(connection)
+        .await
+}
+
+pub async fn channel_exists(connection: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM channels WHERE id = $1)")
+        .bind(id)
+        .fetch_one(connection)
+        .await
+}
+
+pub async fn list_route_targets(
+    connection: &mut PgConnection,
+    alias_id: Uuid,
+) -> Result<Vec<RouteTargetSummary>, sqlx::Error> {
+    let query = format!(
+        "SELECT {SUMMARY_COLUMNS} {SUMMARY_JOINS} \
+         WHERE rt.alias_id = $1 \
+         ORDER BY rt.priority ASC, rt.created_at ASC, rt.id ASC"
+    );
+    sqlx::query_as::<_, RouteTargetSummary>(&query)
+        .bind(alias_id)
+        .fetch_all(connection)
+        .await
+}
+
+pub async fn find_route_target(
+    connection: &mut PgConnection,
+    alias_id: Uuid,
+    target_id: Uuid,
+) -> Result<Option<RouteTargetSummary>, sqlx::Error> {
+    let query = format!(
+        "SELECT {SUMMARY_COLUMNS} {SUMMARY_JOINS} \
+         WHERE rt.alias_id = $1 AND rt.id = $2"
+    );
+    sqlx::query_as::<_, RouteTargetSummary>(&query)
+        .bind(alias_id)
+        .bind(target_id)
+        .fetch_optional(connection)
+        .await
+}
+
+pub async fn lock_route_target(
+    connection: &mut PgConnection,
+    alias_id: Uuid,
+    target_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM route_targets WHERE alias_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(alias_id)
+    .bind(target_id)
+    .fetch_optional(connection)
+    .await
+    .map(|row| row.is_some())
+}
+
+pub async fn duplicate_exists(
+    connection: &mut PgConnection,
+    alias_id: Uuid,
+    channel_id: Uuid,
+    upstream_model: &str,
+    exclude_id: Option<Uuid>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM route_targets \
+         WHERE alias_id = $1 AND channel_id = $2 AND lower(upstream_model) = lower($3) \
+           AND ($4::uuid IS NULL OR id <> $4))",
+    )
+    .bind(alias_id)
+    .bind(channel_id)
+    .bind(upstream_model)
+    .bind(exclude_id)
+    .fetch_one(connection)
+    .await
+}
+
+pub async fn insert_route_target(
+    connection: &mut PgConnection,
+    target: &NewRouteTarget<'_>,
+) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar(
+        "INSERT INTO route_targets \
+         (alias_id, channel_id, upstream_model, priority, weight, transform, capabilities) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+    )
+    .bind(target.alias_id)
+    .bind(target.channel_id)
+    .bind(target.upstream_model)
+    .bind(target.priority)
+    .bind(target.weight)
+    .bind(target.transform)
+    .bind(target.capabilities)
+    .fetch_one(connection)
+    .await
+}
+
+pub async fn update_route_target(
+    connection: &mut PgConnection,
+    alias_id: Uuid,
+    target_id: Uuid,
+    update: &RouteTargetUpdate<'_>,
+) -> Result<(), sqlx::Error> {
+    let capabilities = update.capabilities.map(<[String]>::to_vec);
+    sqlx::query(
+        "UPDATE route_targets SET \
+            channel_id = COALESCE($3, channel_id), \
+            upstream_model = COALESCE($4, upstream_model), \
+            priority = COALESCE($5, priority), \
+            weight = COALESCE($6, weight), \
+            transform = COALESCE($7, transform), \
+            capabilities = COALESCE($8, capabilities), \
+            updated_at = now() \
+         WHERE alias_id = $1 AND id = $2",
+    )
+    .bind(alias_id)
+    .bind(target_id)
+    .bind(update.channel_id)
+    .bind(update.upstream_model)
+    .bind(update.priority)
+    .bind(update.weight)
+    .bind(update.transform)
+    .bind(capabilities)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_route_target(
+    connection: &mut PgConnection,
+    alias_id: Uuid,
+    target_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("DELETE FROM route_targets WHERE alias_id = $1 AND id = $2")
+        .bind(alias_id)
+        .bind(target_id)
+        .execute(connection)
+        .await?;
+    Ok(result.rows_affected() == 1)
+}

@@ -6,6 +6,7 @@ import {
 } from '../components/RouteGuards';
 import { AdminUsersPage } from '../features/admin-users/AdminUsersPage';
 import { ChannelsPage } from '../features/channels/ChannelsPage';
+import { ModelsPage } from '../features/models/ModelsPage';
 import { RechargesPage } from '../features/recharges/RechargesPage';
 import { TenantsPage } from '../features/tenants/TenantsPage';
 import { UsersPage } from '../features/users/UsersPage';
@@ -39,6 +40,7 @@ export function AppRoutes() {
           <Route path="/wallets" element={<WalletsPage />} />
           <Route path="/recharges" element={<RechargesPage />} />
           <Route path="/channels" element={<ChannelsPage />} />
+          <Route path="/models" element={<ModelsPage />} />
           {PLACEHOLDER_NAV_ITEMS.map((item) => (
             <Route
               key={item.path}

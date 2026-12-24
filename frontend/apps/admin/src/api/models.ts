@@ -1,0 +1,91 @@
+import { httpClient } from './http';
+
+export type ModelAliasStatus = 'active' | 'disabled';
+
+export interface ModelAliasSummary {
+  id: string;
+  name: string;
+  owned_by: string;
+  description: string;
+  status: ModelAliasStatus;
+  target_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ModelAliasListResponse {
+  items: ModelAliasSummary[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface ModelAliasListParams {
+  page: number;
+  pageSize: number;
+  keyword?: string;
+  status?: ModelAliasStatus;
+}
+
+export interface CreateModelAliasInput {
+  name: string;
+  owned_by?: string;
+  description?: string;
+  status?: ModelAliasStatus;
+}
+
+export interface UpdateModelAliasInput {
+  name?: string;
+  owned_by?: string;
+  description?: string;
+  status?: ModelAliasStatus;
+}
+
+export const MODELS_PATH = '/api/admin/v1/models';
+
+const modelPath = (id: string): string =>
+  `${MODELS_PATH}/${encodeURIComponent(id)}`;
+
+export const listModelAliases = ({
+  page,
+  pageSize,
+  keyword,
+  status
+}: ModelAliasListParams): Promise<ModelAliasListResponse> => {
+  const query = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize)
+  });
+  if (keyword) {
+    query.set('keyword', keyword);
+  }
+  if (status) {
+    query.set('status', status);
+  }
+  return httpClient.request<ModelAliasListResponse>(
+    `${MODELS_PATH}?${query.toString()}`
+  );
+};
+
+export const getModelAlias = (id: string): Promise<ModelAliasSummary> =>
+  httpClient.request<ModelAliasSummary>(modelPath(id));
+
+export const createModelAlias = (
+  input: CreateModelAliasInput
+): Promise<ModelAliasSummary> =>
+  httpClient.request<ModelAliasSummary>(MODELS_PATH, {
+    method: 'POST',
+    body: input
+  });
+
+export const updateModelAlias = (
+  id: string,
+  input: UpdateModelAliasInput
+): Promise<ModelAliasSummary> =>
+  httpClient.request<ModelAliasSummary>(modelPath(id), {
+    method: 'PATCH',
+    body: input
+  });
+
+export const deleteModelAlias = (id: string): Promise<void> =>
+  httpClient.request<void>(modelPath(id), { method: 'DELETE' });
