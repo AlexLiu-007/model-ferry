@@ -676,6 +676,20 @@ input {
   padding: 40px 0;
 }
 
+.admin-users-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 16px;
+}
+
+.admin-users-toolbar .ant-input-search {
+  width: min(380px, 100%);
+}
+
+.admin-users-error {
+  margin-bottom: 16px;
+}
+
 .full-page-loader {
   display: flex;
   flex-direction: column;

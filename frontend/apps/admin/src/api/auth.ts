@@ -8,6 +8,7 @@ export interface AdminUser {
   role: string;
   status?: string;
   created_at?: string;
+  updated_at?: string;
 }
 
 export interface LoginResult {
@@ -20,6 +21,11 @@ export interface LoginResult {
 interface LoginInput {
   identifier: string;
   password: string;
+}
+
+export interface ChangePasswordInput {
+  current_password: string;
+  new_password: string;
 }
 
 const AUTH_PATH = '/api/admin/v1/auth';
@@ -36,4 +42,12 @@ export const getCurrentUserRequest = (): Promise<AdminUser> =>
 export const logoutRequest = (): Promise<void> =>
   httpClient.request<void>(`${AUTH_PATH}/logout`, {
     method: 'POST'
+  });
+
+export const changePasswordRequest = (
+  input: ChangePasswordInput
+): Promise<void> =>
+  httpClient.request<void>(`${AUTH_PATH}/change-password`, {
+    method: 'POST',
+    body: input
   });

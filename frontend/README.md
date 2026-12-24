@@ -48,7 +48,7 @@ frontend/
     └── shared-utils/                展示名与数值格式化
 ```
 
-`shared-http` 只提供 baseURL、JSON、Bearer 注入、401 统一回调和错误归一化，不包含 admin 路径或业务端点。认证端点位于 `apps/admin/src/api/auth.ts`。`shared-ui` 与 `shared-utils` 不包含业务状态。
+- `shared-http` 只提供 baseURL、JSON、Bearer 注入、401 统一回调和错误归一化，不包含 admin 路径或业务端点。认证端点位于 `apps/admin/src/api/auth.ts`，管理员账号管理端点位于 `apps/admin/src/api/admin-users.ts`。`shared-ui` 与 `shared-utils` 不包含业务状态。
 
 ## 根脚本
 
@@ -117,14 +117,19 @@ npm run dev:admin
 |---|---|---|
 | `/login` | 仅未登录；已有有效会话自动回 `/` | 管理员登录 |
 | `/` | 需要登录 | 仪表盘占位与 4 个统计卡 |
+| `/admin-users` | 需要登录且 `role=super_admin`；普通 `admin` 显示 403「仅超级管理员可访问」且不请求账号列表 | 管理员账号管理（列表、搜索、分页、新增、编辑、启停、重置密码） |
 | `/tenants`、`/users`、`/recharges`、`/channels`、`/models`、`/usage-logs`、`/settings` | 需要登录 | “开发中”占位页 |
 | `*` | 需要登录 | 404 页面 |
+
+侧边栏「管理员账号」仅对 `role=super_admin` 显示；普通管理员看不到入口，深链访问由 `RequireSuperAdmin` 渲染 Ant Design 403 `Result`。管理员账号列表由后端排除内置 `admin`，前端不展示、不补全该账号，也不展示 `password_hash`。
 
 接口契约：
 
 - `POST /api/admin/v1/auth/login`：`{identifier, password}` → `{access_token, token_type, expires_in, user}`；失败时读取统一错误包 `{error:{code,message,request_id}}`。
 - `GET /api/admin/v1/auth/me`：携带 `Authorization: Bearer <token>` 恢复当前用户；失败时清除本地会话并返回登录页。
 - `POST /api/admin/v1/auth/logout`：携带 Bearer token，成功返回 204。无论接口成功、失败或超时，前端都会清除 token、用户信息与 React Query 缓存并跳转 `/login`。
+- `POST /api/admin/v1/auth/change-password`：`{current_password, new_password}` → 204；顶栏账号菜单「修改密码」对所有已登录管理员开放，成功后保持当前会话并提示，其他会话由后端撤销。
+- `GET/POST /api/admin/v1/admin-users`：服务端分页/关键字列表与新增管理员（默认 `page=1&page_size=20`，页大小 10/20/50/100，新密码至少 8 位）；`PATCH /api/admin/v1/admin-users/{id}` 编辑资料/角色/启停；`POST /api/admin/v1/admin-users/{id}/reset-password` 重置他人密码。当前登录用户自己的角色/状态控件禁用，且不提供停用与重置密码动作。
 
 任意已携带 token 的请求返回 401 时，共享 HTTP 客户端触发统一的会话清理。错误提示展示后端 `error.message`，并在副标题中给出错误码与 `request_id`。网络异常归一化为 `network_error`。
 
@@ -152,9 +157,12 @@ npm run preview:admin
 
 - `npm run typecheck`：严格的 TypeScript 检查，包含测试与 Vite 配置。
 - `npm run lint`：ESLint flat config，开启 typescript-eslint、react-hooks、`no-console`（禁止 `console.log`）、`no-debugger` 与未使用变量检查。
-- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端，共 3 条测试：
+- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端，共 6 条测试：
   1. 登录失败展示后端 message、错误码与 request_id，按钮恢复；随后成功写入 token 并进入仪表盘；
   2. 未登录守卫重定向 `/login`，已有 token 通过 `/auth/me` 恢复用户并离开登录页；
-  3. 登出请求携带 Bearer，清理 token、用户与 React Query 缓存后回到登录页。
+  3. 登出请求携带 Bearer，清理 token、用户与 React Query 缓存后回到登录页；
+  4. 管理员账号菜单仅超级管理员可见，普通管理员深链显示 403 且不请求账号列表，未登录跳转 `/login`；
+  5. 超级管理员列表默认分页、翻页、关键字搜索与空态；
+  6. 普通管理员从顶栏修改密码，校验当前/新/确认密码并在成功后保持登录。
 
-本阶段不包含 Playwright/E2E、portal 前端、真实业务页面、i18n 语言切换、主题切换或前端 CI 流水线。
+本阶段不包含 Playwright/E2E、portal 前端、真实业务页面、i18n 语言切换、主题切换或前端 CI 流水线。管理员新增/编辑/启停/重置密码弹窗与真实后端联调由 QA/BA 手工验收覆盖。

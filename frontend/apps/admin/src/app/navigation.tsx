@@ -4,6 +4,7 @@ import {
   ClusterOutlined,
   DashboardOutlined,
   FileSearchOutlined,
+  SafetyCertificateOutlined,
   SettingOutlined,
   TeamOutlined,
   UserOutlined
@@ -15,6 +16,7 @@ export interface NavigationItem {
   label: string;
   path: string;
   icon: ReactNode;
+  superAdminOnly?: boolean;
 }
 
 export const NAV_ITEMS: NavigationItem[] = [
@@ -61,6 +63,13 @@ export const NAV_ITEMS: NavigationItem[] = [
     icon: <FileSearchOutlined aria-hidden="true" />
   },
   {
+    key: '/admin-users',
+    label: '管理员账号',
+    path: '/admin-users',
+    icon: <SafetyCertificateOutlined aria-hidden="true" />,
+    superAdminOnly: true
+  },
+  {
     key: '/settings',
     label: '系统设置',
     path: '/settings',
@@ -69,5 +78,5 @@ export const NAV_ITEMS: NavigationItem[] = [
 ];
 
 export const PLACEHOLDER_NAV_ITEMS = NAV_ITEMS.filter(
-  (item) => item.path !== '/'
+  (item) => item.path !== '/' && item.path !== '/admin-users'
 );

@@ -1,5 +1,10 @@
 import { Route, Routes } from 'react-router-dom';
-import { PublicOnlyRoute, RequireAuth } from '../components/RouteGuards';
+import {
+  PublicOnlyRoute,
+  RequireAuth,
+  RequireSuperAdmin
+} from '../components/RouteGuards';
+import { AdminUsersPage } from '../features/admin-users/AdminUsersPage';
 import { AdminLayout } from '../layouts/AdminLayout';
 import { DashboardPage } from '../pages/DashboardPage';
 import { LoginPage } from '../pages/LoginPage';
@@ -16,6 +21,14 @@ export function AppRoutes() {
       <Route element={<RequireAuth />}>
         <Route element={<AdminLayout />}>
           <Route index element={<DashboardPage />} />
+          <Route
+            path="/admin-users"
+            element={
+              <RequireSuperAdmin>
+                <AdminUsersPage />
+              </RequireSuperAdmin>
+            }
+          />
           {PLACEHOLDER_NAV_ITEMS.map((item) => (
             <Route
               key={item.path}
