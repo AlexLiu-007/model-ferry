@@ -403,6 +403,22 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 - portal 可见性：owner 见租户全部；member 仅见当前 `virtual_keys` 中 `created_by=me OR assigned_user_id=me` 的 key（硬删 key 的历史用量对 member 不可见，owner 仍可见）。
 - 前端/仪表盘卡片见 `frontend/README.md`（含 admin 与 portal 路由、接口契约与测试）。
 
+## 配置版本、审计与系统设置（REQ-012）
+
+迁移 `0014_config_revisions_settings.sql` 新增 `config_revisions`（`id bigserial` = 单调版本号，`table_name` CHECK 于 7 张配置表白名单，`op IN ('insert','update','delete')`，`detail` 仅存 `new_id`/`old_id`）与 `system_settings`（`key` 主键、`value jsonb`、`updated_by`），并为 `audit_logs` 补建时间/动作/对象索引；`0001~0013` 未改动。函数 `mf_bump_config_revision()` 以 AFTER 触发器挂在 `providers`/`channels`/`channel_keys`/`model_aliases`/`route_targets`/`model_prices`/`groups` 上，任何写路径（含未来直接写库）都会在同一事务内追加版本行，`channel_keys` 变更不复制密钥/密文/哈希；事务回滚则版本行一起回滚。模块 `modules/audit`、`modules/config_revisions` 查询固定走 `DbPools::reader()`，`modules/settings` 读写与 portal 行为开关固定走 primary（`DbPools::writer()`）。
+
+| 方法 | 路径 | 鉴权 | 说明 |
+|------|------|------|------|
+| GET | `/api/admin/v1/audit-logs` | `AdminAuth` | 审计分页列表 `{items,total,page,page_size}`；`?action&target_type&target_id&actor_type&actor_id&from&to&page&page_size`；items 含 `actor_name`、`detail`、`request_id`、`ip_address`，按 `created_at DESC, id DESC`；读不写审计 |
+| GET | `/api/admin/v1/settings` | `AdminAuth` | 3 项设置 `{items:[{key,value,type,description,default_value,updated_by,updated_at}]}`；未落库返回默认值且 `updated_at:null` |
+| PATCH | `/api/admin/v1/settings` | 仅 `super_admin` | 局部更新 `{"values":{"<key>":<json>}}`；未知键/类型错/空串/超长 `400`，普通 admin `403 forbidden`；同一事务 upsert 并写审计 `settings.update`（`detail={changed,before,after}`），返回更新后全部设置 |
+| GET | `/api/admin/v1/config/revisions` | `AdminAuth` | 版本分页列表 `{items,total,page,page_size}`；`?table_name&from&to&page&page_size`（白名单外 `400`），按 `created_at DESC, id DESC` |
+| GET | `/api/admin/v1/config/revisions/latest` | `AdminAuth` | `{revision,table_name,op,summary,created_at}`；空库返回 `{revision:0,...null}` |
+
+- 设置白名单：`platform_name`（string，trim 后 1~64，默认 `模渡`）、`portal_registration_enabled`（bool，默认 `true`）、`portal_invite_enabled`（bool，默认 `true`）。
+- 行为开关：`portal_registration_enabled=false` 时 `POST /api/portal/v1/auth/register/tenant` 与 `/register/member` 返回 `403 registration_disabled`，且 `GET /api/portal/v1/auth/registration-info` 返回 `registration_enabled:false`；`portal_invite_enabled=false` 时 `POST /api/portal/v1/tenant/member-invites` 返回 `403 invites_disabled`。开关读取用 primary，修改后立即生效。
+- 参数校验：审计/版本列表的 `from`/`to` 为 RFC3339、`from>to` 或非法值 `400`；`page ≥1`、`page_size 1..=100`（默认 20）越界 `400`。
+
 ## 优雅停机
 
 正常服务阶段不设超时。只有收到 Ctrl+C 或 SIGTERM 后才停止接受新连接并开始 drain 计时，等待在途请求结束；超过 `SHUTDOWN_TIMEOUT_SECS`（默认 25s）则强制结束，退出码 0。未收到信号时服务持续运行。

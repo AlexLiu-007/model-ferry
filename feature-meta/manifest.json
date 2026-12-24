@@ -1,10 +1,10 @@
 {
-  "req": "REQ-011",
-  "branch": "feature/REQ-011",
+  "req": "REQ-012",
+  "branch": "feature/REQ-012",
   "agent_id": "ba-lead",
   "session_id": "01a2a774-0047-7594-be57-af3691064266",
   "owner": "ba-lead",
   "base_branch": "develop",
-  "created_at": "2026-12-25T04:09:00+08:00",
-  "demand_dir": "BA/demands/REQ-011"
+  "created_at": "2026-12-25T05:30:37+08:00",
+  "demand_dir": "BA/demands/REQ-012-config-revisions-audit-settings"
 }

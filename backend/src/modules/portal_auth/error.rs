@@ -1,6 +1,7 @@
 use crate::api::error::ApiError;
 use crate::modules::auth::credential::CredentialError;
 use crate::modules::common::DomainError;
+use axum::http::StatusCode;
 use axum::response::Response;
 use std::error::Error;
 use thiserror::Error;
@@ -19,6 +20,10 @@ pub enum PortalError {
     Conflict,
     #[error("resource not found")]
     NotFound,
+    #[error("registration is disabled")]
+    RegistrationDisabled,
+    #[error("member invites are disabled")]
+    InvitesDisabled,
     #[error("authentication required")]
     Unauthorized,
     #[error("internal portal error")]
@@ -58,6 +63,16 @@ impl PortalError {
             Self::Forbidden => ApiError::forbidden(),
             Self::Conflict => ApiError::conflict(),
             Self::NotFound => ApiError::not_found(),
+            Self::RegistrationDisabled => ApiError::new(
+                StatusCode::FORBIDDEN,
+                "registration_disabled",
+                "registration is disabled",
+            ),
+            Self::InvitesDisabled => ApiError::new(
+                StatusCode::FORBIDDEN,
+                "invites_disabled",
+                "member invites are disabled",
+            ),
             Self::Unauthorized => ApiError::unauthorized(),
             Self::Internal(_) => ApiError::internal_error(),
         }

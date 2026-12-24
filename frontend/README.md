@@ -38,7 +38,7 @@ frontend/
 │   │       ├── app/                 路由、导航、Provider、错误反馈、样式
 │   │       ├── auth/                AuthContext、token 存储、useAuth
 │   │       ├── components/          路由守卫与加载态
-│   │       ├── features/            业务功能模块（dashboard 概览/用量 KPI、用量日志与账单报表、租户、用户、钱包与调账、充值审核、渠道与供应商/密钥池、模型与路由/价格/分组、管理员账号、共享修改密码）
+│   │       ├── features/            业务功能模块（dashboard 概览/用量 KPI、用量日志与账单报表、租户、用户、钱包与调账、充值审核、渠道与供应商/密钥池、模型与路由/价格/分组、管理员账号、审计日志、系统设置与配置版本、共享修改密码）
 │   │       ├── layouts/             AdminLayout
 │   │       ├── pages/               登录、仪表盘、占位页、404
 │   │       ├── utils/               金额元/分严格转换工具（money.ts）
@@ -154,10 +154,11 @@ npm run dev:portal
 | `/channels` | 需要登录（任意 active 管理员） | 渠道管理：Tabs 切换「渠道」与「供应商」；渠道 Tab 支持供应商/状态/关键字筛选、分页列表（名称、供应商、Base URL、权重、状态、密钥数）、新建/编辑（供应商下拉、名称、Base URL、权重 0~1000、状态、备注）与删除确认（有密钥返回 409 并提示），行内提供「密钥池」抽屉与「连通性测试」占位提示；供应商 Tab 支持状态/关键字筛选、分页列表（标识、名称、状态、渠道数）与新建/编辑/删除确认（被渠道引用返回 409 并提示）。密钥池抽屉展示标签、`••••`+末 4 位、优先级分组、权重、启停开关与过期时间，支持新建密钥（密钥为密码输入框，仅创建/轮换时提交，保存后不回显）与编辑（密钥留空不轮换），列表与详情永不显示明文或密文 |
 | `/models` | 需要登录（任意 active 管理员） | 模型与路由：Tabs 切换「模型别名」「价格」「分组」；模型别名 Tab 支持关键字/状态筛选与分页列表（名称、归属方、状态、路由目标数、更新时间），新建/编辑（名称校验、`owned_by`、描述、状态）与删除确认（存在路由目标或价格返回 409 并提示），行内「路由目标」抽屉展示渠道名/供应商/上游模型/优先级/权重/变换/能力覆盖，支持新建（渠道下拉来自 `/channels`，优先/权重 0~1000、变换 passthrough/canonical、能力覆盖 ≤20 项）、编辑、删除；价格 Tab 支持关键字筛选与分页列表（别名、币种、售价输入/输出、每请求固定费），新建/编辑弹窗（别名下拉、币种、售价与成本共 10 个微单位字段、每请求固定费，辅助文案 `1000000 = 1 单位/百万 token`）与删除确认；分组 Tab 支持关键字/状态筛选与分页列表（名称、倍率如 `1.2×`/`0.8×`、状态），新建/编辑弹窗（名称、倍率 0.0001~10.0 且最多 4 位小数，换算为 `multiplier_bp` 万分比整数）与删除确认 |
 | `/usage-logs` | 需要登录（任意 active 管理员） | 用量日志：Tabs「请求日志」「账单报表」。请求日志支持关键字/模型/状态/租户/日期范围筛选与分页列表（请求 ID、Key、租户、模型、状态、Token、成本、耗时、创建时间），行点击或「详情」打开抽屉展示请求全字段、价格快照/原始用量与上游尝试（attempt_index/渠道/上游模型/状态/错误分类/HTTP/Token/成本/首包/耗时，空态「暂无上游尝试」）；账单报表支持按 Key/租户/模型/渠道切换维度、租户/日期范围筛选与分页，空态「暂无账单数据」 |
-| `/settings` | 需要登录 | “开发中”占位页 |
+| `/audit-logs` | 需要登录（任意 active 管理员，只读） | 审计日志：动作/对象类型/操作者类型/日期范围筛选与分页列表（时间、操作者 `actor_name` 或 `actor_type`、动作、对象 `target_type:target_id`、IP），行点击打开详情抽屉展示 detail JSON、请求 ID、IP 与创建时间，空态「暂无审计记录」 |
+| `/settings` | 需要登录；保存仅 `role=super_admin`，普通 `admin` 隐藏保存按钮并禁用表单 | 系统设置：Tabs「基础设置」「配置版本」。基础设置提供平台名称（≤64 字符）与门户注册/成员邀请开关，保存后刷新设置与顶栏平台名；配置版本展示最新 revision 卡片与版本分页列表（版本/配置表/操作/摘要/时间，可按配置表筛选），并固定展示「网关节点未接入（Phase 3）」说明 |
 | `*` | 需要登录 | 404 页面 |
 
-侧边栏按「工作台（仪表盘）」「运营（租户管理、用户管理、钱包、充值审核、渠道管理、模型与路由、用量日志）」「系统（管理员账号、系统设置）」分组，当前路由为浅蓝 pill 高亮；折叠后显示图标与 `title`，展开态显示 Model Ferry / 模渡横版 Logo。顶栏提供面包屑、仅过滤当前角色可见页面的导航搜索（无结果空态）、通知空态「暂无通知」与用户菜单；普通管理员搜索不到「管理员账号」。
+侧边栏按「工作台（仪表盘）」「运营（租户管理、用户管理、钱包、充值审核、渠道管理、模型与路由、用量日志）」「系统（管理员账号、审计日志、系统设置）」分组，当前路由为浅蓝 pill 高亮；折叠后显示图标与 `title`，展开态显示 Model Ferry / 模渡横版 Logo。顶栏展示平台名（读取 `/settings` 的 `platform_name`，失败回退「模渡」），并提供面包屑、仅过滤当前角色可见页面的导航搜索（无结果空态）、通知空态「暂无通知」与用户菜单；普通管理员搜索不到「管理员账号」。
 
 「管理员账号」仅对 `role=super_admin` 显示；普通管理员看不到入口，深链访问由 `RequireSuperAdmin` 渲染 Ant Design 403 `Result`。管理员账号列表由后端排除内置 `admin`，前端不展示、不补全该账号，也不展示 `password_hash`。
 
@@ -181,6 +182,9 @@ npm run dev:portal
 - `GET/POST /api/admin/v1/prices` 与 `GET/PATCH/DELETE /api/admin/v1/prices/{id}`：模型价格分页列表（支持 `keyword`，含 `alias_name`）、新建（按 `alias_id` 唯一，别名不存在 400；同别名重复 409）/编辑/删除；字段为 `currency`（3 位大写，默认 USD）、`sale_*` 与 `cost_*` 各 5 个整数微货币单位/百万 token 字段（`sale_input/output/cached_input/cache_write/reasoning_per_million`、`cost_*` 同）、`per_request`（微货币单位/次）与 `tiers`，取值范围 0~1000000000000；前端辅助文案 `1000000 = 1 单位/百万 token`。
 - `GET/POST /api/admin/v1/groups` 与 `GET/PATCH/DELETE /api/admin/v1/groups/{id}`：分组分页列表（支持 `keyword`/`status`）、新建/编辑（`name` 1~64 小写唯一 409；`multiplier_bp` 万分比整数 1~100000，10000 = 1.0×；前端输入 0.0001~10.0 且最多 4 位小数并换算为 `multiplier_bp`，如 `0.8` → 8000）与删除。
 - `GET /api/admin/v1/usage/requests?keyword&tenant_id&model&status&key_prefix&from&to&page&page_size`、`GET /api/admin/v1/usage/requests/{request_id}`：用量请求分页列表与详情（含 `attempts[]`，按 `attempt_index` 升序）；`GET /api/admin/v1/usage/overview?from&to` 返回 KPI totals 与 `days[]`；`GET /api/admin/v1/usage/report?from&to&tenant_id&group_by&page&page_size` 返回按 Key/租户/模型/渠道聚合的报表。token/cost 字段均为整数（`cost_micro`/`upstream_cost_micro`/`profit_micro` 为微货币单位），前端仅展示时换算；日期范围以 RFC3339 UTC 传递，overview 默认近 7 天、report 默认近 30 天、requests 不限，分页 `page_size` 10/20/50/100。
+- `GET /api/admin/v1/audit-logs?action&target_type&target_id&actor_type&actor_id&from&to&page&page_size`：审计分页列表（含 `actor_name` 联查，时间倒序，分页 1~100）。
+- `GET /api/admin/v1/settings`、`PATCH /api/admin/v1/settings`：读取白名单设置项（`platform_name`、`portal_registration_enabled`、`portal_invite_enabled`，未落库返回默认值）；PATCH 请求体 `{values}` 仅提交需修改键，未知键/类型错/平台名 1~64 字符返回 400，仅 `super_admin` 可写。
+- `GET /api/admin/v1/config/revisions?table_name&from&to&page&page_size`、`GET /api/admin/v1/config/revisions/latest`：配置版本分页列表（`table_name` 白名单校验）与最新 revision（无记录返回 `revision=0` 的空对象）。
 
 任意已携带 token 的请求返回 401 时，共享 HTTP 客户端触发统一的会话清理。错误提示展示后端 `error.message`，并在副标题中给出错误码与 `request_id`。网络异常归一化为 `network_error`。
 
@@ -241,7 +245,7 @@ npm run preview:admin
 
 - `npm run typecheck`：严格的 TypeScript 检查，包含测试与 Vite 配置。
 - `npm run lint`：ESLint flat config，开启 typescript-eslint、react-hooks、`no-console`（禁止 `console.log`）、`no-debugger` 与未使用变量检查。
-- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 30 条测试：
+- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 33 条测试：
   1. 登录失败展示后端 message、错误码与 request_id，按钮恢复；随后成功写入 token 并进入仪表盘；
   2. 未登录守卫重定向 `/login`，已有 token 通过 `/auth/me` 恢复用户并离开登录页；
   3. 登出请求携带 Bearer，清理 token、用户与 React Query 缓存后回到登录页；
@@ -272,6 +276,9 @@ npm run preview:admin
   28. REQ-011 仪表盘用量 KPI：空数据渲染 0 与「暂无用量数据」；
   29. REQ-011 `/usage-logs`：Tabs 渲染、关键字筛选发送查询参数、请求与账单空态；
   30. REQ-011 请求详情抽屉：展示请求字段与上游尝试。
+  31. REQ-012 审计日志页：空态、动作/对象类型筛选发送查询参数；
+  32. REQ-012 系统设置基础 Tab：加载默认值、超级管理员保存参数，普通管理员隐藏保存并禁用表单；
+  33. REQ-012 配置版本 Tab：最新 revision 卡片、版本行与「网关节点未接入（Phase 3）」说明。
 - `npm run test:portal`：Vitest + jsdom + Testing Library 共 9 条测试：
   1. 租户注册表单校验必填与密码确认，并仅提交加密凭证信封（含 WebCrypto 往返解密）；
   2. 邀请链接有效时预填只读邮箱，无效时提示并隐藏表单；

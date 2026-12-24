@@ -3,6 +3,7 @@ use crate::modules::common::email_is_valid;
 use crate::modules::portal_auth::dto::AuthenticatedPortalUser;
 use crate::modules::portal_auth::error::PortalError;
 use crate::modules::portal_auth::service::ROLE_OWNER;
+use crate::modules::settings::{dto as settings_dto, service as settings_service};
 use crate::modules::tenant_invites::dto::{
     CreateInviteRequest, InviteCreatedResponse, InviteListResponse,
 };
@@ -39,6 +40,12 @@ impl TenantInvitesService {
     ) -> Result<InviteCreatedResponse, PortalError> {
         if actor.role != ROLE_OWNER {
             return Err(PortalError::Forbidden);
+        }
+        if !settings_service::get_bool(&self.pool, settings_dto::KEY_PORTAL_INVITE_ENABLED, true)
+            .await
+            .map_err(PortalError::internal)?
+        {
+            return Err(PortalError::InvitesDisabled);
         }
         let email = request.email.trim();
         if !email_is_valid(email) {

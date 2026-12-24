@@ -15,6 +15,7 @@ use crate::modules::portal_auth::dto::{
 use crate::modules::portal_auth::error::PortalError;
 use crate::modules::portal_auth::repository::{self, NewPortalSession};
 use crate::modules::portal_auth::validation;
+use crate::modules::settings::{dto as settings_dto, service as settings_service};
 use crate::modules::tenant_invites::{
     repository as invite_repository, validation as invite_validation,
 };
@@ -52,6 +53,25 @@ impl PortalAuthService {
         }
     }
 
+    /// 注册开关固定读 primary（读己之写）；行缺失回退默认 true。
+    async fn registration_enabled(&self) -> Result<bool, PortalError> {
+        settings_service::get_bool(
+            &self.pool,
+            settings_dto::KEY_PORTAL_REGISTRATION_ENABLED,
+            true,
+        )
+        .await
+        .map_err(PortalError::internal)
+    }
+
+    async fn ensure_registration_enabled(&self) -> Result<(), PortalError> {
+        if self.registration_enabled().await? {
+            Ok(())
+        } else {
+            Err(PortalError::RegistrationDisabled)
+        }
+    }
+
     pub async fn credential_challenge(
         &self,
         purpose: CredentialPurpose,
@@ -77,6 +97,7 @@ impl PortalAuthService {
         request_id: &str,
         client_ip: Option<IpAddr>,
     ) -> Result<RegisterResponse, PortalError> {
+        self.ensure_registration_enabled().await?;
         if !validation::tenant_registration_fields_valid(
             &request.name,
             request.slug.as_deref(),
@@ -197,6 +218,7 @@ impl PortalAuthService {
         &self,
         token: &str,
     ) -> Result<RegistrationInfoResponse, PortalError> {
+        let registration_enabled = self.registration_enabled().await?;
         let token_hash =
             invite_validation::hash_invite_token(token).ok_or(PortalError::InvalidRequest)?;
         let invite = invite_repository::find_by_token_hash(&self.pool, &token_hash)
@@ -214,6 +236,7 @@ impl PortalAuthService {
             tenant_name: invite.tenant_name,
             email: invite.email,
             expires_at: invite.expires_at,
+            registration_enabled,
         })
     }
 
@@ -223,6 +246,7 @@ impl PortalAuthService {
         request_id: &str,
         client_ip: Option<IpAddr>,
     ) -> Result<RegisterResponse, PortalError> {
+        self.ensure_registration_enabled().await?;
         if !validation::member_registration_fields_valid(&request.email, &request.display_name) {
             return Err(PortalError::InvalidRequest);
         }

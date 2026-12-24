@@ -445,6 +445,36 @@ input {
   background: #e8f2fe;
 }
 
+.header-platform {
+  flex: none;
+  padding-right: 14px;
+  border-right: 1px solid var(--mf-border);
+  color: var(--mf-navy);
+  font-size: 14px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.settings-permission-note {
+  margin-bottom: 16px;
+}
+
+.settings-form {
+  max-width: 520px;
+}
+
+.settings-phase-note {
+  margin-bottom: 16px;
+}
+
+.settings-latest-card {
+  margin-bottom: 16px;
+}
+
+.settings-revisions-toolbar {
+  justify-content: flex-start;
+}
+
 .header-breadcrumb {
   min-width: 0;
 }

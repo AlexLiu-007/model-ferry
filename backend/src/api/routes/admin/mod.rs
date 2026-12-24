@@ -1,4 +1,5 @@
 pub mod admin_users;
+pub mod audit;
 pub mod auth;
 
 use crate::api::error::ApiError;
@@ -12,6 +13,7 @@ use std::future::Future;
 use uuid::Uuid;
 
 pub mod channels;
+pub mod config_revisions;
 pub mod groups;
 pub mod keys;
 pub mod models;
@@ -19,6 +21,7 @@ pub mod prices;
 pub mod providers;
 pub mod recharge;
 pub mod route_targets;
+pub mod settings;
 pub mod tenants;
 pub mod usage;
 pub mod users;
@@ -53,6 +56,7 @@ impl FromRequestParts<AppState> for RequireSuperAdmin {
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .nest("/audit-logs", audit::router())
         .nest("/auth", auth::router())
         .nest("/admin-users", admin_users::router())
         .nest("/channels", channels::router())
@@ -67,6 +71,8 @@ pub fn router() -> Router<AppState> {
                 .merge(keys::tenant_router())
                 .merge(wallets::tenant_router()),
         )
+        .nest("/config", config_revisions::router())
+        .nest("/settings", settings::router())
         .nest("/usage", usage::router())
         .nest("/users", users::router())
         .nest("/wallets", wallets::router())

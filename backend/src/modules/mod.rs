@@ -4,9 +4,11 @@
 //! 写操作使用 `DbPools::writer()`，读操作使用 `DbPools::reader()`。
 
 pub mod admin_users;
+pub mod audit;
 pub mod auth;
 pub mod channels;
 pub mod common;
+pub mod config_revisions;
 pub mod groups;
 pub mod models;
 pub mod portal_auth;
@@ -14,6 +16,7 @@ pub mod prices;
 pub mod providers;
 pub mod recharge;
 pub mod route_targets;
+pub mod settings;
 pub mod tenant_invites;
 pub mod tenants;
 pub mod usage;
