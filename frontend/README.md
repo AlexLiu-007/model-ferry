@@ -38,9 +38,10 @@ frontend/
 │   │       ├── app/                 路由、导航、Provider、错误反馈、样式
 │   │       ├── auth/                AuthContext、token 存储、useAuth
 │   │       ├── components/          路由守卫与加载态
-│   │       ├── features/            业务功能模块（dashboard 概览、租户、用户、钱包、管理员账号、共享修改密码）
+│   │       ├── features/            业务功能模块（dashboard 概览、租户、用户、钱包与调账、充值审核、管理员账号、共享修改密码）
 │   │       ├── layouts/             AdminLayout
 │   │       ├── pages/               登录、仪表盘、占位页、404
+│   │       ├── utils/               金额元/分严格转换工具（money.ts）
 │   │       └── test/                Vitest setup 与组件测试
 │   └── portal/                      租户门户应用（端口 5174，token key `mf_portal_token`）
 │       ├── .env.example             Vite 环境变量模板
@@ -48,12 +49,13 @@ frontend/
 │       ├── vite.config.ts           开发代理、构建与 Vitest 配置
 │       └── src/
 │           ├── main.tsx
-│           ├── api/                 http、凭证信封、认证与成员邀请 API
+│           ├── api/                 http、凭证信封、认证、成员邀请与充值订单 API
 │           ├── app/                 路由、Provider、错误反馈、样式
 │           ├── auth/                AuthContext、token 存储、useAuth
 │           ├── components/          路由守卫与加载态
 │           ├── layouts/             PortalLayout
-│           ├── pages/               登录、注册（租户/成员邀请）、概览、成员管理、404
+│           ├── pages/               登录、注册（租户/成员邀请）、概览、成员管理、充值、404
+│           ├── utils/               金额元/分严格转换工具（money.ts）
 │           └── test/                Vitest setup 与组件测试
 └── packages/
     ├── shared-http/                 通用 fetch 封装与 ApiError
@@ -146,9 +148,10 @@ npm run dev:portal
 | `/` | 需要登录 | 仪表盘：真实欢迎/角色、会话与账号状态、快捷入口（修改密码；超管另有管理员账号管理）与最近活动空态 |
 | `/tenants` | 需要登录（任意 active 管理员） | 租户管理（列表、keyword/status 筛选、分页、编辑、启停、删除、只读成员抽屉；停用前确认会连带禁用启用中成员，启用弹窗列出被禁用成员并按默认勾选规则选择恢复；无新建入口，删除冲突展示后端原因） |
 | `/users` | 需要登录（任意 active 管理员） | 用户管理（只读列表、租户/状态/关键词筛选、分页、启停开关；展示角色、注册时间与禁用原因标签（手动禁用/租户禁用连带/—），无新建/编辑/删除入口；PATCH 仅提交 `status`） |
-| `/wallets` | 需要登录（任意 active 管理员） | 钱包列表（余额/冻结/信用额度/版本，金额只读格式化为元）与账本只读抽屉；无任何余额修改入口 |
+| `/wallets` | 需要登录（任意 active 管理员） | 钱包列表（余额/冻结/信用额度/版本，余额展示为元）与账本只读抽屉；操作列「调账」打开调账弹窗（金额元可正可负、原因必填、可选 8~128 字符幂等键），成功后刷新钱包与账本 |
+| `/recharges` | 需要登录（任意 active 管理员） | 充值审核：状态/租户/关键字筛选与分页列表（金额格式化为 `1,234.56` 元、状态 Tag），详情抽屉展示订单与凭证并可下载凭证；待审核订单可通过（确认弹窗，提交 JSON 对象）或驳回（备注 1~500 字必填） |
 | `/admin-users` | 需要登录且 `role=super_admin`；普通 `admin` 显示 403「仅超级管理员可访问」且不请求账号列表 | 管理员账号管理（列表、搜索、分页、新增、编辑、启停、重置密码） |
-| `/recharges`、`/channels`、`/models`、`/usage-logs`、`/settings` | 需要登录 | “开发中”占位页 |
+| `/channels`、`/models`、`/usage-logs`、`/settings` | 需要登录 | “开发中”占位页 |
 | `*` | 需要登录 | 404 页面 |
 
 侧边栏按「工作台（仪表盘）」「运营（租户管理、用户管理、钱包、充值审核、渠道管理、模型与路由、用量日志）」「系统（管理员账号、系统设置）」分组，当前路由为浅蓝 pill 高亮；折叠后显示图标与 `title`，展开态显示 Model Ferry / 模渡横版 Logo。顶栏提供面包屑、仅过滤当前角色可见页面的导航搜索（无结果空态）、通知空态「暂无通知」与用户菜单；普通管理员搜索不到「管理员账号」。
@@ -163,6 +166,9 @@ npm run dev:portal
 - `POST /api/admin/v1/auth/logout`：携带 Bearer token，成功返回 204。无论接口成功、失败或超时，前端都会清除 token、用户信息与 React Query 缓存并跳转 `/login`。
 - `POST /api/admin/v1/auth/change-password`：`{credential}` → 204（purpose=`change_password`，加密明文 `{current_password,new_password}`）；顶栏账号菜单「修改密码」对所有已登录管理员开放，成功后保持当前会话并提示，其他会话由后端撤销。
 - `GET/POST /api/admin/v1/admin-users`：服务端分页/关键字列表与新增管理员（默认 `page=1&page_size=20`，页大小 10/20/50/100，新密码至少 8 位）；创建请求为 `{username,email,display_name,role,credential}`（purpose=`admin_create`，加密明文 `{password}`）。`PATCH /api/admin/v1/admin-users/{id}` 编辑资料/角色/启停；`POST /api/admin/v1/admin-users/{id}/reset-password` 接收 `{credential}`（purpose=`admin_reset`，加密明文 `{new_password}`）。当前登录用户自己的角色/状态控件禁用，且不提供停用与重置密码动作。
+- `GET /api/admin/v1/recharge-orders?status&tenant_id&keyword&page&page_size`、`GET /api/admin/v1/recharge-orders/{id}`：充值订单分页/筛选列表与详情（含凭证元数据）；`GET /api/admin/v1/recharge-orders/{id}/attachments/{attachment_id}` 返回凭证原始字节（Bearer token 下载）。
+- `POST /api/admin/v1/recharge-orders/{id}/approve`：请求体必须为 JSON 对象（无备注时为 `{}`，有备注时为 `{review_remark}`），通过后订单入账并返回 `{order, wallet}`；重复或非待审核返回 409。`POST /api/admin/v1/recharge-orders/{id}/reject`：请求体 `{review_remark}`（1~500 字必填），不产生账本变动。
+- `POST /api/admin/v1/tenants/{id}/wallet/adjust`：`{amount, reason, idempotency_key?}`，`amount` 为有符号整数分（`0` 非法，负数不得使余额为负，越界返回 409），`reason` 1~500 字必填，`idempotency_key` 可选 8~128 字符且不含空白；成功返回 `{wallet, ledger}`。
 
 任意已携带 token 的请求返回 401 时，共享 HTTP 客户端触发统一的会话清理。错误提示展示后端 `error.message`，并在副标题中给出错误码与 `request_id`。网络异常归一化为 `network_error`。
 
@@ -177,8 +183,9 @@ npm run dev:portal
 | `/login` | 仅未登录 | 邮箱 + 密码（凭证信封，purpose=`portal_login`）；成功存 `mf_portal_token` 并进入 `/` |
 | `/` | 需要登录 | 租户概览：租户名/标识/状态、角色（owner/member）、显示名、邮箱；owner 显示「成员管理」入口 |
 | `/members` | 需要登录且 `role=owner`；member 显示无权限提示且不请求数据 | 租户成员只读列表（分页/搜索，展示禁用原因标签）；「邀请成员」弹窗（生成链接、展示过期时间、`Space.Compact` 复制输入框）；邀请记录（pending/accepted/revoked/expired）与撤销（仅 pending/expired） |
+| `/recharge` | 需要登录（owner/member 均可见） | 充值申请表单（金额元文本严格解析为整数分、流水号 1~128 字、备注 ≤500 字、凭证上传 ≤3 个且单个 ≤2 MiB、支持 PNG/JPEG/WEBP/PDF，提交前读为 base64）；订单列表（状态筛选、分页、待审核/已通过/已驳回 Tag）与详情抽屉（字段与凭证下载）；owner 可见本租户全部订单，member 仅见本人提交（后端过滤） |
 
-portal 接口（`/api/portal/v1`）：`GET /auth/credential-challenge?purpose=tenant_register|member_register|portal_login`、`POST /auth/register/tenant`、`GET /auth/registration-info?token=`、`POST /auth/register/member`、`POST /auth/login`、`GET /auth/me`、`POST /auth/logout`、`GET /tenant/members`、`GET/POST /tenant/member-invites`、`DELETE /tenant/member-invites/{id}`。错误体沿用统一 `{error:{code,message,request_id}}`，公开端点限流超限返回 429 `too_many_requests`。
+portal 接口（`/api/portal/v1`）：`GET /auth/credential-challenge?purpose=tenant_register|member_register|portal_login`、`POST /auth/register/tenant`、`GET /auth/registration-info?token=`、`POST /auth/register/member`、`POST /auth/login`、`GET /auth/me`、`POST /auth/logout`、`GET /tenant/members`、`GET/POST /tenant/member-invites`、`DELETE /tenant/member-invites/{id}`、`GET/POST /recharge-orders`、`GET /recharge-orders/{id}`、`GET /recharge-orders/{id}/attachments/{attachment_id}`。充值订单金额与钱包余额一律以整数分传输与保存，前端仅在展示/输入时按 `formatCents` / `parseYuanToCents`（严格字符串解析，禁止 `parseFloat*100`）转换为元；凭证限制为每单 ≤3 个、单个解码后 ≤2 MiB、MIME 仅 `image/png|jpeg|webp|application/pdf`。错误体沿用统一 `{error:{code,message,request_id}}`，公开端点限流超限返回 429 `too_many_requests`。
 
 ## 主题与品牌资产
 
@@ -218,7 +225,7 @@ npm run preview:admin
 
 - `npm run typecheck`：严格的 TypeScript 检查，包含测试与 Vite 配置。
 - `npm run lint`：ESLint flat config，开启 typescript-eslint、react-hooks、`no-console`（禁止 `console.log`）、`no-debugger` 与未使用变量检查。
-- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 18 条测试：
+- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 20 条测试：
   1. 登录失败展示后端 message、错误码与 request_id，按钮恢复；随后成功写入 token 并进入仪表盘；
   2. 未登录守卫重定向 `/login`，已有 token 通过 `/auth/me` 恢复用户并离开登录页；
   3. 登出请求携带 Bearer，清理 token、用户与 React Query 缓存后回到登录页；
@@ -236,10 +243,14 @@ npm run preview:admin
   15. REQ-017 管理端收敛：租户页无新建入口且可查看只读成员，用户页无新建/编辑/删除、展示角色与注册时间，启停仅 PATCH `{status}`；
   16. 停用租户前展示连带禁用与手动禁用不受影响的固定确认文案；
   17. 启用租户弹窗默认只勾选租户禁用连带成员，提交所选恢复 id（含 `restore_user_ids`）；
-  18. 用户页以标签展示手动禁用与租户禁用连带原因。
-- `npm run test:portal`：Vitest + jsdom + Testing Library 共 3 条测试：
+  18. 用户页以标签展示手动禁用与租户禁用连带原因；
+  19. REQ-008 充值审核页：通过确认弹窗发送 JSON 对象 `{}`，驳回备注为空时拦截、填写后提交 `{review_remark}`；
+  20. REQ-008 调账弹窗：金额非零/合法性、原因必填与幂等键长度校验，提交负向金额（元转分）并刷新提示。
+- `npm run test:portal`：Vitest + jsdom + Testing Library 共 5 条测试：
   1. 租户注册表单校验必填与密码确认，并仅提交加密凭证信封（含 WebCrypto 往返解密）；
   2. 邀请链接有效时预填只读邮箱，无效时提示并隐藏表单；
-  3. owner 可生成邀请链接并复制，member 访问成员管理提示无权限且不请求数据。
+  3. owner 可生成邀请链接并复制，member 访问成员管理提示无权限且不请求数据；
+  4. REQ-008 金额工具：`formatCents` 千分位与两位小数、`parseYuanToCents` 严格字符串解析（整数/小数/负数/非法输入）；
+  5. REQ-008 充值表单：金额与流水号校验、超大凭证拒绝（>2 MiB），以及金额 1000.00 提交为 100000 分。
 
-本阶段不包含 Playwright/E2E、真实业务页面、i18n 语言切换、主题切换或前端 CI 流水线。portal 开放注册/邀请/登录与 admin 收敛的真实后端联调、浏览器 E2E 由 QA/BA 验收覆盖。
+本阶段不包含 Playwright/E2E、i18n 语言切换、主题切换或前端 CI 流水线。portal 开放注册/邀请/登录、充值申请与 admin 充值审核/调账的真实后端联调、浏览器 E2E 由 QA/BA 验收覆盖。

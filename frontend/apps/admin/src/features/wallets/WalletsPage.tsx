@@ -18,6 +18,7 @@ import {
   type WalletRecord
 } from '../../api/wallets';
 import { describeApiError } from '../../app/feedback';
+import { AdjustWalletModal } from './AdjustWalletModal';
 import { LedgerDrawer } from './LedgerDrawer';
 import { CURRENCY_OPTIONS, PAGE_SIZE_OPTIONS } from './constants';
 
@@ -27,6 +28,7 @@ export function WalletsPage() {
   const [tenantId, setTenantId] = useState<string | undefined>(undefined);
   const [currency, setCurrency] = useState<string | undefined>(undefined);
   const [ledgerTarget, setLedgerTarget] = useState<WalletRecord | null>(null);
+  const [adjustTarget, setAdjustTarget] = useState<WalletRecord | null>(null);
 
   const tenantsQuery = useQuery({
     queryKey: ['tenants', 'options'],
@@ -85,9 +87,22 @@ export function WalletsPage() {
       title: '操作',
       key: 'actions',
       render: (_, record) => (
-        <Button type="link" size="small" onClick={() => setLedgerTarget(record)}>
-          查看账本
-        </Button>
+        <>
+          <Button
+            type="link"
+            size="small"
+            onClick={() => setLedgerTarget(record)}
+          >
+            查看账本
+          </Button>
+          <Button
+            type="link"
+            size="small"
+            onClick={() => setAdjustTarget(record)}
+          >
+            调账
+          </Button>
+        </>
       )
     }
   ];
@@ -171,6 +186,11 @@ export function WalletsPage() {
         tenantId={ledgerTarget?.tenant_id ?? null}
         tenantName={ledgerTarget?.tenant_name}
         onClose={() => setLedgerTarget(null)}
+      />
+      <AdjustWalletModal
+        open={adjustTarget !== null}
+        wallet={adjustTarget}
+        onClose={() => setAdjustTarget(null)}
       />
     </PageContainer>
   );
