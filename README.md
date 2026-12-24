@@ -37,8 +37,15 @@ cargo run -p mf-admin
 | `DB_AUTO_MIGRATE` | 否 | `true` | 启动时是否自动迁移 |
 | `DB_MAX_CONNS` | 否 | sqlx 默认 | 每个连接池最大连接数 |
 | `SHUTDOWN_TIMEOUT_SECS` | 否 | `25` | 收到停机信号后等待在途请求排空的秒数 |
+| `JWT_SECRET` | 是 | - | 管理员 JWT 的 HS256 签名密钥，至少 32 个字符；缺失或过短时启动失败。请使用 `openssl rand -base64 48` 等命令生成，勿使用示例占位值 |
+| `JWT_TTL_SECONDS` | 否 | `28800` | 管理员访问令牌与会话有效期（秒），必须为正整数；默认 8 小时 |
+| `ADMIN_SEED_USERNAME` | 否 | - | 首个种子管理员用户名；与邮箱、密码必须同时配置或同时留空 |
+| `ADMIN_SEED_EMAIL` | 否 | - | 首个种子管理员邮箱，原样保留大小写，按小写比较唯一性 |
+| `ADMIN_SEED_PASSWORD` | 否 | - | 首个种子管理员密码，至少 8 个字符；仅在首次创建时参与 Argon2id 哈希，不会写入日志 |
 
 `.env` 可由 dotenvy 从进程工作目录加载，勿提交真实凭据。`.dockerignore` 已排除 `.env` 与 `.env.*`（仅保留 `.env.example` 占位模板），本地凭据不会进入 Docker 构建上下文。
+
+`JWT_SECRET` 对所有子命令均为必填；缺失、为空或少于 32 个字符时进程启动即失败并指出变量名。`JWT_TTL_SECONDS` 缺失或为空时使用 `28800`，为 `0`、负数或非整数时启动失败。`ADMIN_SEED_*` 仅配置其中一部分也会启动失败，错误信息列出需要同时提供的三个变量；种子密码短于 8 个字符同样失败。`Config` 的 `Debug` 输出不会显示密钥或种子密码。
 
 ## 迁移
 
@@ -47,6 +54,8 @@ cargo run -p mf-admin -- migrate
 ```
 
 `migrate` 子命令执行迁移后退出，不启动 HTTP。设置 `DB_AUTO_MIGRATE=false` 可关闭启动自动迁移。
+
+`migrate` 不会创建管理员。`serve` 启动时在迁移步骤完成后检查种子配置与 `admin_users`：仅当表为空且三个 `ADMIN_SEED_*` 均非空时创建一个 `role=admin`、`status=active` 的管理员，邮箱按输入原样保存，密码以带随机盐的 Argon2id PHC 字符串写入 `password_hash`，并在同一事务内写入 `admin_seeded` 审计。重复启动、表非空或未配置种子变量时跳过并输出说明日志；修改种子环境变量不会覆盖既有管理员。启动日志不包含种子密码或哈希。
 
 ### 构建与嵌入迁移
 
@@ -113,6 +122,57 @@ curl -i http://127.0.0.1:8080/readyz
 ## 错误与请求 ID
 
 所有错误返回 `{"error":{"code","message","request_id"}}`，未知路由返回 404、错误方法返回 405。请求携带合法的 `x-request-id` 时原样回显，否则生成 UUID；响应头、错误体与日志使用同一 ID。
+
+## 管理员认证 API
+
+仅挂载在 admin 接口面 `/api/admin/v1/auth` 下；认证相关读写、会话校验和审计均通过 primary（`DbPools::writer()`），不使用只读副本。接口返回除登出外均为 JSON，错误统一使用上面的错误包并带 `request_id`。
+
+### 登录
+
+`POST /api/admin/v1/auth/login`
+
+```bash
+curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
+  -H 'Content-Type: application/json' \
+  -d '{"identifier":"<username-or-email>","password":"<password>"}'
+```
+
+- `identifier` 去除首尾空白后与 `username` 精确匹配，或不区分大小写匹配 `lower(email)`；`password` 不得为空。
+- 成功返回 `200`：
+
+```json
+{
+  "access_token": "<hs256-jwt>",
+  "token_type": "Bearer",
+  "expires_in": 28800,
+  "user": {
+    "id": "<uuid>",
+    "username": "<username>",
+    "email": "<stored-email>",
+    "display_name": "<display-name>",
+    "role": "admin"
+  }
+}
+```
+
+- 令牌为 HS256 JWT，claims 包含 `sub`、`jti`、`role`、`iat`、`exp`、`iss="model-ferry"`；`expires_in` 等于 `JWT_TTL_SECONDS`。登录成功在同一事务内插入 `admin_sessions`（`token_jti` 即 JWT `jti`、`expires_at=now+ttl`、`revoked_at=NULL`）并写入 `login_success` 审计。
+- 参数缺失、空值、超长或非法 JSON 返回 `400 invalid_request`；未知账号或密码错误统一返回 `401 invalid_credentials`（相同文案，并对未知账号执行一次 Argon2 校验以降低时序差异）；凭证正确但账号状态非 `active` 返回 `403 account_disabled`。
+- 登录失败写入 `login_failed` 审计，`detail` 仅记录 `identifier` 与 `reason`（`unknown_account`、`bad_password` 或 `disabled`），`request_id` 与请求及响应头一致；任何日志、审计或错误响应都不会记录明文密码、JWT 密钥或完整令牌。
+
+### 当前管理员
+
+`GET /api/admin/v1/auth/me`，请求头 `Authorization: Bearer <access_token>`。
+
+- 鉴权校验 HS256 签名、`iss`、`exp`（无时钟宽限），并要求 `admin_sessions` 中存在对应 `jti`、`revoked_at IS NULL`、`expires_at > now()`，账号状态仍为 `active` 且与令牌 `sub` 一致。
+- 成功返回 `200`，正文为当前管理员：`{"id","username","email","display_name","role","status","created_at"}`，其中 `email` 保持存储时的大小写。
+- 缺少或格式错误的 `Authorization`、签名伪造、JWT 过期、会话过期或已撤销、账号被禁用均返回 `401 unauthorized` 统一错误包，不泄露内部细节。
+
+### 登出
+
+`POST /api/admin/v1/auth/logout`，请求头 `Authorization: Bearer <access_token>`，无请求体。
+
+- 成功返回 `204 No Content`，将当前会话的 `revoked_at` 设为 `now()` 并在同一事务内写入 `logout` 审计（关联 `actor_id`、`request_id`，不含令牌或密码）。
+- 登出只撤销当前会话；同一管理员的另一个独立登录会话仍可访问 `/me`。已撤销或过期的令牌再次访问 `/me` 或重复登出均返回 `401 unauthorized`。
 
 ## 优雅停机
 

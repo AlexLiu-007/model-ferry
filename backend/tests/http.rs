@@ -8,8 +8,10 @@ use tower::ServiceExt;
 const UNREACHABLE_DATABASE: &str = "postgres://user:secret@127.0.0.1:1/mf_primary";
 
 fn test_app() -> axum::Router {
-    let config = Config::from_lookup(|name| {
-        (name == "DB_PRIMARY_URL").then(|| UNREACHABLE_DATABASE.to_owned())
+    let config = Config::from_lookup(|name| match name {
+        "DB_PRIMARY_URL" => Some(UNREACHABLE_DATABASE.to_owned()),
+        "JWT_SECRET" => Some("test-only-jwt-secret-0123456789abcdef".to_owned()),
+        _ => None,
     })
     .expect("load test config");
     let pools = DbPools::connect(UNREACHABLE_DATABASE, None, Some(2)).expect("build pools");

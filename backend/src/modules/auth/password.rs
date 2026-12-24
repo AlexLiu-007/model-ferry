@@ -1,0 +1,43 @@
+use argon2::password_hash::rand_core::OsRng;
+use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::{Algorithm, Argon2, Params, Version};
+use thiserror::Error;
+
+pub const DUMMY_PASSWORD_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$K05rWv+A8tdKJAN+xy968Q$wGKcZPqXZy87W6FEpSIGv64M8gaJXUzCPSFiFOHnaA0";
+
+#[derive(Debug, Error)]
+#[error("password hashing failed: {0}")]
+pub struct PasswordError(#[from] argon2::password_hash::Error);
+
+pub fn hash_password(password: &str) -> Result<String, PasswordError> {
+    let salt = SaltString::generate(&mut OsRng);
+    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, Params::default());
+    let hash = argon2.hash_password(password.as_bytes(), &salt)?;
+    Ok(hash.to_string())
+}
+
+pub fn verify_password(password: &str, encoded_hash: &str) -> Result<bool, PasswordError> {
+    let parsed = PasswordHash::new(encoded_hash)?;
+    Ok(Argon2::default()
+        .verify_password(password.as_bytes(), &parsed)
+        .is_ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn argon2id_hashes_and_verifies_passwords() {
+        let password = "Admin#2026Test";
+        let hash = hash_password(password).expect("hash password");
+        assert!(hash.starts_with("$argon2id$v=19$"));
+        assert_ne!(hash, password);
+        assert!(verify_password(password, &hash).expect("verify password"));
+        assert!(!verify_password("Wrong#Password1", &hash).expect("reject wrong password"));
+        assert!(
+            verify_password("model-ferry-dummy-password", DUMMY_PASSWORD_HASH)
+                .expect("verify dummy password")
+        );
+    }
+}

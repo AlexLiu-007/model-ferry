@@ -1,172 +1,140 @@
-# REQ-003 验证报告（Dev 自验 / Handoff）
+# REQ-004 验证报告（Dev 自验 / Handoff）
 
 ## 环境
 
-- 分支：`feature/REQ-003`，基线 `develop @ a72850d`，BA 分配提交 `df5d940`
-- 工具链：rustc/cargo 1.97.1（`stable-x86_64-pc-windows-gnu`）；构建前 `PATH` 前置 `D:\ProgramData\msys64\mingw64\bin`
-- 构建缓存：`feature-REQ-003/target` 由 `code/target`（develop 的 warm 缓存，约 2.06 GB / 4905 文件）复制而来；未改 develop 的 `code/target`。首次构建因工作区路径不同重编译了本 workspace 成员与部分依赖，外部依赖命中缓存
-- 隔离 PostgreSQL：17.10，`D:\ProgramData\pgsql\bin`，数据目录 `.aw/tmp/REQ-003/dev-pg/data`，端口 **55473**（避开 5432/55472），`trust` 本地认证；自验后已停止并删除
-- 本机无 Docker、无 sccache/cargo-sweep（未启用，见未验证项）
-- 真实库 `model-ferry`：**本轮未连接、未读写**（未加载 `.aw/local/dev.env`），Post-merge 由 QA 按 README 重建
+- 分支：`feature/REQ-004`；基线 `develop @ 79493ef`，BA 分配提交 `e1d6a12`
+- 实现提交：`51d3680`（feature-meta/报告/状态由本文件所在提交记录，最终 HEAD 以 `git log -1` 为准）
+- 工具链：rustc/cargo 1.97.1；构建前 `PATH` 前置 `D:\ProgramData\msys64\mingw64\bin`
+- 隔离 PostgreSQL：17.10（`D:\ProgramData\pgsql\bin`），数据目录 `.aw/tmp/REQ-004/dev-pg/data`，端口 **55484**（避开 5432/55482），本地 trust 认证；验证后已停止并删除数据目录
+- 服务端口：主服务 `127.0.0.1:18086`，TTL=1 服务 `127.0.0.1:18087`
+- 真实库 `model-ferry`：**未连接、未读写**，未使用 `.aw/local/dev.env`，未在真实库创建任何种子/管理员/审计记录
+- 无 Docker/sccache/cargo-sweep，相关项未启用（见未验证项）
 
 ## 提交与改动范围
 
-| 提交 | 内容 | 文件 |
-|------|------|------|
-| `0aa97af` | BUG-004：构建跟踪 + 迁移后一致性校验 + 纯函数单测 | `crates/mf-store/build.rs`（新增 32 行）；`crates/mf-store/src/lib.rs`（+97/-4） |
-| `a3d1d6b` | BUG-005：LF 属性统一 + 工作区 renormalize | `.gitattributes`（新增 10 行）；index 中 0001/0002 blob 与基线一致，故仅新增属性文件，工作区 43 个原 CRLF 文本文件已按属性刷新为 LF |
-| `83a9160` | 迁移 0003 email | `backend/migrations/0003_admin_users_email.sql`（新增 4 行，427B，LF） |
-| `35bd654` | 文档与 CI | `README.md`（+54/-1）、`backend/README.md`（+4/-1）、`CHANGELOG.md`（+3）、`.github/workflows/ci.yml`（+12） |
-| 本报告提交 | feature-meta 追溯/报告/状态 | `feature-meta/{traceability,verification-report,status}.md` |
+| 提交 | 内容 | 主要文件 |
+|------|------|----------|
+| `51d3680` | 配置、种子、认证模块、admin 路由、错误包、测试辅助、文档与依赖 | `crates/mf-config/src/lib.rs`；`backend/src/modules/auth/*`；`backend/src/api/routes/admin/{mod,auth}.rs`；`backend/src/api/error.rs`；`backend/src/bootstrap/mod.rs`；`backend/tests/{http,shutdown}.rs`；`.env.example`、`README.md`、`CHANGELOG.md`、`Cargo.toml`、`backend/Cargo.toml`、`Cargo.lock` |
+| feature-meta 记录提交 | 本报告、追溯矩阵、状态 | `feature-meta/{traceability,verification-report,status}.md` |
 
-- 相对基线 `a72850d..HEAD` 无 `Cargo.toml`/`Cargo.lock` diff（0 行），无新依赖；`build.rs` 仅用 std。
-- `0001`/`0002` 相对基线 diff 0 行（index blob 未变，语义与字节均未改）；新增 `0003` 不含种子/登录逻辑。
-- 工作区与索引最终无 `0099_probe.sql`；新代码无解释性注释/TODO/FIXME/调试输出（build.rs 仅打印 `cargo:rerun-if-changed` 指令）。
+### 新增依赖（均为任务卡建议范围）
 
-## BUG-004 / AC-001：warm target 增量重编译与临时迁移
+- `argon2 0.5.3`（features `std`，启用默认 Argon2id/PHC/随机盐）
+- `jsonwebtoken 9.3.1`（HS256/Validation）
+- `chrono 0.4.46`（serde，时间与会话过期）
+- `backend/Cargo.toml` 直接依赖既有 workspace 的 `sqlx`、`thiserror`；`uuid` 增加既有 crate 的 `serde` feature（序列化响应 id）
+- Cargo.lock 已同步锁定；无 Redis、无新迁移、未修改 `0001~0003`
 
-1. `cargo build -p mf-admin`（warm1）：日志 `Compiling mf-store v0.1.0 (…feature-REQ-003\crates\mf-store)`、`Compiling mf-admin v0.1.0 (…feature-REQ-003\backend)`，`Finished dev profile … in 12.39s`，exit 0。
-2. 第二次 `cargo build -p mf-admin`（warm2）：`Finished … in 0.38s`，日志无 `Compiling mf-store`（build.rs 已执行，进入增量态）。
-3. 新增 `backend/migrations/0099_probe.sql`（`SELECT 1;` + LF，无 BOM），`git status --short` 仅显示该未跟踪文件；**不 clean、不改任何 `.rs`**，执行普通 `cargo build -p mf-admin`：日志含 `Compiling mf-store`、`Compiling mf-admin`，`Finished … in 5.32s`，exit 0。
-4. `mf_probe`（空库）执行 `target/debug/mf-admin.exe migrate`：exit 0；日志 `INFO mf_store: migration versions verified applied=[1, 2, 3, 99]`。`_sqlx_migrations` 查询：
+### 功能实现要点
 
-```text
- version | success
----------+---------
-       1 | t
-       2 | t
-       3 | t
-      99 | t
-```
+- `mf-config`：`JWT_SECRET` 必填且 ≥32 字符；`JWT_TTL_SECONDS` 默认 28800、必须 >0；`ADMIN_SEED_USERNAME/EMAIL/PASSWORD` 全有或全无、seed 密码 ≥8；`SecretString`/`AdminSeed` Debug 脱敏；错误信息含变量名。ALL 配置加载均 fail-fast。
+- `modules/auth`：`password.rs` Argon2id PHC hash/verify；`token.rs` HS256 JWT（`sub`/`jti`/`role`/`iat`/`exp`/`iss=model-ferry`，Validation 显式 HS256、leeway 0、required claims）；`repository.rs` 全部 SQL 通过传入的 `writer()` primary；`service.rs` 登录（用户名精确/邮箱大小写不敏感、未知账号 dummy Argon2、统一 401、禁用 403、session+success 审计事务、失败审计）、Bearer 鉴权（签名 + 会话 jti/未撤销/未过期 + 用户 active）、登出撤销当前会话 + 审计、seed 幂等；`dto.rs`/`error.rs` 响应与错误映射。
+- `api/routes/admin/auth.rs`：`POST /login`、`GET /me`、`POST /logout`（204），`AdminAuth` Bearer extractor 复用；挂载 `/api/admin/v1/auth`；未改 portal/gateway。
+- `bootstrap/mod.rs`：`serve` 在迁移步骤后调用 seed；`migrate` 不执行 seed。
+- 安全：登录请求 DTO 不实现 Debug、日志不打印 body/token；审计 detail 仅 identifier/reason/username/email 等；错误响应固定文案 + request_id，不泄露 SQL/堆栈；密码校验/哈希用 `spawn_blocking`，未知账号做 dummy Argon2 校验。
 
-5. 删除 `0099_probe.sql`，再执行普通 `cargo build -p mf-admin`：日志再次含 `Compiling mf-store`、`Compiling mf-admin`（4.99s），exit 0。新二进制对空库 `mf_probe_clean` migrate：exit 0，`applied=[1, 2, 3]`，`_sqlx_migrations` 仅 `1|t, 2|t, 3|t`，无 99。
-6. 最终 `git status --short` 干净，`backend/migrations` 仅 `0001_admin_foundation.sql`、`0002_schema_comments.sql`、`0003_admin_users_email.sql`；`git ls-files` 无 0099。
-7. Cargo 构建脚本输出（`target/debug/build/mf-store-*/output`）确认为当前绝对路径的目录、每个 `*.sql` 与 `build.rs` 输出 `cargo:rerun-if-changed`。
-
-原始日志：`.aw/tmp/REQ-003/dev-logs/warm1.log`、`warm2.log`、`probe-build.log`、`probe-migrate.log`、`restore-build.log`、`clean-migrate.log`。
-
-## BUG-004 / AC-002：迁移后一致性校验（实库级）
-
-- 纯函数单测：`verify_migration_state_reports_applied_unknown_and_missing_versions` PASS（1 条新增，覆盖全部应用 Ok、未知高版本 Err、内嵌缺失 Err、失败记录 Err）。
-- `mf_consistency_ok`：第一次 migrate exit 0，日志 `migration versions verified applied=[1, 2, 3]`；第二次 exit 0，无新增记录，三条仍 `success=t`。
-- `mf_consistency_unknown`：正常迁移后插入 `version=999, success=true` 记录，再 migrate → **exit 1**：
-
-```text
-fatal: database migration verification failed: embedded versions [1, 2, 3], applied versions [1, 2, 3, 999]; database has applied migrations unknown to this binary (binary is outdated): [999]
-```
-
-  说明：sqlx 0.8.6 的 `Migrator::run` 对未知已应用版本先返回 `VersionMissing(999)`；`apply_and_verify_migrations` 对该分支继续查询 `_sqlx_migrations` 并执行版本一致性校验，因此最终错误包含内嵌版本、已应用版本列表、未知版本 999 与“binary is outdated”，而不是只透传 sqlx 信息。
-
-- `mf_consistency_failed`：将 version 3 的 `success` 改为 `false` 后 migrate → **exit 1**，`fatal: database migration failed: migration 3 is partially applied; fix and remove row from _sqlx_migrations table`（由 sqlx dirty 检测先行失败，信息明确；未进入自定义校验）。
-- `mf_consistency_missing`：删除 version 3 记录后 migrate → **exit 1**，`fatal: database migration failed: while executing migration 3: error returned from database: column "email" of relation "admin_users" already exists`（重跑 0003 被拒，非静默成功；纯函数缺失分支由单测覆盖）。
-- 启动路径 TC-007：`mf_startup_bad`（含 999）以 `DB_AUTO_MIGRATE=true`、`HTTP_ADDR=127.0.0.1:18081` 启动 → 进程 10s 内自行 **exit 1**，输出同上面的 `database migration verification failed … 999`，18081 未监听。`mf_startup_ok`（空库）同样启动 → 存活，`/livez` 200、`/readyz` 200，库中 `1|t / 2|t / 3|t`。随后停止进程。
-
-原始日志：`.aw/tmp/REQ-003/dev-logs/consistency-*.log`、`startup-bad.{out,err}`、`startup-ok.{out,err}`。
-
-## BUG-005 / AC-003：LF 与语义不变
-
-- `.gitattributes`：`* text=auto eol=lf`；`*.sql/*.rs/*.toml/*.md/*.yml/*.yaml/*.json/*.sh text eol=lf`；`Dockerfile text eol=lf`（根与 `backend/Dockerfile` 均命中）。
-- `git check-attr text eol -- backend/migrations/000{1,2,3}*.sql`：三个均 `text: set`、`eol: lf`。
-- `git ls-files --eol -- backend/migrations`：
-
-```text
-i/lf    w/lf    attr/text eol=lf      backend/migrations/0001_admin_foundation.sql
-i/lf    w/lf    attr/text eol=lf      backend/migrations/0002_schema_comments.sql
-i/lf    w/lf    attr/text eol=lf      backend/migrations/0003_admin_users_email.sql
-```
-
-- 工作区逐字节统计（0x0D0A 计数与孤立 CR）：0001 `CRLF=0 loneCR=0 bytes=915`；0002 `CRLF=0 loneCR=0 bytes=2908`；0003 `CRLF=0 loneCR=0 bytes=427`；均以 LF 结尾。
-- 新 clone `.aw/tmp/REQ-003/eol-clone`（`git clone --no-hardlinks`，设 `core.autocrlf=true`，删除三个 `.sql` 后 `git checkout -- backend/migrations` 强制重新 checkout）：三个文件 `CRLF=0`，字节数 915/2908/427，`git ls-files --eol` 均 `i/lf w/lf`。
-- `git diff --ignore-cr-at-eol a72850d..HEAD -- backend/migrations/0001… 0002…` 输出 0 行；原始 diff 亦 0 行；blob 与基线一致：0001 `239f23c631446eca26e25919ed923182228078ba`、0002 `3455806a5d3ec79d3f235f1ffeccf1fc12cc2950`；0003 在基线不存在。
-- CI 行尾步骤逻辑在 clone 中用 msys bash 实跑：干净树输出 `migration files use LF line endings`（0）；向 0003 追加 CRLF 字节后 `git ls-files --eol` 显示 `w/mixed`，`git grep -IlF $'\r'` 命中文件，步骤 `exit 1`；`git checkout` 还原后回到 0。说明 `w/crlf` 与原始 CR 字节两层检查均有效。
-
-## 迁移 0003 / AC-006：email 字段（隔离 PG）
-
-SQL 正文（LF，4 条语句，无额外 DDL）：
-
-```sql
-ALTER TABLE public.admin_users ADD COLUMN email text NOT NULL;
-ALTER TABLE public.admin_users ADD CONSTRAINT admin_users_email_shape_check CHECK (email ~ '^\S+@\S+$');
-CREATE UNIQUE INDEX admin_users_email_lower_key ON public.admin_users (lower(email));
-COMMENT ON COLUMN public.admin_users.email IS '管理员邮箱：原样保留输入的大小写；用于登录、通知与找回密码；唯一性比较不区分大小写';
-```
-
-1. **fresh**：空库 `mf_email_fresh` 执行 `mf-admin migrate` → exit 0，日志 `applied=[1, 2, 3]`；`_sqlx_migrations`：`1|t|admin foundation`、`2|t|schema comments`、`3|t|admin users email`。
-2. **升级**：`mf_email_upgrade` 与 `mf_email_upgrade_probe` 先手工执行 LF 的 0001/0002，并按 LF 文件 SHA-384 写入 version 1/2 的 `success=true` 记录。`mf_email_upgrade_probe` 迁移前：记录仅 `1,2`，`admin_users` 的 email 列计数 **0**；`mf-admin migrate` → exit 0，日志 `applied=[1, 2, 3]`，只新增 version 3；迁移后记录 `1|t / 2|t / 3|t`，email 列计数 1、带列注释的 email 属性计数 1。`mf_email_upgrade` 的 version 1/2 checksum 与迁移前写入值一致，version 3 checksum `1a1afc36…` 与 LF 文件一致。
-3. **列属性**：`information_schema.columns` → `column_name=email, data_type=text, is_nullable=NO, column_default=<none>`。
-4. **索引**：`CREATE UNIQUE INDEX admin_users_email_lower_key ON public.admin_users USING btree (lower(email))`。
-5. **CHECK**：`admin_users_email_shape_check` → `CHECK ((email ~ '^\S+@\S+$'::text))`。
-6. **注释回读**：`管理员邮箱：原样保留输入的大小写；用于登录、通知与找回密码；唯一性比较不区分大小写`（逐字符与要求一致，UTF-8 正常）。
-7. **原样回存（事务内，已回滚）**：
-   - `Admin@Example.com` → 回查 `Admin@Example.com`，`exact_case_preserved=t`，`lower_matches=t`；
-   - `User.Name+Tag@Sub.Example.COM` → 回查 `User.Name+Tag@Sub.Example.COM`，`exact_case_preserved=t`。
-8. **负向（各自事务，ON_ERROR_STOP=1，均被数据库拒绝且未残留数据）**：
-
-| 用例 | email 值 | 结果 |
-|------|----------|------|
-| 大小写不同重复（第二条） | `admin@example.com`（已有 `Admin@Example.com`） | exit 1，SQLSTATE `23505`，`admin_users_email_lower_key` |
-| 精确重复（第二条） | `Admin@Example.com` | exit 1，`23505`，`admin_users_email_lower_key` |
-| 空串 | `''` | exit 1，`23514`，`admin_users_email_shape_check` |
-| 纯空格 | `'   '` | exit 1，`23514` |
-| 前导空格 | `' Admin@Example.com'` | exit 1，`23514` |
-| 内部 Tab | `E'a\tb@example.com'` | exit 1，`23514` |
-| 纯 Tab | `E'\t'` | exit 1，`23514` |
-| 尾随换行 | `E'a@b.example\n'` | exit 1，`23514` |
-| 内部换行 | `E'a@b.example\nc'` | exit 1，`23514` |
-| 无 `@` | `'admin.example.com'` | exit 1，`23514` |
-| 本地部分为空 | `'@example.com'` | exit 1，`23514` |
-| 域名部分为空 | `'admin@'` | exit 1，`23514` |
-| NULL | `NULL` | exit 1，`23502`，not-null |
-| 省略 email 列 | 未提供 | exit 1，`23502`，not-null |
-
-9. 全部回滚后 `select count(*) from admin_users` = **0**；唯一索引、CHECK 约束、中文注释仍各存在（1/1/1）。
-10. **checksum 与 LF 文件 SHA-384 逐条一致**（fresh 库 `_sqlx_migrations` vs `Get-FileHash`/SHA384 计算值）：
-
-| version | checksum（hex） |
-|---------|-----------------|
-| 1 | `fd30240312765cc3ee7bcfceee881de9e40ff296eb8abbee1cde9d18431a73af129d71a7ca702ec592d751c23804f3e9` |
-| 2 | `83d3ace64d739594b987b2b51e7c6ecf506a334ff1ba0a979f046042593ca5c058d4b8f9c68cba572dd500c388d5fa06` |
-| 3 | `1a1afc368df217be00958010460e6d708eef17db2161192f8b3c11ffaad32339d58fc018f8a768fd3eee3a423236d4d5` |
-
-11. **注释完整性**：表注释 3/3（`admin_sessions`、`admin_users`、`audit_logs` 均非空）；列注释 `admin_sessions 6/6`、`admin_users 9/9`（原 8 列 + email）、`audit_logs 9/9`，合计 **24/24**。
-
-## 快速门禁（feature-REQ-003 根目录）
+## 快速门禁（feature-REQ-004 根目录）
 
 | 命令 | exit | 结果 |
 |------|------|------|
-| `cargo fmt --check` | 0 | 通过 |
-| `cargo clippy --workspace --all-targets -- -D warnings` | 0 | 通过，日志无 warning/error |
-| `cargo build --workspace` | 0 | 通过 |
-| `cargo test --workspace` | 0 | **5 passed / 0 failed**（http 2、shutdown 1、mf-store 2，其中新增 1） |
-| `git diff --check` | 0 | 通过（提交前对工作区 diff 与各提交均无空白错误） |
-| `git diff a72850d..HEAD -- Cargo.toml Cargo.lock '*/Cargo.toml' '*/*/Cargo.toml'` | 0 | 输出 0 行，无依赖变更 |
+| `cargo fmt --check` | 0 | PASS |
+| `cargo clippy --workspace --all-targets -- -D warnings` | 0 | PASS，0 warning/error |
+| `cargo build --workspace` | 0 | PASS |
+| `cargo test --workspace` | 0 | **9 passed / 0 failed**（新增 4 + 既有 5） |
+| `git diff --check` | 0 | PASS |
 
-测试明细：
+新增自动化测试 **4** 条（上限 4）：
 
-```text
-backend/tests/http.rs       error_envelope_and_request_id_propagation ... ok
-backend/tests/http.rs       livez_ok_and_readyz_unavailable_without_database ... ok
-backend/tests/shutdown.rs   shutdown_timeout_starts_only_after_signal ... ok
-mf-store src/lib.rs         tests::verify_migration_state_reports_applied_unknown_and_missing_versions ... ok  (新增)
-mf-store src/lib.rs         tests::writer_and_reader_targets ... ok
-```
+1. `crates/mf-config/src/lib.rs::tests::jwt_and_seed_configuration_is_validated`：secret 缺失/31 字符、默认 TTL、TTL=0、部分 seed、短 seed 密码、完整 seed、Debug 脱敏。
+2. `backend/src/modules/auth/password.rs::tests::argon2id_hashes_and_verifies_passwords`：Argon2id PHC 前缀、非明文、正确/错误密码、dummy hash 有效。
+3. `backend/src/modules/auth/token.rs::tests::jwt_round_trip_rejects_expired_and_tampered_tokens`：三段 JWT/claims/iss/ttl、签发校验、篡改签名、错密钥、过期。
+4. `backend/src/modules/auth/error.rs::tests::seed_decision_and_error_mapping`：seed 决策四种组合、五类业务错误映射。
 
-测试预算：新增 **1** 条（上限 2；任务卡要求 1 条纯函数单测覆盖三类差异）；既有 4 条全绿。全量 `cargo test --workspace` 已在本任务卡要求下执行（28s，含编译与运行）。门禁日志：`.aw/tmp/REQ-003/dev-logs/{fmt,clippy,build,test}.log`。
+既有 5 条：`mf-store` 2、`backend/tests/http.rs` 2、`backend/tests/shutdown.rs` 1；测试辅助已注入测试用 `JWT_SECRET`，默认不依赖真实 DB。门禁日志：`.aw/tmp/REQ-004/dev-logs/{fmt,clippy,build,test,diff-check,test-list}.log`。
+
+## 隔离 PostgreSQL e2e（全部 PASS）
+
+脚本：`.aw/tmp/REQ-004/e2e.ps1`（临时、未入库）；完整证据：`.aw/tmp/REQ-004/dev-logs/e2e-evidence.txt`。
+
+### AC-001 / TC-001、TC-002：配置与种子
+
+- 缺 `JWT_SECRET`：exit 1，输出含 `JWT_SECRET`；31 字符 secret：exit 1，含 `JWT_SECRET`；`JWT_TTL_SECONDS=0`：exit 1，含 `JWT_TTL_SECONDS`；仅配置两个 seed 变量：exit 1，输出同时包含三个 `ADMIN_SEED_*` 变量名。日志：`config-{jwt-missing,jwt-short,ttl-zero,seed-partial}.log`。
+- `mf-admin migrate`（带完整 seed 变量）：exit 0；`_sqlx_migrations=1:true,2:true,3:true`；`admin_users=0`、`admin_seeded=0`，证明 migrate 不 seed。
+- 首次 `serve`（空库 + 完整 seed）：`admin_users=1|admin|Admin@Example.com|admin|active|$argon2id$|false|true`（role=admin、status=active、email 原样大小写、密码非明文且 Argon2id PHC）；`admin_seeded=1`，detail=`{"email": "Admin@Example.com", "username": "admin"}`；`/livez`、`/readyz` 200。
+- 同库再次 serve：`admin_users=1`、`admin_seeded=1`，日志 `admin seed skipped: admin_users already contains a user`；改 `ADMIN_SEED_EMAIL=Other@Example.com` 再启动仍为 `1|Admin@Example.com`，未覆盖原账号。
+- 未配置 seed 的空库：`admin_users=0`、`audit_logs=0`，日志 `admin seed skipped: ADMIN_SEED_* is not configured`。
+
+### AC-002 / TC-003、TC-004：登录、会话与审计
+
+- 用户名 + 正确密码：200；`access_token` 为三段 JWT；`token_type=Bearer`；`expires_in=28800`；`user` 含 id/username/email/display_name/role，email=`Admin@Example.com`。
+- 邮箱大小写变体 `aDmIn@ExAmPlE.CoM` + 正确密码：200，响应 email 原样为 `Admin@Example.com`；两次 jti 不同。
+- JWT claims：`iss=model-ferry`、`role=admin`、`sub/jti` 均为 UUID、`exp-iat=28800`。
+- 数据库会话：`2|2|2|28799|28800`（2 行、jti 唯一、均未撤销、`expires_at≈now+28800s`）；两条 `token_jti` 与 claims `jti` 一一对应。
+- `login_success` 审计 2 条：`request_id=req-login-user,req-login-email`，detail 不含密码。
+- 错误密码：401 `invalid_credentials`；未知账号：401 `invalid_credentials`，code/message 完全一致。
+- 禁用账号（正确密码）：403 `account_disabled`，测试后已恢复 active。
+- `{}`、缺 `password`、空 identifier/password、非法 JSON：均 400 `invalid_request`，统一错误包 request_id 与响应头一致。
+- `login_failed` 审计 3 条，reasons=`bad_password,disabled,unknown_account`，detail 均含 identifier，不含测试密码/错误密码。
+
+### AC-003 / TC-005：`/me` 与 Bearer 鉴权
+
+- 有效 token `GET /me`：200，返回 username/email（原样）/role/status/created_at；request_id 回显。
+- 无 Authorization、伪造签名、`Bearer nonsense`：均 401 `unauthorized` 统一错误包，request_id 回显。
+- 账号改为 disabled 后既有 token `/me`：401 `unauthorized`，恢复 active。
+- `JWT_TTL_SECONDS=1` 登录（expires_in=1），等待 2 秒后 `/me`：401 `unauthorized`（JWT exp 与 DB session 过期双重校验）。
+
+### AC-004 / TC-006：登出与多会话
+
+- A login 两次得到 A/B；A logout：**204**；A 的 `revoked_at` 非空。
+- A 撤销后 `/me` 401 `unauthorized`；重复 logout 401。
+- A 登出后 B `/me` 200（另一会话不受影响）；B logout 204 后 B `/me` 401。
+- `logout` 审计 2 条：actor_id 非空，request_id=`req-logout-a-post,req-logout-b-post`，无 token/密码。
+
+### AC-005 / TC-007：安全与脱敏
+
+- `password_hash`：`$argon2id$` PHC、不等于明文、不含明文。
+- `audit_logs.detail`：无 password/access_token/token 字段，无测试密码/错误密码/JWT secret 值（均 0 行）。
+- e2e 阶段扫描服务 stdout/stderr 等 **19** 个日志文件，按测试密码、JWT secret、三个完整 token grep：**0 命中**；收尾门禁日志生成后复扫 **22** 个 `.out/.err/.log` 文件，按测试密码、错误密码、JWT secret、JWT 或 `access_token` 特征检查：**0 命中**（`security-grep.txt`）。
+- 错误响应无 postgres/panic/stack/SQL/密钥/密码；错误与成功响应均回显 `x-request-id`，错误 body `request_id` 与响应头一致。
+
+### 端到端清理
+
+- 主服务、TTL 服务、所有 seed 启动进程均已停止；隔离 PostgreSQL 已 `pg_ctl stop -m fast`；`.aw/tmp/REQ-004/dev-pg` 已删除。
+- 验证后检查：`mf-admin` 进程 0、`postgres` 进程 0、端口 55484/18086/18087 无监听、`dev-pg` 不存在。
+- 保留证据日志：`.aw/tmp/REQ-004/dev-logs/`（含 `e2e-evidence.txt`、`security-grep.txt`、各服务日志、门禁日志）。
+
+## 静态核对 / 文档
+
+- `git diff 79493ef..HEAD -- backend/migrations` 输出为空；`backend/migrations` 仍仅 0001/0002/0003 三个文件；未新增迁移。
+- `backend/src/api/routes/{portal,gateway}` 相对基线无 diff；`/livez`、`/readyz` 健康检查保持原行为；现有 http/shutdown 测试 PASS。
+- 路由仅新增 `/api/admin/v1/auth/{login,logout,me}`，`admin::router` 通过 `/auth` 挂载。
+- `.env.example` 增加 `JWT_SECRET`（占位）、`JWT_TTL_SECONDS=28800`、`ADMIN_SEED_USERNAME/EMAIL/PASSWORD`（空占位）；README 环境变量表、认证 API、种子管理员、错误码、登出 204 约定已同步；CHANGELOG Unreleased 已记录。
+- 新增依赖仅 argon2/jsonwebtoken/chrono 及既有 workspace 直接依赖/feature；无 Redis、无其他越界依赖。
+- 新增代码无解释性注释/TODO/FIXME/调试输出；`cargo fmt`/clippy 全绿。
+
+## 偏离 / 需要知晓点
+
+1. `JWT_SECRET` 为全局配置，`migrate` 子命令也要求提供（任务卡/需求配置为必填；QA TC-002 已按此设置），但 `migrate` 不执行 seed。
+2. 登出成功响应固定为 **204 No Content**（README 已明确），符合 acceptance 的 200/204 之一。
+3. `ADMIN_SEED_PASSWORD` 在配置层增加最低 8 字符校验（需求明确密码最小 8 位），以 `ADMIN_SEED_PASSWORD` 变量名提示。
+4. 登录失败审计对未知账号/错误密码/禁用账号写 `login_failed`；disabled 的 `actor_id` 为 NULL（未认证），`target_id` 记录已知账号 id，detail 只含 identifier/reason。
+5. 未知账号执行已验证有效的 dummy Argon2 PHC 校验，降低账号枚举时序差异；非 acceptance 强制项。
 
 ## 未验证项 / 风险
 
-1. **真实库 `model-ferry` 迁移基线重建（AC-004 / TC-005）未执行**：Dev 未连接真实库；旧库仍记录 CRLF 字节 checksum，不能直接用 LF 二进制升级。Post-merge QA 必须按 README：确认三表均 0 行 → `pg_dump -Fc` 备份 → `DROP TABLE audit_logs, admin_sessions, admin_users, _sqlx_migrations CASCADE` → `cargo clean -p mf-store` + `cargo build -p mf-admin` → migrate → 核对 1/2/3 success、checksum 与 LF 文件一致、表注释 3/3、列注释 24/24、`/readyz` 200；失败用 `pg_restore --clean --if-exists` 回滚。本分支代码/文档不自动执行破坏性 SQL。
-2. **远程 Linux CI 未执行**：本机仅用 msys bash 在 clone 中实跑 CI 行尾步骤（干净树通过、注入 CRLF 后 exit 1、还原后通过）。GitHub Actions 的 Linux checkout/构建/测试与行尾步骤待推送后验证；本机没有 Docker，Dockerfile 未构建。
-3. **sccache / cargo-sweep 不可用**：构建未启用 wrapper，也未运行 sweep；直接使用复制的 develop warm target。属环境缺项，不影响功能结论。
-4. **“失败记录”与“缺失记录”的 DB 级错误来自 sqlx 先行失败**：`success=false` 时 sqlx 返回 dirty 错误；删除已应用 version 3 后 sqlx 重跑 DDL 因列已存在报错；两者均明确非 0（符合 TC-002 底线），但错误文案不是自定义校验文案；自定义 `verify_migration_state` 的 failed/missing 分支由纯函数单测覆盖。
-5. **下游 REQ-004 注意**：唯一索引是表达式索引 `lower(email)`，`ON CONFLICT (email)` 不会匹配它；登录/注册需以 `lower(email)=lower($1)` 查询并处理 `admin_users_email_lower_key` 冲突（或使用匹配的推断目标），应用层仍需做完整邮箱格式校验。`CHECK` 仅保证 `^\S+@\S+$` 基本形状（本地/域名非空、无任何空白）。本 REQ 未写种子、登录、通知或找回密码逻辑，既有种子 SQL 若插入 `admin_users` 必须补 email（本分支无种子文件）。
-6. **PostgreSQL `\S` 语义**：已在 PG 17.10 实测空格、前导空格、Tab、纯 Tab、尾随/内部换行、空串、缺 `@`、空本地/域名均被 `admin_users_email_shape_check` 拒绝；其他 Unicode 空白字符未逐一测试，按 ARE `\S` 属于空白类应同样拒绝。
+1. **真实库 `model-ferry` 未验证**：Dev 未连接/未写入真实库；所有 DB 行为仅在隔离 PG 17.10 验证。QA 应在自己的隔离库（按 TC-001~TC-007）复验，避免生产/真实库管理员数据污染。
+2. **远程 Linux CI、Docker 未执行**：本机无 Docker；GitHub Actions 待推送后验证。Windows GNU 下 fmt/clippy/build/test 已全绿。
+3. **sccache / cargo-sweep 未启用**：环境无该工具，未运行 sweep；不影响本次功能与门禁结论。
+4. **并发/压力测试未做**：登录/登出顺序路径已覆盖；seed 使用事务 advisory lock + 空表复查防多副本竞态，但未做多进程并发 seed 压力测试。登录失败限速/锁定按 D5 不在本 REQ。
+5. **审计失败策略**：登录成功的 session+审计在同一事务，审计失败会回滚登录；登录失败审计为 best-effort（写失败只记录脱敏错误日志，仍返回统一认证失败），故障注入未测。
+6. **未覆盖范围**：刷新令牌、记住我、找回密码、OAuth/SSO、MFA、登录限速均不在本 REQ。
+7. **时间敏感用例**：TTL=1 等待 2 秒的 e2e 已 PASS；若 CI 时钟漂移异常，QA 可复用/直接构造过期 JWT 单测覆盖。
 
 ## Handoff
 
-- 状态：**开发完成（待 QA Pre-merge）**；未 push、未 merge、未改 BA 文档与状态、未触碰其他 worktree、未运行 msg/watch/claim。
-- 分支 HEAD：实现提交 `0aa97af` → `a3d1d6b` → `83a9160` → `35bd654` → feature-meta 记录提交（以 `git log -1` 为准）。
-- 必读入口：`crates/mf-store/build.rs`、`crates/mf-store/src/lib.rs`（`StoreError::MigrationVerification`、`run_migrations`、`apply_and_verify_migrations`、`verify_migration_state` 及单测）、`backend/migrations/0003_admin_users_email.sql`、`.gitattributes`、`.github/workflows/ci.yml`、`README.md`「迁移」节、`backend/README.md`、`CHANGELOG.md`、`feature-meta/traceability.md`。
-- 建议 QA Pre-merge 复核：TC-001（warm target + 临时 0099 重编译/还原，务必再次确认最终无 0099）、TC-002（正常/未知 999/失败/缺失）、TC-003（clone 字节与语义 diff）、TC-004（fresh/升级 + 原样大小写 + 大小写不敏感唯一 + 空白/Tab/换行/NULL 拒绝 + 注释 24/24）、TC-006（门禁与文档/CI 静态核对）、TC-007（启动路径 fail-fast）。
-- Post-merge QA：TC-005 真实库备份后重建（AC-004），并推送后观察远程 Linux CI 行尾步骤及完整门禁。
-- 环境清理：隔离 PG 已 `pg_ctl stop -m fast`，`.aw/tmp/REQ-003/dev-pg` 已删除；无残留 `mf-admin`/临时 postgres 进程。保留了 `.aw/tmp/REQ-003/dev-logs`（日志证据）与 `.aw/tmp/REQ-003/eol-clone`（clone 验证产物），均在 `.aw/tmp` 未入库；`feature-REQ-003/target` 为 gitignore 的本地构建缓存，可保留供 QA 复用或回收 worktree 时一并删除。
+- 状态：**开发完成（待 QA Pre-merge）**；未 push、未 merge、未改 BA 文档或 BA 状态、未触碰其他 worktree、未运行 msg/watch/claim。
+- 分支：`feature/REQ-004`；实现提交 `51d3680`，最终 HEAD 以 `git log -1` 为准。
+- 必读入口：`backend/src/modules/auth/{service,repository,password,token,dto,error}.rs`、`backend/src/api/routes/admin/auth.rs`、`crates/mf-config/src/lib.rs`、`backend/src/bootstrap/mod.rs`、`README.md`「管理员认证 API」、`.env.example`、`CHANGELOG.md`。
+- 建议 QA 复核：TC-001（配置 fail-fast）、TC-002（seed 创建/幂等/跳过/改 seed/migrate 不 seed/Argon2 PHC）、TC-003（用户名与邮箱变体登录/session/JWT/审计）、TC-004（401 统一/403/400/失败审计）、TC-005（me/缺失/伪造/过期/撤销/禁用）、TC-006（logout 204/撤销/重复 401/另一会话/审计）、TC-007（日志/审计/响应 grep）、TC-008（门禁/迁移/接口面/文档）。
+- 快速门禁：`cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo build --workspace`、`cargo test --workspace`、`git diff --check` 全 exit 0。
+- 环境清理：无残留 `mf-admin`/临时 PostgreSQL；`dev-pg` 已删除，日志保留在 `.aw/tmp/REQ-004/dev-logs/`。
