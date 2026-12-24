@@ -5,3 +5,7 @@
 
 pub mod admin_users;
 pub mod auth;
+pub mod common;
+pub mod tenants;
+pub mod users;
+pub mod wallets;
