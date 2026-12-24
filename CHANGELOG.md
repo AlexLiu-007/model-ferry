@@ -57,6 +57,9 @@
 
 ### Fixed
 
+- BUG-021: portal recharge submission raised its request body limit to 12 MiB (`DefaultBodyLimit` scoped to the `/api/portal/v1/recharge-orders` router), so a decoded 2 MiB attachment (base64 ≈2.8 MiB) and three attachments per order pass HTTP; the per-file 2 MiB size check still returns `400 invalid_request` for larger files. `backend/README.md` documents the 12 MiB body limit versus the 2 MiB per-file limit, and a unit test asserts the limit covers `3 × 2 MiB` after base64 expansion.
+- BUG-022: portal session auth now distinguishes 401 from 403 — missing/invalid token, missing/revoked/expired session return `401 unauthorized`; a valid session whose user is `disabled` returns `403 account_disabled`; a valid session whose tenant is `disabled` returns `403 forbidden` (previously the JOIN filtered inactive entities and returned 401). `POST /api/portal/v1/auth/logout` keeps working for disabled users via a session-only extractor (`PortalSessionAuth`), and `backend/README.md`/root `README.md` document the semantics.
+
 - BUG-001: the shutdown timeout now starts only after Ctrl+C/SIGTERM; a running server no longer exits on its own. Drain timeout is configurable (`SHUTDOWN_TIMEOUT_SECS`, default 25s) and a timed-out drain still exits 0.
 - BUG-002: `.dockerignore` excludes `.env` and `.env.*` (keeping `!.env.example`) so local credentials never enter the Docker build context.
 - BUG-003: top-level fatal errors render the source chain once with credentials redacted instead of repeating the same message.

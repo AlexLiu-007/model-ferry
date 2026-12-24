@@ -298,3 +298,38 @@ async fn tenant_user_wallet_routes_require_active_admin() {
         );
     }
 }
+
+#[tokio::test]
+async fn portal_routes_reject_missing_or_invalid_tokens_with_unauthorized() {
+    let app = test_app();
+    for (method, uri) in [
+        ("GET", "/api/portal/v1/recharge-orders"),
+        ("POST", "/api/portal/v1/recharge-orders"),
+        (
+            "GET",
+            "/api/portal/v1/recharge-orders/00000000-0000-0000-0000-000000000000",
+        ),
+        ("POST", "/api/portal/v1/auth/logout"),
+        ("GET", "/api/portal/v1/auth/me"),
+    ] {
+        for authorization in [None, Some("Bearer not-a-valid-token")] {
+            let mut builder = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("content-type", "application/json");
+            if let Some(value) = authorization {
+                builder = builder.header("authorization", value);
+            }
+            let request = builder
+                .body(Body::from("{}"))
+                .expect("build portal request");
+            let response = app.clone().oneshot(request).await.expect("portal response");
+            assert_eq!(
+                response.status(),
+                StatusCode::UNAUTHORIZED,
+                "{method} {uri} {authorization:?}"
+            );
+            assert_eq!(body_json(response).await["error"]["code"], "unauthorized");
+        }
+    }
+}

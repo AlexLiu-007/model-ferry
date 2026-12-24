@@ -7,10 +7,11 @@ use crate::modules::recharge::dto::{
     content_disposition, CreateRechargeOrderRequest, PortalListOrdersQuery,
 };
 use crate::modules::recharge::service::RechargeService;
+use crate::modules::recharge::validation::MAX_RECHARGE_BODY_BYTES;
 use crate::state::AppState;
 use axum::body::Body;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
-use axum::extract::{Extension, Json, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Extension, Json, Path, Query, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -22,6 +23,7 @@ pub fn router() -> Router<AppState> {
         .route("/", get(list).post(create))
         .route("/{id}", get(detail))
         .route("/{id}/attachments/{attachment_id}", get(download))
+        .layer(DefaultBodyLimit::max(MAX_RECHARGE_BODY_BYTES))
 }
 
 async fn create(

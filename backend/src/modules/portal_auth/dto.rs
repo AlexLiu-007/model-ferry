@@ -100,6 +100,7 @@ pub struct AuthenticatedPortalUser {
     pub email: String,
     pub display_name: String,
     pub role: String,
+    pub user_status: String,
     pub tenant_name: String,
     pub tenant_slug: String,
     pub tenant_status: String,

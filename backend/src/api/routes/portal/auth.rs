@@ -19,11 +19,12 @@ use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
-use std::future::Future;
 use std::sync::Arc;
 use uuid::Uuid;
 
 pub struct PortalAuth(pub AuthenticatedPortalUser);
+
+pub struct PortalSessionAuth(pub AuthenticatedPortalUser);
 
 pub fn router(
     registration_limiter: Arc<RateLimiter>,
@@ -155,7 +156,7 @@ async fn logout(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    auth: PortalAuth,
+    auth: PortalSessionAuth,
 ) -> Response {
     let service = PortalAuthService::new(&state);
     match service.logout(&auth.0, &request_id.0, client_ip.0).await {
@@ -167,26 +168,47 @@ async fn logout(
 impl FromRequestParts<AppState> for PortalAuth {
     type Rejection = Response;
 
-    fn from_request_parts(
+    async fn from_request_parts(
         parts: &mut Parts,
         state: &AppState,
-    ) -> impl Future<Output = Result<Self, Self::Rejection>> + Send {
-        let request_id = parts
-            .extensions
-            .get::<RequestId>()
-            .map(|request_id| request_id.0.clone())
-            .unwrap_or_else(|| Uuid::new_v4().to_string());
-        let token = bearer_token(&parts.headers);
-        let state = state.clone();
-        async move {
-            let Some(token) = token else {
-                return Err(PortalError::Unauthorized.into_response(&request_id));
-            };
-            let service = PortalAuthService::new(&state);
-            match service.authenticate(&token).await {
-                Ok(user) => Ok(PortalAuth(user)),
-                Err(error) => Err(error.into_response(&request_id)),
-            }
-        }
+    ) -> Result<Self, Self::Rejection> {
+        extract_portal_user(parts, state, false)
+            .await
+            .map(PortalAuth)
     }
+}
+
+impl FromRequestParts<AppState> for PortalSessionAuth {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        extract_portal_user(parts, state, true)
+            .await
+            .map(PortalSessionAuth)
+    }
+}
+
+async fn extract_portal_user(
+    parts: &Parts,
+    state: &AppState,
+    session_only: bool,
+) -> Result<AuthenticatedPortalUser, Response> {
+    let request_id = parts
+        .extensions
+        .get::<RequestId>()
+        .map(|request_id| request_id.0.clone())
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    let Some(token) = bearer_token(&parts.headers) else {
+        return Err(PortalError::Unauthorized.into_response(&request_id));
+    };
+    let service = PortalAuthService::new(state);
+    let result = if session_only {
+        service.authenticate_session(&token).await
+    } else {
+        service.authenticate(&token).await
+    };
+    result.map_err(|error| error.into_response(&request_id))
 }

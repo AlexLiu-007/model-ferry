@@ -254,7 +254,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 
 ## 门户 API（`/api/portal/v1`）
 
-门户面由租户用户使用，与管理端账号/会话完全隔离：admin JWT（`role=admin|super_admin`）调用门户接口返回 `401 unauthorized`，门户 JWT（`role=owner|member`）调用管理端接口同样返回 `401 unauthorized`。门户令牌沿用 `JWT_SECRET`（HS256、`iss=model-ferry`），会话落在 `portal_sessions`，校验时要求会话未撤销未过期、用户与租户均为 `active`。
+门户面由租户用户使用，与管理端账号/会话完全隔离：admin JWT（`role=admin|super_admin`）调用门户接口返回 `401 unauthorized`，门户 JWT（`role=owner|member`）调用管理端接口同样返回 `401 unauthorized`。门户令牌沿用 `JWT_SECRET`（HS256、`iss=model-ferry`），会话落在 `portal_sessions`。已认证端点的 401/403 语义：令牌缺失/无效、jti 无会话、会话已撤销或过期 → `401 unauthorized`；会话有效但用户被禁用 → `403 account_disabled`；会话有效但租户被禁用 → `403 forbidden`；`POST /auth/logout` 允许被禁用的用户撤销自身会话。
 
 公开端点（无需令牌）：
 
@@ -312,6 +312,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 - 钱包写入只经 `modules/wallets/ledger.rs::append_entry`；审核与调账均在单个事务内完成订单/钱包/账本/审计，保持 `wallets.balance = SUM(quota_ledger.amount)`。
 - 审计动作：`recharge_submitted`（portal）、`recharge_approved`、`recharge_rejected`（`target_type='recharge_order'`）、`wallet_adjusted`（`target_type='wallet'`），均带 `request_id` 与来源 `ip_address`；`detail` 不含附件内容。
 - 附件下载需鉴权并流式返回 PG 中的字节；附件元数据可公开给有权限的调用方，但内容不进入列表、审计或日志。
+- 请求体上限：充值提交路由局部放宽到 12 MiB（3 个附件 × 2 MiB 解码后经 base64 膨胀 ≈8 MiB 加 JSON 开销），单文件解码后仍受 2 MiB 校验；其它路由保持 axum 默认 2 MiB。
 
 ## 优雅停机
 

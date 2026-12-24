@@ -26,6 +26,7 @@ pub struct PortalSessionRow {
     pub email: String,
     pub display_name: String,
     pub role: String,
+    pub user_status: String,
     pub tenant_name: String,
     pub tenant_slug: String,
     pub tenant_status: String,
@@ -54,21 +55,20 @@ pub async fn find_user_by_email(
     .await
 }
 
-pub async fn find_active_session(
+pub async fn find_session(
     pool: &PgPool,
     token_jti: &str,
     user_id: Uuid,
 ) -> Result<Option<PortalSessionRow>, sqlx::Error> {
     sqlx::query_as::<_, PortalSessionRow>(
         "SELECT s.id AS session_id, s.token_jti, u.id AS user_id, u.tenant_id, u.email, \
-                u.display_name, u.role, t.name AS tenant_name, t.slug AS tenant_slug, \
-                t.status AS tenant_status \
+                u.display_name, u.role, u.status AS user_status, t.name AS tenant_name, \
+                t.slug AS tenant_slug, t.status AS tenant_status \
          FROM portal_sessions s \
          JOIN users u ON u.id = s.user_id \
          JOIN tenants t ON t.id = u.tenant_id \
          WHERE s.token_jti = $1 AND s.user_id = $2 \
            AND s.revoked_at IS NULL AND s.expires_at > now() \
-           AND u.status = 'active' AND t.status = 'active' \
          LIMIT 1",
     )
     .bind(token_jti)

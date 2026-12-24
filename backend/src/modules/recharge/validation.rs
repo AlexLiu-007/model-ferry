@@ -5,6 +5,8 @@ use base64::Engine;
 pub const MAX_ORDER_AMOUNT: i64 = 1_000_000_000_000;
 pub const MAX_ATTACHMENTS: usize = 3;
 pub const MAX_ATTACHMENT_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_RECHARGE_BODY_BYTES: usize = 12 * 1024 * 1024;
+pub const BODY_LIMIT_MARGIN_BYTES: usize = 64 * 1024;
 pub const MAX_TRANSFER_REF_CHARS: usize = 128;
 pub const MAX_REMARK_CHARS: usize = 500;
 pub const MAX_FILE_NAME_CHARS: usize = 128;
@@ -106,6 +108,11 @@ pub fn decode_attachments(inputs: &[AttachmentInput]) -> Option<Vec<DecodedAttac
             })
         })
         .collect()
+}
+
+pub fn body_limit_sufficient() -> bool {
+    let base64_bytes = MAX_ATTACHMENTS * MAX_ATTACHMENT_BYTES.div_ceil(3) * 4;
+    MAX_RECHARGE_BODY_BYTES >= base64_bytes + BODY_LIMIT_MARGIN_BYTES
 }
 
 pub fn balance_allows(balance: i64, amount: i64) -> bool {
@@ -220,6 +227,14 @@ mod tests {
             &"k".repeat(MAX_IDEMPOTENCY_KEY_CHARS + 1)
         ));
         assert!(!idempotency_key_is_valid("bad key!!"));
+    }
+
+    #[test]
+    fn body_limit_covers_max_attachments_after_base64() {
+        let base64_bytes = MAX_ATTACHMENTS * MAX_ATTACHMENT_BYTES.div_ceil(3) * 4;
+        assert_eq!(base64_bytes, 8_388_612);
+        assert!(MAX_RECHARGE_BODY_BYTES >= base64_bytes + BODY_LIMIT_MARGIN_BYTES);
+        assert!(body_limit_sufficient());
     }
 
     #[test]
