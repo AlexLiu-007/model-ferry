@@ -222,3 +222,67 @@ async fn admin_self_registration_routes_return_not_found_envelope() {
             .is_empty());
     }
 }
+
+#[tokio::test]
+async fn tenant_user_wallet_routes_require_active_admin() {
+    let app = test_app();
+    for (method, uri) in [
+        ("GET", "/api/admin/v1/tenants"),
+        ("POST", "/api/admin/v1/tenants"),
+        (
+            "GET",
+            "/api/admin/v1/tenants/00000000-0000-0000-0000-000000000000",
+        ),
+        (
+            "GET",
+            "/api/admin/v1/tenants/00000000-0000-0000-0000-000000000000/wallet",
+        ),
+        (
+            "GET",
+            "/api/admin/v1/tenants/00000000-0000-0000-0000-000000000000/wallet/ledger",
+        ),
+        ("GET", "/api/admin/v1/users"),
+        ("POST", "/api/admin/v1/users"),
+        ("GET", "/api/admin/v1/wallets"),
+    ] {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(Body::from("{}"))
+            .expect("build request");
+        let response = app.clone().oneshot(request).await.expect("auth response");
+        assert_eq!(
+            response.status(),
+            StatusCode::UNAUTHORIZED,
+            "{method} {uri}"
+        );
+        let body = body_json(response).await;
+        assert_eq!(body["error"]["code"], "unauthorized");
+    }
+
+    for (method, uri) in [
+        ("POST", "/api/admin/v1/wallets"),
+        (
+            "PATCH",
+            "/api/admin/v1/tenants/00000000-0000-0000-0000-000000000000/wallet",
+        ),
+    ] {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .body(Body::empty())
+            .expect("build request");
+        let response = app
+            .clone()
+            .oneshot(request)
+            .await
+            .expect("write route response");
+        assert_ne!(response.status(), StatusCode::UNAUTHORIZED);
+        assert!(
+            [StatusCode::NOT_FOUND, StatusCode::METHOD_NOT_ALLOWED].contains(&response.status()),
+            "{method} {uri} returned {}",
+            response.status()
+        );
+    }
+}

@@ -5,6 +5,9 @@ import {
   RequireSuperAdmin
 } from '../components/RouteGuards';
 import { AdminUsersPage } from '../features/admin-users/AdminUsersPage';
+import { TenantsPage } from '../features/tenants/TenantsPage';
+import { UsersPage } from '../features/users/UsersPage';
+import { WalletsPage } from '../features/wallets/WalletsPage';
 import { AdminLayout } from '../layouts/AdminLayout';
 import { DashboardPage } from '../pages/DashboardPage';
 import { LoginPage } from '../pages/LoginPage';
@@ -29,6 +32,9 @@ export function AppRoutes() {
               </RequireSuperAdmin>
             }
           />
+          <Route path="/tenants" element={<TenantsPage />} />
+          <Route path="/users" element={<UsersPage />} />
+          <Route path="/wallets" element={<WalletsPage />} />
           {PLACEHOLDER_NAV_ITEMS.map((item) => (
             <Route
               key={item.path}

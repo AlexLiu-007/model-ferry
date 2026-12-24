@@ -11,6 +11,17 @@ use axum::Router;
 use std::future::Future;
 use uuid::Uuid;
 
+pub mod tenants;
+pub mod users;
+pub mod wallets;
+
+pub fn parse_i64(value: Option<&str>, default: i64) -> Option<i64> {
+    match value {
+        None => Some(default),
+        Some(raw) => raw.parse::<i64>().ok(),
+    }
+}
+
 pub use auth::AdminAuth;
 
 pub struct RequireSuperAdmin(pub AdminAuth);
@@ -42,4 +53,10 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .nest("/auth", auth::router())
         .nest("/admin-users", admin_users::router())
+        .nest(
+            "/tenants",
+            tenants::router().merge(wallets::tenant_router()),
+        )
+        .nest("/users", users::router())
+        .nest("/wallets", wallets::router())
 }

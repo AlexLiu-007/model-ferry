@@ -1,60 +1,77 @@
-# REQ-006 验证报告（Dev 自验 / Handoff）
+# REQ-007 验证报告
 
 ## 结论
 
-来源 IP 审计与凭证传输加密已实现：迁移 0004/0005、`TRUSTED_PROXIES`/CIDR 解析、`ClientIp` 中间件、审计 `ip_address`、一次性挑战 + RSA-OAEP-SHA256/AES-256-GCM 信封、明文拒绝、前端 WebCrypto 统一加密。后端与前端自动化测试通过；真实 PG 迁移、双实例、浏览器 DevTools 由 QA 验证。
+开发完成，门禁全绿，待 QA Pre-merge。片①②与文档/feature-meta 均提交在 `feature/REQ-007`，未 push。
 
 ## 分支与提交
 
-- 分支：`feature/REQ-006`（基线 `develop @ e4e6b34`，BA 分配提交 `448f688`）
-- 提交：`[Dev] 实现来源 IP 审计与凭证传输加密 (关联: REQ-006)`（最终 HEAD 以 `git log -1` 为准）
-- 迁移：新增 `0004_audit_ip_address.sql`、`0005_credential_challenges.sql`；`0001~0003` 未修改
+- 分支：`feature/REQ-007`（基线 `develop @ be16a8b`，BA 分配 `12aa5a6`）
+- 片①：`183d332` `[Dev] REQ-007 迁移 0006 + 后端租户/用户/钱包 CRUD 与账本追加 (关联: REQ-007)`
+- 片②：`7a37857` `[Dev] REQ-007 前端租户/用户/钱包页面 (关联: REQ-007)`
+- 文档：`c67d62d` `[Dev] REQ-007 更新 README/CHANGELOG/后端/前端文档 (关联: REQ-007)`
+- feature-meta：随后独立提交（同一 REQ 前缀）
+- 改动统计（`git diff --stat be16a8b..HEAD`，截至文档提交 `c67d62d`，不含 feature-meta 三文件）：`47 files changed, 4126 insertions(+), 9 deletions(-)`。
 
-## 门禁（worktree，2026-12-24）
+## 迁移
 
-| 命令 | exit | 结果 |
-|------|------|------|
-| `cargo fmt --all -- --check` | 0 | 通过 |
-| `cargo clippy --workspace --all-targets --offline -- -D warnings` | 0 | 通过，0 warning |
-| `cargo build --workspace --offline` | 0 | 通过 |
-| `cargo test --workspace --offline` | 0 | 18 passed / 0 failed：`mf-admin` lib 8、http 4、shutdown 1；`mf-config` 3；`mf-store` 2（基线 14 + 新增 4） |
-| `npm run typecheck` | 0 | 通过 |
-| `npm run lint` | 0 | 0 warning |
-| `npm run test:admin` | 0 | **11 passed / 0 failed**（既有 8 适配 + 新增 3） |
-| `npm run build:admin` | 0 | 通过（既有 AntD chunk >500kB 提示） |
+- 新增 `backend/migrations/0006_tenant_user_wallet.sql`：`tenants`、`users`、`wallets`、`quota_ledger` 四表；`tenants.slug UNIQUE`、`users_lower_email_key` 表达式唯一索引、`users_tenant_id_idx`、`wallets.tenant_id UNIQUE`、`quota_ledger.idempotency_key UNIQUE`、`quota_ledger_wallet_created_idx`/`quota_ledger_tenant_created_idx`、status/kind CHECK；四表与全部列带中文 `COMMENT`。
+- `0001~0005` 未改动（`git status` 无变更）。
+- 未引入新依赖、未引入 Redis。
 
-环境注意：本机 `gcc` 的 DLL 搜索需将 `D:\ProgramData\msys64\mingw64\bin` 与 `usr\bin` 置于 PATH 最前，否则 `ring` 构建会因 `cc1.exe` 加载到 pgsql 的旧 DLL 失败；`frontend/node_modules` 通过本地目录联接复用已安装依赖（gitignore，不提交）。
+## 已跑命令与结果
 
-## 测试详情
+后端（worktree 根，`CARGO_TARGET_DIR=E:\Work\Anchnet_Project\Rust\model-ferry\code\target`）：
+- `cargo fmt --check` → exit 0
+- `cargo clippy --all-targets -- -D warnings` → exit 0（无警告）
+- `cargo build` → exit 0
+- `cargo test --workspace` → exit 0：`mf-admin` lib 11 passed、`tests/http.rs` 5 passed、`tests/shutdown.rs` 1 passed、`mf-config` 3 passed、`mf-store` 2 passed、`gateway` 1 passed；总计 23 passed（既有 19 + 新增 4；既有测试未删除/未放宽断言）
 
-- 既有后端 14 条语义保持通过；新增：
-  1. 客户端 IP 纯函数（默认忽略 XFF、受信 peer、从右向左、全受信回退 X-Real-IP、非法回退、IPv6、CIDR、IPv4-mapped）；
-  2. 信封 RSA-OAEP + AES-GCM 解密、AAD 不匹配、密文/密钥篡改、key_id 不匹配；
-  3. `TRUSTED_PROXIES`/`AUTH_LOGIN_KEY_ID` 解析与非法 fail-fast、非 dev 缺私钥失败、私钥 Debug 脱敏；
-  4. 登录明文/混合明文 400、挑战 purpose 缺失/非法 400。
-- 前端既有 8 条改为加密协议断言：登录与改密测试通过真实 WebCrypto 解密信封校验明文操作内容，并断言请求体无 `password`/`current_password`/`new_password`。
-- 前端新增 3 条：AAD/篡改、WebCrypto 不可用不提交、管理员创建/重置仅提交信封。
-- 环境说明：worktree 无 `node_modules`，验证时使用本地 `frontend/node_modules` 目录联接（gitignore，不提交）；jsdom 无 `subtle` 时 setup 注入 Node `webcrypto`，未 mock 被测编解码逻辑。
+前端（`feature-REQ-007/frontend`）：
+- `npm ci` → exit 0（344 packages）
+- `npm run typecheck` → exit 0
+- `npm run lint` → exit 0（`--max-warnings=0`）
+- `npm run test:admin` → exit 0：2 test files，14 passed（既有 11 + 新增 3）
+- `npm run build:admin` → exit 0（`dist/` 已 ignore）
 
-## 实现要点
+## 新增测试清单
 
-- 迁移 0004：`audit_logs.ip_address inet` 可空 + 中文列注释。
-- 迁移 0005：`credential_challenges(challenge_hash bytea PK, purpose CHECK, key_id, expires_at, used_at, created_at)` + 过期索引 + 中文注释；只存 SHA-256 哈希。
-- `TRUSTED_PROXIES` 默认空；std 实现 IPv4/IPv6 CIDR；非法条目启动失败并含变量名；`ConnectInfo<SocketAddr>` + `into_make_service_with_connect_info`；请求日志含 `client_ip`。
-- 审计：`AuditEntry.ip_address` 写入 `CAST($8 AS inet)`；auth 登录成功/失败/登出与管理员创建/编辑/重置/改密均带 IP；`admin_seeded` 为 NULL。
-- 凭证：`GET /api/admin/v1/auth/credential-challenge?purpose=...` 返回 `{challenge_id,key_id,algorithm,public_key_jwk,expires_at}`，TTL 120s；原子 `UPDATE ... RETURNING` 消费；RSA-OAEP-SHA256 解 AES key，AES-256-GCM AAD=challenge_id；统一 400 `invalid_request`。
-- 密钥：`AUTH_LOGIN_PRIVATE_KEY` base64 PKCS8 DER 或 PEM，`AUTH_LOGIN_KEY_ID` 默认 `v1`；dev 缺失临时生成 RSA-2048 并 WARN，非 dev fail-fast；`SecretString` Debug 脱敏。
-- 前端：`api/credentialCrypto.ts` 仅用 WebCrypto；登录/改密/管理员创建/重置先取挑战再提交 `{credential}`；无 `crypto.subtle` 时抛错且不发请求。
+后端（4 条，预算 ≤5）：
+1. `modules::tenants::validation::tests::tenant_field_boundaries` — 租户 name/slug/contact_email/contact_phone/remark/status 边界。
+2. `modules::users::validation::tests::user_field_boundaries` — email（含 ≤254 与大小写）/display_name/status 边界。
+3. `modules::wallets::ledger::tests::apply_plan_is_idempotent_and_keeps_ledger_sum_invariant` — ledger 纯函数：`+100`/`-30` 余额与 version、`balance_after`、幂等重放不变、`balance == SUM(amount)`、amount=0 拒绝、溢出拒绝。
+4. `tests/http.rs::tenant_user_wallet_routes_require_active_admin` — `/tenants`、`/users`、`/wallets` 及钱包/账本只读路由未登录 401；`POST /wallets`、`PATCH /tenants/{id}/wallet` 无写路由（404/405）。
 
-## 未验证 / 风险（交 QA）
+前端（3 条，预算 ≤3，`src/test/req007.test.tsx`）：
+1. 金额最小单位→元格式化（0/正/负/NaN）。
+2. 账本抽屉只读渲染流水、分页与无修改余额按钮。
+3. `/wallets` 真实页面（非占位）、普通 admin 可访问、无新建钱包/修改余额入口。
 
-1. **P1 真实数据库与多副本**：隔离 PG 上执行 0004/0005、检查注释/索引、A 实例发挑战 B 实例消费、重放/过期/key 不匹配、`used_at`、只存哈希。
-2. **P1 审计 IP**：8 类 action 的 `ip_address` 非空且为真实来源（`127.0.0.1`/`::1`），`admin_seeded` NULL，detail 无密码/哈希/令牌/密文。
-3. **P1 浏览器 DevTools**：登录/改密/创建/重置的 Network payload 无明文字段/值；非安全上下文提示且不发请求；错误后重新获取挑战可重试。
-4. **P2 反向代理**：真实多级代理与 `TRUSTED_PROXIES` 配置、IPv6 绑定、伪造/超长/注入型 XFF 不 500 且回退正确；日志无原始恶意头。
-5. **P2 私钥安全**：非 dev 缺私钥/非法私钥 fail-fast；日志/Debug/审计无私钥或密文；多副本共享 key_id。
-6. **P3 清理**：过期挑战机会式删除，长期运行需监控表增长。
+## 异步验证待执行
+
+| 项 | 原因 | 命令/方式 | 预期 | 状态 |
+|---|---|---|---|---|
+| 真实 PG 应用迁移 0006 | 本片门禁不连真实 DB；单测不依赖 PG | 隔离 PG（.aw/tmp/REQ-007/pg, 端口 55527）执行 `mf-admin migrate`，`psql \d+` 四表 + `_sqlx_migrations` + `col_description` | version 6 success=true；四表/约束/索引/中文注释齐全；0001~0005 字节不变 | 待 QA |
+| 租户/用户 CRUD + 删除守卫 + 审计 IP | 需要真实 DB 与管理员 token | QA TC-002/TC-003 脚本（curl + psql；REQ-006 凭证信封登录，super_admin 与普通 admin 各一） | 201/400/404/409/204 符合契约；自动建零余额钱包；`lower(email)` 重复 409；删除守卫 409；审计 `tenant_*`/`user_*` 带非空 `ip_address` | 待 QA |
+| 账本 `append_entry` 真实 SQL 路径 | 单测仅验证纯函数计划；`append_entry` 需事务与 PG 行锁 | QA 隔离库调用/临时集成测试：`+100 topup` → `-30 adjust` → 同 `idempotency_key` 重放，查 `wallets.balance/version` 与 `SUM(quota_ledger.amount)` | balance 100→70、version 逐次 +1、balance_after 对应、重放仅一条账本且余额不变、balance=SUM | 待 QA |
+| 前端三页浏览器 E2E | 无浏览器自动化门禁 | QA TC-005：前端构建连 :18110 后端，admin 与普通 admin 登录走 `/tenants`、`/users`、`/wallets`，截图至 `.aw/exports/REQ-007/` | 非占位、侧栏三项可见、CRUD 与 409 提示正确、账本抽屉只读、无改余额入口、未登录跳登录、0 console/page error | 待 QA |
 
 ## 偏离
 
-- 无功能性偏离。测试环境通过 PATH 修正 MSYS2 DLL 冲突；未修改依赖版本或提交 node_modules。
+- 门禁 `CARGO_TARGET_DIR=code/target` 复用共享构建产物时，`code/target/debug/mf-admin.exe` 被一个正在运行的本地进程（PID 35392，`./target/debug/mf-admin.exe`）锁定导致链接失败；将该文件重命名为 `code/target/debug/mf-admin.exe.locked`（运行中进程不受影响）后，后续门禁均按要求使用 `code/target` 跑通。未改 `code` 源码。
+- 实现上将三模块共享的 `DomainError` 放在 `backend/src/modules/common.rs`，`tenants/users/wallets/error.rs` 以 `pub use` 复用（仍保留 design-summary 要求的每模块 `error.rs` 文件），避免三份重复错误映射。
+- `GET/PATCH` 租户更新后的余额字段通过同事务重查钱包 join 返回（`UPDATE ... RETURNING` 不含 join）。
+- 无其它偏离；未实现 REQ-008 充值/调账 API、portal 登录/密码、余额写接口。
+
+## 风险
+
+- 账本 `append_entry` 的真实 SQL 顺序（`FOR UPDATE` → `ON CONFLICT (idempotency_key) DO NOTHING` → 成功才 `UPDATE wallets` 并回填 `balance_after`）仅经代码审查与纯函数测试，需 QA 隔离 PG 验证并发/幂等实测。
+- 真实 PG 迁移注释/约束与 `lower(email)` 冲突错误映射需 QA 核对。
+- 前端 `npm run build:admin` 出现 Vite chunk >500kB 警告（既有体量，非错误）。
+- 租户 PATCH 不支持用 `null` 清空 `contact_email`/`contact_phone`（文档未要求；后续如需可扩展为双重 Option）。
+
+## Handoff 给 BA
+
+- 代码与文档提交完成，工作区干净；请转 QA 按 TC-001~TC-006 执行异步验证（PG 迁移/HTTP 集成/浏览器 E2E）。
+- 关注点：TC-004 账本真实 SQL 幂等与不变量、TC-002/003 删除守卫 409 与审计 IP、TC-005 占位路由替换与无余额写入口。
+- 报告路径：`feature-meta/{status,traceability,verification-report}.md`。

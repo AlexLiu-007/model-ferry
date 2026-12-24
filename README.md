@@ -241,6 +241,16 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
   - 新密码不足 8 个字符返回 `400 invalid_request`；目标不存在或为内置 `admin` 返回 `404 not_found`。
   - 成功返回 `204 No Content`：同事务更新 Argon2id 哈希、将目标全部会话标记为 `revoked_at=now()` 并写入 `admin_password_reset` 审计；目标旧令牌立即失效，审计不含密码/哈希。
 
+### 租户 / 用户 / 钱包（任意 active 管理员）
+
+`/api/admin/v1/tenants`、`/api/admin/v1/users`、`/api/admin/v1/wallets` 使用 Bearer 管理员会话，**任意 active 管理员（`admin` 或 `super_admin`）**均可访问；未登录返回 `401 unauthorized`。列表统一返回 `{"items","total","page","page_size"}`，`page` 默认 1、`page_size` 默认 20 且上限 100，按 `created_at DESC, id DESC` 排序。请求体使用 `deny_unknown_fields`，未知字段返回 `400 invalid_request`。
+
+- **租户**：`GET /tenants`（`keyword` 匹配 name/slug，`status` 过滤）、`POST /tenants`（name 1~64 非空白、slug 2~32 且形如 `^[a-z0-9][a-z0-9-]*[a-z0-9]$`、可选 contact_email/contact_phone/remark；slug 冲突 `409 conflict`；同事务创建零余额钱包 `balance=0/frozen=0/credit_limit=0/version=0/currency='CNY'`，返回 201）、`GET/PATCH/DELETE /tenants/{id}`。删除守卫：存在用户、存在账本记录、或钱包 `balance`/`frozen` 非零时返回 `409 conflict`，否则事务内先删钱包再删租户并返回 204。
+- **用户**：C 端租户用户，与管理端 `admin_users` 隔离，无密码/会话字段。`GET /users`（`tenant_id`/`status`/`keyword`，items 带 `tenant_name`）、`POST /users`（email ≤254 且 `lower(email)` 全局唯一，重复返回 `409 conflict`；租户不存在 `404 not_found`；返回 201）、`GET/PATCH/DELETE /users/{id}`。`tenant_id` 不可修改（携带该字段返回 400）；被 `quota_ledger.user_id` 引用时删除返回 `409 conflict`。
+- **钱包 / 账本（只读）**：`GET /wallets`（`tenant_id`/`currency` 过滤）、`GET /tenants/{id}/wallet`、`GET /tenants/{id}/wallet/ledger`（`created_at DESC, id DESC` 分页）。**本 REQ 不提供任何余额或账本写接口**。
+- **账本追加**：`modules/wallets/ledger.rs::append_entry(tx, entry)` 是钱包余额的唯一写入路径：钱包行 `FOR UPDATE` 锁定后，先 `INSERT quota_ledger ... ON CONFLICT (idempotency_key) DO NOTHING`，幂等命中不重复入账、返回既有账本行与当前钱包；成功插入才 `UPDATE wallets` 加余额、`version + 1`、刷新 `updated_at` 并回填 `balance_after`。`amount` 不可为 0，任意时刻满足 `wallets.balance = SUM(quota_ledger.amount)`（按钱包）。REQ-008 充值审核/调账复用此函数。
+- **审计**：写接口在同一事务写 `audit_logs`：`tenant_created/tenant_updated/tenant_deleted`、`user_created/user_updated/user_deleted`，`target_type` 为 `tenant`/`user`，含 `request_id` 与来源 `ip_address`，`detail` 仅记录名称/slug/邮箱/变更字段名，不含敏感信息。
+
 ## 优雅停机
 
 正常服务阶段不设超时。只有收到 Ctrl+C 或 SIGTERM 后才停止接受新连接并开始 drain 计时，等待在途请求结束；超过 `SHUTDOWN_TIMEOUT_SECS`（默认 25s）则强制结束，退出码 0。未收到信号时服务持续运行。
