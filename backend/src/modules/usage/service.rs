@@ -1,0 +1,364 @@
+use crate::modules::common::DomainError;
+use crate::modules::portal_auth::dto::AuthenticatedPortalUser;
+use crate::modules::portal_auth::error::PortalError;
+use crate::modules::portal_auth::service::ROLE_OWNER;
+use crate::modules::usage::dto::{
+    AdminUsageReportQuery, AdminUsageRequestsQuery, PortalUsageReportQuery,
+    PortalUsageRequestsQuery, UsageOverview, UsageOverviewQuery, UsageReportResponse,
+    UsageRequestDetail, UsageRequestListResponse,
+};
+use crate::modules::usage::repository::{self, RequestFilter};
+use crate::modules::usage::validation::{self, GroupBySurface, TimeRange};
+use crate::state::AppState;
+use chrono::Utc;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+const MAX_REQUEST_ID_CHARS: usize = 256;
+
+/// 查询作用域：admin 为可选租户过滤；portal 固定租户 + 可选成员可见性过滤（`None` = owner）。
+#[derive(Clone, Copy)]
+enum Scope {
+    Admin {
+        tenant_id: Option<Uuid>,
+    },
+    Portal {
+        tenant_id: Uuid,
+        viewer: Option<Uuid>,
+    },
+}
+
+impl Scope {
+    fn parts(self) -> (Option<Uuid>, Option<Uuid>) {
+        match self {
+            Self::Admin { tenant_id } => (tenant_id, None),
+            Self::Portal { tenant_id, viewer } => (Some(tenant_id), viewer),
+        }
+    }
+}
+
+struct ListParams {
+    keyword: Option<String>,
+    model: Option<String>,
+    status: Option<String>,
+    key_prefix: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    page: i64,
+    page_size: i64,
+}
+
+struct ReportParams {
+    from: Option<String>,
+    to: Option<String>,
+    group_by: Option<String>,
+    surface: GroupBySurface,
+    page: i64,
+    page_size: i64,
+}
+
+pub struct UsageService {
+    pool: PgPool,
+}
+
+impl UsageService {
+    /// 全部查询走 reader 池（`DB_REPLICA_URL` 未配置时回退 primary 并告警）。
+    pub fn new(state: &AppState) -> Self {
+        Self {
+            pool: state.db.reader().clone(),
+        }
+    }
+
+    pub async fn admin_list_requests(
+        &self,
+        query: AdminUsageRequestsQuery,
+        page: i64,
+        page_size: i64,
+    ) -> Result<UsageRequestListResponse, DomainError> {
+        let tenant_id = optional_uuid(query.tenant_id)?;
+        let params = ListParams {
+            keyword: query.keyword,
+            model: query.model,
+            status: query.status,
+            key_prefix: query.key_prefix,
+            from: query.from,
+            to: query.to,
+            page,
+            page_size,
+        };
+        self.list_requests_inner(Scope::Admin { tenant_id }, params)
+            .await
+    }
+
+    pub async fn portal_list_requests(
+        &self,
+        actor: &AuthenticatedPortalUser,
+        query: PortalUsageRequestsQuery,
+        page: i64,
+        page_size: i64,
+    ) -> Result<UsageRequestListResponse, PortalError> {
+        let params = ListParams {
+            keyword: query.keyword,
+            model: query.model,
+            status: query.status,
+            key_prefix: query.key_prefix,
+            from: query.from,
+            to: query.to,
+            page,
+            page_size,
+        };
+        Ok(self
+            .list_requests_inner(portal_scope(actor), params)
+            .await?)
+    }
+
+    async fn list_requests_inner(
+        &self,
+        scope: Scope,
+        params: ListParams,
+    ) -> Result<UsageRequestListResponse, DomainError> {
+        let offset = validation::pagination_offset(params.page, params.page_size)
+            .ok_or(DomainError::InvalidRequest)?;
+        let range = parse_request_range(params.from, params.to)?;
+        let keyword_pattern = validation::normalize_keyword(params.keyword);
+        let model = optional_text(params.model);
+        let status = optional_status(params.status)?;
+        let key_prefix = optional_text(params.key_prefix);
+        let (tenant_id, viewer) = scope.parts();
+        let filter = RequestFilter {
+            tenant_id,
+            viewer,
+            keyword_pattern: keyword_pattern.as_deref(),
+            model: model.as_deref(),
+            status: status.as_deref(),
+            key_prefix: key_prefix.as_deref(),
+            from: range.from,
+            to: range.to,
+        };
+        let total = repository::count_requests(&self.pool, &filter)
+            .await
+            .map_err(DomainError::internal)?;
+        let items = repository::list_requests(&self.pool, &filter, params.page_size, offset)
+            .await
+            .map_err(DomainError::internal)?;
+        Ok(UsageRequestListResponse {
+            items,
+            total,
+            page: params.page,
+            page_size: params.page_size,
+        })
+    }
+
+    pub async fn admin_request_detail(
+        &self,
+        request_id: &str,
+    ) -> Result<UsageRequestDetail, DomainError> {
+        self.request_detail_inner(None, None, request_id).await
+    }
+
+    pub async fn portal_request_detail(
+        &self,
+        actor: &AuthenticatedPortalUser,
+        request_id: &str,
+    ) -> Result<UsageRequestDetail, PortalError> {
+        let (tenant_id, viewer) = portal_scope(actor).parts();
+        Ok(self
+            .request_detail_inner(tenant_id, viewer, request_id)
+            .await?)
+    }
+
+    async fn request_detail_inner(
+        &self,
+        tenant_id: Option<Uuid>,
+        viewer: Option<Uuid>,
+        request_id: &str,
+    ) -> Result<UsageRequestDetail, DomainError> {
+        let request_id = request_id.trim();
+        if request_id.is_empty() || request_id.chars().count() > MAX_REQUEST_ID_CHARS {
+            return Err(DomainError::InvalidRequest);
+        }
+        let row = repository::find_request(&self.pool, request_id, tenant_id, viewer)
+            .await
+            .map_err(DomainError::internal)?
+            .ok_or(DomainError::NotFound)?;
+        let attempts = repository::list_attempts(&self.pool, request_id)
+            .await
+            .map_err(DomainError::internal)?;
+        Ok(row.into_detail(attempts))
+    }
+
+    pub async fn admin_overview(
+        &self,
+        query: UsageOverviewQuery,
+    ) -> Result<UsageOverview, DomainError> {
+        self.overview_inner(Scope::Admin { tenant_id: None }, query)
+            .await
+    }
+
+    pub async fn portal_overview(
+        &self,
+        actor: &AuthenticatedPortalUser,
+        query: UsageOverviewQuery,
+    ) -> Result<UsageOverview, PortalError> {
+        Ok(self.overview_inner(portal_scope(actor), query).await?)
+    }
+
+    async fn overview_inner(
+        &self,
+        scope: Scope,
+        query: UsageOverviewQuery,
+    ) -> Result<UsageOverview, DomainError> {
+        let range = validation::parse_time_range(
+            query.from.as_deref(),
+            query.to.as_deref(),
+            Some(validation::DEFAULT_OVERVIEW_DAYS),
+            Utc::now(),
+        )
+        .ok_or(DomainError::InvalidRequest)?;
+        let (tenant_id, viewer) = scope.parts();
+        let filter = RequestFilter {
+            tenant_id,
+            viewer,
+            keyword_pattern: None,
+            model: None,
+            status: None,
+            key_prefix: None,
+            from: range.from,
+            to: range.to,
+        };
+        let totals = repository::overview_totals(&self.pool, &filter)
+            .await
+            .map_err(DomainError::internal)?;
+        let days = repository::overview_days(&self.pool, &filter)
+            .await
+            .map_err(DomainError::internal)?;
+        Ok(UsageOverview {
+            requests: totals.requests,
+            success_count: totals.success_count,
+            error_count: totals.error_count,
+            canceled_count: totals.canceled_count,
+            success_rate: validation::success_rate(totals.success_count, totals.requests),
+            prompt_tokens: totals.prompt_tokens,
+            completion_tokens: totals.completion_tokens,
+            total_tokens: totals.total_tokens,
+            cost_micro: totals.cost_micro,
+            upstream_cost_micro: totals.upstream_cost_micro,
+            profit_micro: validation::profit_micro(totals.cost_micro, totals.upstream_cost_micro),
+            avg_ttft_ms: totals.avg_ttft_ms,
+            avg_duration_ms: totals.avg_duration_ms,
+            days,
+        })
+    }
+
+    pub async fn admin_report(
+        &self,
+        query: AdminUsageReportQuery,
+        page: i64,
+        page_size: i64,
+    ) -> Result<UsageReportResponse, DomainError> {
+        let tenant_id = optional_uuid(query.tenant_id)?;
+        let params = ReportParams {
+            from: query.from,
+            to: query.to,
+            group_by: query.group_by,
+            surface: GroupBySurface::Admin,
+            page,
+            page_size,
+        };
+        self.report_inner(Scope::Admin { tenant_id }, params).await
+    }
+
+    pub async fn portal_report(
+        &self,
+        actor: &AuthenticatedPortalUser,
+        query: PortalUsageReportQuery,
+        page: i64,
+        page_size: i64,
+    ) -> Result<UsageReportResponse, PortalError> {
+        let params = ReportParams {
+            from: query.from,
+            to: query.to,
+            group_by: query.group_by,
+            surface: GroupBySurface::Portal,
+            page,
+            page_size,
+        };
+        Ok(self.report_inner(portal_scope(actor), params).await?)
+    }
+
+    async fn report_inner(
+        &self,
+        scope: Scope,
+        params: ReportParams,
+    ) -> Result<UsageReportResponse, DomainError> {
+        let group_by = validation::parse_group_by(params.group_by.as_deref(), params.surface)
+            .ok_or(DomainError::InvalidRequest)?;
+        let offset = validation::pagination_offset(params.page, params.page_size)
+            .ok_or(DomainError::InvalidRequest)?;
+        let range = validation::parse_time_range(
+            params.from.as_deref(),
+            params.to.as_deref(),
+            Some(validation::DEFAULT_REPORT_DAYS),
+            Utc::now(),
+        )
+        .ok_or(DomainError::InvalidRequest)?;
+        let (tenant_id, viewer) = scope.parts();
+        let filter = RequestFilter {
+            tenant_id,
+            viewer,
+            keyword_pattern: None,
+            model: None,
+            status: None,
+            key_prefix: None,
+            from: range.from,
+            to: range.to,
+        };
+        let total = repository::count_report(&self.pool, &filter, group_by)
+            .await
+            .map_err(DomainError::internal)?;
+        let rows = repository::report_rows(&self.pool, &filter, group_by, params.page_size, offset)
+            .await
+            .map_err(DomainError::internal)?;
+        Ok(UsageReportResponse {
+            items: rows.into_iter().map(Into::into).collect(),
+            total,
+            page: params.page,
+            page_size: params.page_size,
+        })
+    }
+}
+
+fn portal_scope(actor: &AuthenticatedPortalUser) -> Scope {
+    let viewer = (actor.role != ROLE_OWNER).then_some(actor.user_id);
+    Scope::Portal {
+        tenant_id: actor.tenant_id,
+        viewer,
+    }
+}
+
+fn parse_request_range(from: Option<String>, to: Option<String>) -> Result<TimeRange, DomainError> {
+    validation::parse_time_range(from.as_deref(), to.as_deref(), None, Utc::now())
+        .ok_or(DomainError::InvalidRequest)
+}
+
+fn optional_uuid(raw: Option<String>) -> Result<Option<Uuid>, DomainError> {
+    match raw.as_deref().map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(value) => Uuid::parse_str(value)
+            .map(Some)
+            .map_err(|_| DomainError::InvalidRequest),
+    }
+}
+
+fn optional_text(raw: Option<String>) -> Option<String> {
+    raw.map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+fn optional_status(raw: Option<String>) -> Result<Option<String>, DomainError> {
+    match optional_text(raw) {
+        None => Ok(None),
+        Some(value) if validation::status_is_valid(&value) => Ok(Some(value)),
+        Some(_) => Err(DomainError::InvalidRequest),
+    }
+}

@@ -152,6 +152,29 @@ backend/src/modules/<feature>/
 - 错误语义：校验失败 `400`、资源不存在 `404`、唯一冲突（23505）/删除守卫（alias 有路由目标或价格行，显式检查 + FK 23503 兜底）`409`；响应价格字段均为整数。
 - 测试：新增 9 条无数据库单测（LIKE 转义、模型名与删除守卫、上游模型/priority/weight/transform、capabilities 去重与上限、currency、价格整数边界、tiers 结构、价格默认值、分组名与 multiplier_bp），既有 58 条保持通过。
 
+## 用量日志、仪表盘与报表（REQ-011）
+- 模块：`modules/usage/{mod,dto,validation,repository,service}.rs`（**纯只读**，无 INSERT/UPDATE/DELETE、不写审计）；路由 `api/routes/admin/usage.rs` 与 `api/routes/portal/usage.rs`，分别挂 `/api/admin/v1/usage`（`AdminAuth`）与 `/api/portal/v1/usage`（`PortalAuth`），共 8 个 GET 端点。
+- 迁移 `0013_usage_logs.sql`：新增 `usage_requests`（`request_id` UNIQUE、`tenant_id` FK、key/channel/user 快照列无外键、`status IN ('success','error','canceled')`、13 类 `error_class` CHECK、6 项非负 token、`cost_micro`/`upstream_cost_micro` 非负、`currency` 3 位、`price_snapshot`/`raw_usage` jsonb、`estimated`、`ttft_ms`/`duration_ms`/`attempt_count` CHECK、`error_message`、`created_at`；6 个索引）与 `usage_attempts`（`UNIQUE(request_id, attempt_index)`、`status IN ('success','error')`、同 13 类 `error_class`、无到 `usage_requests` 的 FK、2 个索引），全部表/列带中文注释；`0001~0012` 未改动。
+- 池与只读：`UsageService::new(state)` 固定 `state.db.reader().clone()`（`DB_REPLICA_URL` 未配置时由 `mf-store` 回退 primary 并输出一次告警）；本模块不触碰 `writer()`。
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/admin/v1/usage/requests` | 分页列表 `{items,total,page,page_size}`；`?keyword&tenant_id&model&status&key_prefix&from&to&page&page_size`；items 含 `tenant_name`/key 快照/模型/状态/tokens/成本/耗时/`attempt_count`/`created_at`，按 `created_at DESC, request_id DESC` |
+| GET | `/api/admin/v1/usage/requests/{request_id}` | 详情（列表全部字段 + `price_snapshot`/`raw_usage`）+ `attempts[]`（按 `attempt_index` 升序）；不存在 `404` |
+| GET | `/api/admin/v1/usage/overview` | KPI totals + `days[]`（UTC 日界，仅含有数据日期升序）；`?from&to`，默认近 7 天 |
+| GET | `/api/admin/v1/usage/report` | 维度聚合 `{items,total,page,page_size}`；`?from&to&tenant_id&group_by=key|tenant|model|channel&page&page_size`，默认 `group_by=key`、近 30 天 |
+| GET | `/api/portal/v1/usage/requests` | 同 admin 列表（无 `tenant_id` 参数），固定本租户并按成员可见性收敛 |
+| GET | `/api/portal/v1/usage/requests/{request_id}` | 详情 + attempts；跨租户或成员不可见均 `404` |
+| GET | `/api/portal/v1/usage/overview` | KPI + days（本租户 + 可见性），默认近 7 天 |
+| GET | `/api/portal/v1/usage/report` | 聚合；`group_by=key|model`（默认 key），默认近 30 天 |
+
+- 参数与校验：`from`/`to` 为 RFC3339（必须带时区），`from > to` 或跨度 >366 天 → `400`；`page` ≥1、`page_size` 1..=100（默认 20，越界 `400`）；`status ∈ {success,error,canceled}` 非法 `400`；`tenant_id`（仅 admin）非法 UUID `400`；`keyword` 用 `like_pattern` 转义后 ILIKE 匹配 `request_id`/`key_prefix`/`key_name`；`model`/`key_prefix` 精确匹配。`requests` 不设默认时间窗（均可省略；仅传 `from` 时 `to = now`）。
+- 聚合口径（全部基于 `usage_requests`，一次请求一行）：`requests=count(*)`，`success_count/error_count/canceled_count` 为 `FILTER (status=...)` 计数；`success_rate = success_count / requests`（空为 `0.0`）；tokens 为各列 `sum`；`cost_micro=sum(cost_micro)`、`upstream_cost_micro=sum(upstream_cost_micro)`、`profit_micro = cost_micro.saturating_sub(upstream_cost_micro)`；`avg_ttft_ms = round(avg(ttft_ms) FILTER (status='success' AND ttft_ms IS NOT NULL))`（空→0）、`avg_duration_ms = round(avg(duration_ms))`（空→0）；空库返回全 0 且 `days: []`，不报错。
+- 单位：token 为非负整数；成本/毛利为整数微货币单位（1e-6 货币）；延迟与耗时均为毫秒整数；`days[].date` 为 `YYYY-MM-DD`（UTC 日界，`created_at AT TIME ZONE 'UTC'`）。
+- 报表维度：`key` 按 `(key_id, key_prefix)` 分组、`key_name = max(key_name)`（快照名随改名变化时的简化口径）；`tenant` 按 `tenant_id` + `tenants.name`；`model` 按 `model`；`channel` 按 `(channel_id, channel_name)`。排序固定 `cost_micro DESC, requests DESC, 维度值 ASC`。报表项用 `skip_serializing_if` 省略非当前维度字段（`key_id` 为空的分组以 `key_prefix=''` 归组，`key_id` 字段省略）。
+- portal 可见性：owner 可见本租户全部请求；member 仅可见当前 `virtual_keys` 中 `created_by=me OR assigned_user_id=me` 的 key 对应的 `key_id`（与 REQ-019 一致）；被硬删 key 的历史用量对 member 不可见（owner 仍可见）；不可见/跨租户详情 `404`。无 token 或 admin token → `401`。
+- 单元测试：新增 8 条无数据库单测（时间范围默认/边界与上限、from>to/非法日期、admin/portal group_by、`profit_micro` 饱和、`success_rate` 空/半、分页边界、keyword LIKE 转义、status 白名单）。
+
 ## 本地门禁
 
 在仓库根目录执行：
