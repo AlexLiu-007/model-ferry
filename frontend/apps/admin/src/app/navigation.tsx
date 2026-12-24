@@ -16,66 +16,127 @@ export interface NavigationItem {
   label: string;
   path: string;
   icon: ReactNode;
+  group: NavigationGroupKey;
   superAdminOnly?: boolean;
 }
 
-export const NAV_ITEMS: NavigationItem[] = [
+export type NavigationGroupKey = 'workspace' | 'operations' | 'system';
+
+export interface NavigationGroup {
+  key: NavigationGroupKey;
+  label: string;
+  items: NavigationItem[];
+}
+
+const GROUP_LABELS: Record<NavigationGroupKey, string> = {
+  workspace: '工作台',
+  operations: '运营',
+  system: '系统'
+};
+
+export const NAV_GROUPS: NavigationGroup[] = [
   {
-    key: '/',
-    label: '仪表盘',
-    path: '/',
-    icon: <DashboardOutlined aria-hidden="true" />
+    key: 'workspace',
+    label: GROUP_LABELS.workspace,
+    items: [
+      {
+        key: '/',
+        label: '仪表盘',
+        path: '/',
+        group: 'workspace',
+        icon: <DashboardOutlined aria-hidden="true" />
+      }
+    ]
   },
   {
-    key: '/tenants',
-    label: '租户管理',
-    path: '/tenants',
-    icon: <TeamOutlined aria-hidden="true" />
+    key: 'operations',
+    label: GROUP_LABELS.operations,
+    items: [
+      {
+        key: '/tenants',
+        label: '租户管理',
+        path: '/tenants',
+        group: 'operations',
+        icon: <TeamOutlined aria-hidden="true" />
+      },
+      {
+        key: '/users',
+        label: '用户管理',
+        path: '/users',
+        group: 'operations',
+        icon: <UserOutlined aria-hidden="true" />
+      },
+      {
+        key: '/recharges',
+        label: '充值审核',
+        path: '/recharges',
+        group: 'operations',
+        icon: <AuditOutlined aria-hidden="true" />
+      },
+      {
+        key: '/channels',
+        label: '渠道管理',
+        path: '/channels',
+        group: 'operations',
+        icon: <ClusterOutlined aria-hidden="true" />
+      },
+      {
+        key: '/models',
+        label: '模型与路由',
+        path: '/models',
+        group: 'operations',
+        icon: <ApartmentOutlined aria-hidden="true" />
+      },
+      {
+        key: '/usage-logs',
+        label: '用量日志',
+        path: '/usage-logs',
+        group: 'operations',
+        icon: <FileSearchOutlined aria-hidden="true" />
+      }
+    ]
   },
   {
-    key: '/users',
-    label: '用户管理',
-    path: '/users',
-    icon: <UserOutlined aria-hidden="true" />
-  },
-  {
-    key: '/recharges',
-    label: '充值审核',
-    path: '/recharges',
-    icon: <AuditOutlined aria-hidden="true" />
-  },
-  {
-    key: '/channels',
-    label: '渠道管理',
-    path: '/channels',
-    icon: <ClusterOutlined aria-hidden="true" />
-  },
-  {
-    key: '/models',
-    label: '模型与路由',
-    path: '/models',
-    icon: <ApartmentOutlined aria-hidden="true" />
-  },
-  {
-    key: '/usage-logs',
-    label: '用量日志',
-    path: '/usage-logs',
-    icon: <FileSearchOutlined aria-hidden="true" />
-  },
-  {
-    key: '/admin-users',
-    label: '管理员账号',
-    path: '/admin-users',
-    icon: <SafetyCertificateOutlined aria-hidden="true" />,
-    superAdminOnly: true
-  },
-  {
-    key: '/settings',
-    label: '系统设置',
-    path: '/settings',
-    icon: <SettingOutlined aria-hidden="true" />
+    key: 'system',
+    label: GROUP_LABELS.system,
+    items: [
+      {
+        key: '/admin-users',
+        label: '管理员账号',
+        path: '/admin-users',
+        group: 'system',
+        icon: <SafetyCertificateOutlined aria-hidden="true" />,
+        superAdminOnly: true
+      },
+      {
+        key: '/settings',
+        label: '系统设置',
+        path: '/settings',
+        group: 'system',
+        icon: <SettingOutlined aria-hidden="true" />
+      }
+    ]
   }
 ];
+
+export const NAV_ITEMS: NavigationItem[] = NAV_GROUPS.flatMap(
+  (group) => group.items
+);
+
+export const getVisibleNavGroups = (role?: string): NavigationGroup[] =>
+  NAV_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter(
+      (item) => !item.superAdminOnly || role === 'super_admin'
+    )
+  })).filter((group) => group.items.length > 0);
+
+export const getVisibleNavItems = (role?: string): NavigationItem[] =>
+  getVisibleNavGroups(role).flatMap((group) => group.items);
+
+export const getNavigationGroupLabel = (
+  item: NavigationItem
+): string => GROUP_LABELS[item.group];
 
 export const PLACEHOLDER_NAV_ITEMS = NAV_ITEMS.filter(
   (item) => item.path !== '/' && item.path !== '/admin-users'

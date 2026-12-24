@@ -38,7 +38,7 @@ frontend/
 │           ├── app/                 路由、导航、Provider、错误反馈、样式
 │           ├── auth/                AuthContext、token 存储、useAuth
 │           ├── components/          路由守卫与加载态
-│           ├── features/            业务功能模块（当前为 dashboard 概览）
+│           ├── features/            业务功能模块（dashboard 概览、管理员账号、共享修改密码）
 │           ├── layouts/             AdminLayout
 │           ├── pages/               登录、仪表盘、占位页、404
 │           └── test/                Vitest setup 与组件测试
@@ -116,12 +116,14 @@ npm run dev:admin
 | 路由 | 访问控制 | 页面 |
 |---|---|---|
 | `/login` | 仅未登录；已有有效会话自动回 `/` | 管理员登录 |
-| `/` | 需要登录 | 仪表盘占位与 4 个统计卡 |
+| `/` | 需要登录 | 仪表盘：真实欢迎/角色、会话与账号状态、快捷入口（修改密码；超管另有管理员账号管理）与最近活动空态 |
 | `/admin-users` | 需要登录且 `role=super_admin`；普通 `admin` 显示 403「仅超级管理员可访问」且不请求账号列表 | 管理员账号管理（列表、搜索、分页、新增、编辑、启停、重置密码） |
 | `/tenants`、`/users`、`/recharges`、`/channels`、`/models`、`/usage-logs`、`/settings` | 需要登录 | “开发中”占位页 |
 | `*` | 需要登录 | 404 页面 |
 
-侧边栏「管理员账号」仅对 `role=super_admin` 显示；普通管理员看不到入口，深链访问由 `RequireSuperAdmin` 渲染 Ant Design 403 `Result`。管理员账号列表由后端排除内置 `admin`，前端不展示、不补全该账号，也不展示 `password_hash`。
+侧边栏按「工作台（仪表盘）」「运营（租户管理、用户管理、充值审核、渠道管理、模型与路由、用量日志）」「系统（管理员账号、系统设置）」分组，当前路由为浅蓝 pill 高亮；折叠后显示图标与 `title`，展开态显示 Model Ferry / 模渡横版 Logo。顶栏提供面包屑、仅过滤当前角色可见页面的导航搜索（无结果空态）、通知空态「暂无通知」与用户菜单；普通管理员搜索不到「管理员账号」。
+
+「管理员账号」仅对 `role=super_admin` 显示；普通管理员看不到入口，深链访问由 `RequireSuperAdmin` 渲染 Ant Design 403 `Result`。管理员账号列表由后端排除内置 `admin`，前端不展示、不补全该账号，也不展示 `password_hash`。
 
 接口契约：
 
@@ -132,6 +134,18 @@ npm run dev:admin
 - `GET/POST /api/admin/v1/admin-users`：服务端分页/关键字列表与新增管理员（默认 `page=1&page_size=20`，页大小 10/20/50/100，新密码至少 8 位）；`PATCH /api/admin/v1/admin-users/{id}` 编辑资料/角色/启停；`POST /api/admin/v1/admin-users/{id}/reset-password` 重置他人密码。当前登录用户自己的角色/状态控件禁用，且不提供停用与重置密码动作。
 
 任意已携带 token 的请求返回 401 时，共享 HTTP 客户端触发统一的会话清理。错误提示展示后端 `error.message`，并在副标题中给出错误码与 `request_id`。网络异常归一化为 `network_error`。
+
+## 主题与品牌资产
+
+设计令牌集中定义在 `apps/admin/src/app/providers.tsx`（Ant Design 5 `ConfigProvider` 主题）与 `apps/admin/src/app/styles.css`（CSS 变量）：主色科技蓝 `#1677E8`、辅助浅蓝 `#36C5F0`、深色/文字海军蓝 `#102B50`、白 `#FFFFFF`、页面底 `#F5F9FD`、次级文字 `#5B6B82`、低对比边框 `#E3ECF7`、12px 圆角与轻阴影。品牌蓝渐变仅用于 Logo、登录品牌块与 Dashboard Hero 等小面积区域；旧的 Indigo/金色方案已移除。
+
+品牌资产位于 `apps/admin/public/brand/`：
+
+- `logo-icon.svg`、`logo-lockup-light.svg`、`logo-lockup-dark.svg`（登录与浅色侧栏使用浅色锁定版，折叠侧栏使用图标）；
+- `logo-mono.svg`、`logo-mono-black.svg`、`logo-mono-white.svg`；
+- 透明 PNG：`logo-icon-{32,64,128,256,512}.png`；
+- `favicon.svg`、`favicon.ico`（`index.html` 已挂载，另有 `logo-icon-128.png` 作为 Apple Touch Icon）；
+- `README.md`：品牌名、色值、最小尺寸（图标 32×32）、安全留白、深浅/单色用法与禁用项（禁止加星、拉伸、低对比）。
 
 ## 构建与部署
 
@@ -157,12 +171,14 @@ npm run preview:admin
 
 - `npm run typecheck`：严格的 TypeScript 检查，包含测试与 Vite 配置。
 - `npm run lint`：ESLint flat config，开启 typescript-eslint、react-hooks、`no-console`（禁止 `console.log`）、`no-debugger` 与未使用变量检查。
-- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端，共 6 条测试：
+- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端，共 8 条测试：
   1. 登录失败展示后端 message、错误码与 request_id，按钮恢复；随后成功写入 token 并进入仪表盘；
   2. 未登录守卫重定向 `/login`，已有 token 通过 `/auth/me` 恢复用户并离开登录页；
   3. 登出请求携带 Bearer，清理 token、用户与 React Query 缓存后回到登录页；
   4. 管理员账号菜单仅超级管理员可见，普通管理员深链显示 403 且不请求账号列表，未登录跳转 `/login`；
   5. 超级管理员列表默认分页、翻页、关键字搜索与空态；
-  6. 普通管理员从顶栏修改密码，校验当前/新/确认密码并在成功后保持登录。
+  6. 普通管理员从顶栏修改密码，校验当前/新/确认密码并在成功后保持登录；
+  7. 超级管理员侧栏分组导航、面包屑、导航搜索跳转与通知空态；
+  8. 普通管理员 Dashboard 展示真实会话状态、最近活动空态，可从快捷入口打开共享修改密码弹窗，且搜索不暴露超级管理员入口。
 
 本阶段不包含 Playwright/E2E、portal 前端、真实业务页面、i18n 语言切换、主题切换或前端 CI 流水线。管理员新增/编辑/启停/重置密码弹窗与真实后端联调由 QA/BA 手工验收覆盖。

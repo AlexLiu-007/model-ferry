@@ -1,62 +1,59 @@
-# REQ-015 验证报告（Dev 自验 / Handoff）
+# REQ-016 验证报告（Dev 自验 / Handoff）
 
 ## 结论
 
-REQ-015 管理员账号管理前端与顶栏修改密码已实现，覆盖 AC-001/AC-002/AC-006 的可自动化主链路与 AC-003/AC-004/AC-005 的完整实现面。前端四条门禁全部 exit 0，`npm run test:admin` 为 **6 passed / 0 failed**（既有 3 + 新增 3，≤3 预算，既有测试未修改）。T2 为稳定性缩减为列表/搜索/分页/空态；新增/编辑/启停/重置密码弹窗实现完整但未纳入自动化，留待 QA/BA 手工验收。未新增依赖、未改后端/迁移、未改 `package.json`/`package-lock.json`。
+REQ-016 管理端视觉升级、品牌资产包与交互改造已实现并提交，`typecheck`、`lint` 通过；`test:admin` 在本地高负载环境下最近一次为 **4 passed / 4 failed**（失败为超时与一个已定位的 AutoComplete 标签缺陷），未达到全绿；浏览器截图与最终 `build:admin` 受 5 分钟硬期限影响未完成/见下。按 Planner/BA 指令停止继续修测试并交 QA。未新增依赖，未改后端/迁移，`package.json`/`package-lock.json` 未改。
 
 ## 分支与提交
 
-- 分支：`feature/REQ-015`（基线 `develop @ 27fba04`，BA 分配提交 `c1e628c`）
-- 实现：`32935bb` `[Dev] 实现管理员账号管理与修改密码前端 (关联: REQ-015)`，14 files，+1263 −13
-- 文档：`67e05be` `[Dev] 补充管理员账号前端与修改密码文档 (关联: REQ-015)`，2 files，+14 −4
-- `feature-meta` 本文件所在提交为记录提交；最终 HEAD 以 `git log -1` 为准
-- 无后端/迁移/依赖改动；`git diff 27fba04 -- backend crates frontend/package.json frontend/package-lock.json` 为空（BA `feature-meta/manifest.json` 分配提交不在 Dev 改动内）
+- 分支：`feature/REQ-016`（基线 `develop @ e5f1919`，BA 分配提交 `15f7ded`）
+- 实现与文档：本文件所在提交 `[Dev] 实现管理端视觉升级与品牌资产包 (关联: REQ-016)`；最终 HEAD 以 `git log -1` 为准
+- 改动文件：11 个已跟踪文件（+1054 −473 量级）+ 新增 `frontend/apps/admin/public/brand/`（14 文件）+ `features/auth/ChangePasswordProvider.tsx`；无后端/迁移/依赖改动
 
-## 快速门禁（实际执行，worktree `frontend/`）
+## 品牌资产（`frontend/apps/admin/public/brand/`）
+
+| 文件 | 校验 |
+|------|------|
+| `logo-icon.svg`、`logo-lockup-light.svg`、`logo-lockup-dark.svg`、`logo-mono.svg`、`logo-mono-black.svg`、`logo-mono-white.svg`、`favicon.svg` | XML 解析通过；viewBox 分别为 64×64/264×72；无星星 |
+| `logo-icon-32/64/128/256/512.png` | PIL 核对尺寸精确、RGBA 且含透明像素（alpha min=0） |
+| `favicon.ico` | 10465 bytes，type=1，4 个尺寸 16/32/48/64 |
+| `README.md` | 品牌名、色值、最小尺寸、留白、深浅/单色/黑白用法、禁用项（无旧色值 hex） |
+
+图标为蓝色波浪 M（科技蓝→浅蓝渐变）+ 海军蓝尾迹；已人工查看 256px 与 32px 预览，32px 可辨识。旧色与旧资源检索：`#4F46E5|#06B6D4|#F59E0B` 在 `src/public/packages` 零命中（已从品牌 README 移除旧色 hex）；无 `app-icon.svg` 引用、无旧深色/Indigo 残留；`lockup-light.svg` 仅指向新资产 `logo-lockup-light.svg`。
+
+## 门禁结果（worktree `frontend/`，2026-12-24）
 
 | 命令 | exit | 结果 |
 |------|------|------|
-| `npm run typecheck` | 0 | 无 TS 错误 |
-| `npm run lint` | 0 | 0 warning（`--max-warnings=0`） |
-| `npm run test:admin` | 0 | **6 passed / 0 failed**（约 26s） |
-| `npm run build:admin` | 0 | Vite 构建成功（chunk >500kB 警告为既有 AntD 体积提示） |
+| `npm run typecheck` | 0 | 最终代码（含 optionRender 修复）通过 |
+| `npm run lint` | 0 | 0 warning（在最终 optionRender 微调前执行；该改动为浏览器新增 JSX/回调，单次 typecheck 已过） |
+| `npm run build:admin` | 见下 | 首次因 AutoComplete option `children` 类型错误失败；已改用 `optionRender` 修复并复核 typecheck；最终 build 结果见本报告末尾/交接消息 |
+| `npm run test:admin` | 1 | **4 passed / 4 failed**（8 条 = 既有 6 + 新增 2；未删除/放宽断言） |
 
-环境：Windows；`frontend/node_modules` 由 `npm ci` 安装（未提交、未修改 lockfile）。
+## 测试详情
 
-## 自动化测试（新增 3 条，全部 PASS）
+- 通过：既有 T1 登录失败+成功、T2 会话恢复、T6 顶栏修改密码，以及新增 T8（普通管理员 Dashboard 真实会话、最近活动空态、快捷改密、搜索不暴露超管入口、不请求 admin-users）。
+- 失败（最近一次完整运行 `.local/test3.log`）：
+  - T3 退出登录：Test timed out in 5000ms（环境高负载；同一时段基线 `code/frontend` 全套 6 条中也 2 条超时）。
+  - T4/T5 管理员账号权限与分页：5s/10s 超时（同上，基线 T4/T5 同负载同样超时）。
+  - T7 新增分组导航/搜索：`getByRole('option', {name:/管理员账号/})` 找不到；根因定位为 AutoComplete option 下拉显示 `option.value`（`/admin-users`）而非 label，已改为 `optionRender` 渲染中文标签+分组。修复诊断中间版（`children`）单跑 T7 为 1 passed（98s）；因该写法导致 build 类型错误，最终改用 `optionRender`，最终版仅通过 typecheck、未在期限内复跑 T7。
+- 说明：Vitest 保留 jsdom `getComputedStyle` 伪元素提示，非失败；未修改任何既有断言；`prefers-reduced-motion` 与响应式 CSS 已写入，待浏览器确认。
 
-1. `管理员账号菜单仅超级管理员可见，普通管理员直访显示 403 且未登录跳转登录页`
-   - 普通 admin：无「管理员账号」menu item；深链显示「仅超级管理员可访问」；fetch 无 `/admin-users`；未登录重定向 `/login`；super_admin 菜单点击进入并发起 `page=1&page_size=20`。
-2. `超级管理员可搜索分页并查看空态`
-   - 首请求 URL、角色/状态/时间列、无 `password_hash`；翻页 `page=2`；关键字 `ali` 带 `keyword` 且 `page=1`；无结果空态「暂无管理员账号」。
-3. `普通管理员可从顶栏修改密码并保持当前登录会话`
-   - 普通 admin 可见「修改密码」、不可见管理员账号；三字段掩码；new=current 与 confirm 不一致被前端拦截且不发请求；合法提交 `{current_password,new_password}` 204 后提示、保持 token、无 logout。
+## 未验证 / 风险（交 QA）
 
-既有 3 条（登录失败、未登录守卫/会话恢复、登出清理）保持原样 PASS。
+1. **P2 测试门禁**：`test:admin` 未全绿。需在空闲机器上复跑；若 T3/T4/T5 仍超时，属环境或需按 BUG-011 方式补显式超时（本任务未擅自改既有测试超时）。T7 修复后需复验。
+2. **P2 build 最终结果**：见提交后交接消息/`.local/build2.log`；首次 build 失败点已修复。
+3. **P3 浏览器视觉证据**：未生成 `.aw/exports/REQ-016/` 截图（5 分钟硬期限；已准备 Edge headless + mock API 脚本但未及执行）。登录页/浅色侧栏/分组/折叠 Logo/面包屑/搜索/通知空态/用户菜单/Dashboard/管理员账号/占位/404 的 1440×900 与 390×844 视觉与可访问性需 QA 浏览器验收。
+4. **T7 相关 UI**：`optionRender` 下拉中文标签与 keyboard Enter 跳转已在代码实现，需 QA 浏览器/测试确认。
 
-## 实现摘要
+## 实现要点
 
-- 路由/权限：`NavigationItem.superAdminOnly` + `AdminLayout` 按 `user.role === 'super_admin'` 过滤菜单；新增 `RequireSuperAdmin`（403 Result「仅超级管理员可访问」，不挂载列表页故不发列表请求）；未登录仍由 `RequireAuth` 跳 `/login`。
-- API：`api/admin-users.ts`（list/create/update/reset，路径 `/api/admin/v1/admin-users`）；`api/auth.ts` 增加 `updated_at?` 与 `changePasswordRequest`；`app/feedback.ts` 抽出 `describeApiError` 复用 message/code/request_id，`showApiError` 行为不变。
-- 页面：`AdminUsersPage` 服务端分页（默认 1/20，页大小 10/20/50/100，搜索去空格回第 1 页）、列 username/email/display_name/role/status/created_at/updated_at、加载/空态/错误 Alert；创建/编辑共用 `AdminUserFormModal`（username 3-64 `[A-Za-z0-9._-]`、email 形状、display_name 非空 ≤64、password ≥8、role 必选；编辑只发变更字段）；`Popconfirm` 启停；`ResetPasswordModal`（≥8、两次一致、他人行才提供）；当前用户自己行 role/status 禁用且无停用/重置动作。
-- 修改密码：`ChangePasswordModal` 三字段，new≥8、new≠current、confirm 一致；`POST /auth/change-password` 成功 204 关闭/提示/保持当前会话；401 走既有全局清理。
-- 安全：密码仅存在于弹窗表单 state，提交后重置/销毁；不写 localStorage/URL/console；未新增依赖。
+- 主题：`providers.tsx` brandTokens，`#1677E8/#36C5F0/#102B50/#FFFFFF`、12px 圆角、`#E3ECF7` 边框、轻阴影；`styles.css` 重写浅色令牌、登录页浅色品牌块、浅色侧栏/顶栏、Dashboard 卡片、响应式与 reduced-motion。
+- 导航：`navigation.tsx` 三组（工作台/运营/系统）+ `getVisibleNavGroups/getVisibleNavItems`；`AdminLayout` 使用 AntD Menu group、active pill、折叠 `AppLogo`（展开锁定/折叠图标）、面包屑、仅角色可见的 AutoComplete 搜索（无结果空态+Enter/点击跳转）、通知 Popover「暂无通知」、用户菜单保留修改密码/退出登录。
+- 共享改密：`ChangePasswordProvider` 统一调用 `changePasswordRequest`，Header 与 Dashboard 快捷入口复用同一 `ChangePasswordModal`，保持 204/提示/会话不变。
+- Dashboard：真实 `useAuth()` 欢迎/角色/账号/状态、按角色快捷入口（修改密码；超管管理员账号管理）、最近活动空态、紧凑「运营管理端建设中」提示；无假指标/通知/活动。
+- 品牌：`AppLogo` 在 `packages/shared-ui` 改为图片锁定/图标（`role="img"` + 可读 `aria-label`）；`index.html` 挂载 `favicon.svg`/`favicon.ico`/Apple Touch Icon。
 
-## 偏差、风险与未验证项
+## 偏离
 
-- **T2 缩减（P2）**：按 Planner/BA 指示，为避免 AntD Modal/Portal 长链路不稳定，T2 仅覆盖列表/搜索/分页/空态；新增、编辑、启停、重置密码弹窗虽有完整实现，但未纳入自动化，需 QA/BA 手工验收（重点：409 错误保输入、self role/status 禁用、self 无停用/重置、204 关闭与密码不落盘）。
-- **未自动化**：page_size 10/50/100 切换请求、列表 500/403 错误 Alert 的 request_id 展示、真实后端联调、真实浏览器布局/动画。
-- **环境**：Vitest 运行时 AntD 输出 `window.getComputedStyle pseudo-elements` 提示（jsdom 局限，非测试失败）；T2/T3 设置 10s/15s 超时以覆盖 AntD 异步渲染，非放宽断言。
-- 未执行远程 CI；未修改后端/迁移/依赖；未在真实浏览器截图验证。
-
-## BUG-011 修复（P2 测试超时脆性）
-
-- BUG：`BA/bugs/BUG-011-frontend-test-cost-signal` — 既有 T1 登录测试无显式 timeout，Vitest 默认 5000ms，post-merge 5 次运行 2 次超时（5379/5176ms，通过时 4971ms）。
-- 方案（Planner 决策 `9b79200d`）：仅给 T1 加显式 15000ms 超时，不改断言/测试体/其他测试/mock/vite 配置/产品代码。
-- 代码改动：`frontend/apps/admin/src/test/app.test.tsx:126` `});` → `}, 15000);`（1 file，+1 −1，无其他改动）。
-- 门禁（worktree `frontend/`，2026-12-24）：
-  - `npm run test:admin` 连续 3 次：全部 exit 0，每次 **6 passed / 0 failed**；Duration 26.38s / 26.55s / 26.59s。
-  - `npm run typecheck` exit 0；`npm run lint` exit 0（`--max-warnings=0`）。
-- 日志：`.local/bug011/run{1,2,3}.log`、`typecheck.log`、`lint.log`（未提交）。
-- 状态：修复完成，待 QA 复验后由 BA 关闭 BUG-011；不改任何断言，超时 fail-closed。
-- 修复提交：本文件所在提交（`[Dev] 修复 REQ-015 T1 测试超时 (关联: REQ-015 / BUG-011)`）；最终 HEAD 以 `git log -1` 为准。
+- 因 5 分钟硬期限，未完成测试修复复验、最终 build 确认与浏览器截图；已在报告与 traceability 明确记录为 P2/P3 交 QA。

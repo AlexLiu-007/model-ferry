@@ -40,9 +40,12 @@ export function LoginPage() {
     <main className="login-page">
       <section className="login-panel">
         <div className="login-brand-panel">
-          <AppLogo />
+          <AppLogo
+            src="/brand/logo-lockup-light.svg"
+            markSrc="/brand/logo-icon.svg"
+          />
           <div className="login-brand-copy">
-            <span className="eyebrow eyebrow--light">运营管理端</span>
+            <span className="eyebrow">运营管理端</span>
             <Title level={2}>统一运营，清晰掌控每一次模型调用</Title>
             <Paragraph>
               管理租户、渠道与模型路由，在一个工作台内完成计费、审核与用量洞察。
@@ -56,7 +59,7 @@ export function LoginPage() {
         <div className="login-form-panel">
           <div className="login-form-wrap">
             <span className="eyebrow">欢迎回来</span>
-            <Title level={3}>登录 ModelFerry</Title>
+            <Title level={3}>登录 Model Ferry</Title>
             <Paragraph className="login-subtitle">
               使用管理员用户名或邮箱继续
             </Paragraph>
@@ -106,7 +109,7 @@ export function LoginPage() {
               </Button>
             </Form>
             <Text type="secondary" className="login-footnote">
-              ModelFerry 运营管理平台
+              Model Ferry 模渡 · 运营管理平台
             </Text>
           </div>
         </div>
