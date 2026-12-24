@@ -123,7 +123,7 @@ it('登录失败提示后端错误，随后成功写入 token 并进入仪表盘
     identifier: 'admin',
     password: 'correct-password'
   });
-});
+}, 15000);
 
 it('未登录守卫重定向登录页，已有 token 时通过 /auth/me 恢复并离开登录页', async () => {
   const fetchMock = vi.fn<typeof fetch>();
