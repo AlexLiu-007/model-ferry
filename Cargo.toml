@@ -13,18 +13,23 @@ version = "0.1.0"
 edition = "2021"
 
 [workspace.dependencies]
-anyhow = "1"
-argon2 = { version = "0.5", features = ["std"] }
-axum = "0.8"
-chrono = { version = "0.4", features = ["serde"] }
-dotenvy = "0.15"
-jsonwebtoken = "9"
+ anyhow = "1"
+ argon2 = { version = "0.5", features = ["std"] }
+ axum = "0.8"
+ base64 = "0.22"
+ chrono = { version = "0.4", features = ["serde"] }
+ dotenvy = "0.15"
+ jsonwebtoken = "9"
 mf-config = { path = "crates/mf-config" }
 mf-obs = { path = "crates/mf-obs" }
-mf-store = { path = "crates/mf-store" }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "migrate", "macros", "uuid", "chrono"] }
+ mf-store = { path = "crates/mf-store" }
+ rand = "0.8"
+ ring = { version = "0.17", default-features = false, features = ["std"] }
+ rsa = "0.9"
+ serde = { version = "1", features = ["derive"] }
+ serde_json = "1"
+ sha2 = "0.10"
+ sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "migrate", "macros", "uuid", "chrono"] }
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "net", "time", "io-util"] }
 tracing = "0.1"

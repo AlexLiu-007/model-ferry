@@ -1,6 +1,7 @@
 use anyhow::Context;
 use axum::Router;
 use std::future::{Future, IntoFuture};
+use std::net::SocketAddr;
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tracing::{error, info, warn};
@@ -15,13 +16,16 @@ where
     F: Future<Output = ()> + Send + 'static,
 {
     let (signal_tx, signal_rx) = tokio::sync::oneshot::channel();
-    let server = axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            shutdown.await;
-            info!("received shutdown signal; draining connections");
-            let _ = signal_tx.send(());
-        })
-        .into_future();
+    let server = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async move {
+        shutdown.await;
+        info!("received shutdown signal; draining connections");
+        let _ = signal_tx.send(());
+    })
+    .into_future();
     tokio::pin!(server);
 
     let received = tokio::select! {

@@ -1,4 +1,7 @@
-use crate::modules::auth::dto::{LoginRequest, LoginResponse, MeResponse};
+use crate::modules::auth::credential::{
+    self, ChallengeResponse, CredentialEnvelope, CredentialKeys, CredentialPurpose,
+};
+use crate::modules::auth::dto::{LoginResponse, MeResponse};
 use crate::modules::auth::error::AuthError;
 use crate::modules::auth::password::{hash_password, verify_password, DUMMY_PASSWORD_HASH};
 use crate::modules::auth::repository::{self, AdminUser, AuditEntry, NewSession};
@@ -6,8 +9,11 @@ use crate::modules::auth::token::TokenIssuer;
 use crate::state::AppState;
 use mf_config::Config;
 use mf_store::DbPools;
+use serde::de::DeserializeOwned;
 use serde_json::json;
 use sqlx::PgPool;
+use std::net::IpAddr;
+use std::sync::Arc;
 use uuid::Uuid;
 
 const MAX_IDENTIFIER_CHARS: usize = 320;
@@ -44,6 +50,7 @@ impl AuthenticatedAdmin {
 pub struct AuthService {
     pool: PgPool,
     issuer: TokenIssuer,
+    credentials: Arc<CredentialKeys>,
 }
 
 impl AuthService {
@@ -54,19 +61,41 @@ impl AuthService {
                 state.config.jwt_secret.expose().to_owned(),
                 state.config.jwt_ttl_seconds,
             ),
+            credentials: Arc::clone(&state.credentials),
         }
+    }
+
+    pub async fn credential_challenge(
+        &self,
+        purpose: CredentialPurpose,
+    ) -> Result<ChallengeResponse, AuthError> {
+        credential::issue_challenge(&self.pool, &self.credentials, purpose)
+            .await
+            .map_err(AuthError::from)
+    }
+
+    pub async fn decrypt_credential<T: DeserializeOwned>(
+        &self,
+        purpose: CredentialPurpose,
+        envelope: &CredentialEnvelope,
+    ) -> Result<T, AuthError> {
+        credential::decrypt_request(&self.pool, &self.credentials, purpose, envelope)
+            .await
+            .map_err(AuthError::from)
     }
 
     pub async fn login(
         &self,
-        request: LoginRequest,
+        identifier: String,
+        password: String,
         request_id: &str,
+        client_ip: Option<IpAddr>,
     ) -> Result<LoginResponse, AuthError> {
-        let identifier = request.identifier.trim().to_owned();
+        let identifier = identifier.trim().to_owned();
         if identifier.is_empty()
             || identifier.chars().count() > MAX_IDENTIFIER_CHARS
-            || request.password.is_empty()
-            || request.password.len() > MAX_PASSWORD_BYTES
+            || password.is_empty()
+            || password.len() > MAX_PASSWORD_BYTES
         {
             return Err(AuthError::InvalidRequest);
         }
@@ -75,23 +104,33 @@ impl AuthService {
             .await
             .map_err(AuthError::internal)?;
         let Some(user) = user else {
-            let _ =
-                verify_password_blocking(request.password, DUMMY_PASSWORD_HASH.to_owned()).await;
-            self.audit_login_failure(&identifier, None, "unknown_account", request_id)
+            let _ = verify_password_blocking(password, DUMMY_PASSWORD_HASH.to_owned()).await;
+            self.audit_login_failure(&identifier, None, "unknown_account", request_id, client_ip)
                 .await;
             return Err(AuthError::InvalidCredentials);
         };
 
-        let password_valid =
-            verify_password_blocking(request.password, user.password_hash.clone()).await?;
+        let password_valid = verify_password_blocking(password, user.password_hash.clone()).await?;
         if !password_valid {
-            self.audit_login_failure(&identifier, Some(user.id), "bad_password", request_id)
-                .await;
+            self.audit_login_failure(
+                &identifier,
+                Some(user.id),
+                "bad_password",
+                request_id,
+                client_ip,
+            )
+            .await;
             return Err(AuthError::InvalidCredentials);
         }
         if user.status != "active" {
-            self.audit_login_failure(&identifier, Some(user.id), "disabled", request_id)
-                .await;
+            self.audit_login_failure(
+                &identifier,
+                Some(user.id),
+                "disabled",
+                request_id,
+                client_ip,
+            )
+            .await;
             return Err(AuthError::AccountDisabled);
         }
 
@@ -113,6 +152,7 @@ impl AuthService {
             target_id: Some(user.id.to_string()),
             detail: json!({ "identifier": identifier }),
             request_id: Some(request_id),
+            ip_address: client_ip,
         };
         repository::create_session_with_audit(&self.pool, &session, &audit)
             .await
@@ -150,6 +190,7 @@ impl AuthService {
         &self,
         admin: &AuthenticatedAdmin,
         request_id: &str,
+        client_ip: Option<IpAddr>,
     ) -> Result<(), AuthError> {
         let audit = AuditEntry {
             actor_type: "admin",
@@ -159,6 +200,7 @@ impl AuthService {
             target_id: Some(admin.session_id.to_string()),
             detail: json!({ "username": admin.user.username }),
             request_id: Some(request_id),
+            ip_address: client_ip,
         };
         let revoked = repository::revoke_session_with_audit(&self.pool, &admin.token_jti, &audit)
             .await
@@ -179,6 +221,7 @@ impl AuthService {
         user_id: Option<Uuid>,
         reason: &str,
         request_id: &str,
+        client_ip: Option<IpAddr>,
     ) {
         let audit = AuditEntry {
             actor_type: "anonymous",
@@ -188,6 +231,7 @@ impl AuthService {
             target_id: user_id.map(|id| id.to_string()),
             detail: json!({ "identifier": identifier, "reason": reason }),
             request_id: Some(request_id),
+            ip_address: client_ip,
         };
         if let Err(error) = repository::insert_audit(&self.pool, &audit).await {
             tracing::error!(

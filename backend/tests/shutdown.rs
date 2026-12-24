@@ -20,7 +20,7 @@ fn test_app() -> axum::Router {
     })
     .expect("load test config");
     let pools = DbPools::connect(UNREACHABLE_DATABASE, None, Some(2)).expect("build pools");
-    build_app(AppState::new(pools, config))
+    build_app(AppState::new(pools, config).expect("build state"))
 }
 
 async fn get(addr: SocketAddr, path: &str) -> String {

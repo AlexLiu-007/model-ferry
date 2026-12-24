@@ -4,6 +4,7 @@ pub mod gateway;
 pub mod health;
 pub mod portal;
 
+use crate::api::middleware::client_ip::client_ip_middleware;
 use crate::api::middleware::request_id::request_id_middleware;
 use crate::state::AppState;
 use axum::middleware;
@@ -24,5 +25,9 @@ pub fn build_app(state: AppState) -> Router {
         .fallback(fallback::not_found)
         .method_not_allowed_fallback(fallback::method_not_allowed)
         .layer(middleware::from_fn(request_id_middleware))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            client_ip_middleware,
+        ))
         .with_state(state)
 }

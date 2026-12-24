@@ -1,6 +1,6 @@
 use std::env;
 use std::fmt;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::str::FromStr;
 use thiserror::Error;
 
@@ -12,6 +12,7 @@ pub const MAX_ADMIN_INITIAL_USERNAME_LEN: usize = 64;
 pub const DEFAULT_ADMIN_INITIAL_USERNAME: &str = "admin";
 pub const DEFAULT_ADMIN_INITIAL_EMAIL: &str = "admin@model-ferry.local";
 pub const DEFAULT_ADMIN_INITIAL_PASSWORD: &str = "model_ferry@123";
+pub const DEFAULT_AUTH_LOGIN_KEY_ID: &str = "v1";
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -22,6 +23,111 @@ pub enum ConfigError {
         name: &'static str,
         reason: &'static str,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProxyCidr {
+    base: IpAddr,
+    prefix: u8,
+}
+
+impl ProxyCidr {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let raw = raw.trim();
+        let (address, prefix) = match raw.split_once('/') {
+            Some((address, prefix)) => (address, prefix),
+            None => (raw, ""),
+        };
+        let base: IpAddr = address.parse().ok()?;
+        let max_prefix = match base {
+            IpAddr::V4(_) => 32,
+            IpAddr::V6(_) => 128,
+        };
+        let prefix = if prefix.is_empty() {
+            max_prefix
+        } else {
+            prefix.parse::<u8>().ok()?
+        };
+        if prefix > max_prefix {
+            return None;
+        }
+        Some(Self { base, prefix })
+    }
+
+    pub fn contains(&self, ip: IpAddr) -> bool {
+        let ip = normalize_ip(ip);
+        match (self.base, ip) {
+            (IpAddr::V4(base), IpAddr::V4(candidate)) => {
+                let mask = ipv4_mask(self.prefix);
+                (u32::from(base) & mask) == (u32::from(candidate) & mask)
+            }
+            (IpAddr::V6(base), IpAddr::V6(candidate)) => {
+                let mask = ipv6_mask(self.prefix);
+                (u128::from(base) & mask) == (u128::from(candidate) & mask)
+            }
+            _ => false,
+        }
+    }
+}
+
+pub fn normalize_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(value) => match value.to_ipv4_mapped() {
+            Some(mapped) => IpAddr::V4(mapped),
+            None => IpAddr::V6(value),
+        },
+        value => value,
+    }
+}
+
+fn ipv4_mask(prefix: u8) -> u32 {
+    if prefix == 0 {
+        0
+    } else {
+        u32::MAX << (32 - prefix)
+    }
+}
+
+fn ipv6_mask(prefix: u8) -> u128 {
+    if prefix == 0 {
+        0
+    } else {
+        u128::MAX << (128 - prefix)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TrustedProxies {
+    ranges: Vec<ProxyCidr>,
+}
+
+impl TrustedProxies {
+    pub fn parse(raw: Option<&str>) -> Result<Self, ConfigError> {
+        let Some(raw) = raw else {
+            return Ok(Self::default());
+        };
+        let mut ranges = Vec::new();
+        for entry in raw.split(',') {
+            let entry = entry.trim();
+            if entry.is_empty() {
+                continue;
+            }
+            let range = ProxyCidr::parse(entry).ok_or(ConfigError::Invalid {
+                name: "TRUSTED_PROXIES",
+                reason: "expected comma-separated IP addresses or CIDR ranges",
+            })?;
+            ranges.push(range);
+        }
+        Ok(Self { ranges })
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ranges.is_empty()
+    }
+
+    pub fn is_trusted(&self, ip: IpAddr) -> bool {
+        self.ranges.iter().any(|range| range.contains(ip))
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -83,6 +189,9 @@ pub struct Config {
     pub shutdown_timeout_secs: u64,
     pub jwt_secret: SecretString,
     pub jwt_ttl_seconds: u64,
+    pub trusted_proxies: TrustedProxies,
+    pub auth_login_private_key: Option<SecretString>,
+    pub auth_login_key_id: String,
     pub admin_initial: InitialAdmin,
 }
 
@@ -143,6 +252,10 @@ impl Config {
             email: parse_admin_initial_email(lookup("ADMIN_INITIAL_EMAIL"))?,
             password: parse_admin_initial_password(lookup("ADMIN_INITIAL_PASSWORD"))?,
         };
+        let trusted_proxies = TrustedProxies::parse(optional("TRUSTED_PROXIES").as_deref())?;
+        let auth_login_private_key =
+            parse_auth_login_private_key(optional("AUTH_LOGIN_PRIVATE_KEY"), &app_env)?;
+        let auth_login_key_id = parse_auth_login_key_id(optional("AUTH_LOGIN_KEY_ID"))?;
 
         Ok(Self {
             app_env,
@@ -155,6 +268,9 @@ impl Config {
             shutdown_timeout_secs,
             jwt_secret,
             jwt_ttl_seconds,
+            trusted_proxies,
+            auth_login_private_key,
+            auth_login_key_id,
             admin_initial,
         })
     }
@@ -203,6 +319,35 @@ fn parse_admin_initial_email(value: Option<String>) -> Result<String, ConfigErro
         });
     }
     Ok(email)
+}
+
+fn parse_auth_login_private_key(
+    value: Option<String>,
+    app_env: &str,
+) -> Result<Option<SecretString>, ConfigError> {
+    let value = value.filter(|value| !value.trim().is_empty());
+    if value.is_none() && !app_env.eq_ignore_ascii_case("dev") {
+        return Err(ConfigError::Missing("AUTH_LOGIN_PRIVATE_KEY"));
+    }
+    Ok(value.map(SecretString))
+}
+
+fn parse_auth_login_key_id(value: Option<String>) -> Result<String, ConfigError> {
+    let Some(value) = value else {
+        return Ok(DEFAULT_AUTH_LOGIN_KEY_ID.to_owned());
+    };
+    let valid = !value.is_empty()
+        && value.len() <= 64
+        && value.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-')
+        });
+    if !valid {
+        return Err(ConfigError::Invalid {
+            name: "AUTH_LOGIN_KEY_ID",
+            reason: "expected 1-64 characters of ASCII letters, digits, dot, underscore or dash",
+        });
+    }
+    Ok(value)
 }
 
 fn parse_admin_initial_password(value: Option<String>) -> Result<SecretString, ConfigError> {
@@ -277,6 +422,56 @@ mod tests {
         invalid_ttl.push(("JWT_TTL_SECONDS", "0".to_owned()));
         let ttl = load(&invalid_ttl).expect_err("zero ttl rejected");
         assert!(ttl.to_string().contains("JWT_TTL_SECONDS"));
+    }
+
+    #[test]
+    fn trusted_proxies_and_credential_key_configuration() {
+        let mut entries = base_entries(Some(JWT_SECRET_VALUE));
+        entries.push((
+            "TRUSTED_PROXIES",
+            "10.0.0.0/8, 127.0.0.1, ::1/128".to_owned(),
+        ));
+        let config = load(&entries).expect("trusted proxies load");
+        assert!(config
+            .trusted_proxies
+            .is_trusted("10.1.2.3".parse().expect("ipv4")));
+        assert!(config
+            .trusted_proxies
+            .is_trusted("127.0.0.1".parse().expect("loopback")));
+        assert!(config
+            .trusted_proxies
+            .is_trusted("::1".parse().expect("ipv6 loopback")));
+        assert!(!config
+            .trusted_proxies
+            .is_trusted("192.168.1.1".parse().expect("ipv4")));
+        assert_eq!(config.auth_login_key_id, DEFAULT_AUTH_LOGIN_KEY_ID);
+        assert!(config.auth_login_private_key.is_none());
+
+        for invalid in ["not-an-ip", "10.0.0.0/33", "::1/129", "10.0.0.0/-1"] {
+            let mut entries = base_entries(Some(JWT_SECRET_VALUE));
+            entries.push(("TRUSTED_PROXIES", invalid.to_owned()));
+            let error = load(&entries).expect_err("invalid trusted proxy");
+            assert!(error.to_string().contains("TRUSTED_PROXIES"), "{error}");
+        }
+
+        let mut key_id = base_entries(Some(JWT_SECRET_VALUE));
+        key_id.push(("AUTH_LOGIN_KEY_ID", "bad id".to_owned()));
+        let error = load(&key_id).expect_err("invalid key id");
+        assert!(error.to_string().contains("AUTH_LOGIN_KEY_ID"));
+
+        let mut production = base_entries(Some(JWT_SECRET_VALUE));
+        production.push(("APP_ENV", "prod".to_owned()));
+        let error = load(&production).expect_err("production requires private key");
+        assert!(error.to_string().contains("AUTH_LOGIN_PRIVATE_KEY"));
+
+        production.push(("AUTH_LOGIN_PRIVATE_KEY", "c2VjcmV0".to_owned()));
+        production.push(("AUTH_LOGIN_KEY_ID", "v2".to_owned()));
+        let config = load(&production).expect("production config with key");
+        assert_eq!(config.auth_login_key_id, "v2");
+        assert!(config.auth_login_private_key.is_some());
+        let debug = format!("{config:?}");
+        assert!(debug.contains("<redacted>"));
+        assert!(!debug.contains("c2VjcmV0"));
     }
 
     #[test]

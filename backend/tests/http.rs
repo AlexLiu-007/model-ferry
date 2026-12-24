@@ -15,7 +15,7 @@ fn test_app() -> axum::Router {
     })
     .expect("load test config");
     let pools = DbPools::connect(UNREACHABLE_DATABASE, None, Some(2)).expect("build pools");
-    build_app(AppState::new(pools, config))
+    build_app(AppState::new(pools, config).expect("build state"))
 }
 
 async fn body_json(response: axum::response::Response) -> Value {
@@ -131,6 +131,62 @@ async fn error_envelope_and_request_id_propagation() {
     let body = body_json(response).await;
     assert_eq!(body["error"]["code"], "method_not_allowed");
     assert_eq!(body["error"]["request_id"], "test-123");
+}
+
+#[tokio::test]
+async fn credential_endpoints_reject_plaintext_and_invalid_purpose() {
+    let app = test_app();
+    for (uri, body) in [
+        (
+            "/api/admin/v1/auth/login",
+            r#"{"identifier":"admin","password":"Plain#2026"}"#,
+        ),
+        (
+            "/api/admin/v1/auth/login",
+            r#"{"identifier":"admin","password":"Plain#2026","credential":{"challenge_id":"x","key_id":"v1","encrypted_key":"x","iv":"x","ciphertext":"x"}}"#,
+        ),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("content-type", "application/json")
+                    .body(Body::from(body))
+                    .expect("build plaintext request"),
+            )
+            .await
+            .expect("plaintext response");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body_json(response).await["error"]["code"],
+            "invalid_request"
+        );
+    }
+
+    let response = app
+        .clone()
+        .oneshot(get(
+            "/api/admin/v1/auth/credential-challenge?purpose=not-a-purpose",
+        ))
+        .await
+        .expect("invalid purpose response");
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body_json(response).await["error"]["code"],
+        "invalid_request"
+    );
+
+    let response = app
+        .oneshot(get("/api/admin/v1/auth/credential-challenge"))
+        .await
+        .expect("missing purpose response");
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body_json(response).await["error"]["code"],
+        "invalid_request"
+    );
 }
 
 #[tokio::test]

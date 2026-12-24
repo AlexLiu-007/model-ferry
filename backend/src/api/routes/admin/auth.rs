@@ -1,13 +1,15 @@
+use crate::api::middleware::client_ip::ClientIp;
 use crate::api::middleware::request_id::RequestId;
 use crate::modules::admin_users::dto::ChangePasswordRequest;
 use crate::modules::admin_users::error::AdminUsersError;
 use crate::modules::admin_users::service::AdminUsersService;
-use crate::modules::auth::dto::LoginRequest;
+use crate::modules::auth::credential::{ChangePasswordPayload, CredentialPurpose, PasswordPayload};
+use crate::modules::auth::dto::{CredentialChallengeQuery, LoginRequest};
 use crate::modules::auth::error::AuthError;
 use crate::modules::auth::service::{AuthService, AuthenticatedAdmin};
 use crate::state::AppState;
-use axum::extract::rejection::JsonRejection;
-use axum::extract::{Extension, FromRequestParts, Json, State};
+use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::{Extension, FromRequestParts, Json, Query, State};
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use axum::http::StatusCode;
@@ -31,18 +33,53 @@ pub fn router() -> Router<AppState> {
         .route("/logout", post(logout))
         .route("/me", get(me))
         .route("/change-password", post(change_password))
+        .route("/credential-challenge", get(credential_challenge))
+}
+
+async fn credential_challenge(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    query: Result<Query<CredentialChallengeQuery>, QueryRejection>,
+) -> Response {
+    let Ok(Query(query)) = query else {
+        return AuthError::InvalidRequest.into_response(&request_id.0);
+    };
+    let Some(purpose) = CredentialPurpose::parse(&query.purpose) else {
+        return AuthError::InvalidRequest.into_response(&request_id.0);
+    };
+    let service = AuthService::new(&state);
+    match service.credential_challenge(purpose).await {
+        Ok(challenge) => Json(challenge).into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
 }
 
 async fn login(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
+    Extension(client_ip): Extension<ClientIp>,
     payload: Result<Json<LoginRequest>, JsonRejection>,
 ) -> Response {
     let Ok(Json(request)) = payload else {
         return AuthError::InvalidRequest.into_response(&request_id.0);
     };
     let service = AuthService::new(&state);
-    match service.login(request, &request_id.0).await {
+    let credential: PasswordPayload = match service
+        .decrypt_credential(CredentialPurpose::Login, &request.credential)
+        .await
+    {
+        Ok(credential) => credential,
+        Err(error) => return error.into_response(&request_id.0),
+    };
+    match service
+        .login(
+            request.identifier,
+            credential.password,
+            &request_id.0,
+            client_ip.0,
+        )
+        .await
+    {
         Ok(response) => Json(response).into_response(),
         Err(error) => error.into_response(&request_id.0),
     }
@@ -51,10 +88,11 @@ async fn login(
 async fn logout(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
+    Extension(client_ip): Extension<ClientIp>,
     admin: AdminAuth,
 ) -> Response {
     let service = AuthService::new(&state);
-    match service.logout(&admin.0, &request_id.0).await {
+    match service.logout(&admin.0, &request_id.0, client_ip.0).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => error.into_response(&request_id.0),
     }
@@ -68,6 +106,7 @@ async fn me(State(state): State<AppState>, admin: AdminAuth) -> Response {
 async fn change_password(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
+    Extension(client_ip): Extension<ClientIp>,
     admin: AdminAuth,
     payload: Result<Json<ChangePasswordRequest>, JsonRejection>,
 ) -> Response {
@@ -75,12 +114,20 @@ async fn change_password(
         return AdminUsersError::InvalidRequest.into_response(&request_id.0);
     };
     let service = AdminUsersService::new(&state);
+    let credential: ChangePasswordPayload = match service
+        .decrypt_credential(CredentialPurpose::ChangePassword, &request.credential)
+        .await
+    {
+        Ok(credential) => credential,
+        Err(error) => return error.into_response(&request_id.0),
+    };
     match service
         .change_password(
             &admin.0,
-            request.current_password,
-            request.new_password,
+            credential.current_password,
+            credential.new_password,
             &request_id.0,
+            client_ip.0,
         )
         .await
     {

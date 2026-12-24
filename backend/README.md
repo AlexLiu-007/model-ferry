@@ -18,6 +18,7 @@ backend/src/
 │   ├── error.rs                 # ApiError → 统一错误包 { "error": { code, message, request_id } }
 │   ├── middleware/
 │   │   ├── mod.rs
+│   │   ├── client_ip.rs         # TCP peer / TRUSTED_PROXIES / XFF 解析与 ClientIp 扩展
 │   │   └── request_id.rs        # x-request-id 解析/生成、响应头与日志
 │   └── routes/
 │       ├── mod.rs               # /livez、/readyz + 挂载三个接口面 + 404/405 兜底
@@ -63,8 +64,10 @@ backend/src/modules/<feature>/
 
 ## 错误包、请求 ID 与健康检查
 
-- 所有错误返回 `{"error":{"code","message","request_id"}}`，404/405 也走统一错误包。
-- 请求携带合法的 `x-request-id` 时原样回显，否则生成 UUID；响应头、错误体与日志使用同一 ID。
+ - 所有错误返回 `{"error":{"code","message","request_id"}}`，404/405 也走统一错误包。
+ - 请求携带合法的 `x-request-id` 时原样回显，否则生成 UUID；响应头、错误体与日志使用同一 ID。
+ - `client_ip` 与 `request_id` 一起写入请求 span：默认只记录 TCP peer（`ConnectInfo<SocketAddr>`），仅当 peer 命中 `TRUSTED_PROXIES` 时才解析 `X-Forwarded-For`（从右向左取首个非受信地址）或 `X-Real-IP`。审计写入统一带 `audit_logs.ip_address`，系统事件（`admin_seeded`）为空。
+ - 携带密码的请求统一使用一次性挑战 + WebCrypto 信封：`GET /api/admin/v1/auth/credential-challenge?purpose=...` 返回 RSA 公钥 JWK；服务端以 `credential_challenges` 表的 SHA-256 哈希原子消费挑战，RSA-OAEP-SHA256 解出 AES-256-GCM key，AAD 为 `challenge_id`。明文密码字段一律 `400 invalid_request`。
 - `GET /livez` 不访问数据库；`GET /readyz` 带 2s 超时检查 primary 与已配置 replica，失败返回 503。
 
 ## 优雅停机

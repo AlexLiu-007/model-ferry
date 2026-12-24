@@ -1,3 +1,4 @@
+import { encryptCredential, type CredentialEnvelope } from './credentialCrypto';
 import { httpClient } from './http';
 
 export interface AdminUser {
@@ -23,6 +24,11 @@ interface LoginInput {
   password: string;
 }
 
+interface LoginRequestBody {
+  identifier: string;
+  credential: CredentialEnvelope;
+}
+
 export interface ChangePasswordInput {
   current_password: string;
   new_password: string;
@@ -30,11 +36,20 @@ export interface ChangePasswordInput {
 
 const AUTH_PATH = '/api/admin/v1/auth';
 
-export const loginRequest = (input: LoginInput): Promise<LoginResult> =>
-  httpClient.request<LoginResult>(`${AUTH_PATH}/login`, {
+export const loginRequest = async (input: LoginInput): Promise<LoginResult> => {
+  const credential = await encryptCredential(
+    { password: input.password },
+    'login'
+  );
+  const body: LoginRequestBody = {
+    identifier: input.identifier,
+    credential
+  };
+  return httpClient.request<LoginResult>(`${AUTH_PATH}/login`, {
     method: 'POST',
-    body: input
+    body
   });
+};
 
 export const getCurrentUserRequest = (): Promise<AdminUser> =>
   httpClient.request<AdminUser>(`${AUTH_PATH}/me`);
@@ -44,10 +59,18 @@ export const logoutRequest = (): Promise<void> =>
     method: 'POST'
   });
 
-export const changePasswordRequest = (
+export const changePasswordRequest = async (
   input: ChangePasswordInput
-): Promise<void> =>
-  httpClient.request<void>(`${AUTH_PATH}/change-password`, {
+): Promise<void> => {
+  const credential = await encryptCredential(
+    {
+      current_password: input.current_password,
+      new_password: input.new_password
+    },
+    'change_password'
+  );
+  return httpClient.request<void>(`${AUTH_PATH}/change-password`, {
     method: 'POST',
-    body: input
+    body: { credential }
   });
+};

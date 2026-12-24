@@ -1,4 +1,5 @@
 use crate::modules::admin_users::repository::AdminUserSummary;
+use crate::modules::auth::credential::CredentialEnvelope;
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
@@ -7,8 +8,8 @@ pub struct CreateAdminUserRequest {
     pub username: String,
     pub email: String,
     pub display_name: String,
-    pub password: String,
     pub role: String,
+    pub credential: CredentialEnvelope,
 }
 
 #[derive(Deserialize)]
@@ -32,14 +33,13 @@ impl UpdateAdminUserRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResetPasswordRequest {
-    pub new_password: String,
+    pub credential: CredentialEnvelope,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChangePasswordRequest {
-    pub current_password: String,
-    pub new_password: String,
+    pub credential: CredentialEnvelope,
 }
 
 #[derive(Deserialize)]

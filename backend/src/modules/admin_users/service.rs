@@ -4,23 +4,41 @@ use crate::modules::admin_users::dto::{
 use crate::modules::admin_users::error::AdminUsersError;
 use crate::modules::admin_users::repository::{self, AdminUserSummary, NewAdminUser};
 use crate::modules::admin_users::validation;
+use crate::modules::auth::credential::{
+    self, CredentialEnvelope, CredentialKeys, CredentialPurpose,
+};
 use crate::modules::auth::password::{hash_password, verify_password};
 use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
 use crate::modules::auth::service::AuthenticatedAdmin;
 use crate::state::AppState;
+use serde::de::DeserializeOwned;
 use serde_json::json;
 use sqlx::PgPool;
+use std::net::IpAddr;
+use std::sync::Arc;
 use uuid::Uuid;
 
 pub struct AdminUsersService {
     pool: PgPool,
+    credentials: Arc<CredentialKeys>,
 }
 
 impl AdminUsersService {
     pub fn new(state: &AppState) -> Self {
         Self {
             pool: state.db.writer().clone(),
+            credentials: Arc::clone(&state.credentials),
         }
+    }
+
+    pub async fn decrypt_credential<T: DeserializeOwned>(
+        &self,
+        purpose: CredentialPurpose,
+        envelope: &CredentialEnvelope,
+    ) -> Result<T, AdminUsersError> {
+        credential::decrypt_request(&self.pool, &self.credentials, purpose, envelope)
+            .await
+            .map_err(AdminUsersError::from)
     }
 
     pub async fn list(
@@ -59,14 +77,16 @@ impl AdminUsersService {
         &self,
         actor_id: Uuid,
         request: CreateAdminUserRequest,
+        password: String,
         request_id: &str,
+        client_ip: Option<IpAddr>,
     ) -> Result<AdminUserSummary, AdminUsersError> {
         let CreateAdminUserRequest {
             username,
             email,
             display_name,
-            password,
             role,
+            credential: _,
         } = request;
         if !validation::username_is_valid(&username)
             || validation::is_built_in_admin(&username)
@@ -108,6 +128,7 @@ impl AdminUsersService {
             target_id: Some(target_id),
             detail: json!({ "username": &created.username, "role": &created.role }),
             request_id: Some(request_id),
+            ip_address: client_ip,
         };
         insert_audit_on(&mut transaction, &audit)
             .await
@@ -125,6 +146,7 @@ impl AdminUsersService {
         target_id: Uuid,
         request: UpdateAdminUserRequest,
         request_id: &str,
+        client_ip: Option<IpAddr>,
     ) -> Result<AdminUserSummary, AdminUsersError> {
         if !request.has_fields() {
             return Err(AdminUsersError::InvalidRequest);
@@ -214,6 +236,7 @@ impl AdminUsersService {
                 "changed_fields": changed_fields,
             }),
             request_id: Some(request_id),
+            ip_address: client_ip,
         };
         insert_audit_on(&mut transaction, &audit)
             .await
@@ -231,6 +254,7 @@ impl AdminUsersService {
         target_id: Uuid,
         new_password: String,
         request_id: &str,
+        client_ip: Option<IpAddr>,
     ) -> Result<(), AdminUsersError> {
         if !validation::password_is_valid(&new_password) {
             return Err(AdminUsersError::InvalidRequest);
@@ -262,6 +286,7 @@ impl AdminUsersService {
             target_id: Some(target_id_string),
             detail: json!({ "username": &target.username }),
             request_id: Some(request_id),
+            ip_address: client_ip,
         };
         insert_audit_on(&mut transaction, &audit)
             .await
@@ -279,6 +304,7 @@ impl AdminUsersService {
         current_password: String,
         new_password: String,
         request_id: &str,
+        client_ip: Option<IpAddr>,
     ) -> Result<(), AdminUsersError> {
         if !validation::password_change_is_valid(&current_password, &new_password) {
             return Err(AdminUsersError::InvalidRequest);
@@ -308,6 +334,7 @@ impl AdminUsersService {
             target_id: Some(target_id),
             detail: json!({ "username": &admin.user.username }),
             request_id: Some(request_id),
+            ip_address: client_ip,
         };
         insert_audit_on(&mut transaction, &audit)
             .await

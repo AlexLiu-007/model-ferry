@@ -1,7 +1,16 @@
 import '@ant-design/v5-patch-for-react-19';
 import '@testing-library/jest-dom/vitest';
 import { cleanup } from '@testing-library/react';
+import { webcrypto } from 'node:crypto';
 import { afterEach, vi } from 'vitest';
+
+if (!globalThis.crypto?.subtle) {
+  Object.defineProperty(globalThis, 'crypto', {
+    configurable: true,
+    writable: true,
+    value: webcrypto
+  });
+}
 
 const matchMedia = (query: string): MediaQueryList => ({
   matches: false,
