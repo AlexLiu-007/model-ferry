@@ -2,7 +2,7 @@
 
 - 需求：供应商 / 渠道 / 渠道密钥池管理
 - 分支：`feature/REQ-009`（基线 `131d21f`，父 `develop @ 48f74eb`）
-- 状态：开发中（后端片完成，前端片待做）
+- 状态：开发中（前后端片完成，待 QA）
 - 更新：2026-12-25
 - 范围（后端片已完成）：
   - 迁移：`backend/migrations/0011_providers_channels.sql`（`providers`/`channels`/`channel_keys`，CHECK/外键/唯一索引/辅助索引/中文表列注释；不改 `0001~0010`）。
@@ -13,5 +13,5 @@
   - 测试：后端新增 9 条（crypto 往返/格式/篡改/错误密钥/last4、配置解析与 prod 必填、provider 边界、channel 边界、key 边界与删除守卫、label LIKE 转义、expires_at 缺省/null），既有 49 条保持通过（共 58）。
   - 文档：根 `README.md`、`backend/README.md`、`.env.example`、`CHANGELOG.md`。
 - 依赖：无新增第三方依赖（`base64`/`ring` 为既有 workspace 依赖），未引入 Redis；未改 `0001~0010`。
-- 待做（前端片②）：admin `/channels` 页（渠道/供应商 Tabs、密钥池 Drawer、连通性测试占位按钮）、路由与 `PLACEHOLDER_NAV_ITEMS` 过滤、`api/{providers,channels}.ts`、前端 ≤4 测试、`frontend/README.md` 更新。
+- 前端片②（已完成）：admin `/channels` 页（渠道/供应商 Tabs、筛选/分页/新建/编辑/删除、密钥池 Drawer、连通性测试占位提示）、`api/{providers,channels}.ts`、路由与 `PLACEHOLDER_NAV_ITEMS` 过滤；密钥仅创建/轮换时输入，列表仅显示 `••••`+末 4 位。BUG-023：portal `KeysPage` fallback key 改为 `assign-none`/`rename-none`，并新增 portal 回归测试断言无 duplicate-key console error。前端新增 2 条 admin 测试（共 23）与 1 条 portal 测试（共 8）；`frontend/README.md`、`CHANGELOG.md` 已更新。
 - 待 QA：真实 PG 应用迁移 0011 校验表/约束/索引/注释；AC-001~AC-009 集成与浏览器 E2E；密钥密文前缀/无明文回显；删除守卫/名称唯一；占位测试不联网；审计无敏感字段；既有功能回归。

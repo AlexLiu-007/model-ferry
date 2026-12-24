@@ -595,13 +595,13 @@ export function KeysPage() {
         onClose={() => setCreateOpen(false)}
       />
       <AssignKeyModal
-        key={assigning?.id ?? 'none'}
+        key={assigning?.id ?? 'assign-none'}
         record={assigning}
         members={members}
         onClose={() => setAssigning(null)}
       />
       <RenameKeyModal
-        key={renaming?.id ?? 'none'}
+        key={renaming?.id ?? 'rename-none'}
         record={renaming}
         onClose={() => setRenaming(null)}
       />
