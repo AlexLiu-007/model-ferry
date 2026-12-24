@@ -18,6 +18,18 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Check migration line endings
+        run: |
+          git ls-files --eol -- 'backend/migrations/*.sql'
+          if git ls-files --eol -- 'backend/migrations/*.sql' | grep -q 'w/crlf'; then
+            echo "::error::CRLF line endings detected in backend/migrations/*.sql"
+            exit 1
+          fi
+          if git grep -IlF $'\r' -- 'backend/migrations/*.sql'; then
+            echo "::error::CR bytes detected in backend/migrations/*.sql"
+            exit 1
+          fi
+          echo "migration files use LF line endings"
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo build --workspace

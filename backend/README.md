@@ -80,7 +80,9 @@ backend/src/modules/<feature>/
 - **新建表、新增列必须带注释**：在同一个迁移文件中使用 PostgreSQL `COMMENT ON TABLE <table> IS '...'` 与 `COMMENT ON COLUMN <table>.<column> IS '...'` 添加简明中文注释；表注释说明业务用途，列注释说明字段语义、取值、单位与默认值含义。
 - **迁移发布后不可修改**：已应用过的迁移文件不得修改（会破坏 sqlx checksum），补充注释只能新增迁移文件。
 - **缺注释视为缺陷**：Code Review / QA 门禁中，新增 DDL 缺少对应 COMMENT 按缺陷（P2）处理。
-- 迁移由 `sqlx::migrate!` 在编译期嵌入，新增迁移后必须重新构建二进制（如 `cargo build -p mf-admin`），否则运行中的旧二进制不会执行新迁移。
+- 迁移由 `sqlx::migrate!` 在编译期嵌入；`crates/mf-store/build.rs` 跟踪迁移目录，迁移文件变化会自动触发 `mf-store`/`mf-admin` 重编译，缓存异常时执行 `cargo clean -p mf-store` 后重建。运行中的旧二进制不会热更新迁移，需升级并重启。
+- `mf_store::run_migrations` 在迁移后校验 `_sqlx_migrations`：内嵌版本必须全部已应用且 `success=true`，数据库存在二进制未知版本视为二进制过旧；`migrate` 子命令与启动 auto-migrate 路径不一致即失败，成功时日志列出版本。
+- 迁移文件必须保持 LF 行尾（`.gitattributes` 统一、CI 检查 CRLF）；本地开发库的 checksum 基线重建流程见根 `README.md`。
 
 ## 本地门禁
 
