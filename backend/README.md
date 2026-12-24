@@ -186,7 +186,7 @@ backend/src/modules/<feature>/
 |------|------|------|------|
 | GET | `/api/admin/v1/audit-logs` | `AdminAuth` | 分页列表 `{items,total,page,page_size}`；`?action&target_type&target_id&actor_type&actor_id&from&to&page&page_size`；items 含 `actor_name`（`actor_type='admin'` 联查 `admin_users.username`）、`detail`、`request_id`、`ip_address`，按 `created_at DESC, id DESC`；读不写审计 |
 | GET | `/api/admin/v1/settings` | `AdminAuth` | `{items:[{key,value,type,description,default_value,updated_by,updated_at}]}`；按白名单顺序，未落库返回默认值与 `updated_at:null` |
-| PATCH | `/api/admin/v1/settings` | `RequireSuperAdmin` | 局部更新 `{"values":{"<key>":<json>}}`；校验全部通过后事务内逐键 upsert + 写审计 `settings.update`，返回更新后全部设置；普通 admin `403 forbidden` |
+| PATCH | `/api/admin/v1/settings` | `RequireSuperAdmin` | 局部更新 `{"values":{"<key>":<json>}}`；校验全部通过后事务内只对**实际变化**的键 upsert 并写审计 `settings.update`，返回更新后全部设置；无实际变化时不 upsert、不写审计，仍返回 200 最新设置；普通 admin `403 forbidden` |
 | GET | `/api/admin/v1/config/revisions` | `AdminAuth` | 分页列表；`?table_name&from&to&page&page_size`（`table_name` 白名单外 `400`），按 `created_at DESC, id DESC`；items 含 `id/table_name/op/row_id/summary/author_type/detail/created_at` |
 | GET | `/api/admin/v1/config/revisions/latest` | `AdminAuth` | `{revision,table_name,op,summary,created_at}`；空库 `{revision:0, 其余 null}`，不报错 |
 
@@ -198,8 +198,8 @@ backend/src/modules/<feature>/
 | `portal_registration_enabled` | boolean | `true` | JSON bool | `false` 时 `POST /api/portal/v1/auth/register/tenant` 与 `/register/member` 返回 `403 registration_disabled`；`GET /api/portal/v1/auth/registration-info` 返回 `registration_enabled:false` |
 | `portal_invite_enabled` | boolean | `true` | JSON bool | `false` 时 `POST /api/portal/v1/tenant/member-invites` 返回 `403 invites_disabled` |
 
-- 审计：`PATCH /settings` 写入 `settings.update`（`target_type='settings'`、`target_id='platform'`，`detail={changed,before,after}` 仅白名单非敏感值），携带 `request_id` 与来源 `ip_address`；读端点不写审计。审计筛选中 `actor_id` 非法 UUID、`from`/`to` 非 RFC3339 或倒置区间、`page_size` 不在 1..=100 均 `400`。
-- 单元测试：新增 7 条无数据库单测（设置白名单顺序与默认值、PATCH 未知键/类型/空串/超长校验、默认值合并、审计分页边界、审计筛选归一化与非法值、配置版本表白名单、latest 映射）。
+- 审计：`PATCH /settings` 写入 `settings.update`（`target_type='settings'`、`target_id='platform'`，`detail={changed,before,after}` 仅白名单非敏感值；`changed` 只含提交前后实际不同的键，`before`/`after` 与之一一对应；无实际变化不写审计行），携带 `request_id` 与来源 `ip_address`；读端点不写审计。审计筛选中 `actor_id` 非法 UUID、`from`/`to` 非 RFC3339 或倒置区间、`page_size` 不在 1..=100 均 `400`。
+- 单元测试：新增 8 条无数据库单测（设置白名单顺序与默认值、PATCH 未知键/类型/空串/超长校验、默认值合并、设置 diff 仅保留实际变化且默认值等值不产生变化、审计分页边界、审计筛选归一化与非法值、配置版本表白名单、latest 映射）。
 
 ## 本地门禁
 

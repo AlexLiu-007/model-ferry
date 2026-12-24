@@ -127,7 +127,7 @@ export function AuditLogsPage() {
           value={actionText}
           onChange={(event) => setActionText(event.target.value)}
           onPressEnter={applyFilters}
-          placeholder="动作，如 auth.login"
+          placeholder="动作，如 login_success"
           aria-label="筛选动作"
         />
         <Input
