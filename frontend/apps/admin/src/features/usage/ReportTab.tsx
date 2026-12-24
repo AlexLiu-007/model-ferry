@@ -13,6 +13,7 @@ import {
   formatMicroAmount,
   GROUP_BY_OPTIONS,
   PAGE_SIZE_OPTIONS,
+  reportRowKey,
   toUtcEnd,
   toUtcStart
 } from './format';
@@ -196,7 +197,7 @@ export function ReportTab() {
         />
       )}
       <Table<UsageReportItem>
-        rowKey={(_, index) => `${groupBy}-${index ?? 0}`}
+        rowKey={(record) => reportRowKey(record, groupBy)}
         columns={columns}
         dataSource={reportQuery.data?.items ?? []}
         loading={reportQuery.isFetching}

@@ -123,6 +123,19 @@ const requestDetail = {
   attempts: [attempt]
 };
 
+const reportItem = {
+  key_id: 'key-1',
+  key_prefix: 'sk-mf-Abcd',
+  key_name: 'prod-key',
+  requests: 1,
+  prompt_tokens: 100,
+  completion_tokens: 50,
+  total_tokens: 150,
+  cost_micro: 2500000,
+  upstream_cost_micro: 1000000,
+  profit_micro: 1500000
+};
+
 const tenantsResponse = {
   items: [
     {
@@ -254,6 +267,14 @@ it('请求详情抽屉展示请求字段与上游尝试', async () => {
         detailUrls.push(url);
         return jsonResponse(requestDetail);
       }
+      if (url.startsWith('/api/admin/v1/usage/report?')) {
+        return jsonResponse({
+          items: [reportItem],
+          total: 1,
+          page: 1,
+          page_size: 20
+        });
+      }
       if (url.startsWith('/api/admin/v1/tenants?')) {
         return jsonResponse(tenantsResponse);
       }
@@ -271,4 +292,23 @@ it('请求详情抽屉展示请求字段与上游尝试', async () => {
   expect(screen.getByText('gpt-4o-upstream')).toBeInTheDocument();
   expect(detailUrls).toEqual(['/api/admin/v1/usage/requests/req-1']);
   expect(screen.queryByText('暂无上游尝试')).not.toBeInTheDocument();
+
+  const drawerClose = document.querySelector<HTMLButtonElement>(
+    '.ant-drawer-close'
+  );
+  if (!drawerClose) {
+    throw new Error('drawer close button missing');
+  }
+  fireEvent.click(drawerClose);
+  await waitFor(() =>
+    expect(screen.queryByText('上游尝试')).not.toBeInTheDocument()
+  );
+
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  fireEvent.click(screen.getByRole('tab', { name: '账单报表' }));
+  expect(await screen.findByText('sk-mf-Abcd · prod-key')).toBeInTheDocument();
+  expect(errorSpy.mock.calls.flat().join(' ')).not.toContain(
+    "'index' parameter of 'rowKey'"
+  );
+  errorSpy.mockRestore();
 }, 20000);

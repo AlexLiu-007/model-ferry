@@ -401,7 +401,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 
 - 校验与口径：`from`/`to` 为 RFC3339，`from>to` 或跨度 >366 天 `400`；`page` ≥1、`page_size` 1..=100（越界 `400`）；`keyword` 按 `like_pattern` 转义后 ILIKE 匹配 `request_id`/`key_prefix`/`key_name`。基于 `usage_requests` 聚合：`success_rate = success_count/requests`（空 `0.0`）、`profit_micro = cost_micro - upstream_cost_micro`（饱和减法）、`avg_ttft_ms` 仅统计成功且有首包的请求（空 0）、`avg_duration_ms` 空 0；`report` 排序 `cost_micro DESC, requests DESC, 维度值 ASC`，`key` 维度按 `(key_id, key_prefix)` 分组且 `key_name = max(key_name)`，非当前维度字段省略。单位：token 整数、成本为微货币单位（1e-6）、延迟/耗时为毫秒。
 - portal 可见性：owner 见租户全部；member 仅见当前 `virtual_keys` 中 `created_by=me OR assigned_user_id=me` 的 key（硬删 key 的历史用量对 member 不可见，owner 仍可见）。
-- 前端/仪表盘卡片见 `frontend/README.md` 与 `frontend/apps/portal/README.md`。
+- 前端/仪表盘卡片见 `frontend/README.md`（含 admin 与 portal 路由、接口契约与测试）。
 
 ## 优雅停机
 

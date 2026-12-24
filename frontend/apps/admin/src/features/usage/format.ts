@@ -1,6 +1,11 @@
 import dayjs, { type Dayjs } from 'dayjs';
 import utc from 'dayjs/plugin/utc';
-import type { UsageRequestItem, UsageStatus } from '../../api/usage';
+import type {
+  UsageGroupBy,
+  UsageReportItem,
+  UsageRequestItem,
+  UsageStatus
+} from '../../api/usage';
 
 dayjs.extend(utc);
 
@@ -71,3 +76,26 @@ export const toUtcStart = (value: Dayjs): string =>
 
 export const toUtcEnd = (value: Dayjs): string =>
   dayjs.utc(value.format('YYYY-MM-DD')).endOf('day').toISOString();
+
+export const reportRowKey = (
+  row: UsageReportItem,
+  groupBy: UsageGroupBy
+): string => {
+  let dimension: string;
+  switch (groupBy) {
+    case 'tenant':
+      dimension = `tenant:${row.tenant_id ?? ''}|${row.tenant_name ?? ''}`;
+      break;
+    case 'model':
+      dimension = `model:${row.model ?? ''}`;
+      break;
+    case 'channel':
+      dimension = `channel:${row.channel_id ?? ''}|${row.channel_name ?? ''}`;
+      break;
+    case 'key':
+    default:
+      dimension = `key:${row.key_id ?? ''}|${row.key_prefix ?? ''}|${row.key_name ?? ''}`;
+      break;
+  }
+  return `${dimension}|${row.requests}|${row.total_tokens}|${row.cost_micro}`;
+};
