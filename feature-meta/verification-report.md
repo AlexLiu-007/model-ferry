@@ -1,140 +1,133 @@
-# REQ-004 验证报告（Dev 自验 / Handoff）
+# REQ-005 验证报告（Dev 自验 / Handoff）
+
+## 结论
+
+REQ-005 前端骨架与登录闭环已实现，AC-001~AC-005 的实现面均完成。依赖安装、TypeScript、ESLint、Vitest、生产构建、Vite preview、静态边界检查全部通过；隔离 PostgreSQL + 真实后端 + Vite 代理的认证 API smoke 全部符合契约。新增自动化测试 3 条（预算 ≤3）。未做真实浏览器 UI E2E，列为 QA 待验证项。
 
 ## 环境
 
-- 分支：`feature/REQ-004`；基线 `develop @ 79493ef`，BA 分配提交 `e1d6a12`
-- 实现提交：`51d3680`（feature-meta/报告/状态由本文件所在提交记录，最终 HEAD 以 `git log -1` 为准）
-- 工具链：rustc/cargo 1.97.1；构建前 `PATH` 前置 `D:\ProgramData\msys64\mingw64\bin`
-- 隔离 PostgreSQL：17.10（`D:\ProgramData\pgsql\bin`），数据目录 `.aw/tmp/REQ-004/dev-pg/data`，端口 **55484**（避开 5432/55482），本地 trust 认证；验证后已停止并删除数据目录
-- 服务端口：主服务 `127.0.0.1:18086`，TTL=1 服务 `127.0.0.1:18087`
-- 真实库 `model-ferry`：**未连接、未读写**，未使用 `.aw/local/dev.env`，未在真实库创建任何种子/管理员/审计记录
-- 无 Docker/sccache/cargo-sweep，相关项未启用（见未验证项）
+- 分支：`feature/REQ-005`；基线 `develop @ 7e7c1eb`，BA 分配提交 `0e42e8c`
+- 工作目录：`E:\Work\Anchnet_Project\Rust\model-ferry\feature-REQ-005`（git 仓库根即本 worktree）
+- 工具链：Node v24.11.0、npm 11.6.2；Windows
+- 包管理器：npm workspaces（lockfileVersion 3，`frontend/package-lock.json`）
+- 真实联调隔离环境：PostgreSQL 17.10 端口 **55496**，后端 `127.0.0.1:18085`，Vite `127.0.0.1:5173`；数据放 `.aw/tmp/REQ-005/dev-pg`，验证后停止并删除
+- 真实库 `model-ferry`：**未连接、未读写**；未使用 `.aw/local/dev.env`
+- 联调后端二进制：复用仓库主目录的 `code/target/debug/mf-admin.exe`（只读执行；本 worktree 后端零改动，未重新编译）
 
 ## 提交与改动范围
 
-| 提交 | 内容 | 主要文件 |
-|------|------|----------|
-| `51d3680` | 配置、种子、认证模块、admin 路由、错误包、测试辅助、文档与依赖 | `crates/mf-config/src/lib.rs`；`backend/src/modules/auth/*`；`backend/src/api/routes/admin/{mod,auth}.rs`；`backend/src/api/error.rs`；`backend/src/bootstrap/mod.rs`；`backend/tests/{http,shutdown}.rs`；`.env.example`、`README.md`、`CHANGELOG.md`、`Cargo.toml`、`backend/Cargo.toml`、`Cargo.lock` |
-| feature-meta 记录提交 | 本报告、追溯矩阵、状态 | `feature-meta/{traceability,verification-report,status}.md` |
+| 提交 | 内容 |
+|------|------|
+| `bf76cf3` | `[Dev] 搭建 admin 前端骨架与登录闭环 (关联: REQ-005)`：frontend 全部源码、workspace/锁文件、配置、测试、README、CHANGELOG，删除 `.gitkeep`；40 files，+8203 |
+| 本文件所在提交 | `[Dev] 记录 REQ-005 追溯矩阵与自验报告 (关联: REQ-005)`：feature-meta |
 
-### 新增依赖（均为任务卡建议范围）
+相对 `develop @ 7e7c1eb` 的改动仅限 `frontend/**`、`CHANGELOG.md`、`feature-meta/**`；`backend/`、`crates/`、`gateway/`、迁移与后端配置零改动。
 
-- `argon2 0.5.3`（features `std`，启用默认 Argon2id/PHC/随机盐）
-- `jsonwebtoken 9.3.1`（HS256/Validation）
-- `chrono 0.4.46`（serde，时间与会话过期）
-- `backend/Cargo.toml` 直接依赖既有 workspace 的 `sqlx`、`thiserror`；`uuid` 增加既有 crate 的 `serde` feature（序列化响应 id）
-- Cargo.lock 已同步锁定；无 Redis、无新迁移、未修改 `0001~0003`
+## 包管理器与依赖
 
-### 功能实现要点
+- `pnpm` 优先尝试失败：`corepack pnpm --version` 报告缺失 `C:\Users\Alex\AppData\Local\node\corepack\v1\pnpm\12.30.1\bin\pnpm.cjs`（corepack 缓存损坏）。按任务卡回退 **npm workspaces**，提交 `package-lock.json`，偏离已记录。
+- 初次 `npm install` 成功（329 packages，约 1 分钟）；随后把 `jsdom` 从 31.3.0 降到 **27.4.0**，消除对 Node 24.11 不满足的 engine 警告。
+- 最终 `npm ci --no-audit --no-fund`：**exit 0**，344 packages，47 秒，锁文件可复现。`npm ci` 仅出现 ESLint 9.39.5 上游 deprecated 提示，无安装失败。
+- 关键实际版本：React/React DOM 19.3.1、TypeScript 5.9.3、Vite 7.3.8、`@vitejs/plugin-react` 5.2.0、Ant Design 5.29.3、`@ant-design/icons` 5.6.1、`@ant-design/v5-patch-for-react-19` 1.0.3、`react-router-dom` 6.30.6、`@tanstack/react-query` 5.108.9、dayjs 1.11.23、Vitest 4.1.12、jsdom 27.4.0、Testing Library React 16.3.3、ESLint 9.39.5、typescript-eslint 8.77.0、eslint-plugin-react-hooks 7.1.1。
+- React 19 与 AntD 5 通过官方 v5 patch 兼容；测试与构建均无兼容报错。
 
-- `mf-config`：`JWT_SECRET` 必填且 ≥32 字符；`JWT_TTL_SECONDS` 默认 28800、必须 >0；`ADMIN_SEED_USERNAME/EMAIL/PASSWORD` 全有或全无、seed 密码 ≥8；`SecretString`/`AdminSeed` Debug 脱敏；错误信息含变量名。ALL 配置加载均 fail-fast。
-- `modules/auth`：`password.rs` Argon2id PHC hash/verify；`token.rs` HS256 JWT（`sub`/`jti`/`role`/`iat`/`exp`/`iss=model-ferry`，Validation 显式 HS256、leeway 0、required claims）；`repository.rs` 全部 SQL 通过传入的 `writer()` primary；`service.rs` 登录（用户名精确/邮箱大小写不敏感、未知账号 dummy Argon2、统一 401、禁用 403、session+success 审计事务、失败审计）、Bearer 鉴权（签名 + 会话 jti/未撤销/未过期 + 用户 active）、登出撤销当前会话 + 审计、seed 幂等；`dto.rs`/`error.rs` 响应与错误映射。
-- `api/routes/admin/auth.rs`：`POST /login`、`GET /me`、`POST /logout`（204），`AdminAuth` Bearer extractor 复用；挂载 `/api/admin/v1/auth`；未改 portal/gateway。
-- `bootstrap/mod.rs`：`serve` 在迁移步骤后调用 seed；`migrate` 不执行 seed。
-- 安全：登录请求 DTO 不实现 Debug、日志不打印 body/token；审计 detail 仅 identifier/reason/username/email 等；错误响应固定文案 + request_id，不泄露 SQL/堆栈；密码校验/哈希用 `spawn_blocking`，未知账号做 dummy Argon2 校验。
-
-## 快速门禁（feature-REQ-004 根目录）
+## 快速门禁（`frontend/`，clean install 后实际执行）
 
 | 命令 | exit | 结果 |
 |------|------|------|
-| `cargo fmt --check` | 0 | PASS |
-| `cargo clippy --workspace --all-targets -- -D warnings` | 0 | PASS，0 warning/error |
-| `cargo build --workspace` | 0 | PASS |
-| `cargo test --workspace` | 0 | **9 passed / 0 failed**（新增 4 + 既有 5） |
-| `git diff --check` | 0 | PASS |
+| `npm ci --no-audit --no-fund` | 0 | 344 packages，47s；锁文件可复现 |
+| `npm run typecheck` | 0 | `tsc --noEmit` 无输出错误 |
+| `npm run lint` | 0 | ESLint `--max-warnings=0`，0 warning/error |
+| `npm run test:admin` | 0 | **1 test file，3 tests passed / 0 failed**，约 13s |
+| `npm run build:admin` | 0 | `tsc --noEmit` + Vite build 成功 |
+| `git diff --check` | 0 | 无空白错误 |
 
-新增自动化测试 **4** 条（上限 4）：
+构建产物（`apps/admin/dist/`）：
 
-1. `crates/mf-config/src/lib.rs::tests::jwt_and_seed_configuration_is_validated`：secret 缺失/31 字符、默认 TTL、TTL=0、部分 seed、短 seed 密码、完整 seed、Debug 脱敏。
-2. `backend/src/modules/auth/password.rs::tests::argon2id_hashes_and_verifies_passwords`：Argon2id PHC 前缀、非明文、正确/错误密码、dummy hash 有效。
-3. `backend/src/modules/auth/token.rs::tests::jwt_round_trip_rejects_expired_and_tampered_tokens`：三段 JWT/claims/iss/ttl、签发校验、篡改签名、错密钥、过期。
-4. `backend/src/modules/auth/error.rs::tests::seed_decision_and_error_mapping`：seed 决策四种组合、五类业务错误映射。
+| 文件 | 大小 |
+|------|------|
+| `index.html` | 464 B |
+| `assets/index-CqnUO8iQ.css` | 10.50 kB（gzip 3.00 kB） |
+| `assets/index-CywHqMUV.js` | 923.78 kB（gzip 295.14 kB） |
 
-既有 5 条：`mf-store` 2、`backend/tests/http.rs` 2、`backend/tests/shutdown.rs` 1；测试辅助已注入测试用 `JWT_SECRET`，默认不依赖真实 DB。门禁日志：`.aw/tmp/REQ-004/dev-logs/{fmt,clippy,build,test,diff-check,test-list}.log`。
+Vite 输出“chunk > 500 kB”提示，但构建 exit 0；AntD + React 主包体积较大，本 REQ 未设 bundle 预算。
 
-## 隔离 PostgreSQL e2e（全部 PASS）
+## 自动化测试（新增 3 条，预算内）
 
-脚本：`.aw/tmp/REQ-004/e2e.ps1`（临时、未入库）；完整证据：`.aw/tmp/REQ-004/dev-logs/e2e-evidence.txt`。
+1. **登录失败与成功**：mock `fetch` 先返回 401 `invalid_credentials`（含 request_id），断言后端 message、错误码、request ID 可见，按钮恢复可用且未写 token；再用正确密码返回 200，断言 `mf_admin_token` 写入、Dashboard 欢迎语与“运营管理端建设中”渲染。
+2. **守卫与会话恢复**：无 token 访问 `/` 时重定向 `/login` 且 `fetch` 调用为 0；设置 token 后访问 `/login`，断言调用 `GET /api/admin/v1/auth/me`、Authorization 为 `Bearer token-restored`，用户信息恢复并进入首页。
+3. **登出清理**：预置 React Query 缓存，点击头像菜单 → 退出登录，断言 `POST /api/admin/v1/auth/logout` 携带 Bearer，token 删除、QueryClient query/mutation 缓存均为空、回到登录页。
 
-### AC-001 / TC-001、TC-002：配置与种子
+测试在 `fetch` 边界 mock，未 mock AuthContext、React Router 或 React Query；无 snapshot-only、固定 sleep。测试命令：`npm run test:admin`（等价 `npm run test --workspace @model-ferry/admin`）。
 
-- 缺 `JWT_SECRET`：exit 1，输出含 `JWT_SECRET`；31 字符 secret：exit 1，含 `JWT_SECRET`；`JWT_TTL_SECONDS=0`：exit 1，含 `JWT_TTL_SECONDS`；仅配置两个 seed 变量：exit 1，输出同时包含三个 `ADMIN_SEED_*` 变量名。日志：`config-{jwt-missing,jwt-short,ttl-zero,seed-partial}.log`。
-- `mf-admin migrate`（带完整 seed 变量）：exit 0；`_sqlx_migrations=1:true,2:true,3:true`；`admin_users=0`、`admin_seeded=0`，证明 migrate 不 seed。
-- 首次 `serve`（空库 + 完整 seed）：`admin_users=1|admin|Admin@Example.com|admin|active|$argon2id$|false|true`（role=admin、status=active、email 原样大小写、密码非明文且 Argon2id PHC）；`admin_seeded=1`，detail=`{"email": "Admin@Example.com", "username": "admin"}`；`/livez`、`/readyz` 200。
-- 同库再次 serve：`admin_users=1`、`admin_seeded=1`，日志 `admin seed skipped: admin_users already contains a user`；改 `ADMIN_SEED_EMAIL=Other@Example.com` 再启动仍为 `1|Admin@Example.com`，未覆盖原账号。
-- 未配置 seed 的空库：`admin_users=0`、`audit_logs=0`，日志 `admin seed skipped: ADMIN_SEED_* is not configured`。
+## 真实后端 + Vite 代理联调（隔离环境，PASS）
 
-### AC-002 / TC-003、TC-004：登录、会话与审计
+证据：`.aw/tmp/REQ-005/dev-logs/real-integration.txt`；使用任务卡测试 seed（仅隔离库），未接触真实库。
 
-- 用户名 + 正确密码：200；`access_token` 为三段 JWT；`token_type=Bearer`；`expires_in=28800`；`user` 含 id/username/email/display_name/role，email=`Admin@Example.com`。
-- 邮箱大小写变体 `aDmIn@ExAmPlE.CoM` + 正确密码：200，响应 email 原样为 `Admin@Example.com`；两次 jti 不同。
-- JWT claims：`iss=model-ferry`、`role=admin`、`sub/jti` 均为 UUID、`exp-iat=28800`。
-- 数据库会话：`2|2|2|28799|28800`（2 行、jti 唯一、均未撤销、`expires_at≈now+28800s`）；两条 `token_jti` 与 claims `jti` 一一对应。
-- `login_success` 审计 2 条：`request_id=req-login-user,req-login-email`，detail 不含密码。
-- 错误密码：401 `invalid_credentials`；未知账号：401 `invalid_credentials`，code/message 完全一致。
-- 禁用账号（正确密码）：403 `account_disabled`，测试后已恢复 active。
-- `{}`、缺 `password`、空 identifier/password、非法 JSON：均 400 `invalid_request`，统一错误包 request_id 与响应头一致。
-- `login_failed` 审计 3 条，reasons=`bad_password,disabled,unknown_account`，detail 均含 identifier，不含测试密码/错误密码。
+```text
+backend_readyz=200
+vite_root_status=200
+vite_root_title=True
+bad_login_http=401 body={"error":{"code":"invalid_credentials","message":"invalid credentials","request_id":"52f54af8-380d-4128-a09b-f780f6005226"}}
+good_login_http=200 token_type=Bearer expires_in=28800 username=admin email=Admin@Example.com display_name=admin token_segments=3
+me_http=200 username=admin email=Admin@Example.com role=admin status=active
+logout_http=204 body_length=0
+me_after_logout_http=401 body={"error":{"code":"unauthorized","message":"authentication required","request_id":"8ff72796-8a82-41ea-94ee-c5c336cb14b3"}}
+isolated_admin_users=1
+```
 
-### AC-003 / TC-005：`/me` 与 Bearer 鉴权
+- 验证路径全部经 Vite dev `/api` 代理，覆盖 Vite 代理配置与真实 `login`/`me`/`logout` 契约。
+- 后端错误 message 本次为英文（如 `invalid credentials`）；前端按要求原样展示后端 message，不硬编码文案。
+- 未记录 token、密码或 JWT secret。
 
-- 有效 token `GET /me`：200，返回 username/email（原样）/role/status/created_at；request_id 回显。
-- 无 Authorization、伪造签名、`Bearer nonsense`：均 401 `unauthorized` 统一错误包，request_id 回显。
-- 账号改为 disabled 后既有 token `/me`：401 `unauthorized`，恢复 active。
-- `JWT_TTL_SECONDS=1` 登录（expires_in=1），等待 2 秒后 `/me`：401 `unauthorized`（JWT exp 与 DB session 过期双重校验）。
+## 构建预览 smoke（PASS）
 
-### AC-004 / TC-006：登出与多会话
+`npm run preview:admin` 后 HTTP 实测，证据 `.aw/tmp/REQ-005/dev-logs/preview-smoke.log`：
 
-- A login 两次得到 A/B；A logout：**204**；A 的 `revoked_at` 非空。
-- A 撤销后 `/me` 401 `unauthorized`；重复 logout 401。
-- A 登出后 B `/me` 200（另一会话不受影响）；B logout 204 后 B `/me` 401。
-- `logout` 审计 2 条：actor_id 非空，request_id=`req-logout-a-post,req-logout-b-post`，无 token/密码。
+```text
+home_status=200
+login_status=200
+title_present=True
+asset_path=/assets/index-CywHqMUV.js
+asset_status=200
+asset_bytes=923780
+```
 
-### AC-005 / TC-007：安全与脱敏
+验证后 Vite preview 已停止，4173/5173/55496/18085 无残留监听。
 
-- `password_hash`：`$argon2id$` PHC、不等于明文、不含明文。
-- `audit_logs.detail`：无 password/access_token/token 字段，无测试密码/错误密码/JWT secret 值（均 0 行）。
-- e2e 阶段扫描服务 stdout/stderr 等 **19** 个日志文件，按测试密码、JWT secret、三个完整 token grep：**0 命中**；收尾门禁日志生成后复扫 **22** 个 `.out/.err/.log` 文件，按测试密码、错误密码、JWT secret、JWT 或 `access_token` 特征检查：**0 命中**（`security-grep.txt`）。
-- 错误响应无 postgres/panic/stack/SQL/密钥/密码；错误与成功响应均回显 `x-request-id`，错误 body `request_id` 与响应头一致。
+## 静态检查 / 规范
 
-### 端到端清理
-
-- 主服务、TTL 服务、所有 seed 启动进程均已停止；隔离 PostgreSQL 已 `pg_ctl stop -m fast`；`.aw/tmp/REQ-004/dev-pg` 已删除。
-- 验证后检查：`mf-admin` 进程 0、`postgres` 进程 0、端口 55484/18086/18087 无监听、`dev-pg` 不存在。
-- 保留证据日志：`.aw/tmp/REQ-004/dev-logs/`（含 `e2e-evidence.txt`、`security-grep.txt`、各服务日志、门禁日志）。
-
-## 静态核对 / 文档
-
-- `git diff 79493ef..HEAD -- backend/migrations` 输出为空；`backend/migrations` 仍仅 0001/0002/0003 三个文件；未新增迁移。
-- `backend/src/api/routes/{portal,gateway}` 相对基线无 diff；`/livez`、`/readyz` 健康检查保持原行为；现有 http/shutdown 测试 PASS。
-- 路由仅新增 `/api/admin/v1/auth/{login,logout,me}`，`admin::router` 通过 `/auth` 挂载。
-- `.env.example` 增加 `JWT_SECRET`（占位）、`JWT_TTL_SECONDS=28800`、`ADMIN_SEED_USERNAME/EMAIL/PASSWORD`（空占位）；README 环境变量表、认证 API、种子管理员、错误码、登出 204 约定已同步；CHANGELOG Unreleased 已记录。
-- 新增依赖仅 argon2/jsonwebtoken/chrono 及既有 workspace 直接依赖/feature；无 Redis、无其他越界依赖。
-- 新增代码无解释性注释/TODO/FIXME/调试输出；`cargo fmt`/clippy 全绿。
+- `apps/admin/src`：`console.log`/`console.debug`/`debugger`/TODO/FIXME/XXX/`any` 均 0 命中；`packages/` 同样 0 命中。
+- `packages/`：`/api/admin`、`auth/login`、`auth/logout`、admin 业务词 0 命中；认证 API 只在 `apps/admin/src/api/auth.ts`。
+- `git status --short -- backend crates gateway backend/migrations` 为空。
+- `git check-ignore` 确认 `frontend/node_modules`、`frontend/apps/admin/dist` 被 `.gitignore` 排除。
+- 测试文件 `^it\(` 计数 = **3**，符合预算。
+- 新代码无解释性注释、无 TODO/FIXME、无调试输出；ESLint flat config 开启 typescript-eslint、react-hooks、`no-console`、`no-debugger`、未用变量与 `no-explicit-any`。
 
 ## 偏离 / 需要知晓点
 
-1. `JWT_SECRET` 为全局配置，`migrate` 子命令也要求提供（任务卡/需求配置为必填；QA TC-002 已按此设置），但 `migrate` 不执行 seed。
-2. 登出成功响应固定为 **204 No Content**（README 已明确），符合 acceptance 的 200/204 之一。
-3. `ADMIN_SEED_PASSWORD` 在配置层增加最低 8 字符校验（需求明确密码最小 8 位），以 `ADMIN_SEED_PASSWORD` 变量名提示。
-4. 登录失败审计对未知账号/错误密码/禁用账号写 `login_failed`；disabled 的 `actor_id` 为 NULL（未认证），`target_id` 记录已知账号 id，detail 只含 identifier/reason。
-5. 未知账号执行已验证有效的 dummy Argon2 PHC 校验，降低账号枚举时序差异；非 acceptance 强制项。
+1. **pnpm → npm workspaces**：corepack 内置 pnpm shim 缺失，按任务卡允许回退；提交 `package-lock.json`，README 明确使用 npm workspaces。
+2. **未单独建 `packages/config`**：任务卡与设计摘要允许 config 并入根配置；共享 `tsconfig.base.json` + 根 `eslint.config.js` 已生效。
+3. **额外根脚本**：增加 `preview:admin` 便于生产构建 smoke；增加 `test` 作为 `test:admin` 别名，不改变验收要求的四个根脚本。
+4. **React 19 + AntD 5**：使用官方 `@ant-design/v5-patch-for-react-19` 1.0.3，未升级 AntD 6。
+5. **真实联调 API 响应为英文 message**：前端按契约原样展示，测试使用中文样例验证显示逻辑，不做错误文案映射。
+6. **Vite 构建 chunk 警告**：主 JS 923.78 kB 超过默认 500 kB 阈值，构建成功；本 REQ 无性能/bundle 预算，后续可拆包。
 
 ## 未验证项 / 风险
 
-1. **真实库 `model-ferry` 未验证**：Dev 未连接/未写入真实库；所有 DB 行为仅在隔离 PG 17.10 验证。QA 应在自己的隔离库（按 TC-001~TC-007）复验，避免生产/真实库管理员数据污染。
-2. **远程 Linux CI、Docker 未执行**：本机无 Docker；GitHub Actions 待推送后验证。Windows GNU 下 fmt/clippy/build/test 已全绿。
-3. **sccache / cargo-sweep 未启用**：环境无该工具，未运行 sweep；不影响本次功能与门禁结论。
-4. **并发/压力测试未做**：登录/登出顺序路径已覆盖；seed 使用事务 advisory lock + 空表复查防多副本竞态，但未做多进程并发 seed 压力测试。登录失败限速/锁定按 D5 不在本 REQ。
-5. **审计失败策略**：登录成功的 session+审计在同一事务，审计失败会回滚登录；登录失败审计为 best-effort（写失败只记录脱敏错误日志，仍返回统一认证失败），故障注入未测。
-6. **未覆盖范围**：刷新令牌、记住我、找回密码、OAuth/SSO、MFA、登录限速均不在本 REQ。
-7. **时间敏感用例**：TTL=1 等待 2 秒的 e2e 已 PASS；若 CI 时钟漂移异常，QA 可复用/直接构造过期 JWT 单测覆盖。
+1. **真实浏览器 UI E2E 未执行**：本机未使用 Playwright。菜单逐项点击、Sider 折叠动画、用户下拉/键盘操作、刷新后 404、无效 token 刷新、登出接口失败或无网络时的 UI 通知未在浏览器中人工点验；建议 QA 按 TC-003、TC-004 手工覆盖。组件测试已覆盖 `fetch` 边界的登录成功/失败、守卫、会话恢复与登出清理。
+2. **`/auth/me` 401 的前端 UI 自动登出未单测**：实现中 `shared-http` 对带 token 的 401 调用统一 `onUnauthorized`，AuthContext 清理 token/user/QueryClient；真实 API 已证 logout 后 `/me` 401，但 UI 渲染未做浏览器 E2E。
+3. **登出接口失败分支未自动化**：代码在 catch 中先 `resetSession()` 再抛错，AdminLayout `finally` 导航 `/login` 并通知；测试预算 ≤3，只自动测成功 204 路径。建议 QA 停后端后点“退出登录”手工验证。
+4. **后端既有 Rust 测试未重跑**：本 REQ 后端零改动；跑 `cargo test --workspace` 交 QA/CI。真实联调复用主目录已构建二进制，未在本 worktree 重新编译，二进制与 `7e7c1eb` 的精确来源未做校验。
+5. **布局与视觉无真实浏览器截图**：本次只做组件渲染与静态核对；响应式样式、AntD 主题细节需 QA 目视确认。
+6. **工具链上游提示**：`npm ci` 提示 ESLint 9.39.5 已 deprecated；当前 lint 正常通过，后续可在独立升级任务评估 ESLint 10。
+7. **CI/容器未涉及**：本 REQ 不要求前端 CI、Docker；远程 Linux 构建未验证。
 
 ## Handoff
 
-- 状态：**开发完成（待 QA Pre-merge）**；未 push、未 merge、未改 BA 文档或 BA 状态、未触碰其他 worktree、未运行 msg/watch/claim。
-- 分支：`feature/REQ-004`；实现提交 `51d3680`，最终 HEAD 以 `git log -1` 为准。
-- 必读入口：`backend/src/modules/auth/{service,repository,password,token,dto,error}.rs`、`backend/src/api/routes/admin/auth.rs`、`crates/mf-config/src/lib.rs`、`backend/src/bootstrap/mod.rs`、`README.md`「管理员认证 API」、`.env.example`、`CHANGELOG.md`。
-- 建议 QA 复核：TC-001（配置 fail-fast）、TC-002（seed 创建/幂等/跳过/改 seed/migrate 不 seed/Argon2 PHC）、TC-003（用户名与邮箱变体登录/session/JWT/审计）、TC-004（401 统一/403/400/失败审计）、TC-005（me/缺失/伪造/过期/撤销/禁用）、TC-006（logout 204/撤销/重复 401/另一会话/审计）、TC-007（日志/审计/响应 grep）、TC-008（门禁/迁移/接口面/文档）。
-- 快速门禁：`cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo build --workspace`、`cargo test --workspace`、`git diff --check` 全 exit 0。
-- 环境清理：无残留 `mf-admin`/临时 PostgreSQL；`dev-pg` 已删除，日志保留在 `.aw/tmp/REQ-004/dev-logs/`。
+- 状态：**开发完成（待 QA Pre-merge）**；未 push、未 merge、未改 BA 文档或 claim，未触碰其他 worktree，未运行 msg/watch/claim。
+- 分支：`feature/REQ-005`；实现提交 `bf76cf3`；feature-meta 由本文件所在提交记录，最终 HEAD 以 `git log -1` 为准。
+- 必读入口：`frontend/README.md`、`frontend/package.json`、`frontend/apps/admin/src/app/{router,providers,navigation}.tsx`、`auth/AuthContext.tsx`、`pages/LoginPage.tsx`、`layouts/AdminLayout.tsx`、`api/{auth,http}.ts`、`packages/shared-http/src/index.ts`、`apps/admin/src/test/app.test.tsx`。
+- 快速门禁命令（`frontend/`）：`npm ci` → `npm run typecheck` → `npm run lint` → `npm run test:admin` → `npm run build:admin`。
+- 建议 QA 重点：TC-001 可复现安装/构建、TC-002 登录错误/成功 + 刷新 `/me`、TC-003 登出成功/失败与 401、TC-004 8 菜单/折叠/用户下拉/Dashboard/404 手工、TC-005 shared 边界与 env/代理、TC-006 文档/diff/后端回归。
+- 证据日志：`.aw/tmp/REQ-005/dev-logs/`；隔离联调 PostgreSQL 已停止，`.aw/tmp/REQ-005/dev-pg` 已删除；无残留 mf-admin/Vite/测试 PostgreSQL 进程与端口。
