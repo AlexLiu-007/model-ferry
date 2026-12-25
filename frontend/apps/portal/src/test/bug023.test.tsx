@@ -32,7 +32,7 @@ const owner = {
   tenant_id: 'tenant-1'
 };
 
-it('portal /keys 同时挂载分配与改名弹窗时无 duplicate-key console error', async () => {
+it('portal /keys 同时挂载分配与编辑弹窗时无 duplicate-key console error', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {

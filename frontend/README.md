@@ -199,15 +199,15 @@ npm run dev:portal
 | `/login` | 仅未登录 | 邮箱 + 密码（凭证信封，purpose=`portal_login`）；成功存 `mf_portal_token` 并进入 `/` |
 | `/` | 需要登录 | 个人中心：公司信息未维护时只显示管理员信息（owner）/用户信息（member）（角色/显示名/邮箱），顶栏不显示占位租户名；维护后展示公司信息（公司名/标识/联系人邮箱/联系电话/状态）与管理员信息；所有已登录页面顶栏展示当前钱包余额（owner 与 member 均可见），个人中心增加「钱包余额」卡片（当前余额与更新时间）；owner 显示「编辑公司信息」与「成员管理」入口，member 只读 |
 | `/members` | 需要登录且 `role=owner`；member 显示无权限提示且不请求数据 | 租户成员只读列表（分页/搜索，展示禁用原因标签）；「邀请成员」弹窗（生成链接、展示过期时间、`Space.Compact` 复制输入框）；邀请记录（pending/accepted/revoked/expired）与撤销（仅 pending/expired） |
-| `/keys` | 需要登录（owner/member 均可见，后端按角色过滤） | 租户 API Key 管理：列表（名称、等宽前缀、状态 Tag、创建者、分配对象、最近使用、创建时间）、状态筛选/关键字搜索/分页；「创建 Key」弹窗（名称；owner 另有可清空的「分配给成员（可选）」下拉，选项含 owner 自己；提交成功后同一弹窗切换为一次性密钥视图：明文 + 复制按钮 + 「仅显示一次」警告，关闭后 state 清空、不写 localStorage、列表只显示前缀）；操作列按权限：owner 全部操作（启用/停用、改名、分配/取消分配、删除），member 仅自己创建的 Key 可启用/停用、改名、删除，分配给自己的 Key 显示只读提示且无操作按钮；改名/分配弹窗与删除确认均带 loading，成功后刷新列表 |
+| `/keys` | 需要登录（owner/member 均可见，后端按角色过滤） | 租户 API Key 管理：列表（名称、等宽前缀、状态 Tag、模型范围、创建者、分配对象、最近使用、创建时间；模型范围空数组显示「全部模型」，否则以 Tag 展示所选模型名）、状态筛选/关键字搜索/分页；「创建 Key」弹窗（名称；「可访问模型」多选下拉，选项来自 `GET /api/portal/v1/models`，支持搜索/清空并提示「不选择表示可访问全部模型」，提交 `allowed_models`；owner 另有可清空的「分配给成员（可选）」下拉，选项含 owner 自己；提交成功后同一弹窗切换为一次性密钥视图：明文 + 复制按钮 + 「仅显示一次」警告，关闭后 state 清空、不写 localStorage、列表只显示前缀）；操作列按权限：owner 全部操作（启用/停用、编辑、分配/取消分配、删除），member 仅自己创建的 Key 可启用/停用、编辑、删除，分配给自己的 Key 显示只读提示且无操作按钮；「编辑 Key」弹窗回显名称与已选模型，保存 PATCH `{name, allowed_models}`；编辑/分配弹窗与删除确认均带 loading，成功后刷新列表 |
 | `/recharge` | 需要登录且 `role=owner`；member 导航不显示「充值」，直达显示无权限提示且不请求数据 | 充值申请表单（金额元文本严格解析为整数分、流水号 1~128 字、备注 ≤500 字、凭证上传 ≤3 个且单个 ≤2 MiB、支持 PNG/JPEG/WEBP/PDF，提交前读为 base64）；订单列表（状态筛选、分页、待审核/已通过/已驳回 Tag）与详情抽屉（字段与凭证下载）；owner 可见本租户全部订单 |
 | `/usage` | 需要登录（owner/member 均可见，后端按 Key 可见性收敛） | 用量与账单：近 7 天 KPI（请求数/总 Token/成本/成功率/平均首包，空数据为 0 并显示「暂无用量数据」）；Tabs「请求日志」「账单（按 Key）」。请求日志支持关键字/模型/状态/日期范围筛选、分页列表与详情抽屉（请求字段 + 上游尝试，空态「暂无上游尝试」）；账单支持按 Key/模型切换维度、日期范围筛选与分页，空态「暂无账单数据」；member 只渲染后端返回的可见 Key 数据，前端不额外隐藏 |
 
-portal 接口（`/api/portal/v1`）：`GET /auth/credential-challenge?purpose=tenant_register|member_register|portal_login`、`POST /auth/email-verification/send`、`POST /auth/register/tenant`、`GET /auth/registration-info?token=`、`POST /auth/register/member`、`POST /auth/login`、`GET /auth/me`、`POST /auth/logout`、`PUT /tenant/profile`、`GET /wallet`、`GET /tenant/members`、`GET/POST /tenant/member-invites`、`DELETE /tenant/member-invites/{id}`、`GET/POST /recharge-orders`、`GET /recharge-orders/{id}`、`GET /recharge-orders/{id}/attachments/{attachment_id}`、`GET/POST /keys`、`GET/PATCH/DELETE /keys/{id}`、`GET /usage/requests`、`GET /usage/requests/{request_id}`、`GET /usage/overview`、`GET /usage/report`。充值订单金额与钱包余额一律以整数分传输与保存，前端仅在展示/输入时按 `formatCents` / `parseYuanToCents`（严格字符串解析，禁止 `parseFloat*100`）转换为元；凭证限制为每单 ≤3 个、单个解码后 ≤2 MiB、MIME 仅 `image/png|jpeg|webp|application/pdf`。错误体沿用统一 `{error:{code,message,request_id}}`，公开端点限流超限返回 429 `too_many_requests`。
+portal 接口（`/api/portal/v1`）：`GET /auth/credential-challenge?purpose=tenant_register|member_register|portal_login`、`POST /auth/email-verification/send`、`POST /auth/register/tenant`、`GET /auth/registration-info?token=`、`POST /auth/register/member`、`POST /auth/login`、`GET /auth/me`、`POST /auth/logout`、`PUT /tenant/profile`、`GET /wallet`、`GET /tenant/members`、`GET/POST /tenant/member-invites`、`DELETE /tenant/member-invites/{id}`、`GET/POST /recharge-orders`、`GET /recharge-orders/{id}`、`GET /recharge-orders/{id}/attachments/{attachment_id}`、`GET /models`、`GET/POST /keys`、`GET/PATCH/DELETE /keys/{id}`、`GET /usage/requests`、`GET /usage/requests/{request_id}`、`GET /usage/overview`、`GET /usage/report`。充值订单金额与钱包余额一律以整数分传输与保存，前端仅在展示/输入时按 `formatCents` / `parseYuanToCents`（严格字符串解析，禁止 `parseFloat*100`）转换为元；凭证限制为每单 ≤3 个、单个解码后 ≤2 MiB、MIME 仅 `image/png|jpeg|webp|application/pdf`。错误体沿用统一 `{error:{code,message,request_id}}`，公开端点限流超限返回 429 `too_many_requests`。
 
 余额展示（REQ-023）：`GET /wallet` 返回本租户 `{balance,currency,updated_at}`（`balance` 为整数分）。顶栏与个人中心「钱包余额」卡片共享 `['portal-wallet']` 查询缓存（同页只请求一次）；CNY 显示 `¥{formatCents(balance)}`，非 CNY 显示 `{currency} {formatCents(balance)}`；更新时间格式化为 `YYYY-MM-DD HH:mm:ss`；加载或接口失败静默显示 `—`，不弹全局错误，owner 与 member 均可见。
 
-API Key 相关：`POST /keys` 请求体 `{name, assigned_user_id?}`（member 传 `assigned_user_id` 返回 400），响应中的 `key` 明文仅此一次返回，前端只在创建成功弹窗内持有该值，关闭即丢弃；列表/详情只含 `key_prefix`。`GET /keys?status&page&page_size&keyword` 返回 `{items,total,page,page_size}`；owner 见本租户全部，member 见「自己创建 + 分配给自己的」。`PATCH /keys/{id}` 接受 `{name?, status?, assigned_user_id?: uuid|null}`（显式 `null` 表示取消分配，仅 owner 可传；member 传或修改非自己创建的 Key 返回 403）。`DELETE /keys/{id}` owner 可删任意本租户 Key，member 仅可删自己创建的。前端权限矩阵：owner = 全部操作；member 自己创建 = 启用/停用、改名、删除；member 仅被分配 = 只读提示。
+API Key 相关：`POST /keys` 请求体 `{name, assigned_user_id?, allowed_models?}`（member 传 `assigned_user_id` 返回 400；`allowed_models` 缺省/空数组表示不限制，元素按规范名去重并校验 active 模型别名），响应中的 `key` 明文仅此一次返回，前端只在创建成功弹窗内持有该值，关闭即丢弃；列表/详情只含 `key_prefix`。`GET /keys?status&page&page_size&keyword` 返回 `{items,total,page,page_size}`；owner 见本租户全部，member 见「自己创建 + 分配给自己的」；列表/详情/创建/更新响应均含 `allowed_models: string[]`。`PATCH /keys/{id}` 接受 `{name?, status?, assigned_user_id?: uuid|null, allowed_models?: string[]}`（显式 `null` 表示取消分配，仅 owner 可传；`allowed_models` 提供则整体替换、空数组清空为不限制、缺省不变；member 传或修改非自己创建的 Key 返回 403）。`DELETE /keys/{id}` owner 可删任意本租户 Key，member 仅可删自己创建的。`GET /models` 返回当前 active 模型别名 `{items:[{id,name,owned_by,description}]}`，供门户「可访问模型」多选使用。前端权限矩阵：owner = 全部操作；member 自己创建 = 启用/停用、编辑、删除；member 仅被分配 = 只读提示。
 
 ## 主题与品牌资产
 
@@ -289,7 +289,7 @@ npm run preview:admin
   35. REQ-027 渠道新增/编辑弹窗无认证配置区与重置按钮，Base URL `/v1` 提示保留，新建不提交 `auth_config` 且携带 `initial_secret`，列表不渲染明文且 `key_count=1` 后显示「密钥池」；
   36. REQ-027 渠道列表「认证配置」：未配置默认 Bearer/`Authorization`/`Bearer `，保存 PATCH `auth_config` 并刷新，重新打开回显，可切回 Bearer 并删除额外 Header；
   37. REQ-027 渠道认证配置弹窗无 Query 选项，额外 Header 重名校验拦截。
-- `npm run test:portal`：Vitest + jsdom + Testing Library 共 20 条测试：
+- `npm run test:portal`：Vitest + jsdom + Testing Library 共 23 条测试：
   1. 租户注册表单不展示公司信息、校验显示名/邮箱/验证码/密码与确认密码，并仅提交加密凭证信封（含 WebCrypto 往返解密）；
   2. 邀请链接有效时预填只读邮箱，无效时提示并隐藏表单；
   3. owner 可生成邀请链接并复制，member 访问成员管理提示无权限且不请求数据；
@@ -297,7 +297,7 @@ npm run preview:admin
   5. REQ-008 充值表单：金额与流水号校验、超大凭证拒绝（>2 MiB），以及金额 1000.00 提交为 100000 分；
   6. REQ-019 创建 Key 成功后在同一弹窗展示一次性密钥并可复制，关闭后列表仅显示前缀且明文不进入 DOM/localStorage；
   7. REQ-019 角色操作矩阵：owner 拥有全部操作，member 仅自己创建的 Key 可操作、分配给自己的只读，且 member 创建弹窗无分配下拉、owner 有；
-  8. BUG-023：`/keys` 同时挂载分配与改名弹窗（fallback key 分别为 `assign-none`/`rename-none`）时不产生 duplicate-key console error；
+  8. BUG-023：`/keys` 同时挂载分配与编辑弹窗（fallback key 分别为 `assign-none`/`edit-none`）时不产生 duplicate-key console error；
   9. REQ-011 `/usage`：member 可见 KPI、请求行与「账单（按 Key）」空态，导航含「用量与账单」。
   10. 本地调试发送验证码请求携带 `purpose` 与邮箱，展示返回的 `dev_code` 并进入 60 秒重发倒计时；
   11. 租户 owner 在个人中心编辑公司信息后刷新顶栏租户名，提交 `PUT /tenant/profile` 完整字段；
@@ -308,6 +308,9 @@ npm run preview:admin
   16. REQ-023 零余额显示 `¥0.00` 且个人中心展示格式化后的更新时间；
   17. REQ-023 钱包接口 500 时顶栏与个人中心降级为 `—`、无 console error，且共享查询只请求一次；
   18. REQ-028 owner 顶栏直接渲染个人中心/用量与账单/充值/API Key/成员管理 5 项且无溢出折叠项；
-  19. REQ-028 member 顶栏直接渲染个人中心/用量与账单/API Key 3 项且无溢出折叠项。
+  19. REQ-028 member 顶栏直接渲染个人中心/用量与账单/API Key 3 项且无溢出折叠项；
+  20. REQ-024 创建 Key 选择模型时请求体携带 `allowed_models` 且列表「模型范围」展示模型 Tag；
+  21. REQ-024 创建 Key 不选择模型时请求体 `allowed_models=[]` 且列表显示「全部模型」；
+  22. REQ-024 编辑 Key 回显当前模型，PATCH 提交 `name` 与 `allowed_models` 并刷新列表，重开回显新范围。
 
 本阶段不包含 Playwright/E2E、i18n 语言切换、主题切换或前端 CI 流水线。portal 开放注册/邀请/登录、充值申请与 admin 充值审核/调账的真实后端联调、浏览器 E2E 由 QA/BA 验收覆盖。

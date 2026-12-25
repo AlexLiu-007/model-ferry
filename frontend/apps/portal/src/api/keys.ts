@@ -11,6 +11,7 @@ export interface KeySummary {
   created_by_name: string;
   assigned_user_id: string | null;
   assigned_user_name: string | null;
+  allowed_models: string[];
   last_used_at: string | null;
   created_at: string;
   updated_at: string;
@@ -39,6 +40,7 @@ export interface CreatedKey {
   tenant_id: string;
   created_by: string;
   assigned_user_id: string | null;
+  allowed_models: string[];
   created_at: string;
 }
 
@@ -49,12 +51,14 @@ export interface KeyDetailResponse {
 export interface CreateKeyInput {
   name: string;
   assigned_user_id?: string;
+  allowed_models?: string[];
 }
 
 export interface UpdateKeyInput {
   name?: string;
   status?: KeyStatus;
   assigned_user_id?: string | null;
+  allowed_models?: string[];
 }
 
 const KEYS_PATH = '/api/portal/v1/keys';
