@@ -1,16 +1,11 @@
 import { DatePicker, Form, Input, InputNumber, Modal, Select } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
-import type {
-  ChannelKeySummary,
-  ChannelStatus,
-  PriorityGroup
-} from '../../api/channels';
-import { PRIORITY_GROUP_OPTIONS, STATUS_OPTIONS } from './constants';
+import type { ChannelKeySummary, ChannelStatus } from '../../api/channels';
+import { STATUS_OPTIONS } from './constants';
 
 export interface ChannelKeyFormValues {
   label: string;
   secret?: string;
-  priority_group: PriorityGroup;
   weight: number;
   status: ChannelStatus;
   expires_at?: Dayjs | null;
@@ -54,7 +49,6 @@ export function ChannelKeyFormModal({
         initialValues={{
           label: record?.label ?? '',
           secret: '',
-          priority_group: record?.priority_group ?? 'primary',
           weight: record?.weight ?? 1,
           status: record?.status ?? 'active',
           expires_at: record?.expires_at ? dayjs(record.expires_at) : null
@@ -102,13 +96,6 @@ export function ChannelKeyFormModal({
             aria-label="密钥"
             placeholder={isEdit ? '留空不轮换' : '8-512 个字符'}
           />
-        </Form.Item>
-        <Form.Item
-          label="优先级分组"
-          name="priority_group"
-          rules={[{ required: true }]}
-        >
-          <Select options={PRIORITY_GROUP_OPTIONS} aria-label="优先级分组" />
         </Form.Item>
         <Form.Item
           label="权重"

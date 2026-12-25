@@ -89,7 +89,6 @@ const baseKey: ChannelKeySummary = {
   channel_id: 'channel-1',
   label: 'primary-1',
   secret_last4: '1234',
-  priority_group: 'primary',
   weight: 10,
   status: 'active',
   expires_at: null,
@@ -216,7 +215,6 @@ it('密钥池只展示末 4 位、创建提交 secret 且连通性测试返回�
         const body = JSON.parse(String(init?.body)) as {
           label: string;
           secret: string;
-          priority_group: 'primary' | 'fallback';
           weight: number;
           status: 'active' | 'disabled';
         };
@@ -226,7 +224,6 @@ it('密钥池只展示末 4 位、创建提交 secret 且连通性测试返回�
           id: 'key-2',
           label: body.label,
           secret_last4: body.secret.slice(-4),
-          priority_group: body.priority_group,
           weight: body.weight,
           status: body.status
         });
@@ -236,7 +233,6 @@ it('密钥池只展示末 4 位、创建提交 secret 且连通性测试返回�
             id: 'key-2',
             label: body.label,
             secret_last4: body.secret.slice(-4),
-            priority_group: body.priority_group,
             weight: body.weight,
             status: body.status
           },
@@ -281,7 +277,6 @@ it('密钥池只展示末 4 位、创建提交 secret 且连通性测试返回�
   expect(createBodies[0]).toEqual({
     label: 'backup-2',
     secret: 'sk-new-secret-9999',
-    priority_group: 'primary',
     weight: 1,
     status: 'active'
   });
