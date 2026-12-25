@@ -167,7 +167,9 @@ it('确认移除触发 DELETE 并刷新成员列表', async () => {
   const initialListCalls = getMemberListCalls();
 
   const popover = await openRemovePopconfirm();
-  expect(within(popover).getByText('确认移除成员？')).toBeInTheDocument();
+  expect(
+    within(popover).getByText('确认移除成员「Member」？')
+  ).toBeInTheDocument();
   expect(
     within(popover).getByText('移除后该成员将无法登录，历史数据保留。')
   ).toBeInTheDocument();

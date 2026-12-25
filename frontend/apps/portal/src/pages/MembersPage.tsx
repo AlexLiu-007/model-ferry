@@ -324,7 +324,7 @@ export function MembersPage() {
       render: (_, record) =>
         record.role === 'member' ? (
           <Popconfirm
-            title="确认移除成员？"
+            title={`确认移除成员「${record.display_name}」？`}
             description="移除后该成员将无法登录，历史数据保留。"
             okText="移除"
             cancelText="取消"
