@@ -2,7 +2,7 @@ use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
 use crate::modules::common::email_is_valid;
 use crate::modules::portal_auth::dto::AuthenticatedPortalUser;
 use crate::modules::portal_auth::error::PortalError;
-use crate::modules::portal_auth::service::ROLE_OWNER;
+use crate::modules::portal_auth::service::{ROLE_MEMBER, ROLE_OWNER};
 use crate::modules::settings::{dto as settings_dto, service as settings_service};
 use crate::modules::tenant_invites::dto::{
     CreateInviteRequest, InviteCreatedResponse, InviteListResponse,
@@ -12,11 +12,15 @@ use crate::modules::users::dto::TenantMemberListResponse;
 use crate::modules::users::repository as user_repository;
 use crate::modules::users::service as user_service;
 use crate::state::AppState;
-use chrono::{TimeDelta, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::json;
 use sqlx::PgPool;
 use std::net::IpAddr;
 use uuid::Uuid;
+
+pub fn member_is_removable(role: &str, removed_at: Option<DateTime<Utc>>) -> bool {
+    role == ROLE_MEMBER && removed_at.is_none()
+}
 
 pub struct TenantInvitesService {
     pool: PgPool,
@@ -211,5 +215,74 @@ impl TenantInvitesService {
         user_service::list_tenant_members(&self.pool, actor.tenant_id, page, page_size, keyword)
             .await
             .map_err(PortalError::from)
+    }
+
+    pub async fn remove_member(
+        &self,
+        actor: &AuthenticatedPortalUser,
+        member_id: Uuid,
+        request_id: &str,
+        client_ip: Option<IpAddr>,
+    ) -> Result<(), PortalError> {
+        if actor.role != ROLE_OWNER {
+            return Err(PortalError::Forbidden);
+        }
+        let mut transaction = self.pool.begin().await.map_err(PortalError::internal)?;
+        let member = user_repository::find_tenant_member_for_update(
+            &mut transaction,
+            actor.tenant_id,
+            member_id,
+        )
+        .await
+        .map_err(PortalError::internal)?
+        .ok_or(PortalError::NotFound)?;
+        if member.removed_at.is_some() {
+            return Err(PortalError::NotFound);
+        }
+        if !member_is_removable(&member.role, member.removed_at) {
+            return Err(PortalError::InvalidRequest);
+        }
+        if !user_repository::mark_member_removed(&mut transaction, member_id, actor.user_id)
+            .await
+            .map_err(PortalError::internal)?
+        {
+            return Err(PortalError::NotFound);
+        }
+        user_repository::revoke_user_portal_sessions(&mut transaction, member_id)
+            .await
+            .map_err(PortalError::internal)?;
+        let audit = AuditEntry {
+            actor_type: "user",
+            actor_id: Some(actor.user_id),
+            action: "member_removed",
+            target_type: "user",
+            target_id: Some(member_id.to_string()),
+            detail: json!({
+                "tenant_id": actor.tenant_id,
+                "member_id": member_id,
+                "email": member.email,
+                "display_name": member.display_name,
+            }),
+            request_id: Some(request_id),
+            ip_address: client_ip,
+        };
+        insert_audit_on(&mut transaction, &audit)
+            .await
+            .map_err(PortalError::internal)?;
+        transaction.commit().await.map_err(PortalError::internal)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_active_members_are_removable() {
+        assert!(member_is_removable("member", None));
+        assert!(!member_is_removable("member", Some(Utc::now())));
+        assert!(!member_is_removable("owner", None));
+        assert!(!member_is_removable("owner", Some(Utc::now())));
     }
 }

@@ -91,15 +91,16 @@ backend/src/modules/<feature>/
 
 ## 门户注册、成员邀请与限流
 
-- 模块：`modules/portal_auth`（租户/成员注册、登录、`me`/`logout`、会话校验）、`modules/tenant_invites`（成员邀请创建/列表/撤销、邀请原子消费、owner 成员列表）；路由在 `api/routes/portal/{auth,tenant}.rs`，共 11 个端点，挂载到 `/api/portal/v1`。
+- 模块：`modules/portal_auth`（租户/成员注册、登录、`me`/`logout`、会话校验）、`modules/tenant_invites`（成员邀请创建/列表/撤销、邀请原子消费、owner 成员列表与成员软移除）；路由在 `api/routes/portal/{auth,tenant}.rs`，共 12 个端点，挂载到 `/api/portal/v1`。
 - 迁移 `0007_portal_registration.sql`：`users` 增加 `password_hash`/`role`/`registered_via`/`registered_at`/`last_login_at` 与部分唯一索引 `users_tenant_owner_key`（每租户至多一个 owner）；新表 `tenant_member_invites`、`portal_sessions`；`credential_challenges.purpose` 扩展为 7 值（新增 `tenant_register`/`member_register`/`portal_login`）。`users.tenant_id` 保持 `NOT NULL`，`0001~0006` 不变。
 - 开放租户注册在单事务内完成：字段校验 → 建租户（slug 缺省 `t-` + 8 位小写字母数字，冲突最多重试 3 次）→ 零余额钱包（CNY）→ `role=owner` 用户（Argon2id `password_hash`、`registered_via='portal_signup'`）→ 审计；不自动登录。建租户 + 钱包复用 `modules/tenants/service.rs::insert_tenant_with_wallet`，管理端 `POST /api/admin/v1/tenants` 与 `POST /api/admin/v1/users` 路由已移除。
 - 成员邀请 token 为 32 字节随机 base64url，仅创建时返回原文，库中只存 SHA-256；接受时使用 `UPDATE ... WHERE status='pending' AND expires_at > now() AND lower(email)=lower($1)` 原子消费并创建 `role=member`/`registered_via='member_invite'` 用户。`registration-info` 与成员注册对未知/已用/撤销/过期/邮箱不匹配统一 `400 invalid_request`。
 - 鉴权隔离：`PortalAuth` 只接受 `role=owner|member`；`AdminAuth` 只接受 `role=admin|super_admin` 且要求 `admin_sessions`。两类令牌互调对方接口均返回 `401 unauthorized`。非 owner 调用成员/邀请接口返回 `403 forbidden`。
-- 门户会话鉴权分两步：令牌缺失/无效、jti 无会话、会话已撤销或过期 → `401 unauthorized`；会话有效但用户 `status=disabled` → `403 account_disabled`；会话有效但租户 `status=disabled` → `403 forbidden`。`POST /api/portal/v1/auth/logout` 使用 session-only 校验（`PortalSessionAuth`），用户/租户被禁用时仍可撤销自身会话。
+- 门户会话鉴权分两步：令牌缺失/无效、jti 无会话、会话已撤销或过期 → `401 unauthorized`；会话有效但用户 `status=disabled` 或已软移除（`removed_at` 非空）→ `403 account_disabled`；会话有效但租户 `status=disabled` → `403 forbidden`。`POST /api/portal/v1/auth/logout` 使用 session-only 校验（`PortalSessionAuth`），用户/租户被禁用时仍可撤销自身会话。
 - 限流：`api/middleware/rate_limit.rs` 按 `ClientIp` 做 60 秒内存滑窗，仅挂在 portal 公开路由上；`credential-challenge`/`registration-info`/`register/tenant`/`register/member` 合计 30 次/分钟，`login` 10 次/分钟，超限返回 `429 too_many_requests`。计数为单进程内存，多副本各自计数，生产由网关/Ingress 兜底（不引入 Redis）。
 - 成员邀请链接由可选配置 `PORTAL_PUBLIC_URL` 拼接为 `{base}/register?token=...`（自动去除结尾 `/`）；未配置时返回相对路径 `/register?token=...`。
-- portal 审计动作：`tenant_registered`、`portal_user_registered`、`member_invite_created`、`member_invite_revoked`、`member_invite_accepted`、`portal_login_success`、`portal_login_failed`、`portal_logout`，全部带 `request_id` 与 `ip_address`，`detail` 不含 token 原文、密码或密文。
+- portal 审计动作：`tenant_registered`、`portal_user_registered`、`member_invite_created`、`member_invite_revoked`、`member_invite_accepted`、`member_removed`、`portal_login_success`、`portal_login_failed`、`portal_logout`，全部带 `request_id` 与 `ip_address`，`detail` 不含 token 原文、密码或密文。
+- 成员软移除（REQ-032）：迁移 `0025_tenant_member_removal.sql` 为 `users` 增加可空 `removed_at timestamptz`、`removed_by uuid REFERENCES users(id)`，将 `users_disabled_reason_check` CHECK 扩展为 `manual`/`tenant_disabled`/`removed`，新增部分索引 `users_tenant_active_idx (tenant_id) WHERE removed_at IS NULL` 与中文注释；`0001~0024` 未改动。`DELETE /api/portal/v1/tenant/members/{id}`（`PortalAuth`，仅 owner）单事务内 `FOR UPDATE` 锁定本租户成员：不存在、已移除或跨租户 → `404 not_found`；目标 `role != member`（含 owner 自身）→ `400 invalid_request`；非 owner 调用 → `403 forbidden`。成功时写 `removed_at=now()`/`removed_by=actor`/`status='disabled'`/`disabled_reason='removed'`，吊销该用户全部未吊销 `portal_sessions`，写审计 `member_removed`（`actor_type='user'`、`target_type='user'`，detail `{tenant_id, member_id, email, display_name}`），返回 `204 No Content`。不删除用户行，历史用量/Key/充值/邀请记录保留；`GET /api/portal/v1/tenant/members` 及总数排除 `removed_at IS NOT NULL`；被移除用户登录返回 `403 account_disabled`（审计原因 `removed`），既有会话已吊销返回 `401 unauthorized`。
 
 ## 租户 / 用户 / 钱包与账本
 

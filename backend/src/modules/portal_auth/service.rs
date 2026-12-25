@@ -450,6 +450,18 @@ impl PortalAuthService {
             .await;
             return Err(PortalError::InvalidCredentials);
         }
+        if record.removed_at.is_some() {
+            self.audit_login_failure(
+                email,
+                Some(record.id),
+                Some(record.tenant_id),
+                "removed",
+                request_id,
+                client_ip,
+            )
+            .await;
+            return Err(PortalError::AccountDisabled);
+        }
         if record.status != "active" {
             self.audit_login_failure(
                 email,
@@ -541,6 +553,9 @@ impl PortalAuthService {
             .await
             .map_err(PortalError::internal)?
             .ok_or(PortalError::Unauthorized)?;
+        if session.removed_at.is_some() {
+            return Err(PortalError::AccountDisabled);
+        }
         if !token::portal_role_allowed(&session.role) {
             return Err(PortalError::Unauthorized);
         }

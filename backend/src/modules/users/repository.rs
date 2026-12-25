@@ -20,6 +20,16 @@ pub struct UserSummary {
     pub updated_at: DateTime<Utc>,
 }
 
+#[derive(Clone, Debug, FromRow)]
+pub struct TenantMemberForRemoval {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub email: String,
+    pub display_name: String,
+    pub role: String,
+    pub removed_at: Option<DateTime<Utc>>,
+}
+
 #[derive(Clone, Debug, FromRow, Serialize)]
 pub struct TenantMemberSummary {
     pub id: Uuid,
@@ -101,6 +111,7 @@ pub async fn count_tenant_members(
     sqlx::query_scalar(
         "SELECT count(*) FROM users u \
          WHERE u.tenant_id = $1 \
+           AND u.removed_at IS NULL \
            AND ($2::text IS NULL OR u.email ILIKE $2 OR u.display_name ILIKE $2)",
     )
     .bind(tenant_id)
@@ -122,6 +133,7 @@ pub async fn list_tenant_members(
                 u.registered_at, u.last_login_at \
          FROM users u \
          WHERE u.tenant_id = $1 \
+           AND u.removed_at IS NULL \
            AND ($2::text IS NULL OR u.email ILIKE $2 OR u.display_name ILIKE $2) \
          ORDER BY u.created_at ASC, u.id ASC \
          LIMIT $3 OFFSET $4",
@@ -132,6 +144,54 @@ pub async fn list_tenant_members(
     .bind(offset)
     .fetch_all(connection)
     .await
+}
+
+pub async fn find_tenant_member_for_update(
+    connection: &mut PgConnection,
+    tenant_id: Uuid,
+    member_id: Uuid,
+) -> Result<Option<TenantMemberForRemoval>, sqlx::Error> {
+    sqlx::query_as::<_, TenantMemberForRemoval>(
+        "SELECT id, tenant_id, email, display_name, role, removed_at \
+         FROM users \
+         WHERE id = $1 AND tenant_id = $2 \
+         FOR UPDATE",
+    )
+    .bind(member_id)
+    .bind(tenant_id)
+    .fetch_optional(connection)
+    .await
+}
+
+pub async fn mark_member_removed(
+    connection: &mut PgConnection,
+    member_id: Uuid,
+    actor_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE users SET removed_at = now(), removed_by = $2, status = 'disabled', \
+                disabled_reason = 'removed', updated_at = now() \
+         WHERE id = $1",
+    )
+    .bind(member_id)
+    .bind(actor_id)
+    .execute(connection)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+pub async fn revoke_user_portal_sessions(
+    connection: &mut PgConnection,
+    user_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE portal_sessions SET revoked_at = now() \
+         WHERE user_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(user_id)
+    .execute(connection)
+    .await?;
+    Ok(())
 }
 
 pub async fn find_user(
