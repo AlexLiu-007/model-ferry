@@ -9,6 +9,7 @@ import {
   Drawer,
   Form,
   Input,
+  Result,
   Select,
   Space,
   Table,
@@ -32,6 +33,7 @@ import {
   type RechargeStatus
 } from '../api/recharge';
 import { describeApiError, showApiError } from '../app/feedback';
+import { useAuth } from '../auth/useAuth';
 import { formatCents, parseYuanToCents } from '../utils/money';
 
 const { Text } = Typography;
@@ -74,6 +76,26 @@ const readAsBase64 = (file: File): Promise<string> =>
   });
 
 export function RechargePage() {
+  const { user } = useAuth();
+
+  if (!user) {
+    return null;
+  }
+
+  if (user.role !== 'owner') {
+    return (
+      <Result
+        status="403"
+        title="无权限"
+        subTitle="仅租户管理员可访问充值页面"
+      />
+    );
+  }
+
+  return <RechargeContent />;
+}
+
+function RechargeContent() {
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
   const [form] = Form.useForm<RechargeFormValues>();
