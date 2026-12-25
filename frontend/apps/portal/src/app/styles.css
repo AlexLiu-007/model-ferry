@@ -149,6 +149,24 @@ input {
   flex-wrap: nowrap;
 }
 
+.keys-table .ant-table-tbody > tr > td .keys-table__models {
+  display: inline-flex;
+  max-width: 100%;
+  overflow: hidden;
+  vertical-align: middle;
+}
+
+.keys-table .ant-table-tbody > tr > td .keys-table__model-tag {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 96px;
+  margin-inline-end: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
 .keys-table .ant-table-tbody > tr > td .ant-btn {
   white-space: nowrap;
 }
@@ -493,7 +511,7 @@ input {
 
 .mf-page {
   width: 100%;
-  max-width: 1200px;
+  max-width: 1480px;
   margin: 0 auto;
 }
 
