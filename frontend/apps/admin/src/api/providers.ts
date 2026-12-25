@@ -1,7 +1,7 @@
 import { httpClient } from './http';
 
 export type ProviderStatus = 'active' | 'disabled';
-export type AuthType = 'none' | 'bearer' | 'api_key_header' | 'query';
+export type AuthType = 'none' | 'bearer' | 'api_key_header';
 
 export interface AuthNameValue {
   name: string;
@@ -12,9 +12,7 @@ export interface AuthConfig {
   auth_type: AuthType;
   auth_header_name?: string | null;
   auth_value_prefix?: string | null;
-  auth_query_name?: string | null;
   extra_headers: AuthNameValue[];
-  extra_query: AuthNameValue[];
 }
 
 export interface ProviderSummary {

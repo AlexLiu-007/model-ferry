@@ -1,14 +1,9 @@
-import { Button, Form, Input, InputNumber, Modal, Select } from 'antd';
+import { Form, Input, InputNumber, Modal, Select } from 'antd';
 import type { ChannelStatus, ChannelSummary } from '../../api/channels';
 import type { ProviderSummary } from '../../api/providers';
-import { AuthConfigFields } from './AuthConfigFields';
-import {
-  authConfigToFormValues,
-  STATUS_OPTIONS,
-  type AuthConfigFormValues
-} from './constants';
+import { STATUS_OPTIONS } from './constants';
 
-export interface ChannelFormValues extends AuthConfigFormValues {
+export interface ChannelFormValues {
   provider_id: string;
   name: string;
   base_url: string;
@@ -37,30 +32,10 @@ export function ChannelFormModal({
 }: ChannelFormModalProps) {
   const [form] = Form.useForm<ChannelFormValues>();
   const isEdit = record !== null;
-  const selectedProviderId = Form.useWatch('provider_id', form);
-  const selectedProvider = providers.find(
-    (provider) => provider.id === selectedProviderId
-  );
   const providerOptions = providers.map((provider) => ({
     label: `${provider.name}（${provider.code}）`,
     value: provider.id
   }));
-
-  const handleProviderChange = (providerId: string) => {
-    if (isEdit) {
-      return;
-    }
-    const provider = providers.find((item) => item.id === providerId);
-    if (provider) {
-      form.setFieldsValue(authConfigToFormValues(provider.auth_config));
-    }
-  };
-
-  const resetToProviderDefault = () => {
-    if (selectedProvider) {
-      form.setFieldsValue(authConfigToFormValues(selectedProvider.auth_config));
-    }
-  };
 
   return (
     <Modal
@@ -86,8 +61,7 @@ export function ChannelFormModal({
           weight: record?.weight ?? 1,
           status: record?.status ?? 'active',
           remark: record?.remark ?? '',
-          initial_secret: '',
-          ...authConfigToFormValues(record?.auth_config)
+          initial_secret: ''
         }}
         onFinish={(values) => {
           void onSubmit(values);
@@ -104,7 +78,6 @@ export function ChannelFormModal({
             options={providerOptions}
             aria-label="渠道供应商"
             placeholder="选择供应商"
-            onChange={handleProviderChange}
           />
         </Form.Item>
         <Form.Item
@@ -172,15 +145,6 @@ export function ChannelFormModal({
         >
           <Input.TextArea maxLength={500} rows={3} aria-label="渠道备注" />
         </Form.Item>
-        <AuthConfigFields />
-        <div style={{ marginBottom: 16 }}>
-          <Button
-            onClick={resetToProviderDefault}
-            disabled={!selectedProvider}
-          >
-            重置为供应商默认
-          </Button>
-        </div>
         {!isEdit && (
           <Form.Item
             label="首个密钥"

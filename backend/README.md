@@ -142,14 +142,14 @@ backend/src/modules/<feature>/
 - 响应与审计：渠道密钥响应仅含 `secret_last4`，任何列表/详情/审计/日志均不含明文或密文。审计动作 `provider_created`/`provider_updated`/`provider_deleted`、`channel_created`/`channel_updated`/`channel_deleted`、`channel_key_created`/`channel_key_updated`/`channel_key_deleted`，`target_type` 分别为 `provider`/`channel`/`channel_key`，全部携带 `request_id` 与 `ip_address`，`detail` 不含 secret/ciphertext（轮换仅记录 `secret_rotated: true`）。
 - 测试：新增 9 条无数据库单测（AES-GCM 往返与随机 nonce、篡改/错误密钥拒绝、last4 与 JWT 派生确定性、配置解析与 prod 必填、provider code/name、channel base_url/weight、key label/secret/priority 与删除守卫、label LIKE 转义、PATCH `expires_at` 缺省/null 区分），既有 49 条保持通过。
 
-## 渠道认证配置（REQ-020）
+## 渠道认证配置（REQ-020 / REQ-027）
 
-- 迁移 `0018_channel_auth_config.sql`：`providers`/`channels` 各增加 `auth_type text NOT NULL DEFAULT 'none' CHECK (none|bearer|api_key_header|query)`、`auth_header_name`、`auth_value_prefix`、`auth_query_name`、`extra_headers jsonb NOT NULL DEFAULT '[]'`、`extra_query jsonb NOT NULL DEFAULT '[]'`，全部带中文注释；`0001~0017` 未改动，既有行升级后为 `none` + 空数组。
-- 模块：`modules/channels/auth.rs` 提供 `AuthConfig`（响应，六个字段全部序列化，未设置为空字符串/空数组）、`AuthConfigInput`（`deny_unknown_fields`，字段均可选，缺省 `auth_type=none`）、`validate()` 与纯校验函数；providers/channels 的 DTO、repository、service 复用该模块。provider/channel 列表、详情、创建与更新响应均含 `auth_config`。
-- 语义：供应商保存默认模板；`POST /channels` 未传 `auth_config` 时在同一事务内读取供应商当前模板并保存为渠道完整快照，显式传入则使用渠道值；`PATCH /channels` 的 `auth_config` 为整体替换。修改供应商默认值不影响既有渠道，运行期不做隐式供应商回退。
-- 校验：`bearer`/`api_key_header` 要求 1~100 字符 HTTP token 字符集 Header 名；`query` 要求 1~64 字符且不含 `&`/`=`/`#`/空白/控制字符的 Query 名；`auth_value_prefix` ≤64 且不含 CR/LF；`extra_headers`/`extra_query` 各 ≤20 项、`name` 1~100、`value` 1~500、同列表不区分大小写唯一且不含控制字符；`none` 允许 Header/Query/前缀为空且保留额外参数；非法统一 `400 invalid_request`。
+- 迁移 `0018_channel_auth_config.sql`：`providers`/`channels` 各增加 `auth_type text NOT NULL DEFAULT 'none' CHECK (none|bearer|api_key_header|query)`、`auth_header_name`、`auth_value_prefix`、`auth_query_name`、`extra_headers jsonb NOT NULL DEFAULT '[]'`、`extra_query jsonb NOT NULL DEFAULT '[]'`，全部带中文注释；`0020_drop_auth_query_default_authorization.sql` 删除 `auth_query_name`/`extra_query`、将既有 `auth_type='query'` 行回退为 `none` 并清空 Header/前缀、把 CHECK 收敛为 `none|bearer|api_key_header`，将列默认值改为 `auth_type='bearer'`、`auth_header_name='Authorization'`、`auth_value_prefix='Bearer '`，并回填既有 `bearer` 空 Header 行为 `Authorization` / `Bearer `；`0001~0019` 未改动。
+- 模块：`modules/channels/auth.rs` 提供 `AuthConfig`（响应，四个字段全部序列化，未设置为空字符串/空数组）、`AuthConfigInput`（`deny_unknown_fields`，字段均可选，缺省 `bearer + Authorization + "Bearer "`）、`validate()` 与纯校验函数；providers/channels 的 DTO、repository、service 复用该模块。provider/channel 列表、详情、创建与更新响应均含 `auth_config`，不再包含 `auth_query_name`/`extra_query`（请求命中未定义字段返回 `400`）。
+- 语义：供应商保存默认模板，`POST /providers` 未传 `auth_config` 时写入 `bearer + Authorization + "Bearer " + []`；`POST /channels` 未传 `auth_config` 时在同一事务内读取供应商当前模板并保存为渠道完整快照，显式传入则使用渠道值；`PATCH /channels` 的 `auth_config` 为整体替换，供渠道列表「认证配置」操作调用。修改供应商默认值不影响既有渠道，运行期不做隐式供应商回退。
+- 校验：`auth_type` 仅 `none`/`bearer`/`api_key_header`；`bearer` 的 Header 缺失/空白规范化为 `Authorization`，`auth_value_prefix` 缺省 `"Bearer "` 且显式空字符串保留；`api_key_header` 要求 1~100 字符 HTTP token 字符集 Header 名（前缀缺省空）；`none` 清空 Header 与前缀；`auth_value_prefix` ≤64 且不含 CR/LF；`extra_headers` ≤20 项、`name` 1~100、`value` 1~500、同列表不区分大小写唯一且不含控制字符；非法统一 `400 invalid_request`。
 - 首个密钥：`POST /channels` 接受可选 `initial_secret`（trim 后 8~512）；与渠道同事务插入 `channel_keys`（`label='default'`、`weight=1`、`status='active'`、AES-256-GCM 密文 + `secret_last4`），写 `channel_created` 与 `channel_key_created` 审计（不含 secret），失败整体回滚；非法 `initial_secret` 在开事务前返回 `400`，不创建渠道。响应 `key_count=1`，`initial_secret` 不进入 `ChannelSummary`。
-- 测试：新增 6 条无数据库单测（认证类型必填矩阵、前缀边界、额外参数上限/大小写唯一/控制字符、输入未知字段与响应 JSON 形状、provider DTO 携带 `auth_config`、channel DTO 携带 `auth_config` 与 `initial_secret`），既有测试保持通过。
+- 测试：认证单测覆盖默认 bearer 模板与 bearer 空 Header 规范化、认证类型必填矩阵、前缀边界、额外参数上限/大小写唯一/控制字符、输入未知字段（含 `auth_query_name`/`extra_query`）与响应 JSON 形状、provider/channel DTO 的 `auth_config` 与 `initial_secret`，既有测试保持通过。
 
 ## 模型、路由、价格与分组
 

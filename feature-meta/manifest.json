@@ -1,10 +1,10 @@
 {
-  "req": "REQ-020",
-  "branch": "feature/REQ-020",
+  "req": "REQ-027",
+  "branch": "feature/REQ-027",
   "agent_id": "ba-lead",
   "session_id": "01a2aa7c-f6e0-73e8-b29a-f444ec6935ea",
   "owner": "ba-lead",
   "base_branch": "develop",
-  "created_at": "2026-12-25T09:12:47+08:00",
-  "demand_dir": "BA/demands/REQ-020-channel-auth-config"
+  "created_at": "2026-12-25T10:30:46+08:00",
+  "demand_dir": "BA/demands/REQ-027-channel-auth-adjust"
 }

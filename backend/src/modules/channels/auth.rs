@@ -4,10 +4,10 @@ use serde_json::Value;
 pub const AUTH_TYPE_NONE: &str = "none";
 pub const AUTH_TYPE_BEARER: &str = "bearer";
 pub const AUTH_TYPE_API_KEY_HEADER: &str = "api_key_header";
-pub const AUTH_TYPE_QUERY: &str = "query";
+pub const DEFAULT_BEARER_HEADER: &str = "Authorization";
+pub const DEFAULT_BEARER_PREFIX: &str = "Bearer ";
 
 pub const MAX_HEADER_NAME_CHARS: usize = 100;
-pub const MAX_QUERY_NAME_CHARS: usize = 64;
 pub const MAX_PREFIX_CHARS: usize = 64;
 pub const MAX_EXTRA_ITEMS: usize = 20;
 pub const MAX_EXTRA_NAME_CHARS: usize = 100;
@@ -25,9 +25,7 @@ pub struct AuthConfig {
     pub auth_type: String,
     pub auth_header_name: String,
     pub auth_value_prefix: String,
-    pub auth_query_name: String,
     pub extra_headers: Vec<AuthPair>,
-    pub extra_query: Vec<AuthPair>,
 }
 
 impl AuthConfig {
@@ -36,9 +34,7 @@ impl AuthConfig {
             auth_type: AUTH_TYPE_NONE.to_owned(),
             auth_header_name: String::new(),
             auth_value_prefix: String::new(),
-            auth_query_name: String::new(),
             extra_headers: Vec::new(),
-            extra_query: Vec::new(),
         }
     }
 
@@ -46,17 +42,24 @@ impl AuthConfig {
         auth_type: String,
         auth_header_name: Option<String>,
         auth_value_prefix: Option<String>,
-        auth_query_name: Option<String>,
         extra_headers: Value,
-        extra_query: Value,
     ) -> Self {
         Self {
             auth_type,
             auth_header_name: auth_header_name.unwrap_or_default(),
             auth_value_prefix: auth_value_prefix.unwrap_or_default(),
-            auth_query_name: auth_query_name.unwrap_or_default(),
             extra_headers: pairs_from_value(extra_headers),
-            extra_query: pairs_from_value(extra_query),
+        }
+    }
+}
+
+impl Default for AuthConfig {
+    fn default() -> Self {
+        Self {
+            auth_type: AUTH_TYPE_BEARER.to_owned(),
+            auth_header_name: DEFAULT_BEARER_HEADER.to_owned(),
+            auth_value_prefix: DEFAULT_BEARER_PREFIX.to_owned(),
+            extra_headers: Vec::new(),
         }
     }
 }
@@ -71,70 +74,75 @@ pub struct AuthConfigInput {
     #[serde(default)]
     pub auth_value_prefix: Option<String>,
     #[serde(default)]
-    pub auth_query_name: Option<String>,
-    #[serde(default)]
     pub extra_headers: Vec<AuthPair>,
-    #[serde(default)]
-    pub extra_query: Vec<AuthPair>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AuthConfigError;
 
 pub fn validate(input: &AuthConfigInput) -> Result<AuthConfig, AuthConfigError> {
-    let auth_type = input.auth_type.as_deref().unwrap_or(AUTH_TYPE_NONE);
+    let auth_type = input.auth_type.as_deref().unwrap_or(AUTH_TYPE_BEARER);
     if !auth_type_is_valid(auth_type) {
         return Err(AuthConfigError);
     }
-    let header = input.auth_header_name.as_deref().unwrap_or("");
-    let prefix = input.auth_value_prefix.as_deref().unwrap_or("");
-    let query = input.auth_query_name.as_deref().unwrap_or("");
+    let header = input
+        .auth_header_name
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("");
     if !header.is_empty() && !header_name_is_valid(header) {
         return Err(AuthConfigError);
     }
-    if !query.is_empty() && !query_name_is_valid(query) {
+    if let Some(prefix) = input.auth_value_prefix.as_deref() {
+        if !prefix_is_valid(prefix) {
+            return Err(AuthConfigError);
+        }
+    }
+    if !pairs_are_valid(&input.extra_headers) {
         return Err(AuthConfigError);
     }
-    if !prefix_is_valid(prefix) {
-        return Err(AuthConfigError);
-    }
-    if matches!(auth_type, AUTH_TYPE_BEARER | AUTH_TYPE_API_KEY_HEADER) && header.is_empty() {
-        return Err(AuthConfigError);
-    }
-    if auth_type == AUTH_TYPE_QUERY && query.is_empty() {
-        return Err(AuthConfigError);
-    }
-    if !pairs_are_valid(&input.extra_headers) || !pairs_are_valid(&input.extra_query) {
-        return Err(AuthConfigError);
-    }
+    let (header_name, value_prefix) = match auth_type {
+        AUTH_TYPE_NONE => (String::new(), String::new()),
+        AUTH_TYPE_BEARER => (
+            if header.is_empty() {
+                DEFAULT_BEARER_HEADER.to_owned()
+            } else {
+                header.to_owned()
+            },
+            input
+                .auth_value_prefix
+                .as_deref()
+                .unwrap_or(DEFAULT_BEARER_PREFIX)
+                .to_owned(),
+        ),
+        _ => {
+            if header.is_empty() {
+                return Err(AuthConfigError);
+            }
+            (
+                header.to_owned(),
+                input.auth_value_prefix.clone().unwrap_or_default(),
+            )
+        }
+    };
     Ok(AuthConfig {
         auth_type: auth_type.to_owned(),
-        auth_header_name: header.to_owned(),
-        auth_value_prefix: prefix.to_owned(),
-        auth_query_name: query.to_owned(),
+        auth_header_name: header_name,
+        auth_value_prefix: value_prefix,
         extra_headers: input.extra_headers.clone(),
-        extra_query: input.extra_query.clone(),
     })
 }
 
 pub fn auth_type_is_valid(auth_type: &str) -> bool {
     matches!(
         auth_type,
-        AUTH_TYPE_NONE | AUTH_TYPE_BEARER | AUTH_TYPE_API_KEY_HEADER | AUTH_TYPE_QUERY
+        AUTH_TYPE_NONE | AUTH_TYPE_BEARER | AUTH_TYPE_API_KEY_HEADER
     )
 }
 
 pub fn header_name_is_valid(name: &str) -> bool {
     let length = name.chars().count();
     (1..=MAX_HEADER_NAME_CHARS).contains(&length) && name.chars().all(is_http_token_char)
-}
-
-pub fn query_name_is_valid(name: &str) -> bool {
-    let length = name.chars().count();
-    (1..=MAX_QUERY_NAME_CHARS).contains(&length)
-        && name.chars().all(|value| {
-            !value.is_control() && !value.is_whitespace() && !matches!(value, '&' | '=' | '#')
-        })
 }
 
 pub fn prefix_is_valid(prefix: &str) -> bool {
@@ -206,49 +214,79 @@ mod tests {
     }
 
     #[test]
-    fn auth_type_specific_requirements_are_enforced() {
-        let none = validate(&input(json!({}))).expect("default none");
+    fn defaults_to_bearer_authorization_and_normalizes_bearer() {
+        assert_eq!(
+            AuthConfig::default(),
+            AuthConfig {
+                auth_type: AUTH_TYPE_BEARER.to_owned(),
+                auth_header_name: DEFAULT_BEARER_HEADER.to_owned(),
+                auth_value_prefix: DEFAULT_BEARER_PREFIX.to_owned(),
+                extra_headers: Vec::new(),
+            }
+        );
+        assert_eq!(
+            validate(&AuthConfigInput::default()),
+            Ok(AuthConfig::default())
+        );
+
+        let blank_header = validate(&input(
+            json!({"auth_type": "bearer", "auth_header_name": "  "}),
+        ))
+        .expect("blank header normalizes");
+        assert_eq!(blank_header.auth_header_name, DEFAULT_BEARER_HEADER);
+        assert_eq!(blank_header.auth_value_prefix, DEFAULT_BEARER_PREFIX);
+
+        let explicit_empty_prefix = validate(&input(json!({
+            "auth_type": "bearer",
+            "auth_header_name": "X-Api-Key",
+            "auth_value_prefix": ""
+        })))
+        .expect("explicit empty prefix is preserved");
+        assert_eq!(explicit_empty_prefix.auth_header_name, "X-Api-Key");
+        assert_eq!(explicit_empty_prefix.auth_value_prefix, "");
+
+        let custom_prefix = validate(&input(json!({
+            "auth_type": "bearer",
+            "auth_value_prefix": "Token "
+        })))
+        .expect("custom prefix");
+        assert_eq!(custom_prefix.auth_value_prefix, "Token ");
+
+        let none = validate(&input(json!({
+            "auth_type": "none",
+            "auth_header_name": "Authorization",
+            "auth_value_prefix": "Bearer "
+        })))
+        .expect("none clears header and prefix");
         assert_eq!(none, AuthConfig::none());
+    }
+
+    #[test]
+    fn auth_type_specific_requirements_are_enforced() {
+        let api_key = validate(&input(json!({
+            "auth_type": "api_key_header",
+            "auth_header_name": "x-api-key",
+            "extra_headers": [{"name": "anthropic-version", "value": "2023-06-01"}]
+        })))
+        .expect("api key header");
+        assert!(api_key.auth_value_prefix.is_empty());
+        assert_eq!(api_key.extra_headers.len(), 1);
 
         let none_with_extras = validate(&input(json!({
             "auth_type": "none",
             "extra_headers": [{"name": "anthropic-version", "value": "2023-06-01"}]
         })))
         .expect("none keeps extras");
-        assert!(none_with_extras.auth_header_name.is_empty());
-        assert!(none_with_extras.auth_value_prefix.is_empty());
         assert_eq!(none_with_extras.extra_headers.len(), 1);
 
-        let bearer = validate(&input(json!({
-            "auth_type": "bearer",
-            "auth_header_name": "Authorization",
-            "auth_value_prefix": "Bearer "
-        })))
-        .expect("bearer");
-        assert_eq!(bearer.auth_value_prefix, "Bearer ");
-
-        let api_key = validate(&input(json!({
-            "auth_type": "api_key_header",
-            "auth_header_name": "x-api-key"
-        })))
-        .expect("api key header");
-        assert!(api_key.auth_value_prefix.is_empty());
-
-        let query = validate(&input(json!({
-            "auth_type": "query",
-            "auth_query_name": "key"
-        })))
-        .expect("query");
-        assert_eq!(query.auth_query_name, "key");
-
         assert!(validate(&input(json!({"auth_type": "basic"}))).is_err());
-        assert!(validate(&input(json!({"auth_type": "bearer"}))).is_err());
+        assert!(validate(&input(json!({"auth_type": "query"}))).is_err());
+        assert!(validate(&input(json!({"auth_type": "api_key_header"}))).is_err());
         assert!(validate(&input(json!({
             "auth_type": "api_key_header",
-            "auth_header_name": ""
+            "auth_header_name": "   "
         })))
         .is_err());
-        assert!(validate(&input(json!({"auth_type": "query"}))).is_err());
         assert!(validate(&input(json!({
             "auth_type": "bearer",
             "auth_header_name": "Bad Header"
@@ -257,26 +295,6 @@ mod tests {
         assert!(validate(&input(json!({
             "auth_type": "bearer",
             "auth_header_name": "header:name"
-        })))
-        .is_err());
-        assert!(validate(&input(json!({
-            "auth_type": "query",
-            "auth_query_name": "a&b"
-        })))
-        .is_err());
-        assert!(validate(&input(json!({
-            "auth_type": "query",
-            "auth_query_name": "a=b"
-        })))
-        .is_err());
-        assert!(validate(&input(json!({
-            "auth_type": "query",
-            "auth_query_name": "a b"
-        })))
-        .is_err());
-        assert!(validate(&input(json!({
-            "auth_type": "query",
-            "auth_query_name": "a".repeat(MAX_QUERY_NAME_CHARS + 1)
         })))
         .is_err());
         assert!(validate(&input(json!({
@@ -343,6 +361,13 @@ mod tests {
     #[test]
     fn input_rejects_unknown_fields_and_response_shape_is_stable() {
         assert!(serde_json::from_value::<AuthConfigInput>(json!({"unknown": true})).is_err());
+        assert!(
+            serde_json::from_value::<AuthConfigInput>(json!({"auth_query_name": "key"})).is_err()
+        );
+        assert!(serde_json::from_value::<AuthConfigInput>(
+            json!({"extra_query": [{"name": "api-version", "value": "2024-02-01"}]})
+        )
+        .is_err());
         assert!(serde_json::from_value::<AuthConfigInput>(json!({
             "auth_type": "none",
             "extra_headers": [{"name": "x", "value": "v", "extra": true}]
@@ -352,8 +377,7 @@ mod tests {
         let config = validate(&input(json!({
             "auth_type": "api_key_header",
             "auth_header_name": "x-api-key",
-            "extra_headers": [{"name": "anthropic-version", "value": "2023-06-01"}],
-            "extra_query": [{"name": "api-version", "value": "2024-02-01"}]
+            "extra_headers": [{"name": "anthropic-version", "value": "2023-06-01"}]
         })))
         .expect("config");
         assert_eq!(
@@ -362,9 +386,7 @@ mod tests {
                 "auth_type": "api_key_header",
                 "auth_header_name": "x-api-key",
                 "auth_value_prefix": "",
-                "auth_query_name": "",
-                "extra_headers": [{"name": "anthropic-version", "value": "2023-06-01"}],
-                "extra_query": [{"name": "api-version", "value": "2024-02-01"}]
+                "extra_headers": [{"name": "anthropic-version", "value": "2023-06-01"}]
             })
         );
     }

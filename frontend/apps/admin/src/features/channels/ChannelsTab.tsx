@@ -23,9 +23,15 @@ import {
 } from '../../api/channels';
 import { listProviders, type ProviderSummary } from '../../api/providers';
 import { describeApiError, showApiError } from '../../app/feedback';
+import { ChannelAuthConfigModal } from './ChannelAuthConfigModal';
 import { ChannelFormModal, type ChannelFormValues } from './ChannelFormModal';
 import { ChannelKeysDrawer } from './ChannelKeysDrawer';
-import { PAGE_SIZE_OPTIONS, STATUS_OPTIONS, toAuthConfig } from './constants';
+import {
+  PAGE_SIZE_OPTIONS,
+  STATUS_OPTIONS,
+  toAuthConfig,
+  type AuthConfigFormValues
+} from './constants';
 
 export function ChannelsTab() {
   const { message, notification } = App.useApp();
@@ -40,6 +46,8 @@ export function ChannelsTab() {
   );
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ChannelSummary | null>(null);
+  const [authConfigChannel, setAuthConfigChannel] =
+    useState<ChannelSummary | null>(null);
   const [viewingKeys, setViewingKeys] = useState<ChannelSummary | null>(null);
 
   const providersQuery = useQuery({
@@ -80,8 +88,7 @@ export function ChannelsTab() {
         base_url: values.base_url.trim(),
         weight: values.weight,
         status: values.status,
-        remark: (values.remark ?? '').trim(),
-        auth_config: toAuthConfig(values)
+        remark: (values.remark ?? '').trim()
       };
       if (record) {
         return updateChannel(record.id, input);
@@ -92,6 +99,16 @@ export function ChannelsTab() {
         ...(initialSecret ? { initial_secret: initialSecret } : {})
       });
     }
+  });
+
+  const authConfigMutation = useMutation({
+    mutationFn: ({
+      channelId,
+      authConfig
+    }: {
+      channelId: string;
+      authConfig: ChannelSummary['auth_config'];
+    }) => updateChannel(channelId, { auth_config: authConfig })
   });
 
   const deleteMutation = useMutation({
@@ -118,6 +135,23 @@ export function ChannelsTab() {
       await invalidate();
     } catch (error) {
       showApiError(notification, error, editing ? '更新渠道失败' : '创建渠道失败');
+    }
+  };
+
+  const handleAuthConfigSubmit = async (values: AuthConfigFormValues) => {
+    if (!authConfigChannel) {
+      return;
+    }
+    try {
+      await authConfigMutation.mutateAsync({
+        channelId: authConfigChannel.id,
+        authConfig: toAuthConfig(values)
+      });
+      notification.success({ message: '认证配置已更新' });
+      setAuthConfigChannel(null);
+      await invalidate();
+    } catch (error) {
+      showApiError(notification, error, '更新认证配置失败');
     }
   };
 
@@ -179,6 +213,13 @@ export function ChannelsTab() {
             onClick={() => setViewingKeys(record)}
           >
             {record.key_count === 0 ? '配置密钥' : '密钥池'}
+          </Button>
+          <Button
+            type="link"
+            size="small"
+            onClick={() => setAuthConfigChannel(record)}
+          >
+            认证配置
           </Button>
           <Button
             type="link"
@@ -312,6 +353,13 @@ export function ChannelsTab() {
           setEditing(null);
         }}
         onSubmit={handleSubmit}
+      />
+      <ChannelAuthConfigModal
+        open={authConfigChannel !== null}
+        record={authConfigChannel}
+        submitting={authConfigMutation.isPending}
+        onCancel={() => setAuthConfigChannel(null)}
+        onSubmit={handleAuthConfigSubmit}
       />
       <ChannelKeysDrawer
         channel={viewingKeys}
