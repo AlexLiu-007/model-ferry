@@ -63,6 +63,14 @@ mod tests {
         )
         .is_err());
         assert!(serde_json::from_str::<UpdateProviderRequest>(r#"{"auth_config":1}"#).is_err());
+        assert!(serde_json::from_str::<CreateProviderRequest>(
+            r#"{"code":"anthropic","name":"Anthropic","auth_config":{"auth_type":"query","auth_query_name":"key"}}"#
+        )
+        .is_err());
+        assert!(serde_json::from_str::<UpdateProviderRequest>(
+            r#"{"auth_config":{"auth_type":"bearer","extra_query":[{"name":"api-version","value":"2024-02-01"}]}}"#
+        )
+        .is_err());
     }
 }
 

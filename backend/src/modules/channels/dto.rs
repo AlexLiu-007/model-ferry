@@ -195,10 +195,18 @@ mod tests {
         assert!(create_without_auth.initial_secret.is_none());
 
         let update: UpdateChannelRequest = serde_json::from_str(
-            r#"{"auth_config":{"auth_type":"query","auth_query_name":"key"}}"#,
+            r#"{"auth_config":{"auth_type":"bearer","auth_header_name":"Authorization"}}"#,
         )
         .expect("update auth only");
         assert!(update.has_fields());
+        assert!(serde_json::from_str::<UpdateChannelRequest>(
+            r#"{"auth_config":{"auth_type":"query","auth_query_name":"key"}}"#
+        )
+        .is_err());
+        assert!(serde_json::from_str::<UpdateChannelRequest>(
+            r#"{"auth_config":{"auth_type":"bearer","extra_query":[]}}"#
+        )
+        .is_err());
         assert!(serde_json::from_str::<CreateChannelRequest>(&format!(
             r#"{{"provider_id":"{provider_id}","name":"main","base_url":"https://api.example.com","auth_config":{{"extra":[]}}}}"#
         ))

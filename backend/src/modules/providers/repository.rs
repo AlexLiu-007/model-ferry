@@ -32,9 +32,7 @@ struct ProviderRow {
     auth_type: String,
     auth_header_name: Option<String>,
     auth_value_prefix: Option<String>,
-    auth_query_name: Option<String>,
     extra_headers: Value,
-    extra_query: Value,
 }
 
 impl ProviderRow {
@@ -50,9 +48,7 @@ impl ProviderRow {
                 self.auth_type,
                 self.auth_header_name,
                 self.auth_value_prefix,
-                self.auth_query_name,
                 self.extra_headers,
-                self.extra_query,
             ),
             created_at: self.created_at,
             updated_at: self.updated_at,
@@ -78,8 +74,7 @@ pub struct ProviderUpdate<'a> {
 const SUMMARY_COLUMNS: &str = "p.id, p.code, p.name, p.status, p.remark, \
      (SELECT count(*) FROM channels c WHERE c.provider_id = p.id) AS channel_count, \
      p.created_at, p.updated_at, \
-     p.auth_type, p.auth_header_name, p.auth_value_prefix, p.auth_query_name, \
-     p.extra_headers, p.extra_query";
+     p.auth_type, p.auth_header_name, p.auth_value_prefix, p.extra_headers";
 
 fn like_pattern(keyword: &str) -> String {
     let escaped = keyword
@@ -165,11 +160,11 @@ pub async fn insert_provider(
     let row = sqlx::query_as::<_, ProviderRow>(
         "INSERT INTO providers \
          (code, name, status, remark, auth_type, auth_header_name, auth_value_prefix, \
-          auth_query_name, extra_headers, extra_query) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
+          extra_headers) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
          RETURNING id, code, name, status, remark, 0::bigint AS channel_count, \
                    created_at, updated_at, auth_type, auth_header_name, auth_value_prefix, \
-                   auth_query_name, extra_headers, extra_query",
+                   extra_headers",
     )
     .bind(provider.code)
     .bind(provider.name)
@@ -178,9 +173,7 @@ pub async fn insert_provider(
     .bind(&provider.auth.auth_type)
     .bind(auth::non_empty(&provider.auth.auth_header_name))
     .bind(auth::non_empty(&provider.auth.auth_value_prefix))
-    .bind(auth::non_empty(&provider.auth.auth_query_name))
     .bind(Json(&provider.auth.extra_headers))
-    .bind(Json(&provider.auth.extra_query))
     .fetch_one(connection)
     .await?;
     Ok(row.into_summary())
@@ -201,9 +194,7 @@ pub async fn update_provider(
             auth_type = CASE WHEN $5 THEN $6 ELSE auth_type END, \
             auth_header_name = CASE WHEN $5 THEN $7 ELSE auth_header_name END, \
             auth_value_prefix = CASE WHEN $5 THEN $8 ELSE auth_value_prefix END, \
-            auth_query_name = CASE WHEN $5 THEN $9 ELSE auth_query_name END, \
-            extra_headers = CASE WHEN $5 THEN $10 ELSE extra_headers END, \
-            extra_query = CASE WHEN $5 THEN $11 ELSE extra_query END, \
+            extra_headers = CASE WHEN $5 THEN $9 ELSE extra_headers END, \
             updated_at = now() \
          WHERE id = $1",
     )
@@ -215,9 +206,7 @@ pub async fn update_provider(
     .bind(&auth.auth_type)
     .bind(auth::non_empty(&auth.auth_header_name))
     .bind(auth::non_empty(&auth.auth_value_prefix))
-    .bind(auth::non_empty(&auth.auth_query_name))
     .bind(Json(&auth.extra_headers))
-    .bind(Json(&auth.extra_query))
     .execute(connection)
     .await?;
     Ok(())

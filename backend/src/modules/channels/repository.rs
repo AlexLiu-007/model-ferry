@@ -40,9 +40,7 @@ struct ChannelRow {
     auth_type: String,
     auth_header_name: Option<String>,
     auth_value_prefix: Option<String>,
-    auth_query_name: Option<String>,
     extra_headers: Value,
-    extra_query: Value,
 }
 
 impl ChannelRow {
@@ -62,9 +60,7 @@ impl ChannelRow {
                 self.auth_type,
                 self.auth_header_name,
                 self.auth_value_prefix,
-                self.auth_query_name,
                 self.extra_headers,
-                self.extra_query,
             ),
             created_at: self.created_at,
             updated_at: self.updated_at,
@@ -97,8 +93,7 @@ const SUMMARY_COLUMNS: &str =
      c.name, c.base_url, c.weight, c.status, c.remark, \
      (SELECT count(*) FROM channel_keys k WHERE k.channel_id = c.id) AS key_count, \
      c.created_at, c.updated_at, \
-     c.auth_type, c.auth_header_name, c.auth_value_prefix, c.auth_query_name, \
-     c.extra_headers, c.extra_query";
+     c.auth_type, c.auth_header_name, c.auth_value_prefix, c.extra_headers";
 
 fn like_pattern(keyword: &str) -> String {
     let escaped = keyword
@@ -193,32 +188,22 @@ pub async fn provider_exists(connection: &mut PgConnection, id: Uuid) -> Result<
         .await
 }
 
-type ProviderAuthRow = (
-    String,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Value,
-    Value,
-);
+type ProviderAuthRow = (String, Option<String>, Option<String>, Value);
 
 pub async fn provider_auth(
     connection: &mut PgConnection,
     id: Uuid,
 ) -> Result<Option<AuthConfig>, sqlx::Error> {
     let row: Option<ProviderAuthRow> = sqlx::query_as(
-        "SELECT auth_type, auth_header_name, auth_value_prefix, auth_query_name, \
-                extra_headers, extra_query \
+        "SELECT auth_type, auth_header_name, auth_value_prefix, extra_headers \
          FROM providers WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(connection)
     .await?;
-    Ok(row.map(
-        |(auth_type, header, prefix, query, extra_headers, extra_query)| {
-            AuthConfig::from_parts(auth_type, header, prefix, query, extra_headers, extra_query)
-        },
-    ))
+    Ok(row.map(|(auth_type, header, prefix, extra_headers)| {
+        AuthConfig::from_parts(auth_type, header, prefix, extra_headers)
+    }))
 }
 
 pub async fn name_exists_for_other_channel(
@@ -246,8 +231,8 @@ pub async fn insert_channel(
     sqlx::query_scalar(
         "INSERT INTO channels \
          (provider_id, name, base_url, weight, status, remark, auth_type, auth_header_name, \
-          auth_value_prefix, auth_query_name, extra_headers, extra_query) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id",
+          auth_value_prefix, extra_headers) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
     )
     .bind(channel.provider_id)
     .bind(channel.name)
@@ -258,9 +243,7 @@ pub async fn insert_channel(
     .bind(&channel.auth.auth_type)
     .bind(auth::non_empty(&channel.auth.auth_header_name))
     .bind(auth::non_empty(&channel.auth.auth_value_prefix))
-    .bind(auth::non_empty(&channel.auth.auth_query_name))
     .bind(Json(&channel.auth.extra_headers))
-    .bind(Json(&channel.auth.extra_query))
     .fetch_one(connection)
     .await
 }
@@ -283,9 +266,7 @@ pub async fn update_channel(
             auth_type = CASE WHEN $8 THEN $9 ELSE auth_type END, \
             auth_header_name = CASE WHEN $8 THEN $10 ELSE auth_header_name END, \
             auth_value_prefix = CASE WHEN $8 THEN $11 ELSE auth_value_prefix END, \
-            auth_query_name = CASE WHEN $8 THEN $12 ELSE auth_query_name END, \
-            extra_headers = CASE WHEN $8 THEN $13 ELSE extra_headers END, \
-            extra_query = CASE WHEN $8 THEN $14 ELSE extra_query END, \
+            extra_headers = CASE WHEN $8 THEN $12 ELSE extra_headers END, \
             updated_at = now() \
          WHERE id = $1",
     )
@@ -300,9 +281,7 @@ pub async fn update_channel(
     .bind(&auth.auth_type)
     .bind(auth::non_empty(&auth.auth_header_name))
     .bind(auth::non_empty(&auth.auth_value_prefix))
-    .bind(auth::non_empty(&auth.auth_query_name))
     .bind(Json(&auth.extra_headers))
-    .bind(Json(&auth.extra_query))
     .execute(connection)
     .await?;
     Ok(())

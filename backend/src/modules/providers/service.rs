@@ -1,5 +1,5 @@
 use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
-use crate::modules::channels::auth::{self, AuthConfig};
+use crate::modules::channels::auth;
 use crate::modules::common::{is_foreign_key_violation, is_unique_violation, DomainError};
 use crate::modules::providers::dto::{
     CreateProviderRequest, ListProvidersQuery, ProviderListResponse, UpdateProviderRequest,
@@ -108,7 +108,7 @@ impl ProvidersService {
             .map(auth::validate)
             .transpose()
             .map_err(|_| DomainError::InvalidRequest)?
-            .unwrap_or_else(AuthConfig::none);
+            .unwrap_or_default();
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
         if repository::code_exists(&mut transaction, &request.code)
             .await
