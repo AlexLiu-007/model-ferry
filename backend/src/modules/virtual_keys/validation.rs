@@ -11,6 +11,7 @@ pub const KEY_RANDOM_BYTES: usize = 32;
 pub const KEY_PREFIX_CHARS: usize = 12;
 pub const MAX_NAME_CHARS: usize = 64;
 pub const MAX_KEYS_PER_TENANT: i64 = 100;
+pub const MAX_ALLOWED_MODELS: usize = 100;
 
 pub const STATUS_ACTIVE: &str = "active";
 pub const STATUS_DISABLED: &str = "disabled";
@@ -59,6 +60,43 @@ pub fn visible_to(
 
 pub fn can_manage(role: &str, actor_id: Uuid, created_by: Uuid) -> bool {
     role == ROLE_OWNER || created_by == actor_id
+}
+
+pub fn normalize_allowed_models(models: &[String]) -> Option<Vec<String>> {
+    if models.len() > MAX_ALLOWED_MODELS {
+        return None;
+    }
+    let mut normalized: Vec<String> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for model in models {
+        let trimmed = model.trim();
+        if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+            return None;
+        }
+        let key = trimmed.to_lowercase();
+        if !seen.iter().any(|existing| existing == &key) {
+            seen.push(key);
+            normalized.push(trimmed.to_owned());
+        }
+    }
+    Some(normalized)
+}
+
+pub fn canonicalize_allowed_models(
+    normalized: &[String],
+    active_names: &[String],
+) -> Option<Vec<String>> {
+    let mut canonical: Vec<String> = Vec::new();
+    for model in normalized {
+        let lower = model.to_lowercase();
+        let name = active_names
+            .iter()
+            .find(|candidate| candidate.to_lowercase() == lower)?;
+        if !canonical.iter().any(|existing| existing == name) {
+            canonical.push(name.clone());
+        }
+    }
+    Some(canonical)
 }
 
 pub fn next_disabled_at(
@@ -154,6 +192,47 @@ mod tests {
         assert!(can_assign("owner"));
         assert!(!can_assign("member"));
         assert!(!can_assign(""));
+    }
+
+    #[test]
+    fn allowed_models_normalization_and_canonicalization() {
+        assert_eq!(
+            normalize_allowed_models(&[
+                "  gpt-4o  ".to_owned(),
+                "Claude-3".to_owned(),
+                "gpt-4o".to_owned(),
+                "claude-3".to_owned(),
+            ]),
+            Some(vec!["gpt-4o".to_owned(), "Claude-3".to_owned()])
+        );
+        assert_eq!(normalize_allowed_models(&[]), Some(Vec::new()));
+        assert_eq!(normalize_allowed_models(&["  ".to_owned()]), None);
+        assert_eq!(normalize_allowed_models(&["bad\nname".to_owned()]), None);
+        let hundred: Vec<String> = (0..MAX_ALLOWED_MODELS)
+            .map(|index| format!("m-{index}"))
+            .collect();
+        assert_eq!(normalize_allowed_models(&hundred), Some(hundred));
+        let hundred_one: Vec<String> = (0..=MAX_ALLOWED_MODELS)
+            .map(|index| format!("m-{index}"))
+            .collect();
+        assert_eq!(normalize_allowed_models(&hundred_one), None);
+
+        let active = vec!["GPT-4o".to_owned(), "claude-3".to_owned()];
+        assert_eq!(
+            canonicalize_allowed_models(
+                &[
+                    "gpt-4o".to_owned(),
+                    "CLAUDE-3".to_owned(),
+                    "Gpt-4O".to_owned()
+                ],
+                &active,
+            ),
+            Some(vec!["GPT-4o".to_owned(), "claude-3".to_owned()])
+        );
+        assert_eq!(
+            canonicalize_allowed_models(&["missing".to_owned()], &active),
+            None
+        );
     }
 
     #[test]

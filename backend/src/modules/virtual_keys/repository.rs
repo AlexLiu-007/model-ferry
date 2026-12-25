@@ -9,6 +9,7 @@ pub struct KeySummary {
     pub name: String,
     pub key_prefix: String,
     pub status: String,
+    pub allowed_models: Vec<String>,
     pub created_by: Uuid,
     pub created_by_name: String,
     pub assigned_user_id: Option<Uuid>,
@@ -27,6 +28,7 @@ pub struct KeyCreatedRow {
     pub name: String,
     pub key_prefix: String,
     pub status: String,
+    pub allowed_models: Vec<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -38,11 +40,12 @@ pub struct KeyState {
     pub name: String,
     pub key_prefix: String,
     pub status: String,
+    pub allowed_models: Vec<String>,
     pub disabled_at: Option<DateTime<Utc>>,
 }
 
-const SUMMARY_SELECT: &str = "SELECT k.id, k.name, k.key_prefix, k.status, k.created_by, \
-            creator.display_name AS created_by_name, k.assigned_user_id, \
+const SUMMARY_SELECT: &str = "SELECT k.id, k.name, k.key_prefix, k.status, k.allowed_models, \
+            k.created_by, creator.display_name AS created_by_name, k.assigned_user_id, \
             assignee.display_name AS assigned_user_name, k.last_used_at, \
             k.created_at, k.updated_at \
      FROM virtual_keys k \
@@ -50,7 +53,7 @@ const SUMMARY_SELECT: &str = "SELECT k.id, k.name, k.key_prefix, k.status, k.cre
      LEFT JOIN users assignee ON assignee.id = k.assigned_user_id";
 
 const KEY_STATE_COLUMNS: &str =
-    "id, created_by, assigned_user_id, name, key_prefix, status, disabled_at";
+    "id, created_by, assigned_user_id, name, key_prefix, status, allowed_models, disabled_at";
 
 pub async fn lock_tenant(
     connection: &mut PgConnection,
@@ -172,12 +175,13 @@ pub async fn insert_key(
     name: &str,
     key_hash: &[u8],
     key_prefix: &str,
+    allowed_models: &[String],
 ) -> Result<KeyCreatedRow, sqlx::Error> {
     sqlx::query_as::<_, KeyCreatedRow>(
         "INSERT INTO virtual_keys \
-         (tenant_id, created_by, assigned_user_id, name, key_hash, key_prefix, status) \
-         VALUES ($1, $2, $3, $4, $5, $6, 'active') \
-         RETURNING id, tenant_id, created_by, assigned_user_id, name, key_prefix, status, created_at",
+         (tenant_id, created_by, assigned_user_id, name, key_hash, key_prefix, status, allowed_models) \
+         VALUES ($1, $2, $3, $4, $5, $6, 'active', $7) \
+         RETURNING id, tenant_id, created_by, assigned_user_id, name, key_prefix, status, allowed_models, created_at",
     )
     .bind(tenant_id)
     .bind(created_by)
@@ -185,6 +189,7 @@ pub async fn insert_key(
     .bind(name)
     .bind(key_hash)
     .bind(key_prefix)
+    .bind(allowed_models)
     .fetch_one(connection)
     .await
 }
@@ -196,10 +201,12 @@ pub async fn update_key(
     status: &str,
     assigned_user_id: Option<Uuid>,
     disabled_at: Option<DateTime<Utc>>,
+    allowed_models: &[String],
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE virtual_keys \
-         SET name = $2, status = $3, assigned_user_id = $4, disabled_at = $5, updated_at = now() \
+         SET name = $2, status = $3, assigned_user_id = $4, disabled_at = $5, \
+             allowed_models = $6, updated_at = now() \
          WHERE id = $1",
     )
     .bind(key_id)
@@ -207,9 +214,23 @@ pub async fn update_key(
     .bind(status)
     .bind(assigned_user_id)
     .bind(disabled_at)
+    .bind(allowed_models)
     .execute(connection)
     .await
     .map(|_| ())
+}
+
+pub async fn active_model_names(
+    connection: &mut PgConnection,
+    lower_names: &[String],
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar::<_, String>(
+        "SELECT name FROM model_aliases \
+         WHERE status = 'active' AND lower(name) = ANY($1)",
+    )
+    .bind(lower_names)
+    .fetch_all(connection)
+    .await
 }
 
 pub async fn delete_key(connection: &mut PgConnection, key_id: Uuid) -> Result<(), sqlx::Error> {

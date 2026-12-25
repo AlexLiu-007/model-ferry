@@ -6,6 +6,7 @@ use std::time::Duration;
 
 pub mod auth;
 pub mod keys;
+pub mod models;
 pub mod recharge;
 pub mod tenant;
 pub mod usage;
@@ -27,6 +28,7 @@ pub fn router() -> Router<AppState> {
             auth::router(registration_limiter, email_code_limiter, login_limiter),
         )
         .nest("/keys", keys::router())
+        .nest("/models", models::router())
         .nest("/recharge-orders", recharge::router())
         .nest("/tenant", tenant::router())
         .nest("/usage", usage::router())

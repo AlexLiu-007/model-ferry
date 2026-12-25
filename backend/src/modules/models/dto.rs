@@ -1,4 +1,4 @@
-use crate::modules::models::repository::ModelAliasSummary;
+use crate::modules::models::repository::{ModelAliasSummary, PortalModelSummary};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
@@ -49,4 +49,9 @@ pub struct ModelAliasListResponse {
     pub total: i64,
     pub page: i64,
     pub page_size: i64,
+}
+
+#[derive(Serialize)]
+pub struct PortalModelListResponse {
+    pub items: Vec<PortalModelSummary>,
 }

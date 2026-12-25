@@ -16,6 +16,14 @@ pub struct ModelAliasSummary {
     pub updated_at: DateTime<Utc>,
 }
 
+#[derive(Clone, Debug, FromRow, Serialize)]
+pub struct PortalModelSummary {
+    pub id: Uuid,
+    pub name: String,
+    pub owned_by: String,
+    pub description: String,
+}
+
 pub struct NewModelAlias<'a> {
     pub name: &'a str,
     pub owned_by: &'a str,
@@ -73,6 +81,19 @@ pub async fn list_model_aliases(
         .bind(offset)
         .fetch_all(connection)
         .await
+}
+
+pub async fn list_active_portal_models(
+    connection: &mut PgConnection,
+) -> Result<Vec<PortalModelSummary>, sqlx::Error> {
+    sqlx::query_as::<_, PortalModelSummary>(
+        "SELECT a.id, a.name, a.owned_by, a.description \
+         FROM model_aliases a \
+         WHERE a.status = 'active' \
+         ORDER BY a.name ASC, a.id ASC",
+    )
+    .fetch_all(connection)
+    .await
 }
 
 pub async fn find_model_alias(
