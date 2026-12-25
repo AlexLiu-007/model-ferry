@@ -213,6 +213,8 @@ API Key 相关：`POST /keys` 请求体 `{name, assigned_user_id?}`（member 传
 
 设计令牌集中定义在 `apps/admin/src/app/providers.tsx` 与 `apps/portal/src/app/providers.tsx`（Ant Design 5 `ConfigProvider` 主题）及各自 `styles.css`（CSS 变量）：主色科技蓝 `#1677E8`、辅助浅蓝 `#36C5F0`、深色/文字海军蓝 `#102B50`、白 `#FFFFFF`、页面底 `#F5F9FD`、次级文字 `#5B6B82`、低对比边框 `#E3ECF7`、12px 圆角与轻阴影。品牌蓝渐变仅用于 Logo、登录品牌块与 Dashboard Hero 等小面积区域；旧的 Indigo/金色方案已移除。
 
+portal 视觉（REQ-028）：登录后的 portal 页面使用与登录页同系的浅蓝渐变底（`.portal-shell`），内容区透明透出，顶栏保持白色表面；`/login` 与 `/register` 共用 `.login-page` 及右上角装饰圈；顶栏水平菜单禁用 AntD 溢出折叠（所有项直接显示，窄屏可横向滚动），去下划线，选中态与 admin 一致（主色文字、600 字重、`#e8f2fe` 背景、8px 圆角）。
+
 品牌资产位于 `apps/admin/public/brand/` 与 `apps/portal/public/brand/`（内容一致）：
 
 - `logo-icon.svg`、`logo-lockup-light.svg`、`logo-lockup-dark.svg`（登录与浅色侧栏使用浅色锁定版，折叠侧栏使用图标）；
@@ -285,7 +287,7 @@ npm run preview:admin
   35. REQ-027 渠道新增/编辑弹窗无认证配置区与重置按钮，Base URL `/v1` 提示保留，新建不提交 `auth_config` 且携带 `initial_secret`，列表不渲染明文且 `key_count=1` 后显示「密钥池」；
   36. REQ-027 渠道列表「认证配置」：未配置默认 Bearer/`Authorization`/`Bearer `，保存 PATCH `auth_config` 并刷新，重新打开回显，可切回 Bearer 并删除额外 Header；
   37. REQ-027 渠道认证配置弹窗无 Query 选项，额外 Header 重名校验拦截。
-- `npm run test:portal`：Vitest + jsdom + Testing Library 共 17 条测试：
+- `npm run test:portal`：Vitest + jsdom + Testing Library 共 20 条测试：
   1. 租户注册表单不展示公司信息、校验显示名/邮箱/验证码/密码与确认密码，并仅提交加密凭证信封（含 WebCrypto 往返解密）；
   2. 邀请链接有效时预填只读邮箱，无效时提示并隐藏表单；
   3. owner 可生成邀请链接并复制，member 访问成员管理提示无权限且不请求数据；
@@ -302,6 +304,8 @@ npm run preview:admin
   14. REQ-022 owner 导航显示充值并可正常进入充值页加载订单列表；
   15. REQ-023 owner 与 member 登录后顶栏与个人中心均展示 `¥123.45`；
   16. REQ-023 零余额显示 `¥0.00` 且个人中心展示格式化后的更新时间；
-  17. REQ-023 钱包接口 500 时顶栏与个人中心降级为 `—`、无 console error，且共享查询只请求一次。
+  17. REQ-023 钱包接口 500 时顶栏与个人中心降级为 `—`、无 console error，且共享查询只请求一次；
+  18. REQ-028 owner 顶栏直接渲染个人中心/用量与账单/充值/API Key/成员管理 5 项且无溢出折叠项；
+  19. REQ-028 member 顶栏直接渲染个人中心/用量与账单/API Key 3 项且无溢出折叠项。
 
 本阶段不包含 Playwright/E2E、i18n 语言切换、主题切换或前端 CI 流水线。portal 开放注册/邀请/登录、充值申请与 admin 充值审核/调账的真实后端联调、浏览器 E2E 由 QA/BA 验收覆盖。
