@@ -4,6 +4,7 @@ use anyhow::bail;
 pub enum Command {
     Serve,
     Migrate,
+    NotifyExpiry,
 }
 
 pub fn parse_command() -> anyhow::Result<Command> {
@@ -18,6 +19,12 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> anyhow::Result<Command>
                 bail!("unexpected arguments after migrate");
             }
             Ok(Command::Migrate)
+        }
+        Some("notify-expiry") => {
+            if args.next().is_some() {
+                bail!("unexpected arguments after notify-expiry");
+            }
+            Ok(Command::NotifyExpiry)
         }
         Some(other) => bail!("unknown command: {other}"),
     }

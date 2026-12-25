@@ -11,7 +11,7 @@ backend/src/
 ├── state.rs                     # AppState { db: DbPools, config: Arc<Config> }
 ├── bootstrap/                   # 进程生命周期
 │   ├── mod.rs                   # run() / run_serve() / run_migrate()，顶层 fatal 错误输出
-│   ├── cli.rs                   # serve / migrate 子命令解析
+│   ├── cli.rs                   # serve / migrate / notify-expiry 子命令解析
 │   └── server.rs                # listener、axum::serve、信号监听与优雅停机
 ├── api/                         # HTTP 适配层（仅处理协议/序列化/错误映射）
 │   ├── mod.rs
@@ -210,6 +210,15 @@ backend/src/modules/<feature>/
 
 - 审计：`PATCH /settings` 写入 `settings.update`（`target_type='settings'`、`target_id='platform'`，`detail={changed,before,after}` 仅白名单非敏感值；`changed` 只含提交前后实际不同的键，`before`/`after` 与之一一对应；无实际变化不写审计行），携带 `request_id` 与来源 `ip_address`；读端点不写审计。审计筛选中 `actor_id` 非法 UUID、`from`/`to` 非 RFC3339 或倒置区间、`page_size` 不在 1..=100 均 `400`。
 - 单元测试：新增 8 条无数据库单测（设置白名单顺序与默认值、PATCH 未知键/类型/空串/超长校验、默认值合并、设置 diff 仅保留实际变化且默认值等值不产生变化、审计分页边界、审计筛选归一化与非法值、配置版本表白名单、latest 映射）。
+
+## 渠道密钥过期邮件提醒（REQ-021）
+
+- 迁移 `0021_channel_key_expiry_reminders.sql`：新增 `channel_key_expiry_reminders`（`id uuid` 主键、`key_id` 外键 `ON DELETE CASCADE`、`expires_at`、`reminded_at` 默认 `now()`、唯一索引 `(key_id, expires_at)`、中文表/列注释）；`0001~0020` 未改动。
+- 配置：`CHANNEL_KEY_EXPIRY_REMIND_DAYS`（默认 7，整数 1~365）与 `CHANNEL_KEY_EXPIRY_SCAN_INTERVAL_SECS`（默认 3600，整数 30~86400），非整数或越界 fail-fast 且错误信息包含变量名。
+- 模块：`modules/mail` 提供公共纯文本发信 helper（lettre 三种 TLS 模式、10s 超时、可选凭据、多收件人去重、`spawn_blocking` 包装），`modules/email_verification` 复用该 helper 且验证码主题/正文/流程不变；`modules/channel_expiry` 负责到期扫描、收件人查询、邮件组装与发送。
+- 扫描范围：`channel_keys.status='active'` 且所属 `channels.status='active'`，`expires_at IS NOT NULL` 且位于 `(now, now + 提醒窗口]`，排除 `channel_key_expiry_reminders` 中同 `(key_id, expires_at)` 的记录，按 `expires_at` 升序；收件人为全部 `status='active'` 管理员邮箱（`lower(email)` 去重、忽略空值），全部合并为一封邮件。
+- 邮件内容：主题 `[Model Ferry] 渠道密钥即将过期提醒（N 个）`，正文列出渠道名、密钥标签、末 4 位、到期时间与剩余天数，绝不含明文/密文密钥或 SMTP 凭据；发送成功后才在同一事务写入去重记录（`ON CONFLICT (key_id, expires_at) DO NOTHING`），发送失败不写去重记录。SMTP 未配置时跳过并记日志；发送失败只记日志（后台循环）或返回非 0（CLI）。
+- 入口：`mf-admin notify-expiry` 执行一次扫描发送并退出（SMTP 未配置退出 0）；`mf-admin serve` 在 SMTP 已配置时以 `tokio::time::interval` 启动后台扫描（首 tick 立即执行），SMTP 未配置不启动。
 
 ## 本地门禁
 
