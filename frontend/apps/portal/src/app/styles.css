@@ -180,6 +180,10 @@ input {
   font-size: 14px;
 }
 
+.tenant-profile-card {
+  margin-bottom: 20px;
+}
+
 .login-form .ant-form-item {
   margin-bottom: 18px;
 }

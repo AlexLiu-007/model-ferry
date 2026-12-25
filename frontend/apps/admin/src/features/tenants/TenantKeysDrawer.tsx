@@ -10,6 +10,7 @@ import {
 } from '../../api/keys';
 import type { TenantRecord } from '../../api/tenants';
 import { describeApiError, showApiError } from '../../app/feedback';
+import { tenantDisplayName } from '../../utils/tenant';
 
 interface TenantKeysDrawerProps {
   tenant: TenantRecord | null;
@@ -108,7 +109,11 @@ export function TenantKeysDrawer({ tenant, onClose }: TenantKeysDrawerProps) {
   return (
     <Drawer
       open={tenant !== null}
-      title={tenant ? `${tenant.name} · API Key` : 'API Key'}
+      title={
+        tenant
+          ? `${tenantDisplayName(tenant.name, tenant.slug)} · API Key`
+          : 'API Key'
+      }
       width={860}
       onClose={onClose}
       destroyOnHidden

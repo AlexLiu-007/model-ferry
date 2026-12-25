@@ -22,7 +22,12 @@ export interface NavigationItem {
   superAdminOnly?: boolean;
 }
 
-export type NavigationGroupKey = 'workspace' | 'operations' | 'system';
+export type NavigationGroupKey =
+  | 'workspace'
+  | 'tenant_billing'
+  | 'gateway'
+  | 'analytics'
+  | 'system';
 
 export interface NavigationGroup {
   key: NavigationGroupKey;
@@ -32,7 +37,9 @@ export interface NavigationGroup {
 
 const GROUP_LABELS: Record<NavigationGroupKey, string> = {
   workspace: '工作台',
-  operations: '运营',
+  tenant_billing: '租户与计费',
+  gateway: '渠道与模型',
+  analytics: '用量分析',
   system: '系统'
 };
 
@@ -51,56 +58,68 @@ export const NAV_GROUPS: NavigationGroup[] = [
     ]
   },
   {
-    key: 'operations',
-    label: GROUP_LABELS.operations,
+    key: 'tenant_billing',
+    label: GROUP_LABELS.tenant_billing,
     items: [
       {
         key: '/tenants',
         label: '租户管理',
         path: '/tenants',
-        group: 'operations',
+        group: 'tenant_billing',
         icon: <TeamOutlined aria-hidden="true" />
       },
       {
         key: '/users',
         label: '用户管理',
         path: '/users',
-        group: 'operations',
+        group: 'tenant_billing',
         icon: <UserOutlined aria-hidden="true" />
       },
       {
         key: '/wallets',
         label: '钱包',
         path: '/wallets',
-        group: 'operations',
+        group: 'tenant_billing',
         icon: <WalletOutlined aria-hidden="true" />
       },
       {
         key: '/recharges',
         label: '充值审核',
         path: '/recharges',
-        group: 'operations',
+        group: 'tenant_billing',
         icon: <AuditOutlined aria-hidden="true" />
-      },
+      }
+    ]
+  },
+  {
+    key: 'gateway',
+    label: GROUP_LABELS.gateway,
+    items: [
       {
         key: '/channels',
         label: '渠道管理',
         path: '/channels',
-        group: 'operations',
+        group: 'gateway',
         icon: <ClusterOutlined aria-hidden="true" />
       },
       {
         key: '/models',
         label: '模型与路由',
         path: '/models',
-        group: 'operations',
+        group: 'gateway',
         icon: <ApartmentOutlined aria-hidden="true" />
-      },
+      }
+    ]
+  },
+  {
+    key: 'analytics',
+    label: GROUP_LABELS.analytics,
+    items: [
       {
         key: '/usage-logs',
         label: '用量日志',
         path: '/usage-logs',
-        group: 'operations',
+        group: 'analytics',
         icon: <FileSearchOutlined aria-hidden="true" />
       }
     ]

@@ -1,0 +1,212 @@
+import { EditOutlined, TeamOutlined } from '@ant-design/icons';
+import {
+  App,
+  Button,
+  Card,
+  Descriptions,
+  Form,
+  Input,
+  Modal,
+  Space,
+  Tag
+} from 'antd';
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { PageContainer } from '@model-ferry/shared-ui';
+import { updateTenantProfileRequest, type PortalMeTenant } from '../api/auth';
+import { showApiError } from '../app/feedback';
+import { useAuth } from '../auth/useAuth';
+import { hasCompanyInfo } from '../utils/tenant';
+
+const ROLE_LABELS: Record<string, string> = {
+  owner: '租户管理员',
+  member: '成员'
+};
+
+const TENANT_STATUS_LABELS: Record<string, string> = {
+  active: '启用',
+  disabled: '停用'
+};
+
+interface TenantProfileValues {
+  name: string;
+  slug: string;
+  contact_email?: string;
+  contact_phone?: string;
+}
+
+function TenantProfileModal({
+  open,
+  tenant,
+  saving,
+  onCancel,
+  onSubmit
+}: {
+  open: boolean;
+  tenant: PortalMeTenant;
+  saving: boolean;
+  onCancel: () => void;
+  onSubmit: (values: TenantProfileValues) => Promise<void>;
+}) {
+  const [form] = Form.useForm<TenantProfileValues>();
+  return (
+    <Modal
+      open={open}
+      title="编辑公司信息"
+      okText="保存"
+      cancelText="取消"
+      confirmLoading={saving}
+      onOk={() => form.submit()}
+      onCancel={onCancel}
+      destroyOnHidden
+    >
+      <Form<TenantProfileValues>
+        form={form}
+        layout="vertical"
+        requiredMark={false}
+        initialValues={{
+          name: tenant.name,
+          slug: tenant.slug,
+          contact_email: tenant.contact_email ?? '',
+          contact_phone: tenant.contact_phone ?? ''
+        }}
+        onFinish={onSubmit}
+        preserve={false}
+      >
+        <Form.Item
+          label="公司名称"
+          name="name"
+          rules={[
+            { required: true, whitespace: true, message: '请输入公司名称' },
+            { max: 64, message: '公司名称不能超过 64 个字符' }
+          ]}
+        >
+          <Input maxLength={64} autoComplete="organization" placeholder="如 Acme" />
+        </Form.Item>
+        <Form.Item
+          label="标识（Slug）"
+          name="slug"
+          rules={[
+            { required: true, message: '请输入标识' },
+            { min: 2, max: 32, message: '标识长度需为 2-32 位' },
+            {
+              pattern: /^[a-z0-9][a-z0-9-]*[a-z0-9]$/,
+              message: '仅支持小写字母、数字与短横线，且需以字母或数字开头结尾'
+            }
+          ]}
+        >
+          <Input maxLength={32} autoComplete="off" placeholder="如 acme" />
+        </Form.Item>
+        <Form.Item
+          label="联系人邮箱"
+          name="contact_email"
+          rules={[{ pattern: /^\S+@\S+$/, message: '请输入有效的邮箱地址' }]}
+        >
+          <Input autoComplete="off" placeholder="可选" />
+        </Form.Item>
+        <Form.Item
+          label="联系电话"
+          name="contact_phone"
+          rules={[{ max: 32, message: '联系电话不能超过 32 个字符' }]}
+        >
+          <Input maxLength={32} autoComplete="off" placeholder="可选" />
+        </Form.Item>
+      </Form>
+    </Modal>
+  );
+}
+
+export function ProfilePage() {
+  const { user, tenant, refreshMe } = useAuth();
+  const { notification } = App.useApp();
+  const navigate = useNavigate();
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  if (!user || !tenant) {
+    return null;
+  }
+
+  const handleSubmit = async (values: TenantProfileValues) => {
+    setSaving(true);
+    try {
+      await updateTenantProfileRequest({
+        name: values.name.trim(),
+        slug: values.slug.trim(),
+        contact_email: values.contact_email?.trim() || undefined,
+        contact_phone: values.contact_phone?.trim() || undefined
+      });
+      await refreshMe();
+      notification.success({ message: '公司信息已更新' });
+      setEditing(false);
+    } catch (error) {
+      showApiError(notification, error, '更新公司信息失败，请稍后重试');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <PageContainer
+      title="个人中心"
+      subtitle="查看账号信息，维护公司信息"
+      extra={
+        user.role === 'owner' ? (
+          <Space>
+            <Button
+              icon={<EditOutlined aria-hidden="true" />}
+              onClick={() => setEditing(true)}
+            >
+              编辑公司信息
+            </Button>
+            <Button
+              type="primary"
+              icon={<TeamOutlined aria-hidden="true" />}
+              onClick={() => navigate('/members')}
+            >
+              成员管理
+            </Button>
+          </Space>
+        ) : undefined
+      }
+    >
+      {hasCompanyInfo(tenant) ? (
+        <Card title="公司信息" className="tenant-profile-card">
+          <Descriptions column={1} bordered size="middle">
+            <Descriptions.Item label="公司名称">{tenant.name}</Descriptions.Item>
+            <Descriptions.Item label="标识">{tenant.slug}</Descriptions.Item>
+            <Descriptions.Item label="联系人邮箱">
+              {tenant.contact_email || '—'}
+            </Descriptions.Item>
+            <Descriptions.Item label="联系电话">
+              {tenant.contact_phone || '—'}
+            </Descriptions.Item>
+            <Descriptions.Item label="租户状态">
+              <Tag color={tenant.status === 'active' ? 'green' : 'default'}>
+                {TENANT_STATUS_LABELS[tenant.status] ?? tenant.status}
+              </Tag>
+            </Descriptions.Item>
+          </Descriptions>
+        </Card>
+      ) : null}
+      <Card title={user.role === 'owner' ? '管理员信息' : '用户信息'}>
+        <Descriptions column={1} bordered size="middle">
+          <Descriptions.Item label="角色">
+            <Tag color={user.role === 'owner' ? 'blue' : 'default'}>
+              {ROLE_LABELS[user.role] ?? user.role}
+            </Tag>
+          </Descriptions.Item>
+          <Descriptions.Item label="显示名称">{user.display_name}</Descriptions.Item>
+          <Descriptions.Item label="邮箱">{user.email}</Descriptions.Item>
+        </Descriptions>
+      </Card>
+      <TenantProfileModal
+        open={editing}
+        tenant={tenant}
+        saving={saving}
+        onCancel={() => setEditing(false)}
+        onSubmit={handleSubmit}
+      />
+    </PageContainer>
+  );
+}

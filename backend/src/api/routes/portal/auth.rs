@@ -4,6 +4,8 @@ use crate::api::middleware::rate_limit::{rate_limit_middleware, RateLimiter};
 use crate::api::middleware::request_id::RequestId;
 use crate::modules::auth::credential::CredentialPurpose;
 use crate::modules::auth::dto::CredentialChallengeQuery;
+use crate::modules::email_verification::dto::SendEmailCodeRequest;
+use crate::modules::email_verification::service::EmailVerificationService;
 use crate::modules::portal_auth::dto::{
     AuthenticatedPortalUser, PortalLoginRequest, RegisterMemberRequest, RegisterTenantRequest,
     RegistrationInfoQuery,
@@ -28,6 +30,7 @@ pub struct PortalSessionAuth(pub AuthenticatedPortalUser);
 
 pub fn router(
     registration_limiter: Arc<RateLimiter>,
+    email_code_limiter: Arc<RateLimiter>,
     login_limiter: Arc<RateLimiter>,
 ) -> Router<AppState> {
     let registration = Router::new()
@@ -37,6 +40,12 @@ pub fn router(
         .route("/register/member", post(register_member))
         .route_layer(middleware::from_fn_with_state(
             registration_limiter,
+            rate_limit_middleware,
+        ));
+    let email_verification = Router::new()
+        .route("/email-verification/send", post(send_email_code))
+        .route_layer(middleware::from_fn_with_state(
+            email_code_limiter,
             rate_limit_middleware,
         ));
     let login =
@@ -49,7 +58,10 @@ pub fn router(
     let session = Router::new()
         .route("/me", get(me))
         .route("/logout", post(logout));
-    registration.merge(login).merge(session)
+    registration
+        .merge(email_verification)
+        .merge(login)
+        .merge(session)
 }
 
 async fn credential_challenge(
@@ -81,6 +93,22 @@ async fn registration_info(
     let service = PortalAuthService::new(&state);
     match service.registration_info(&query.token).await {
         Ok(info) => Json(info).into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
+}
+
+async fn send_email_code(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    Extension(client_ip): Extension<ClientIp>,
+    payload: Result<Json<SendEmailCodeRequest>, JsonRejection>,
+) -> Response {
+    let Ok(Json(request)) = payload else {
+        return PortalError::InvalidRequest.into_response(&request_id.0);
+    };
+    let service = EmailVerificationService::new(&state);
+    match service.send(request, &request_id.0, client_ip.0).await {
+        Ok(response) => Json(response).into_response(),
         Err(error) => error.into_response(&request_id.0),
     }
 }

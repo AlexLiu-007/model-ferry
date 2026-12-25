@@ -6,7 +6,8 @@ use uuid::Uuid;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RegisterTenantRequest {
-    pub name: String,
+    #[serde(default)]
+    pub name: Option<String>,
     #[serde(default)]
     pub slug: Option<String>,
     #[serde(default)]
@@ -15,6 +16,7 @@ pub struct RegisterTenantRequest {
     pub contact_phone: Option<String>,
     pub email: String,
     pub display_name: String,
+    pub email_code: String,
     pub credential: CredentialEnvelope,
 }
 
@@ -24,6 +26,7 @@ pub struct RegisterMemberRequest {
     pub token: String,
     pub email: String,
     pub display_name: String,
+    pub email_code: String,
     pub credential: CredentialEnvelope,
 }
 
@@ -87,12 +90,25 @@ pub struct PortalMeTenant {
     pub name: String,
     pub slug: String,
     pub status: String,
+    pub contact_email: Option<String>,
+    pub contact_phone: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct PortalMeResponse {
     pub user: PortalMeUser,
     pub tenant: PortalMeTenant,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdatePortalTenantProfileRequest {
+    pub name: String,
+    pub slug: String,
+    #[serde(default)]
+    pub contact_email: Option<String>,
+    #[serde(default)]
+    pub contact_phone: Option<String>,
 }
 
 pub struct AuthenticatedPortalUser {
@@ -105,6 +121,8 @@ pub struct AuthenticatedPortalUser {
     pub tenant_name: String,
     pub tenant_slug: String,
     pub tenant_status: String,
+    pub tenant_contact_email: Option<String>,
+    pub tenant_contact_phone: Option<String>,
     pub session_id: Uuid,
     pub token_jti: String,
 }

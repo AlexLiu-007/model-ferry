@@ -7,10 +7,13 @@ use crate::modules::auth::password::{
 use crate::modules::auth::repository::{insert_audit, insert_audit_on, AuditEntry};
 use crate::modules::auth::token::{self, TokenIssuer};
 use crate::modules::common::is_unique_violation;
+use crate::modules::email_verification::code::{code_format_is_valid, VerifyOutcome};
+use crate::modules::email_verification::dto::EmailCodePurpose;
+use crate::modules::email_verification::repository as email_code_repository;
 use crate::modules::portal_auth::dto::{
     AuthenticatedPortalUser, PortalLoginResponse, PortalLoginUser, PortalMeResponse,
     PortalMeTenant, PortalMeUser, RegisterMemberRequest, RegisterResponse, RegisterTenantRequest,
-    RegistrationInfoResponse,
+    RegistrationInfoResponse, UpdatePortalTenantProfileRequest,
 };
 use crate::modules::portal_auth::error::PortalError;
 use crate::modules::portal_auth::repository::{self, NewPortalSession};
@@ -19,6 +22,7 @@ use crate::modules::settings::{dto as settings_dto, service as settings_service}
 use crate::modules::tenant_invites::{
     repository as invite_repository, validation as invite_validation,
 };
+use crate::modules::tenants::validation as tenant_validation;
 use crate::modules::tenants::{repository as tenant_repository, service as tenant_service};
 use crate::modules::users::{repository as user_repository, validation as user_validation};
 use crate::state::AppState;
@@ -34,6 +38,7 @@ pub const ROLE_OWNER: &str = "owner";
 pub const ROLE_MEMBER: &str = "member";
 pub const REGISTERED_VIA_PORTAL_SIGNUP: &str = "portal_signup";
 pub const REGISTERED_VIA_MEMBER_INVITE: &str = "member_invite";
+pub const DEFAULT_TENANT_NAME: &str = "未命名租户";
 
 pub struct PortalAuthService {
     pool: PgPool,
@@ -98,15 +103,39 @@ impl PortalAuthService {
         client_ip: Option<IpAddr>,
     ) -> Result<RegisterResponse, PortalError> {
         self.ensure_registration_enabled().await?;
+        let provided_name = request
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && *value != DEFAULT_TENANT_NAME);
+        let name = provided_name.unwrap_or(DEFAULT_TENANT_NAME);
+        let slug_input = request
+            .slug
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let contact_email = request
+            .contact_email
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let contact_phone = request
+            .contact_phone
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
         if !validation::tenant_registration_fields_valid(
-            &request.name,
-            request.slug.as_deref(),
-            request.contact_email.as_deref(),
-            request.contact_phone.as_deref(),
+            name,
+            slug_input,
+            contact_email,
+            contact_phone,
             &request.email,
             &request.display_name,
         ) {
             return Err(PortalError::InvalidRequest);
+        }
+        if !code_format_is_valid(&request.email_code) {
+            return Err(PortalError::InvalidVerificationCode);
         }
         let payload: PasswordPayload = self
             .decrypt_credential(CredentialPurpose::TenantRegister, &request.credential)
@@ -123,7 +152,7 @@ impl PortalAuthService {
         {
             return Err(PortalError::Conflict);
         }
-        let slug = match request.slug.as_deref() {
+        let slug = match slug_input {
             Some(slug) => {
                 if tenant_repository::slug_exists_for_other_tenant(&mut transaction, None, slug)
                     .await
@@ -151,12 +180,26 @@ impl PortalAuthService {
                 chosen.ok_or(PortalError::Conflict)?
             }
         };
+        let verified = email_code_repository::verify_code(
+            &mut transaction,
+            EmailCodePurpose::TenantRegister.as_str(),
+            &request.email,
+            None,
+            &request.email_code,
+        )
+        .await
+        .map_err(PortalError::internal)?;
+        if verified != VerifyOutcome::Matched {
+            transaction.commit().await.map_err(PortalError::internal)?;
+            return Err(PortalError::InvalidVerificationCode);
+        }
+        let tenant_name = provided_name.unwrap_or(slug.as_str());
         let tenant = tenant_service::insert_tenant_with_wallet(
             &mut transaction,
-            &request.name,
+            tenant_name,
             &slug,
-            request.contact_email.as_deref(),
-            request.contact_phone.as_deref(),
+            contact_email,
+            contact_phone,
             "",
         )
         .await
@@ -250,6 +293,9 @@ impl PortalAuthService {
         if !validation::member_registration_fields_valid(&request.email, &request.display_name) {
             return Err(PortalError::InvalidRequest);
         }
+        if !code_format_is_valid(&request.email_code) {
+            return Err(PortalError::InvalidVerificationCode);
+        }
         let token_hash = invite_validation::hash_invite_token(&request.token)
             .ok_or(PortalError::InvalidRequest)?;
         let payload: PasswordPayload = self
@@ -278,6 +324,19 @@ impl PortalAuthService {
             .map_err(PortalError::internal)?
         {
             return Err(PortalError::Conflict);
+        }
+        let verified = email_code_repository::verify_code(
+            &mut transaction,
+            EmailCodePurpose::MemberRegister.as_str(),
+            &request.email,
+            Some(invite.id),
+            &request.email_code,
+        )
+        .await
+        .map_err(PortalError::internal)?;
+        if verified != VerifyOutcome::Matched {
+            transaction.commit().await.map_err(PortalError::internal)?;
+            return Err(PortalError::InvalidVerificationCode);
         }
         let user_id = match user_repository::insert_portal_user(
             &mut transaction,
@@ -495,6 +554,8 @@ impl PortalAuthService {
             tenant_name: session.tenant_name,
             tenant_slug: session.tenant_slug,
             tenant_status: session.tenant_status,
+            tenant_contact_email: session.tenant_contact_email,
+            tenant_contact_phone: session.tenant_contact_phone,
             session_id: session.session_id,
             token_jti: session.token_jti,
         })
@@ -514,8 +575,99 @@ impl PortalAuthService {
                 name: user.tenant_name.clone(),
                 slug: user.tenant_slug.clone(),
                 status: user.tenant_status.clone(),
+                contact_email: user.tenant_contact_email.clone(),
+                contact_phone: user.tenant_contact_phone.clone(),
             },
         }
+    }
+
+    pub async fn update_tenant_profile(
+        &self,
+        user: &AuthenticatedPortalUser,
+        request: UpdatePortalTenantProfileRequest,
+        request_id: &str,
+        client_ip: Option<IpAddr>,
+    ) -> Result<PortalMeTenant, PortalError> {
+        if user.role != ROLE_OWNER {
+            return Err(PortalError::Forbidden);
+        }
+        let name = request.name.trim();
+        let slug = request.slug.trim();
+        let contact_email = normalize_optional(request.contact_email);
+        let contact_phone = normalize_optional(request.contact_phone);
+        if !tenant_validation::name_is_valid(name)
+            || !tenant_validation::slug_is_valid(slug)
+            || !tenant_validation::contact_email_is_valid(contact_email.as_deref())
+            || !tenant_validation::contact_phone_is_valid(contact_phone.as_deref())
+        {
+            return Err(PortalError::InvalidRequest);
+        }
+        let mut transaction = self.pool.begin().await.map_err(PortalError::internal)?;
+        let current = repository::find_tenant_profile_for_update(&mut transaction, user.tenant_id)
+            .await
+            .map_err(PortalError::internal)?
+            .ok_or(PortalError::NotFound)?;
+        if tenant_repository::slug_exists_for_other_tenant(
+            &mut transaction,
+            Some(user.tenant_id),
+            slug,
+        )
+        .await
+        .map_err(PortalError::internal)?
+        {
+            return Err(PortalError::Conflict);
+        }
+        let updated = match repository::update_tenant_profile(
+            &mut transaction,
+            user.tenant_id,
+            name,
+            slug,
+            contact_email.as_deref(),
+            contact_phone.as_deref(),
+        )
+        .await
+        {
+            Ok(updated) => updated,
+            Err(error) if is_unique_violation(&error) => return Err(PortalError::Conflict),
+            Err(error) => return Err(PortalError::internal(error)),
+        };
+        let mut changed = Vec::new();
+        if current.name != updated.name {
+            changed.push("name");
+        }
+        if current.slug != updated.slug {
+            changed.push("slug");
+        }
+        if current.contact_email != updated.contact_email {
+            changed.push("contact_email");
+        }
+        if current.contact_phone != updated.contact_phone {
+            changed.push("contact_phone");
+        }
+        if !changed.is_empty() {
+            let audit = AuditEntry {
+                actor_type: "portal_user",
+                actor_id: Some(user.user_id),
+                action: "tenant_profile_updated",
+                target_type: "tenant",
+                target_id: Some(user.tenant_id.to_string()),
+                detail: json!({ "changed": changed }),
+                request_id: Some(request_id),
+                ip_address: client_ip,
+            };
+            insert_audit_on(&mut transaction, &audit)
+                .await
+                .map_err(PortalError::internal)?;
+        }
+        transaction.commit().await.map_err(PortalError::internal)?;
+        Ok(PortalMeTenant {
+            id: updated.id,
+            name: updated.name,
+            slug: updated.slug,
+            status: updated.status,
+            contact_email: updated.contact_email,
+            contact_phone: updated.contact_phone,
+        })
     }
 
     pub async fn logout(
@@ -579,6 +731,12 @@ pub fn session_status_error(user_status: &str, tenant_status: &str) -> Option<Po
         return Some(PortalError::Forbidden);
     }
     None
+}
+
+fn normalize_optional(value: Option<String>) -> Option<String> {
+    value
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
 }
 
 async fn hash_password_blocking(password: String) -> Result<String, PortalError> {

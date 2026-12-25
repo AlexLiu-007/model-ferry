@@ -13,12 +13,8 @@ import dayjs from 'dayjs';
 import { useMemo, useState } from 'react';
 import { PageContainer } from '@model-ferry/shared-ui';
 import { listTenantsRequest } from '../../api/tenants';
-import {
-  listUsersRequest,
-  updateUserRequest,
-  type UserRecord,
-  type UserStatus
-} from '../../api/users';
+import { listUsersRequest, updateUserRequest, type UserRecord, type UserStatus } from '../../api/users';
+import { tenantOptionLabel } from '../../utils/tenant';
 import { describeApiError, showApiError } from '../../app/feedback';
 import {
   PAGE_SIZE_OPTIONS,
@@ -45,7 +41,7 @@ export function UsersPage() {
   const tenantOptions = useMemo(
     () =>
       (tenantsQuery.data?.items ?? []).map((tenant) => ({
-        label: `${tenant.name} (${tenant.slug})`,
+        label: tenantOptionLabel(tenant),
         value: tenant.id
       })),
     [tenantsQuery.data]

@@ -30,6 +30,18 @@ pub struct PortalSessionRow {
     pub tenant_name: String,
     pub tenant_slug: String,
     pub tenant_status: String,
+    pub tenant_contact_email: Option<String>,
+    pub tenant_contact_phone: Option<String>,
+}
+
+#[derive(FromRow)]
+pub struct PortalTenantProfileRow {
+    pub id: Uuid,
+    pub name: String,
+    pub slug: String,
+    pub status: String,
+    pub contact_email: Option<String>,
+    pub contact_phone: Option<String>,
 }
 
 pub struct NewPortalSession {
@@ -63,7 +75,9 @@ pub async fn find_session(
     sqlx::query_as::<_, PortalSessionRow>(
         "SELECT s.id AS session_id, s.token_jti, u.id AS user_id, u.tenant_id, u.email, \
                 u.display_name, u.role, u.status AS user_status, t.name AS tenant_name, \
-                t.slug AS tenant_slug, t.status AS tenant_status \
+                t.slug AS tenant_slug, t.status AS tenant_status, \
+                t.contact_email AS tenant_contact_email, \
+                t.contact_phone AS tenant_contact_phone \
          FROM portal_sessions s \
          JOIN users u ON u.id = s.user_id \
          JOIN tenants t ON t.id = u.tenant_id \
@@ -74,6 +88,42 @@ pub async fn find_session(
     .bind(token_jti)
     .bind(user_id)
     .fetch_optional(pool)
+    .await
+}
+
+pub async fn find_tenant_profile_for_update(
+    connection: &mut sqlx::PgConnection,
+    tenant_id: Uuid,
+) -> Result<Option<PortalTenantProfileRow>, sqlx::Error> {
+    sqlx::query_as::<_, PortalTenantProfileRow>(
+        "SELECT id, name, slug, status, contact_email, contact_phone \
+         FROM tenants WHERE id = $1 FOR UPDATE",
+    )
+    .bind(tenant_id)
+    .fetch_optional(connection)
+    .await
+}
+
+pub async fn update_tenant_profile(
+    connection: &mut sqlx::PgConnection,
+    tenant_id: Uuid,
+    name: &str,
+    slug: &str,
+    contact_email: Option<&str>,
+    contact_phone: Option<&str>,
+) -> Result<PortalTenantProfileRow, sqlx::Error> {
+    sqlx::query_as::<_, PortalTenantProfileRow>(
+        "UPDATE tenants SET name = $2, slug = $3, contact_email = $4, \
+                contact_phone = $5, updated_at = now() \
+         WHERE id = $1 \
+         RETURNING id, name, slug, status, contact_email, contact_phone",
+    )
+    .bind(tenant_id)
+    .bind(name)
+    .bind(slug)
+    .bind(contact_email)
+    .bind(contact_phone)
+    .fetch_one(connection)
     .await
 }
 

@@ -29,6 +29,7 @@ export interface AuthContextValue {
   initializing: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  refreshMe: () => Promise<void>;
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null);
@@ -115,9 +116,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     resetSession();
   }, [resetSession]);
 
+  const refreshMe = useCallback(async () => {
+    const me = await getMeRequest();
+    setUser(me.user);
+    setTenant(me.tenant);
+  }, []);
+
   const value = useMemo(
-    () => ({ user, tenant, initializing, login, logout }),
-    [user, tenant, initializing, login, logout]
+    () => ({ user, tenant, initializing, login, logout, refreshMe }),
+    [user, tenant, initializing, login, logout, refreshMe]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

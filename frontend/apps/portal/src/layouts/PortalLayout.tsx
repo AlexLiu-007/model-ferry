@@ -3,6 +3,7 @@ import {
   KeyOutlined,
   LogoutOutlined,
   TeamOutlined,
+  UserOutlined,
   WalletOutlined
 } from '@ant-design/icons';
 import {
@@ -20,6 +21,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AppLogo } from '@model-ferry/shared-ui';
 import { showApiError } from '../app/feedback';
 import { useAuth } from '../auth/useAuth';
+import { hasCompanyInfo } from '../utils/tenant';
 
 const { Header, Content } = Layout;
 const { Text } = Typography;
@@ -54,7 +56,7 @@ export function PortalLayout() {
   };
 
   const menuItems = [
-    { key: '/', icon: <TeamOutlined aria-hidden="true" />, label: '概览' },
+    { key: '/', icon: <UserOutlined aria-hidden="true" />, label: '个人中心' },
     {
       key: '/usage',
       icon: <BarChartOutlined aria-hidden="true" />,
@@ -99,7 +101,9 @@ export function PortalLayout() {
           <Space size="small" className="portal-user">
             <Avatar size="small">{user.display_name.slice(0, 1).toUpperCase()}</Avatar>
             <Text strong>{user.display_name}</Text>
-            <Text type="secondary">{tenant.name}</Text>
+            {hasCompanyInfo(tenant) ? (
+              <Text type="secondary">{tenant.name}</Text>
+            ) : null}
           </Space>
           <Button
             icon={<LogoutOutlined aria-hidden="true" />}

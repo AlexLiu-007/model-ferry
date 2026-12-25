@@ -30,6 +30,7 @@ import {
 } from '../../api/recharge';
 import { listTenantsRequest } from '../../api/tenants';
 import { describeApiError, showApiError } from '../../app/feedback';
+import { tenantOptionLabel } from '../../utils/tenant';
 import { PAGE_SIZE_OPTIONS } from '../wallets/constants';
 import { formatCents } from '../../utils/money';
 
@@ -149,7 +150,7 @@ export function RechargesPage() {
   const tenantOptions = useMemo(
     () =>
       (tenantsQuery.data?.items ?? []).map((tenant) => ({
-        label: `${tenant.name} (${tenant.slug})`,
+        label: tenantOptionLabel(tenant),
         value: tenant.id
       })),
     [tenantsQuery.data]

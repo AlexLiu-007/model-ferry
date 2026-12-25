@@ -54,7 +54,7 @@ frontend/
 │           ├── auth/                AuthContext、token 存储、useAuth
 │           ├── components/          路由守卫与加载态
 │           ├── layouts/             PortalLayout
-│           ├── pages/               登录、注册（租户/成员邀请）、概览、用量与账单、成员管理、充值、404
+│           ├── pages/               登录、注册（租户/成员邀请）、个人中心、用量与账单、成员管理、充值、404
 │           ├── utils/               金额元/分严格转换工具（money.ts）
 │           └── test/                Vitest setup 与组件测试
 └── packages/
@@ -158,7 +158,7 @@ npm run dev:portal
 | `/settings` | 需要登录；保存仅 `role=super_admin`，普通 `admin` 隐藏保存按钮并禁用表单 | 系统设置：Tabs「基础设置」「配置版本」。基础设置提供平台名称（≤64 字符）与门户注册/成员邀请开关，保存后刷新设置与顶栏平台名；配置版本展示最新 revision 卡片与版本分页列表（版本/配置表/操作/摘要/时间，可按配置表筛选），并固定展示「网关节点未接入（Phase 3）」说明 |
 | `*` | 需要登录 | 404 页面 |
 
-侧边栏按「工作台（仪表盘）」「运营（租户管理、用户管理、钱包、充值审核、渠道管理、模型与路由、用量日志）」「系统（管理员账号、审计日志、系统设置）」分组，当前路由为浅蓝 pill 高亮；折叠后显示图标与 `title`，展开态显示 Model Ferry / 模渡横版 Logo。顶栏展示平台名（读取 `/settings` 的 `platform_name`，失败回退「模渡」），并提供面包屑、仅过滤当前角色可见页面的导航搜索（无结果空态）、通知空态「暂无通知」与用户菜单；普通管理员搜索不到「管理员账号」。
+侧边栏按「工作台（仪表盘）」「租户与计费（租户管理、用户管理、钱包、充值审核）」「渠道与模型（渠道管理、模型与路由）」「用量分析（用量日志）」「系统（管理员账号、审计日志、系统设置）」分组，当前路由为浅蓝 pill 高亮；折叠后显示图标与 `title`，展开态显示 Model Ferry / 模渡横版 Logo。顶栏展示平台名（读取 `/settings` 的 `platform_name`，失败回退「模渡」），并提供面包屑、仅过滤当前角色可见页面的导航搜索（无结果空态）、通知空态「暂无通知」与用户菜单；普通管理员搜索不到「管理员账号」。
 
 「管理员账号」仅对 `role=super_admin` 显示；普通管理员看不到入口，深链访问由 `RequireSuperAdmin` 渲染 Ant Design 403 `Result`。管理员账号列表由后端排除内置 `admin`，前端不展示、不补全该账号，也不展示 `password_hash`。
 
@@ -194,16 +194,16 @@ npm run dev:portal
 
 | 路由 | 访问控制 | 页面 |
 |---|---|---|
-| `/register` | 仅未登录；已登录自动回 `/` | 无 token 时为租户开放注册表单（公司名称、可选标识/联系人信息、显示名、邮箱、密码+确认）；`?token=` 时先调用 `registration-info`，有效则显示成员注册表单（邮箱预填只读、显示名、密码+确认），无效/过期提示联系租户管理员重新生成 |
+| `/register` | 仅未登录；已登录自动回 `/` | 无 token 时为租户开放注册表单（显示名、邮箱、邮箱验证码、密码+确认；不包含公司信息，注册后可到个人中心维护）；`?token=` 时先调用 `registration-info`，有效则显示成员注册表单（邮箱预填只读、邮箱验证码、显示名、密码+确认），无效/过期提示联系租户管理员重新生成；token 页面无公司信息入口 |
 | `/register?token=...` | 仅未登录 | 成员邀请注册；成功后跳 `/login` |
 | `/login` | 仅未登录 | 邮箱 + 密码（凭证信封，purpose=`portal_login`）；成功存 `mf_portal_token` 并进入 `/` |
-| `/` | 需要登录 | 租户概览：租户名/标识/状态、角色（owner/member）、显示名、邮箱；owner 显示「成员管理」入口 |
+| `/` | 需要登录 | 个人中心：公司信息未维护时只显示管理员信息（owner）/用户信息（member）（角色/显示名/邮箱），顶栏不显示占位租户名；维护后展示公司信息（公司名/标识/联系人邮箱/联系电话/状态）与管理员信息；owner 显示「编辑公司信息」与「成员管理」入口，member 只读 |
 | `/members` | 需要登录且 `role=owner`；member 显示无权限提示且不请求数据 | 租户成员只读列表（分页/搜索，展示禁用原因标签）；「邀请成员」弹窗（生成链接、展示过期时间、`Space.Compact` 复制输入框）；邀请记录（pending/accepted/revoked/expired）与撤销（仅 pending/expired） |
 | `/keys` | 需要登录（owner/member 均可见，后端按角色过滤） | 租户 API Key 管理：列表（名称、等宽前缀、状态 Tag、创建者、分配对象、最近使用、创建时间）、状态筛选/关键字搜索/分页；「创建 Key」弹窗（名称；owner 另有可清空的「分配给成员（可选）」下拉，选项含 owner 自己；提交成功后同一弹窗切换为一次性密钥视图：明文 + 复制按钮 + 「仅显示一次」警告，关闭后 state 清空、不写 localStorage、列表只显示前缀）；操作列按权限：owner 全部操作（启用/停用、改名、分配/取消分配、删除），member 仅自己创建的 Key 可启用/停用、改名、删除，分配给自己的 Key 显示只读提示且无操作按钮；改名/分配弹窗与删除确认均带 loading，成功后刷新列表 |
 | `/recharge` | 需要登录（owner/member 均可见） | 充值申请表单（金额元文本严格解析为整数分、流水号 1~128 字、备注 ≤500 字、凭证上传 ≤3 个且单个 ≤2 MiB、支持 PNG/JPEG/WEBP/PDF，提交前读为 base64）；订单列表（状态筛选、分页、待审核/已通过/已驳回 Tag）与详情抽屉（字段与凭证下载）；owner 可见本租户全部订单，member 仅见本人提交（后端过滤） |
 | `/usage` | 需要登录（owner/member 均可见，后端按 Key 可见性收敛） | 用量与账单：近 7 天 KPI（请求数/总 Token/成本/成功率/平均首包，空数据为 0 并显示「暂无用量数据」）；Tabs「请求日志」「账单（按 Key）」。请求日志支持关键字/模型/状态/日期范围筛选、分页列表与详情抽屉（请求字段 + 上游尝试，空态「暂无上游尝试」）；账单支持按 Key/模型切换维度、日期范围筛选与分页，空态「暂无账单数据」；member 只渲染后端返回的可见 Key 数据，前端不额外隐藏 |
 
-portal 接口（`/api/portal/v1`）：`GET /auth/credential-challenge?purpose=tenant_register|member_register|portal_login`、`POST /auth/register/tenant`、`GET /auth/registration-info?token=`、`POST /auth/register/member`、`POST /auth/login`、`GET /auth/me`、`POST /auth/logout`、`GET /tenant/members`、`GET/POST /tenant/member-invites`、`DELETE /tenant/member-invites/{id}`、`GET/POST /recharge-orders`、`GET /recharge-orders/{id}`、`GET /recharge-orders/{id}/attachments/{attachment_id}`、`GET/POST /keys`、`GET/PATCH/DELETE /keys/{id}`、`GET /usage/requests`、`GET /usage/requests/{request_id}`、`GET /usage/overview`、`GET /usage/report`。充值订单金额与钱包余额一律以整数分传输与保存，前端仅在展示/输入时按 `formatCents` / `parseYuanToCents`（严格字符串解析，禁止 `parseFloat*100`）转换为元；凭证限制为每单 ≤3 个、单个解码后 ≤2 MiB、MIME 仅 `image/png|jpeg|webp|application/pdf`。错误体沿用统一 `{error:{code,message,request_id}}`，公开端点限流超限返回 429 `too_many_requests`。
+portal 接口（`/api/portal/v1`）：`GET /auth/credential-challenge?purpose=tenant_register|member_register|portal_login`、`POST /auth/email-verification/send`、`POST /auth/register/tenant`、`GET /auth/registration-info?token=`、`POST /auth/register/member`、`POST /auth/login`、`GET /auth/me`、`POST /auth/logout`、`PUT /tenant/profile`、`GET /tenant/members`、`GET/POST /tenant/member-invites`、`DELETE /tenant/member-invites/{id}`、`GET/POST /recharge-orders`、`GET /recharge-orders/{id}`、`GET /recharge-orders/{id}/attachments/{attachment_id}`、`GET/POST /keys`、`GET/PATCH/DELETE /keys/{id}`、`GET /usage/requests`、`GET /usage/requests/{request_id}`、`GET /usage/overview`、`GET /usage/report`。充值订单金额与钱包余额一律以整数分传输与保存，前端仅在展示/输入时按 `formatCents` / `parseYuanToCents`（严格字符串解析，禁止 `parseFloat*100`）转换为元；凭证限制为每单 ≤3 个、单个解码后 ≤2 MiB、MIME 仅 `image/png|jpeg|webp|application/pdf`。错误体沿用统一 `{error:{code,message,request_id}}`，公开端点限流超限返回 429 `too_many_requests`。
 
 API Key 相关：`POST /keys` 请求体 `{name, assigned_user_id?}`（member 传 `assigned_user_id` 返回 400），响应中的 `key` 明文仅此一次返回，前端只在创建成功弹窗内持有该值，关闭即丢弃；列表/详情只含 `key_prefix`。`GET /keys?status&page&page_size&keyword` 返回 `{items,total,page,page_size}`；owner 见本租户全部，member 见「自己创建 + 分配给自己的」。`PATCH /keys/{id}` 接受 `{name?, status?, assigned_user_id?: uuid|null}`（显式 `null` 表示取消分配，仅 owner 可传；member 传或修改非自己创建的 Key 返回 403）。`DELETE /keys/{id}` owner 可删任意本租户 Key，member 仅可删自己创建的。前端权限矩阵：owner = 全部操作；member 自己创建 = 启用/停用、改名、删除；member 仅被分配 = 只读提示。
 
@@ -279,8 +279,8 @@ npm run preview:admin
   31. REQ-012 审计日志页：空态、动作/对象类型筛选发送查询参数；
   32. REQ-012 系统设置基础 Tab：加载默认值、超级管理员保存参数，普通管理员隐藏保存并禁用表单；
   33. REQ-012 配置版本 Tab：最新 revision 卡片、版本行与「网关节点未接入（Phase 3）」说明。
-- `npm run test:portal`：Vitest + jsdom + Testing Library 共 9 条测试：
-  1. 租户注册表单校验必填与密码确认，并仅提交加密凭证信封（含 WebCrypto 往返解密）；
+- `npm run test:portal`：Vitest + jsdom + Testing Library 共 11 条测试：
+  1. 租户注册表单不展示公司信息、校验显示名/邮箱/验证码/密码与确认密码，并仅提交加密凭证信封（含 WebCrypto 往返解密）；
   2. 邀请链接有效时预填只读邮箱，无效时提示并隐藏表单；
   3. owner 可生成邀请链接并复制，member 访问成员管理提示无权限且不请求数据；
   4. REQ-008 金额工具：`formatCents` 千分位与两位小数、`parseYuanToCents` 严格字符串解析（整数/小数/负数/非法输入）；
@@ -289,5 +289,7 @@ npm run preview:admin
   7. REQ-019 角色操作矩阵：owner 拥有全部操作，member 仅自己创建的 Key 可操作、分配给自己的只读，且 member 创建弹窗无分配下拉、owner 有；
   8. BUG-023：`/keys` 同时挂载分配与改名弹窗（fallback key 分别为 `assign-none`/`rename-none`）时不产生 duplicate-key console error；
   9. REQ-011 `/usage`：member 可见 KPI、请求行与「账单（按 Key）」空态，导航含「用量与账单」。
+  10. 本地调试发送验证码请求携带 `purpose` 与邮箱，展示返回的 `dev_code` 并进入 60 秒重发倒计时；
+  11. 租户 owner 在个人中心编辑公司信息后刷新顶栏租户名，提交 `PUT /tenant/profile` 完整字段。
 
 本阶段不包含 Playwright/E2E、i18n 语言切换、主题切换或前端 CI 流水线。portal 开放注册/邀请/登录、充值申请与 admin 充值审核/调账的真实后端联调、浏览器 E2E 由 QA/BA 验收覆盖。

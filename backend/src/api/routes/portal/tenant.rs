@@ -2,7 +2,9 @@ use crate::api::middleware::client_ip::ClientIp;
 use crate::api::middleware::request_id::RequestId;
 use crate::api::routes::parse_i64;
 use crate::api::routes::portal::auth::PortalAuth;
+use crate::modules::portal_auth::dto::UpdatePortalTenantProfileRequest;
 use crate::modules::portal_auth::error::PortalError;
+use crate::modules::portal_auth::service::PortalAuthService;
 use crate::modules::tenant_invites::dto::{CreateInviteRequest, ListInvitesQuery};
 use crate::modules::tenant_invites::service::TenantInvitesService;
 use crate::modules::users::dto::ListTenantMembersQuery;
@@ -11,15 +13,36 @@ use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Extension, Json, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get};
+use axum::routing::{delete, get, put};
 use axum::Router;
 use uuid::Uuid;
 
 pub fn router() -> Router<AppState> {
     Router::new()
+        .route("/profile", put(update_profile))
         .route("/members", get(list_members))
         .route("/member-invites", get(list_invites).post(create_invite))
         .route("/member-invites/{id}", delete(revoke_invite))
+}
+
+async fn update_profile(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    Extension(client_ip): Extension<ClientIp>,
+    auth: PortalAuth,
+    payload: Result<Json<UpdatePortalTenantProfileRequest>, JsonRejection>,
+) -> Response {
+    let Ok(Json(request)) = payload else {
+        return PortalError::InvalidRequest.into_response(&request_id.0);
+    };
+    let service = PortalAuthService::new(&state);
+    match service
+        .update_tenant_profile(&auth.0, request, &request_id.0, client_ip.0)
+        .await
+    {
+        Ok(updated) => Json(updated).into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
 }
 
 async fn list_members(

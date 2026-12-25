@@ -18,6 +18,7 @@ import {
   type WalletRecord
 } from '../../api/wallets';
 import { describeApiError } from '../../app/feedback';
+import { tenantOptionLabel } from '../../utils/tenant';
 import { AdjustWalletModal } from './AdjustWalletModal';
 import { LedgerDrawer } from './LedgerDrawer';
 import { CURRENCY_OPTIONS, PAGE_SIZE_OPTIONS } from './constants';
@@ -38,7 +39,7 @@ export function WalletsPage() {
   const tenantOptions = useMemo(
     () =>
       (tenantsQuery.data?.items ?? []).map((tenant) => ({
-        label: `${tenant.name} (${tenant.slug})`,
+        label: tenantOptionLabel(tenant),
         value: tenant.id
       })),
     [tenantsQuery.data]

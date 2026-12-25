@@ -124,15 +124,17 @@ it('租户注册表单校验必填与密码确认，并仅提交加密凭证信�
 
   renderPortal('/register');
 
+  expect(screen.queryByLabelText('公司名称')).not.toBeInTheDocument();
+
   fireEvent.click(screen.getByRole('button', { name: '注册租户' }));
-  expect(await screen.findByText('请输入公司名称')).toBeInTheDocument();
   expect(await screen.findByText('请输入显示名称')).toBeInTheDocument();
   expect(await screen.findByText('请输入邮箱')).toBeInTheDocument();
+  expect(await screen.findByText('请输入邮箱验证码')).toBeInTheDocument();
   expect(await screen.findByText('请输入密码')).toBeInTheDocument();
 
-  setInput('公司名称', 'Acme');
   setInput('显示名称', 'Owner');
   setInput('邮箱', 'owner@acme.test');
+  setInput('邮箱验证码', '123456');
   setInput('密码', 'Secret#2026');
   setInput('确认密码', 'Secret#2027');
   fireEvent.click(screen.getByRole('button', { name: '注册租户' }));
@@ -149,16 +151,124 @@ it('租户注册表单校验必填与密码确认，并仅提交加密凭证信�
   expect(registerRequest?.method).toBe('POST');
   const body = registerRequest?.body as Record<string, unknown>;
   expect(body).toMatchObject({
-    name: 'Acme',
     email: 'owner@acme.test',
-    display_name: 'Owner'
+    display_name: 'Owner',
+    email_code: '123456'
   });
+  expect(body).not.toHaveProperty('name');
   expect(body).not.toHaveProperty('password');
   expect(JSON.stringify(body)).not.toContain('Secret#2026');
   expect(
     await decryptEnvelope(body.credential as CredentialEnvelope)
   ).toEqual({ password: 'Secret#2026' });
+}, 30000);
+
+it('本地调试发送验证码只落库并返回开发验证码', async () => {
+  const requests: { url: string; method: string; body?: unknown }[] = [];
+  const fetchMock = vi.fn<typeof fetch>();
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+    requests.push({ url, method, body });
+    if (
+      url === '/api/portal/v1/auth/email-verification/send' &&
+      method === 'POST'
+    ) {
+      return jsonResponse({ expires_in: 600, dev_code: '654321' });
+    }
+    throw new Error(`unexpected fetch ${method} ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  renderPortal('/register');
+
+  setInput('邮箱', 'owner@acme.test');
+  fireEvent.click(screen.getByRole('button', { name: '发送验证码' }));
+
+  expect(
+    await screen.findByText('开发环境验证码已写入数据库')
+  ).toBeInTheDocument();
+  expect(screen.getByText(/验证码：654321/)).toBeInTheDocument();
+  expect(requests[0]).toEqual({
+    url: '/api/portal/v1/auth/email-verification/send',
+    method: 'POST',
+    body: { purpose: 'tenant_register', email: 'owner@acme.test' }
+  });
+  expect(await screen.findByRole('button', { name: '60s 后重发' })).toBeDisabled();
 }, 20000);
+
+it('租户所有者可在个人中心维护公司信息并刷新顶栏租户名', async () => {
+  let profile = {
+    name: 't-abcd1234',
+    slug: 't-abcd1234',
+    contact_email: null as string | null,
+    contact_phone: null as string | null
+  };
+  const requests: { url: string; method: string; body?: unknown }[] = [];
+  const fetchMock = vi.fn<typeof fetch>();
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+    requests.push({ url, method, body });
+    if (url === '/api/portal/v1/auth/me') {
+      return jsonResponse({
+        user: {
+          id: 'u-owner',
+          email: 'owner@acme.test',
+          display_name: 'Owner',
+          role: 'owner',
+          tenant_id: 'tenant-1'
+        },
+        tenant: {
+          id: 'tenant-1',
+          ...profile,
+          status: 'active'
+        }
+      });
+    }
+    if (url === '/api/portal/v1/tenant/profile' && method === 'PUT') {
+      profile = {
+        name: String(body.name),
+        slug: String(body.slug),
+        contact_email: (body.contact_email as string | undefined) ?? null,
+        contact_phone: (body.contact_phone as string | undefined) ?? null
+      };
+      return jsonResponse({ id: 'tenant-1', ...profile, status: 'active' });
+    }
+    throw new Error(`unexpected fetch ${method} ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  window.localStorage.setItem('mf_portal_token', 'owner-token');
+
+  renderPortal('/');
+  expect(await screen.findByText('管理员信息')).toBeInTheDocument();
+  expect(screen.queryByText('t-abcd1234')).not.toBeInTheDocument();
+  expect(screen.queryByText('公司信息')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /编辑公司信息/ }));
+  expect(await screen.findByLabelText('公司名称')).toHaveValue('t-abcd1234');
+
+  setInput('公司名称', 'Acme 科技');
+  setInput('联系人邮箱', 'ops@acme.test');
+  setInput('联系电话', '021-12345678');
+  fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+
+  expect(await screen.findByText('公司信息已更新')).toBeInTheDocument();
+  expect(screen.getByText('公司信息')).toBeInTheDocument();
+  expect((await screen.findAllByText('Acme 科技')).length).toBeGreaterThan(0);
+  expect(screen.getByText('ops@acme.test')).toBeInTheDocument();
+  expect(screen.getByText('021-12345678')).toBeInTheDocument();
+  const updateRequest = requests.find(
+    (request) => request.url === '/api/portal/v1/tenant/profile'
+  );
+  expect(updateRequest?.method).toBe('PUT');
+  expect(updateRequest?.body).toEqual({
+    name: 'Acme 科技',
+    slug: 't-abcd1234',
+    contact_email: 'ops@acme.test',
+    contact_phone: '021-12345678'
+  });
+}, 30000);
 
 it('邀请链接有效时预填只读邮箱，无效时提示并隐藏表单', async () => {
   const fetchMock = vi.fn<typeof fetch>();

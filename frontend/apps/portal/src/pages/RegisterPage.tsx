@@ -1,22 +1,36 @@
-import { App, Alert, Button, Form, Input, Result, Spin, Typography } from 'antd';
-import { useEffect, useState, type ReactNode } from 'react';
+import {
+  Alert,
+  App,
+  Button,
+  Form,
+  Input,
+  Result,
+  Space,
+  Spin,
+  Typography
+} from 'antd';
+import {
+  useEffect,
+  useState,
+  type ChangeEventHandler,
+  type ReactNode
+} from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AppLogo } from '@model-ferry/shared-ui';
 import {
   getRegistrationInfoRequest,
   registerMemberRequest,
   registerTenantRequest,
-  type RegistrationInfo
+  sendEmailCodeRequest,
+  type RegistrationInfo,
+  type SendEmailCodeResult
 } from '../api/auth';
 import { showApiError } from '../app/feedback';
 
 interface TenantFormValues {
-  name: string;
-  slug?: string;
-  contact_email?: string;
-  contact_phone?: string;
   display_name: string;
   email: string;
+  email_code: string;
   password: string;
   confirm_password: string;
 }
@@ -24,16 +38,14 @@ interface TenantFormValues {
 interface MemberFormValues {
   email: string;
   display_name: string;
+  email_code: string;
   password: string;
   confirm_password: string;
 }
 
 const { Paragraph, Text, Title } = Typography;
 
-const normalizeOptional = (value?: string): string | undefined => {
-  const trimmed = value?.trim();
-  return trimmed ? trimmed : undefined;
-};
+const EMAIL_PATTERN = /^\S+@\S+$/;
 
 const confirmPasswordRules = (field: string) => [
   { required: true, message: '请再次输入密码' },
@@ -46,6 +58,110 @@ const confirmPasswordRules = (field: string) => [
     }
   })
 ];
+
+function EmailCodeControl({
+  value,
+  onChange,
+  id,
+  getEmail,
+  onSend,
+  disabled
+}: {
+  value?: string;
+  onChange?: ChangeEventHandler<HTMLInputElement>;
+  id?: string;
+  getEmail: () => string | undefined;
+  onSend: (email: string) => Promise<SendEmailCodeResult>;
+  disabled?: boolean;
+}) {
+  const { notification } = App.useApp();
+  const [sending, setSending] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+
+  useEffect(() => {
+    if (seconds <= 0) {
+      return;
+    }
+    const timer = window.setTimeout(() => setSeconds((value) => value - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [seconds]);
+
+  const handleSend = async () => {
+    const email = getEmail()?.trim() ?? '';
+    if (!EMAIL_PATTERN.test(email)) {
+      notification.warning({ message: '请先输入有效邮箱再获取验证码' });
+      return;
+    }
+    setSending(true);
+    try {
+      const result = await onSend(email);
+      if (result.dev_code) {
+        notification.info({
+          message: '开发环境验证码已写入数据库',
+          description: `验证码：${result.dev_code}（10 分钟内有效）`,
+          duration: 15
+        });
+      } else {
+        notification.success({
+          message: '验证码已发送，请查收邮箱（10 分钟内有效）'
+        });
+      }
+      setSeconds(60);
+    } catch (error) {
+      showApiError(notification, error, '验证码发送失败，请稍后重试');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <Space.Compact block>
+      <Input
+        id={id}
+        value={value}
+        onChange={onChange}
+        maxLength={6}
+        inputMode="numeric"
+        autoComplete="one-time-code"
+        placeholder="6 位验证码"
+      />
+      <Button
+        loading={sending}
+        disabled={disabled || seconds > 0}
+        onClick={() => void handleSend()}
+      >
+        {seconds > 0 ? `${seconds}s 后重发` : '发送验证码'}
+      </Button>
+    </Space.Compact>
+  );
+}
+
+function EmailCodeField({
+  getEmail,
+  onSend,
+  disabled
+}: {
+  getEmail: () => string | undefined;
+  onSend: (email: string) => Promise<SendEmailCodeResult>;
+  disabled?: boolean;
+}) {
+  return (
+    <Form.Item
+      label="邮箱验证码"
+      name="email_code"
+      rules={[
+        { required: true, message: '请输入邮箱验证码' },
+        { pattern: /^\d{6}$/, message: '验证码为 6 位数字' }
+      ]}
+    >
+      <EmailCodeControl
+        getEmail={getEmail}
+        onSend={onSend}
+        disabled={disabled}
+      />
+    </Form.Item>
+  );
+}
 
 function RegisterShell({
   title,
@@ -80,18 +196,16 @@ function RegisterShell({
 function TenantRegisterForm() {
   const { notification } = App.useApp();
   const navigate = useNavigate();
+  const [form] = Form.useForm<TenantFormValues>();
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (values: TenantFormValues) => {
     setSubmitting(true);
     try {
       await registerTenantRequest({
-        name: values.name.trim(),
-        slug: normalizeOptional(values.slug),
-        contact_email: normalizeOptional(values.contact_email),
-        contact_phone: normalizeOptional(values.contact_phone),
         email: values.email.trim(),
         display_name: values.display_name.trim(),
+        email_code: values.email_code.trim(),
         password: values.password
       });
       notification.success({ message: '租户注册成功，请登录' });
@@ -105,49 +219,13 @@ function TenantRegisterForm() {
 
   return (
     <Form<TenantFormValues>
+      form={form}
       layout="vertical"
       requiredMark={false}
       onFinish={handleSubmit}
       className="login-form"
       aria-label="租户注册表单"
     >
-      <Form.Item
-        label="公司名称"
-        name="name"
-        rules={[
-          { required: true, whitespace: true, message: '请输入公司名称' },
-          { max: 64, message: '公司名称不能超过 64 个字符' }
-        ]}
-      >
-        <Input maxLength={64} autoComplete="organization" placeholder="如 Acme" />
-      </Form.Item>
-      <Form.Item
-        label="标识（Slug）"
-        name="slug"
-        rules={[
-          { min: 2, max: 32, message: '标识长度需为 2-32 位' },
-          {
-            pattern: /^[a-z0-9][a-z0-9-]*[a-z0-9]$/,
-            message: '仅支持小写字母、数字与短横线，且需以字母或数字开头结尾'
-          }
-        ]}
-      >
-        <Input maxLength={32} autoComplete="off" placeholder="可选，留空自动生成" />
-      </Form.Item>
-      <Form.Item
-        label="联系人邮箱"
-        name="contact_email"
-        rules={[{ pattern: /^\S+@\S+$/, message: '请输入有效的邮箱地址' }]}
-      >
-        <Input autoComplete="off" placeholder="可选" />
-      </Form.Item>
-      <Form.Item
-        label="联系电话"
-        name="contact_phone"
-        rules={[{ max: 32, message: '联系电话不能超过 32 个字符' }]}
-      >
-        <Input maxLength={32} autoComplete="off" placeholder="可选" />
-      </Form.Item>
       <Form.Item
         label="显示名称"
         name="display_name"
@@ -163,12 +241,19 @@ function TenantRegisterForm() {
         name="email"
         rules={[
           { required: true, message: '请输入邮箱' },
-          { pattern: /^\S+@\S+$/, message: '请输入有效的邮箱地址' },
+          { pattern: EMAIL_PATTERN, message: '请输入有效的邮箱地址' },
           { max: 254, message: '邮箱不能超过 254 个字符' }
         ]}
       >
         <Input maxLength={254} autoComplete="email" placeholder="name@example.com" />
       </Form.Item>
+      <EmailCodeField
+        disabled={submitting}
+        getEmail={() => form.getFieldValue('email')}
+        onSend={(email) =>
+          sendEmailCodeRequest({ purpose: 'tenant_register', email })
+        }
+      />
       <Form.Item
         label="密码"
         name="password"
@@ -219,6 +304,7 @@ function MemberRegisterForm({
         token,
         email: info.email,
         display_name: values.display_name.trim(),
+        email_code: values.email_code.trim(),
         password: values.password
       });
       notification.success({ message: '成员注册成功，请登录' });
@@ -249,6 +335,13 @@ function MemberRegisterForm({
         <Form.Item label="邮箱" name="email">
           <Input readOnly disabled aria-label="注册邮箱" />
         </Form.Item>
+        <EmailCodeField
+          disabled={submitting}
+          getEmail={() => info.email}
+          onSend={() =>
+            sendEmailCodeRequest({ purpose: 'member_register', token })
+          }
+        />
         <Form.Item
           label="显示名称"
           name="display_name"

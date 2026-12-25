@@ -12,6 +12,8 @@ pub struct TenantSummary {
     pub status: String,
     pub contact_email: Option<String>,
     pub contact_phone: Option<String>,
+    pub owner_email: Option<String>,
+    pub owner_display_name: Option<String>,
     pub remark: String,
     pub balance: i64,
     pub created_at: DateTime<Utc>,
@@ -27,6 +29,7 @@ pub struct NewTenant<'a> {
 }
 
 const SUMMARY_COLUMNS: &str = "t.id, t.name, t.slug, t.status, t.contact_email, t.contact_phone, \
+     owner.email AS owner_email, owner.display_name AS owner_display_name, \
      t.remark, t.created_at, t.updated_at, COALESCE(w.balance, 0) AS balance";
 
 fn like_pattern(keyword: &str) -> String {
@@ -65,6 +68,7 @@ pub async fn list_tenants(
     let query = format!(
         "SELECT {SUMMARY_COLUMNS} FROM tenants t \
          LEFT JOIN wallets w ON w.tenant_id = t.id \
+         LEFT JOIN users owner ON owner.tenant_id = t.id AND owner.role = 'owner' \
          WHERE ($1::text IS NULL OR t.name ILIKE $1 OR t.slug ILIKE $1) \
            AND ($2::text IS NULL OR t.status = $2) \
          ORDER BY t.created_at DESC, t.id DESC \
@@ -86,6 +90,7 @@ pub async fn find_tenant(
     let query = format!(
         "SELECT {SUMMARY_COLUMNS} FROM tenants t \
          LEFT JOIN wallets w ON w.tenant_id = t.id \
+         LEFT JOIN users owner ON owner.tenant_id = t.id AND owner.role = 'owner' \
          WHERE t.id = $1"
     );
     sqlx::query_as::<_, TenantSummary>(&query)
@@ -101,6 +106,7 @@ pub async fn find_tenant_for_update(
     let query = format!(
         "SELECT {SUMMARY_COLUMNS} FROM tenants t \
          LEFT JOIN wallets w ON w.tenant_id = t.id \
+         LEFT JOIN users owner ON owner.tenant_id = t.id AND owner.role = 'owner' \
          WHERE t.id = $1 FOR UPDATE OF t"
     );
     sqlx::query_as::<_, TenantSummary>(&query)
@@ -130,7 +136,8 @@ pub async fn insert_tenant(
     sqlx::query_as::<_, TenantSummary>(
         "INSERT INTO tenants (name, slug, contact_email, contact_phone, remark) \
          VALUES ($1, $2, $3, $4, $5) \
-         RETURNING id, name, slug, status, contact_email, contact_phone, remark, \
+         RETURNING id, name, slug, status, contact_email, contact_phone, \
+                   NULL::text AS owner_email, NULL::text AS owner_display_name, remark, \
                    0::bigint AS balance, created_at, updated_at",
     )
     .bind(tenant.name)
@@ -179,7 +186,8 @@ pub async fn update_tenant(
             status = COALESCE($7, status), \
             updated_at = now() \
          WHERE id = $1 \
-         RETURNING id, name, slug, status, contact_email, contact_phone, remark, \
+         RETURNING id, name, slug, status, contact_email, contact_phone, \
+                   NULL::text AS owner_email, NULL::text AS owner_display_name, remark, \
                    0::bigint AS balance, created_at, updated_at",
     )
     .bind(id)

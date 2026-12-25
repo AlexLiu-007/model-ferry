@@ -24,6 +24,12 @@ pub enum PortalError {
     RegistrationDisabled,
     #[error("member invites are disabled")]
     InvitesDisabled,
+    #[error("verification code is invalid or expired")]
+    InvalidVerificationCode,
+    #[error("too many requests")]
+    TooManyRequests,
+    #[error("failed to send verification email")]
+    EmailDeliveryFailed,
     #[error("authentication required")]
     Unauthorized,
     #[error("internal portal error")]
@@ -72,6 +78,17 @@ impl PortalError {
                 StatusCode::FORBIDDEN,
                 "invites_disabled",
                 "member invites are disabled",
+            ),
+            Self::InvalidVerificationCode => ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_verification_code",
+                "verification code is invalid or expired",
+            ),
+            Self::TooManyRequests => ApiError::too_many_requests(),
+            Self::EmailDeliveryFailed => ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "email_delivery_failed",
+                "failed to send verification email",
             ),
             Self::Unauthorized => ApiError::unauthorized(),
             Self::Internal(_) => ApiError::internal_error(),

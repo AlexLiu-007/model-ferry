@@ -45,8 +45,10 @@ const tenant = {
   name: 'Acme',
   slug: 'acme',
   status: 'active',
-  contact_email: 'ops@acme.test',
+  contact_email: null,
   contact_phone: null,
+  owner_email: 'owner@acme.test',
+  owner_display_name: 'Owner',
   remark: '',
   balance: 0,
   created_at: '2026-12-24T01:00:00Z',
@@ -101,11 +103,12 @@ it('租户页无新建入口且可查看只读成员，用户页无新建编辑�
 
   const first = renderAdmin('/tenants');
   expect(await screen.findByText('Acme')).toBeInTheDocument();
+  expect(await screen.findByText('owner@acme.test')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /新建租户/ })).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: '成员' }));
   expect(await screen.findByText('Acme · 成员（只读）')).toBeInTheDocument();
-  expect(await screen.findByText('owner@acme.test')).toBeInTheDocument();
+  expect((await screen.findAllByText('owner@acme.test')).length).toBeGreaterThan(0);
   expect(
     requests.some(
       (request) =>

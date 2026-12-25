@@ -5,6 +5,7 @@ import { useState } from 'react';
 import type { TenantRecord } from '../../api/tenants';
 import { listUsersRequest, type UserRecord } from '../../api/users';
 import { describeApiError } from '../../app/feedback';
+import { tenantDisplayName } from '../../utils/tenant';
 import { USER_ROLE_LABELS, USER_STATUS_LABELS } from '../users/constants';
 
 interface TenantMembersDrawerProps {
@@ -69,7 +70,11 @@ export function TenantMembersDrawer({
   return (
     <Drawer
       open={tenant !== null}
-      title={tenant ? `${tenant.name} · 成员（只读）` : '成员'}
+      title={
+        tenant
+          ? `${tenantDisplayName(tenant.name, tenant.slug)} · 成员（只读）`
+          : '成员'
+      }
       width={760}
       onClose={onClose}
       destroyOnHidden

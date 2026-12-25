@@ -1,7 +1,7 @@
 import { Route, Routes } from 'react-router-dom';
 import { PublicOnlyRoute, RequireAuth } from '../components/RouteGuards';
 import { PortalLayout } from '../layouts/PortalLayout';
-import { HomePage } from '../pages/HomePage';
+import { ProfilePage } from '../pages/ProfilePage';
 import { KeysPage } from '../pages/KeysPage';
 import { LoginPage } from '../pages/LoginPage';
 import { MembersPage } from '../pages/MembersPage';
@@ -19,7 +19,7 @@ export function AppRoutes() {
       </Route>
       <Route element={<RequireAuth />}>
         <Route element={<PortalLayout />}>
-          <Route index element={<HomePage />} />
+          <Route index element={<ProfilePage />} />
           <Route path="/members" element={<MembersPage />} />
           <Route path="/keys" element={<KeysPage />} />
           <Route path="/recharge" element={<RechargePage />} />

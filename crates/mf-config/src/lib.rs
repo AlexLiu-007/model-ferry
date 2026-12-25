@@ -163,6 +163,24 @@ impl fmt::Debug for SecretString {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SmtpTlsMode {
+    #[default]
+    StartTls,
+    Tls,
+    None,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SmtpConfig {
+    pub host: String,
+    pub port: u16,
+    pub username: Option<String>,
+    pub password: Option<SecretString>,
+    pub from: String,
+    pub tls: SmtpTlsMode,
+}
+
 #[derive(Clone)]
 pub struct InitialAdmin {
     pub username: String,
@@ -198,6 +216,7 @@ pub struct Config {
     pub admin_initial: InitialAdmin,
     pub portal_public_url: Option<String>,
     pub channel_secret_key: Option<SecretString>,
+    pub smtp: Option<SmtpConfig>,
 }
 
 impl Config {
@@ -264,6 +283,15 @@ impl Config {
         let portal_public_url = parse_portal_public_url(optional("PORTAL_PUBLIC_URL"));
         let channel_secret_key =
             parse_channel_secret_key(optional("CHANNEL_SECRET_KEY"), &app_env)?;
+        let smtp = parse_smtp_config(
+            &app_env,
+            optional("SMTP_HOST"),
+            optional("SMTP_PORT"),
+            optional("SMTP_USERNAME"),
+            optional("SMTP_PASSWORD"),
+            optional("SMTP_FROM"),
+            optional("SMTP_TLS"),
+        )?;
 
         Ok(Self {
             app_env,
@@ -282,6 +310,7 @@ impl Config {
             admin_initial,
             portal_public_url,
             channel_secret_key,
+            smtp,
         })
     }
 
@@ -368,6 +397,111 @@ fn parse_portal_public_url(value: Option<String>) -> Option<String> {
     value
         .map(|value| value.trim_end_matches('/').to_owned())
         .filter(|value| !value.is_empty())
+}
+
+fn parse_smtp_config(
+    app_env: &str,
+    host: Option<String>,
+    port: Option<String>,
+    username: Option<String>,
+    password: Option<String>,
+    from: Option<String>,
+    tls: Option<String>,
+) -> Result<Option<SmtpConfig>, ConfigError> {
+    let Some(host) = host else {
+        if app_env.eq_ignore_ascii_case("prod") {
+            return Err(ConfigError::Missing("SMTP_HOST"));
+        }
+        if port.is_some()
+            || username.is_some()
+            || password.is_some()
+            || from.is_some()
+            || tls.is_some()
+        {
+            return Err(ConfigError::Invalid {
+                name: "SMTP_HOST",
+                reason: "required when other SMTP variables are configured",
+            });
+        }
+        return Ok(None);
+    };
+    if host.len() > 255 || host.chars().any(char::is_whitespace) || host.contains('/') {
+        return Err(ConfigError::Invalid {
+            name: "SMTP_HOST",
+            reason: "expected a hostname or IP address without scheme",
+        });
+    }
+    let tls = match tls.as_deref() {
+        None | Some("starttls") => SmtpTlsMode::StartTls,
+        Some("tls") => SmtpTlsMode::Tls,
+        Some("none") => SmtpTlsMode::None,
+        Some(_) => {
+            return Err(ConfigError::Invalid {
+                name: "SMTP_TLS",
+                reason: "expected starttls, tls or none",
+            })
+        }
+    };
+    let default_port = match tls {
+        SmtpTlsMode::StartTls => 587,
+        SmtpTlsMode::Tls => 465,
+        SmtpTlsMode::None => 25,
+    };
+    let port = match port {
+        None => default_port,
+        Some(raw) => match raw.parse::<u16>() {
+            Ok(port) if port > 0 => port,
+            _ => {
+                return Err(ConfigError::Invalid {
+                    name: "SMTP_PORT",
+                    reason: "expected a port between 1 and 65535",
+                })
+            }
+        },
+    };
+    let from = from.ok_or(ConfigError::Missing("SMTP_FROM"))?;
+    if !is_valid_email_address(&from) {
+        return Err(ConfigError::Invalid {
+            name: "SMTP_FROM",
+            reason: "expected a plain email address",
+        });
+    }
+    let (username, password) = match (username, password) {
+        (None, None) => (None, None),
+        (Some(username), Some(password)) => {
+            if username.len() > 255 || username.chars().any(char::is_whitespace) {
+                return Err(ConfigError::Invalid {
+                    name: "SMTP_USERNAME",
+                    reason: "expected at most 255 non-whitespace characters",
+                });
+            }
+            (Some(username), Some(SecretString(password)))
+        }
+        _ => {
+            return Err(ConfigError::Invalid {
+                name: "SMTP_USERNAME",
+                reason: "SMTP_USERNAME and SMTP_PASSWORD must be set together",
+            })
+        }
+    };
+    Ok(Some(SmtpConfig {
+        host,
+        port,
+        username,
+        password,
+        from,
+        tls,
+    }))
+}
+
+fn is_valid_email_address(value: &str) -> bool {
+    let length = value.chars().count();
+    length > 0
+        && length <= 254
+        && !value.chars().any(char::is_whitespace)
+        && value
+            .split_once('@')
+            .is_some_and(|(local, domain)| !local.is_empty() && !domain.is_empty())
 }
 
 fn parse_auth_login_key_id(value: Option<String>) -> Result<String, ConfigError> {
@@ -509,6 +643,8 @@ mod tests {
 
         let mut production = base_entries(Some(JWT_SECRET_VALUE));
         production.push(("APP_ENV", "prod".to_owned()));
+        production.push(("SMTP_HOST", "smtp.example.test".to_owned()));
+        production.push(("SMTP_FROM", "no-reply@example.test".to_owned()));
         production.push(("AUTH_LOGIN_PRIVATE_KEY", "c2VjcmV0".to_owned()));
         let error = load(&production).expect_err("production requires channel key");
         assert!(error.to_string().contains("CHANNEL_SECRET_KEY"), "{error}");
@@ -558,6 +694,8 @@ mod tests {
 
         let mut production = base_entries(Some(JWT_SECRET_VALUE));
         production.push(("APP_ENV", "prod".to_owned()));
+        production.push(("SMTP_HOST", "smtp.example.test".to_owned()));
+        production.push(("SMTP_FROM", "no-reply@example.test".to_owned()));
         let error = load(&production).expect_err("production requires private key");
         assert!(error.to_string().contains("AUTH_LOGIN_PRIVATE_KEY"));
 
@@ -573,6 +711,95 @@ mod tests {
         let debug = format!("{config:?}");
         assert!(debug.contains("<redacted>"));
         assert!(!debug.contains("c2VjcmV0"));
+    }
+
+    #[test]
+    fn smtp_configuration_defaults_and_rejects_invalid_values() {
+        let config = load(&base_entries(Some(JWT_SECRET_VALUE))).expect("dev smtp optional");
+        assert!(config.smtp.is_none());
+
+        let mut entries = base_entries(Some(JWT_SECRET_VALUE));
+        entries.push(("SMTP_HOST", "smtp.example.test".to_owned()));
+        entries.push(("SMTP_FROM", "no-reply@example.test".to_owned()));
+        entries.push(("SMTP_USERNAME", "mailer".to_owned()));
+        entries.push(("SMTP_PASSWORD", "smtp-secret".to_owned()));
+        let config = load(&entries).expect("smtp config loads");
+        let smtp = config.smtp.as_ref().expect("smtp configured");
+        assert_eq!(smtp.host, "smtp.example.test");
+        assert_eq!(smtp.port, 587);
+        assert_eq!(smtp.tls, SmtpTlsMode::StartTls);
+        assert_eq!(smtp.username.as_deref(), Some("mailer"));
+        assert_eq!(
+            smtp.password.as_ref().map(SecretString::expose),
+            Some("smtp-secret")
+        );
+        assert!(!format!("{config:?}").contains("smtp-secret"));
+        assert!(format!("{config:?}").contains("<redacted>"));
+
+        let mut tls = base_entries(Some(JWT_SECRET_VALUE));
+        tls.push(("SMTP_HOST", "smtp.example.test".to_owned()));
+        tls.push(("SMTP_FROM", "no-reply@example.test".to_owned()));
+        tls.push(("SMTP_TLS", "tls".to_owned()));
+        let smtp = load(&tls)
+            .expect("implicit tls config loads")
+            .smtp
+            .expect("smtp configured");
+        assert_eq!(smtp.port, 465);
+        assert_eq!(smtp.tls, SmtpTlsMode::Tls);
+
+        let mut invalid = base_entries(Some(JWT_SECRET_VALUE));
+        invalid.push(("SMTP_HOST", "smtp.example.test".to_owned()));
+        invalid.push(("SMTP_FROM", "not-an-email".to_owned()));
+        assert!(load(&invalid)
+            .expect_err("invalid from rejected")
+            .to_string()
+            .contains("SMTP_FROM"));
+
+        let mut missing_host = base_entries(Some(JWT_SECRET_VALUE));
+        missing_host.push(("SMTP_FROM", "no-reply@example.test".to_owned()));
+        assert!(load(&missing_host)
+            .expect_err("orphan smtp variables rejected")
+            .to_string()
+            .contains("SMTP_HOST"));
+
+        let mut invalid_port = base_entries(Some(JWT_SECRET_VALUE));
+        invalid_port.push(("SMTP_HOST", "smtp.example.test".to_owned()));
+        invalid_port.push(("SMTP_FROM", "no-reply@example.test".to_owned()));
+        invalid_port.push(("SMTP_PORT", "0".to_owned()));
+        assert!(load(&invalid_port)
+            .expect_err("invalid port rejected")
+            .to_string()
+            .contains("SMTP_PORT"));
+
+        let mut invalid_tls = base_entries(Some(JWT_SECRET_VALUE));
+        invalid_tls.push(("SMTP_HOST", "smtp.example.test".to_owned()));
+        invalid_tls.push(("SMTP_FROM", "no-reply@example.test".to_owned()));
+        invalid_tls.push(("SMTP_TLS", "ssl".to_owned()));
+        assert!(load(&invalid_tls)
+            .expect_err("invalid tls rejected")
+            .to_string()
+            .contains("SMTP_TLS"));
+
+        let mut partial_auth = base_entries(Some(JWT_SECRET_VALUE));
+        partial_auth.push(("SMTP_HOST", "smtp.example.test".to_owned()));
+        partial_auth.push(("SMTP_FROM", "no-reply@example.test".to_owned()));
+        partial_auth.push(("SMTP_USERNAME", "mailer".to_owned()));
+        assert!(load(&partial_auth)
+            .expect_err("partial auth rejected")
+            .to_string()
+            .contains("SMTP_USERNAME"));
+
+        let mut production = base_entries(Some(JWT_SECRET_VALUE));
+        production.push(("APP_ENV", "prod".to_owned()));
+        production.push(("AUTH_LOGIN_PRIVATE_KEY", "c2VjcmV0".to_owned()));
+        production.push((
+            "CHANNEL_SECRET_KEY",
+            STANDARD.encode([3u8; CHANNEL_SECRET_KEY_BYTES]),
+        ));
+        assert!(load(&production)
+            .expect_err("production requires smtp")
+            .to_string()
+            .contains("SMTP_HOST"));
     }
 
     #[test]

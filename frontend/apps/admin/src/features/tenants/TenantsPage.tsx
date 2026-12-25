@@ -28,6 +28,7 @@ import { EnableTenantModal } from './EnableTenantModal';
 import { TenantFormModal, type TenantFormValues } from './TenantFormModal';
 import { TenantKeysDrawer } from './TenantKeysDrawer';
 import { TenantMembersDrawer } from './TenantMembersDrawer';
+import { tenantDisplayName } from '../../utils/tenant';
 import { PAGE_SIZE_OPTIONS, TENANT_STATUS_LABELS } from './constants';
 
 export function TenantsPage() {
@@ -163,7 +164,13 @@ export function TenantsPage() {
   };
 
   const columns: TableProps<TenantRecord>['columns'] = [
-    { title: '租户名称', dataIndex: 'name', key: 'name' },
+    {
+      title: '租户名称',
+      dataIndex: 'name',
+      key: 'name',
+      render: (value: string, record) =>
+        tenantDisplayName(value, record.slug)
+    },
     { title: 'Slug', dataIndex: 'slug', key: 'slug' },
     {
       title: '状态',
@@ -178,7 +185,12 @@ export function TenantsPage() {
     {
       title: '联系人',
       key: 'contact',
-      render: (_, record) => record.contact_email ?? record.contact_phone ?? '--'
+      render: (_, record) =>
+        record.contact_email ??
+        record.contact_phone ??
+        record.owner_email ??
+        record.owner_display_name ??
+        '--'
     },
     {
       title: '余额（元）',

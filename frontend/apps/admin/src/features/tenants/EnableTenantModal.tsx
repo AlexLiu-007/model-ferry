@@ -3,6 +3,7 @@ import { Alert, Button, Checkbox, Modal, Space, Tag, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import { listDisabledTenantUsers, type TenantRecord } from '../../api/tenants';
 import { describeApiError } from '../../app/feedback';
+import { tenantDisplayName } from '../../utils/tenant';
 
 const { Text } = Typography;
 
@@ -64,7 +65,11 @@ export function EnableTenantModal({
   return (
     <Modal
       open={open}
-      title={tenant ? `启用租户「${tenant.name}」` : '启用租户'}
+      title={
+        tenant
+          ? `启用租户「${tenantDisplayName(tenant.name, tenant.slug)}」`
+          : '启用租户'
+      }
       okText="确认启用"
       cancelText="取消"
       confirmLoading={submitting}

@@ -9,6 +9,7 @@ pub mod auth;
 pub mod channels;
 pub mod common;
 pub mod config_revisions;
+pub mod email_verification;
 pub mod groups;
 pub mod models;
 pub mod portal_auth;

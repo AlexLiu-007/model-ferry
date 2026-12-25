@@ -60,6 +60,12 @@ cargo run -p mf-admin
 | `ADMIN_INITIAL_EMAIL` | 否 | `admin@model-ferry.local` | 初始超级管理员邮箱；必须匹配 `^\S+@\S+$`，按输入原样保存，按小写比较唯一性 |
 | `ADMIN_INITIAL_PASSWORD` | 否 | `model_ferry@123` | 初始超级管理员密码；至少 8 个字符。仅用于首次创建时的 Argon2id 哈希，不会写入日志 |
 | `PORTAL_PUBLIC_URL` | 否 | 空 | 门户公开地址（如 `https://portal.example.com`），用于拼接成员邀请链接 `{PORTAL_PUBLIC_URL}/register?token=...`；自动去除首尾空白与结尾 `/`，留空时接口返回相对路径 `/register?token=...` |
+| `SMTP_HOST` | prod 必填 | 空 | SMTP 服务器主机名或 IP（不能带 scheme）。dev/test 留空时不发送邮件，验证码只写入数据库并在发码响应返回 `dev_code` 便于本地调试；prod 缺失启动失败 |
+| `SMTP_PORT` | 否 | 587（starttls）/465（tls）/25（none） | SMTP 端口，1~65535 |
+| `SMTP_USERNAME` | 否 | 空 | SMTP 登录用户名；与 `SMTP_PASSWORD` 必须成对出现 |
+| `SMTP_PASSWORD` | 否 | 空 | SMTP 登录密码，日志与 Debug 输出均脱敏 |
+| `SMTP_FROM` | 设置 `SMTP_HOST` 时必填 | 空 | 发件人纯邮箱地址，如 `no-reply@example.com` |
+| `SMTP_TLS` | 否 | `starttls` | SMTP TLS 模式：`starttls`（默认）、`tls`（SMTPS 465）或 `none`（本地调试） |
 
 `.env` 可由 dotenvy 从进程工作目录加载，勿提交真实凭据。`.dockerignore` 已排除 `.env` 与 `.env.*`（仅保留 `.env.example` 占位模板），本地凭据不会进入 Docker 构建上下文。
 
@@ -84,7 +90,7 @@ openssl pkcs8 -topk8 -nocrypt -in login.pem -outform DER | openssl base64 -A
 cargo run -p mf-admin -- migrate
 ```
 
-`migrate` 子命令执行迁移后退出，不启动 HTTP。设置 `DB_AUTO_MIGRATE=false` 可关闭启动自动迁移。当前内嵌迁移版本为 `0001~0012`：`0007_portal_registration.sql` 为 `users` 补充门户登录/注册字段与每租户唯一 owner 索引，新增 `tenant_member_invites`、`portal_sessions` 两表并扩展凭证 purpose；`0008_user_disabled_reason.sql` 为 `users` 增加可空的 `disabled_reason`（`manual`/`tenant_disabled`）及中文注释；`0009_recharge_orders.sql` 新增 `recharge_orders` 与 `recharge_attachments`（充值申请单与凭证附件，含 CHECK/外键/索引与中文注释）；`0010_virtual_keys.sql` 新增 `virtual_keys`（租户 API Key，`status CHECK(active,disabled)`、`key_hash` 唯一、三个索引与中文注释）；`0011_providers_channels.sql` 新增 `providers`、`channels`、`channel_keys`（供应商、渠道与加密密钥池，含 CHECK/外键/唯一索引/中文注释）；`0012_models_routes_prices.sql` 新增 `model_aliases`、`route_targets`、`model_prices`、`groups`（模型别名、路由目标、模型价格与分组倍率，含 CHECK/FK/唯一及二级索引与中文注释）；已应用的 `0001~0011` 不再修改。
+`migrate` 子命令执行迁移后退出，不启动 HTTP。设置 `DB_AUTO_MIGRATE=false` 可关闭启动自动迁移。当前内嵌迁移版本为 `0001~0017`（`0015_email_verification_codes.sql` 新增邮箱验证码记录表，`0016_email_verification_plaintext.sql` 将验证码改为明文 `code` 列，`0017_unnamed_tenant_name_to_slug.sql` 将历史未命名租户名称回填为 slug）：`0007_portal_registration.sql` 为 `users` 补充门户登录/注册字段与每租户唯一 owner 索引，新增 `tenant_member_invites`、`portal_sessions` 两表并扩展凭证 purpose；`0008_user_disabled_reason.sql` 为 `users` 增加可空的 `disabled_reason`（`manual`/`tenant_disabled`）及中文注释；`0009_recharge_orders.sql` 新增 `recharge_orders` 与 `recharge_attachments`（充值申请单与凭证附件，含 CHECK/外键/索引与中文注释）；`0010_virtual_keys.sql` 新增 `virtual_keys`（租户 API Key，`status CHECK(active,disabled)`、`key_hash` 唯一、三个索引与中文注释）；`0011_providers_channels.sql` 新增 `providers`、`channels`、`channel_keys`（供应商、渠道与加密密钥池，含 CHECK/外键/唯一索引/中文注释）；`0012_models_routes_prices.sql` 新增 `model_aliases`、`route_targets`、`model_prices`、`groups`（模型别名、路由目标、模型价格与分组倍率，含 CHECK/FK/唯一及二级索引与中文注释）；已应用的 `0001~0011` 不再修改。
 
 `migrate` 不会创建管理员。`serve` 启动时在迁移步骤完成后检查 `admin_users`：仅当表为空时创建一个 `role=super_admin`、`status=active`、显示名为 `超级管理员` 的管理员，用户名、邮箱和密码取 `ADMIN_INITIAL_*` 或对应的内置默认值。邮箱按输入原样保存，密码以带随机盐的 Argon2id PHC 字符串写入 `password_hash`，并在同一事务内写入 `admin_seeded` 审计（`detail.source=auto_init`）。重复启动或表非空时跳过并输出说明日志；修改环境变量不会覆盖既有管理员。启动日志不包含初始密码或哈希。
 
@@ -264,17 +270,19 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/api/portal/v1/auth/credential-challenge?purpose=tenant_register\|member_register\|portal_login` | 一次性凭证挑战（仅门户 3 个 purpose） |
-| POST | `/api/portal/v1/auth/register/tenant` | 开放注册租户：单事务创建租户 + 零余额钱包 + `role=owner` 用户；slug 可省略（缺省 `t-` + 8 位小写字母数字，冲突重试 3 次）；`201 {tenant_id,user_id}`，不自动登录 |
+| POST | `/api/portal/v1/auth/email-verification/send` | 发送邮箱验证码：`{purpose:"tenant_register",email}` 或 `{purpose:"member_register",token}`；验证码 10 分钟有效、60 秒重发冷却、每邮箱每小时最多 5 次；dev/test 未配置 SMTP 时不发邮件，只写入 `email_verification_codes` 并在响应返回 `dev_code`（同时写日志），prod 通过 SMTP 发送且不返回验证码 |
+| POST | `/api/portal/v1/auth/register/tenant` | 开放注册租户：必须携带 `email_code`（先调用发码端点）；门户注册页只采集账号字段，公司名称/标识/联系人邮箱/联系电话通过 API 兼容可选传入，未提供公司名称时租户名称直接使用 slug（缺省 slug 为 `t-` + 8 位小写字母数字，冲突重试 3 次），登录后由 owner 在门户「个人中心」通过 `PUT /tenant/profile` 维护；单事务创建租户 + 零余额钱包 + `role=owner` 用户；`201 {tenant_id,user_id}`，不自动登录 |
 | GET | `/api/portal/v1/auth/registration-info?token=...` | 成员邀请信息 `{type:"member_invite",tenant_name,email,expires_at}`；未知/已用/撤销/过期统一 `400 invalid_request` |
-| POST | `/api/portal/v1/auth/register/member` | 原子消费邀请并创建 `role=member` 用户；邮箱必须与邀请绑定一致；`201 {tenant_id,user_id}` |
+| POST | `/api/portal/v1/auth/register/member` | 原子消费邀请并创建 `role=member` 用户；必须携带绑定邀请邮箱的 `email_code`；邮箱必须与邀请绑定一致；`201 {tenant_id,user_id}` |
 | POST | `/api/portal/v1/auth/login` | 校验 Argon2id `password_hash`，签发门户 JWT、写 `portal_sessions` 并更新 `last_login_at` |
 
 需要门户令牌（`Authorization: Bearer <token>`）：
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/api/portal/v1/auth/me` | 当前用户与租户信息 |
+| GET | `/api/portal/v1/auth/me` | 当前用户与租户信息；tenant 含 `contact_email`、`contact_phone` |
 | POST | `/api/portal/v1/auth/logout` | 撤销当前会话，`204` |
+| PUT | `/api/portal/v1/tenant/profile` | owner 维护公司信息 `{name,slug,contact_email?,contact_phone?}`（空/省略表示清空可选字段）；普通成员 `403 forbidden`；slug 冲突 `409 conflict`；同事务写审计 `tenant_profile_updated` |
 | GET | `/api/portal/v1/tenant/members` | 本租户成员分页列表（仅 owner），items 含 `disabled_reason` |
 | POST | `/api/portal/v1/tenant/member-invites` | owner 邀请未注册邮箱（默认 7 天，3600~2592000 秒），`201 {id,email,token,url,expires_at}`；token 仅在本次响应返回 |
 | GET | `/api/portal/v1/tenant/member-invites` | 邀请记录分页（不含 token，仅 owner） |
@@ -282,8 +290,9 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 
 - 非 owner 调用成员/邀请接口返回 `403 forbidden`；邮箱已注册（任意租户）或同租户已有未过期 pending 邀请时创建邀请返回 `409 conflict`。
 - 邀请 token 为 32 字节随机数的 base64url，数据库只存 SHA-256；成员注册使用 `UPDATE ... WHERE status='pending' AND expires_at > now() AND lower(email)=lower($1)` 原子消费，重放/过期/撤销/邮箱不匹配统一 `400 invalid_request`。
-- 公开端点按来源 IP 做 60 秒内存滑窗限流：`credential-challenge`、`registration-info`、`register/tenant`、`register/member` 合计 30 次/分钟/IP，`login` 10 次/分钟/IP，超限返回 `429 too_many_requests`；窗口过后自动恢复。限流状态在进程内，多副本部署时为每副本独立计数，生产环境仍应由网关/Ingress 提供全局限流兜底。
-- 门户写操作审计：`tenant_registered`、`portal_user_registered`、`member_invite_created`、`member_invite_revoked`、`member_invite_accepted`、`portal_login_success`、`portal_login_failed`、`portal_logout`，均带 `request_id` 与来源 `ip_address`，`detail` 不含 token 原文、密码或密文。
+- 公开端点按来源 IP 做 60 秒内存滑窗限流：`credential-challenge`、`registration-info`、`register/tenant`、`register/member` 合计 30 次/分钟/IP，`email-verification/send` 10 次/分钟/IP，`login` 10 次/分钟/IP，超限返回 `429 too_many_requests`；窗口过后自动恢复。限流状态在进程内，多副本部署时为每副本独立计数，生产环境仍应由网关/Ingress 提供全局限流兜底。
+- 邮箱验证码按用途（`tenant_register`/`member_register`）与邮箱绑定，成员注册还绑定邀请 id；验证码明文保存在 `email_verification_codes.code`，便于本地调试直接查看；10 分钟过期、60 秒重发冷却、每小时最多 5 条、单码最多 5 次尝试，错误/过期/用途不符统一 `400 invalid_verification_code`。dev/test 未配置 SMTP 时不发邮件，只落库并通过发码响应返回 `dev_code`；prod 通过 SMTP 投递且不返回验证码。SMTP 投递失败返回 `502 email_delivery_failed` 并删除该条记录以便重试。
+- 门户写操作审计：`tenant_registered`、`tenant_profile_updated`、`portal_user_registered`、`member_invite_created`、`member_invite_revoked`、`member_invite_accepted`、`portal_login_success`、`portal_login_failed`、`portal_logout`，均带 `request_id` 与来源 `ip_address`，`detail` 不含 token 原文、密码、验证码或密文。
 
 ## 充值审核与调账（REQ-008）
 

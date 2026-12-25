@@ -709,7 +709,9 @@ it('超级管理员侧栏分组、面包屑、页面搜索与通知空态', asyn
 
   const sidebar = screen.getByRole('menu');
   expect(within(sidebar).getByText('工作台')).toBeInTheDocument();
-  expect(within(sidebar).getByText('运营')).toBeInTheDocument();
+  expect(within(sidebar).getByText('租户与计费')).toBeInTheDocument();
+  expect(within(sidebar).getByText('渠道与模型')).toBeInTheDocument();
+  expect(within(sidebar).getByText('用量分析')).toBeInTheDocument();
   expect(within(sidebar).getByText('系统')).toBeInTheDocument();
   expect(
     within(sidebar).getByRole('menuitem', { name: /仪表盘/ })

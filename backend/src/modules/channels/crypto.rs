@@ -164,6 +164,8 @@ mod tests {
             "APP_ENV" => Some("prod".to_owned()),
             "AUTH_LOGIN_PRIVATE_KEY" => Some("c2VjcmV0".to_owned()),
             "CHANNEL_SECRET_KEY" => Some(explicit.clone()),
+            "SMTP_HOST" => Some("smtp.example.test".to_owned()),
+            "SMTP_FROM" => Some("no-reply@example.test".to_owned()),
             _ => None,
         })
         .expect("prod config");

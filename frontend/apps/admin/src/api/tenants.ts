@@ -10,6 +10,8 @@ export interface TenantRecord {
   status: TenantStatus;
   contact_email: string | null;
   contact_phone: string | null;
+  owner_email?: string | null;
+  owner_display_name?: string | null;
   remark: string;
   balance: number;
   created_at: string;

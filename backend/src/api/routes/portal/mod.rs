@@ -12,14 +12,19 @@ pub mod usage;
 
 const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
 const REGISTRATION_RATE_LIMIT: usize = 30;
+const EMAIL_CODE_RATE_LIMIT: usize = 10;
 const LOGIN_RATE_LIMIT: usize = 10;
 
 pub fn router() -> Router<AppState> {
     let registration_limiter =
         Arc::new(RateLimiter::new(REGISTRATION_RATE_LIMIT, RATE_LIMIT_WINDOW));
+    let email_code_limiter = Arc::new(RateLimiter::new(EMAIL_CODE_RATE_LIMIT, RATE_LIMIT_WINDOW));
     let login_limiter = Arc::new(RateLimiter::new(LOGIN_RATE_LIMIT, RATE_LIMIT_WINDOW));
     Router::new()
-        .nest("/auth", auth::router(registration_limiter, login_limiter))
+        .nest(
+            "/auth",
+            auth::router(registration_limiter, email_code_limiter, login_limiter),
+        )
         .nest("/keys", keys::router())
         .nest("/recharge-orders", recharge::router())
         .nest("/tenant", tenant::router())

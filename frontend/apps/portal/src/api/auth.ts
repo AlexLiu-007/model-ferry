@@ -31,6 +31,8 @@ export interface PortalMeTenant {
   name: string;
   slug: string;
   status: string;
+  contact_email: string | null;
+  contact_phone: string | null;
 }
 
 export interface PortalMeResponse {
@@ -51,12 +53,13 @@ export interface RegisterResult {
 }
 
 export interface RegisterTenantInput {
-  name: string;
+  name?: string;
   slug?: string;
   contact_email?: string;
   contact_phone?: string;
   email: string;
   display_name: string;
+  email_code: string;
   password: string;
 }
 
@@ -64,7 +67,24 @@ export interface RegisterMemberInput {
   token: string;
   email: string;
   display_name: string;
+  email_code: string;
   password: string;
+}
+
+export interface SendEmailCodeResult {
+  expires_in: number;
+  dev_code?: string;
+}
+
+export type SendEmailCodeInput =
+  | { purpose: 'tenant_register'; email: string }
+  | { purpose: 'member_register'; token: string };
+
+export interface UpdateTenantProfileInput {
+  name: string;
+  slug: string;
+  contact_email?: string;
+  contact_phone?: string;
 }
 
 const AUTH_PATH = '/api/portal/v1/auth';
@@ -93,6 +113,14 @@ export const getRegistrationInfoRequest = (
     `${AUTH_PATH}/registration-info?token=${encodeURIComponent(token)}`
   );
 
+export const sendEmailCodeRequest = (
+  input: SendEmailCodeInput
+): Promise<SendEmailCodeResult> =>
+  httpClient.request<SendEmailCodeResult>(
+    `${AUTH_PATH}/email-verification/send`,
+    { method: 'POST', body: input }
+  );
+
 export const registerTenantRequest = async (
   input: RegisterTenantInput
 ): Promise<RegisterResult> => {
@@ -101,11 +129,14 @@ export const registerTenantRequest = async (
     'tenant_register'
   );
   const body: Record<string, string | typeof credential> = {
-    name: input.name,
     email: input.email,
     display_name: input.display_name,
+    email_code: input.email_code,
     credential
   };
+  if (input.name) {
+    body.name = input.name;
+  }
   if (input.slug) {
     body.slug = input.slug;
   }
@@ -134,7 +165,27 @@ export const registerMemberRequest = async (
       token: input.token,
       email: input.email,
       display_name: input.display_name,
+      email_code: input.email_code,
       credential
     }
+  });
+};
+
+export const updateTenantProfileRequest = (
+  input: UpdateTenantProfileInput
+): Promise<PortalMeTenant> => {
+  const body: Record<string, string> = {
+    name: input.name,
+    slug: input.slug
+  };
+  if (input.contact_email) {
+    body.contact_email = input.contact_email;
+  }
+  if (input.contact_phone) {
+    body.contact_phone = input.contact_phone;
+  }
+  return httpClient.request<PortalMeTenant>('/api/portal/v1/tenant/profile', {
+    method: 'PUT',
+    body
   });
 };
