@@ -142,7 +142,41 @@ input {
 
 .keys-table .ant-table-thead > tr > th,
 .keys-table .ant-table-tbody > tr > td {
+  padding-inline: 8px;
   white-space: nowrap;
+}
+
+.keys-table .ant-table-tbody > tr > td {
+  overflow: hidden;
+}
+
+.keys-table .keys-table__ellipsis {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.keys-table .keys-table__rate-limit {
+  font-size: 12px;
+}
+
+.keys-table .keys-table__actions,
+.keys-table .keys-table__approval {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.keys-table .keys-table__actions > *,
+.keys-table .keys-table__approval > * {
+  flex: none;
+}
+
+.keys-table .keys-table__approval .ant-tag {
+  margin-inline-end: 0;
 }
 
 .keys-table .ant-table-tbody > tr > td .ant-space {
@@ -169,6 +203,12 @@ input {
 
 .keys-table .ant-table-tbody > tr > td .ant-btn {
   white-space: nowrap;
+}
+
+.keys-table .keys-table__actions .ant-btn,
+.keys-table .keys-table__approval .ant-btn {
+  padding-inline: 2px;
+  font-size: 12px;
 }
 
 .mf-logo {

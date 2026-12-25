@@ -25,11 +25,14 @@ import {
   type TenantMemberRecord
 } from '../api/invites';
 import {
+  approveKey,
   createKey,
   deleteKey,
   listKeys,
+  rejectKey,
   updateKey,
   type CreatedKey,
+  type KeyApprovalStatus,
   type KeyStatus,
   type KeySummary
 } from '../api/keys';
@@ -48,12 +51,25 @@ const STATUS_META: Record<KeyStatus, { label: string; color: string }> = {
   disabled: { label: '停用', color: 'default' }
 };
 
+const APPROVAL_META: Record<KeyApprovalStatus, { label: string; color: string }> =
+  {
+    pending: { label: '待审批', color: 'orange' },
+    approved: { label: '已通过', color: 'success' },
+    rejected: { label: '已拒绝', color: 'error' }
+  };
+
 const STATUS_OPTIONS = (
   Object.keys(STATUS_META) as KeyStatus[]
 ).map((value) => ({ label: STATUS_META[value].label, value }));
 
 const formatTime = (value: string | null | undefined): string =>
   value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '—';
+
+const ellipsisText = (value: string) => (
+  <span className="keys-table__ellipsis" title={value}>
+    {value}
+  </span>
+);
 
 const memberOptions = (members: TenantMemberRecord[]) =>
   members.map((member) => ({
@@ -211,6 +227,13 @@ function CreateKeyModal({
     >
       {created ? (
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+          {created.approval_status === 'pending' && (
+            <Alert
+              type="info"
+              showIcon
+              message="已提交租户管理员审批，审批通过后方可使用"
+            />
+          )}
           <Alert
             type="warning"
             showIcon
@@ -598,6 +621,12 @@ export function KeysPage() {
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteKey(id)
   });
+  const reviewMutation = useMutation({
+    mutationFn: (input: { id: string; action: 'approve' | 'reject' }) =>
+      input.action === 'approve'
+        ? approveKey(input.id)
+        : rejectKey(input.id)
+  });
 
   if (!user) {
     return null;
@@ -629,27 +658,106 @@ export function KeysPage() {
     }
   };
 
+  const handleReview = async (
+    record: KeySummary,
+    action: 'approve' | 'reject'
+  ) => {
+    try {
+      await reviewMutation.mutateAsync({ id: record.id, action });
+      notification.success({
+        message: action === 'approve' ? 'Key 已通过审批' : 'Key 已拒绝'
+      });
+      await invalidateList();
+    } catch (error) {
+      showApiError(
+        notification,
+        error,
+        action === 'approve' ? '通过 Key 审批失败' : '拒绝 Key 审批失败'
+      );
+    }
+  };
+
   const columns: TableProps<KeySummary>['columns'] = [
-    { title: '名称', dataIndex: 'name', key: 'name', width: 120 },
+    {
+      title: '名称',
+      dataIndex: 'name',
+      key: 'name',
+      width: 90,
+      render: (value: string) => ellipsisText(value)
+    },
     {
       title: '前缀',
       dataIndex: 'key_prefix',
       key: 'key_prefix',
-      width: 120,
+      width: 90,
       render: (value: string) => (
-        <Text code style={{ fontFamily: 'monospace' }}>
-          {value}
-        </Text>
+        <span className="keys-table__ellipsis" title={value}>
+          <Text code style={{ fontFamily: 'monospace' }}>
+            {value}
+          </Text>
+        </span>
       )
     },
     {
       title: '状态',
       dataIndex: 'status',
       key: 'status',
-      width: 76,
+      width: 60,
       render: (value: KeyStatus) => {
         const meta = STATUS_META[value];
         return <Tag color={meta?.color}>{meta?.label ?? value}</Tag>;
+      }
+    },
+    {
+      title: '审批',
+      dataIndex: 'approval_status',
+      key: 'approval_status',
+      width: 150,
+      render: (value: KeyApprovalStatus, record) => {
+        const meta = APPROVAL_META[value];
+        return (
+          <div className="keys-table__approval">
+            <Tag color={meta?.color}>{meta?.label ?? value}</Tag>
+            {isOwner && value === 'pending' && (
+              <>
+                <Button
+                  type="link"
+                  size="small"
+                  loading={
+                    reviewMutation.isPending &&
+                    reviewMutation.variables?.id === record.id &&
+                    reviewMutation.variables?.action === 'approve'
+                  }
+                  disabled={reviewMutation.isPending}
+                  onClick={() => void handleReview(record, 'approve')}
+                >
+                  通过
+                </Button>
+                <Popconfirm
+                  title="确认拒绝该 Key？"
+                  okText="拒绝"
+                  cancelText="取消"
+                  okButtonProps={{ danger: true }}
+                  onConfirm={() => void handleReview(record, 'reject')}
+                >
+                  <Button
+                    type="link"
+                    size="small"
+                    danger
+                    loading={
+                      reviewMutation.isPending &&
+                      reviewMutation.variables?.id === record.id &&
+                      reviewMutation.variables?.action === 'reject'
+                    }
+                    disabled={reviewMutation.isPending}
+                  >
+                    拒绝
+                  </Button>
+                </Popconfirm>
+              </>
+            )}
+          </div>
+        );
       }
     },
     {
@@ -683,27 +791,33 @@ export function KeysPage() {
       title: '创建者',
       dataIndex: 'created_by_name',
       key: 'created_by_name',
-      width: 86
+      width: 68,
+      render: (value: string) => ellipsisText(value)
     },
     {
       title: '分配对象',
       dataIndex: 'assigned_user_name',
       key: 'assigned_user_name',
-      width: 96,
-      render: (value: string | null) => value ?? '—'
+      width: 76,
+      render: (value: string | null) => ellipsisText(value ?? '—')
     },
     {
       title: '速率限制',
       key: 'rate_limit',
-      width: 150,
+      width: 168,
       render: (_, record) => {
-        if (record.rpm_limit === null && record.tpm_limit === null) {
-          return <Text type="secondary">不限额</Text>;
-        }
+        const unlimited =
+          record.rpm_limit === null && record.tpm_limit === null;
+        const text = unlimited
+          ? '不限额'
+          : `RPM ${record.rpm_limit ?? '不限'} · TPM ${record.tpm_limit ?? '不限'}`;
         return (
-          <Text>
-            RPM {record.rpm_limit ?? '不限'} · TPM {record.tpm_limit ?? '不限'}
-          </Text>
+          <span
+            className="keys-table__ellipsis keys-table__rate-limit"
+            title={text}
+          >
+            <Text type={unlimited ? 'secondary' : undefined}>{text}</Text>
+          </span>
         );
       }
     },
@@ -711,27 +825,34 @@ export function KeysPage() {
       title: '最近使用',
       dataIndex: 'last_used_at',
       key: 'last_used_at',
-      width: 96,
-      render: (value: string | null) => formatTime(value)
+      width: 74,
+      render: (value: string | null) => ellipsisText(formatTime(value))
     },
     {
       title: '创建时间',
       dataIndex: 'created_at',
       key: 'created_at',
-      width: 150,
-      render: (value: string) => formatTime(value)
+      width: 136,
+      render: (value: string) => ellipsisText(formatTime(value))
     },
     {
       title: '操作',
       key: 'actions',
-      width: 190,
+      width: 170,
       render: (_, record) => {
         const manageable = isOwner || record.created_by === user.id;
         if (!manageable) {
-          return <Text type="secondary">只读（分配给您的 Key）</Text>;
+          return (
+            <span
+              className="keys-table__ellipsis"
+              title="只读（分配给您的 Key）"
+            >
+              <Text type="secondary">只读（分配给您的 Key）</Text>
+            </span>
+          );
         }
         return (
-          <Space size="small">
+          <div className="keys-table__actions">
             <Button
               type="link"
               size="small"
@@ -767,7 +888,7 @@ export function KeysPage() {
                 删除
               </Button>
             </Popconfirm>
-          </Space>
+          </div>
         );
       }
     }
@@ -839,13 +960,14 @@ export function KeysPage() {
           />
         )}
         <Table<KeySummary>
+          tableLayout="fixed"
           className="keys-table"
           rowKey="id"
           columns={columns}
           dataSource={listQuery.data?.items ?? []}
           loading={listQuery.isFetching}
           locale={{ emptyText: '暂无 API Key' }}
-          scroll={{ x: 1324 }}
+          scroll={{ x: 1322 }}
           pagination={{
             current: page,
             pageSize,

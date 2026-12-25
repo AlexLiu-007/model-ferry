@@ -9,6 +9,9 @@ pub struct KeySummary {
     pub name: String,
     pub key_prefix: String,
     pub status: String,
+    pub approval_status: String,
+    pub reviewed_by: Option<Uuid>,
+    pub reviewed_at: Option<DateTime<Utc>>,
     pub allowed_models: Vec<String>,
     pub rpm_limit: Option<i64>,
     pub tpm_limit: Option<i64>,
@@ -30,6 +33,9 @@ pub struct KeyCreatedRow {
     pub name: String,
     pub key_prefix: String,
     pub status: String,
+    pub approval_status: String,
+    pub reviewed_by: Option<Uuid>,
+    pub reviewed_at: Option<DateTime<Utc>>,
     pub allowed_models: Vec<String>,
     pub rpm_limit: Option<i64>,
     pub tpm_limit: Option<i64>,
@@ -44,13 +50,15 @@ pub struct KeyState {
     pub name: String,
     pub key_prefix: String,
     pub status: String,
+    pub approval_status: String,
     pub allowed_models: Vec<String>,
     pub rpm_limit: Option<i64>,
     pub tpm_limit: Option<i64>,
     pub disabled_at: Option<DateTime<Utc>>,
 }
 
-const SUMMARY_SELECT: &str = "SELECT k.id, k.name, k.key_prefix, k.status, k.allowed_models, \
+const SUMMARY_SELECT: &str = "SELECT k.id, k.name, k.key_prefix, k.status, k.approval_status, \
+            k.reviewed_by, k.reviewed_at, k.allowed_models, \
             k.rpm_limit, k.tpm_limit, \
             k.created_by, creator.display_name AS created_by_name, k.assigned_user_id, \
             assignee.display_name AS assigned_user_name, k.last_used_at, \
@@ -60,7 +68,7 @@ const SUMMARY_SELECT: &str = "SELECT k.id, k.name, k.key_prefix, k.status, k.all
      LEFT JOIN users assignee ON assignee.id = k.assigned_user_id";
 
 const KEY_STATE_COLUMNS: &str = "id, created_by, assigned_user_id, name, key_prefix, status, \
-    allowed_models, rpm_limit, tpm_limit, disabled_at";
+    approval_status, allowed_models, rpm_limit, tpm_limit, disabled_at";
 
 pub async fn lock_tenant(
     connection: &mut PgConnection,
@@ -185,12 +193,13 @@ pub async fn insert_key(
     allowed_models: &[String],
     rpm_limit: Option<i64>,
     tpm_limit: Option<i64>,
+    approval_status: &str,
 ) -> Result<KeyCreatedRow, sqlx::Error> {
     sqlx::query_as::<_, KeyCreatedRow>(
         "INSERT INTO virtual_keys \
-         (tenant_id, created_by, assigned_user_id, name, key_hash, key_prefix, status, allowed_models, rpm_limit, tpm_limit) \
-         VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9) \
-         RETURNING id, tenant_id, created_by, assigned_user_id, name, key_prefix, status, allowed_models, rpm_limit, tpm_limit, created_at",
+         (tenant_id, created_by, assigned_user_id, name, key_hash, key_prefix, status, approval_status, allowed_models, rpm_limit, tpm_limit) \
+         VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10) \
+         RETURNING id, tenant_id, created_by, assigned_user_id, name, key_prefix, status, approval_status, reviewed_by, reviewed_at, allowed_models, rpm_limit, tpm_limit, created_at",
     )
     .bind(tenant_id)
     .bind(created_by)
@@ -198,6 +207,7 @@ pub async fn insert_key(
     .bind(name)
     .bind(key_hash)
     .bind(key_prefix)
+    .bind(approval_status)
     .bind(allowed_models)
     .bind(rpm_limit)
     .bind(tpm_limit)
@@ -231,6 +241,27 @@ pub async fn update_key(
     .bind(allowed_models)
     .bind(rpm_limit)
     .bind(tpm_limit)
+    .execute(connection)
+    .await
+    .map(|_| ())
+}
+
+pub async fn set_approval(
+    connection: &mut PgConnection,
+    key_id: Uuid,
+    approval_status: &str,
+    reviewer_id: Uuid,
+    reviewed_at: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE virtual_keys \
+         SET approval_status = $2, reviewed_by = $3, reviewed_at = $4, updated_at = now() \
+         WHERE id = $1",
+    )
+    .bind(key_id)
+    .bind(approval_status)
+    .bind(reviewer_id)
+    .bind(reviewed_at)
     .execute(connection)
     .await
     .map(|_| ())

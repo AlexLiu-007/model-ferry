@@ -81,6 +81,9 @@ pub struct KeyCreatedResponse {
     pub key: String,
     pub key_prefix: String,
     pub status: String,
+    pub approval_status: String,
+    pub reviewed_by: Option<Uuid>,
+    pub reviewed_at: Option<DateTime<Utc>>,
     pub tenant_id: Uuid,
     pub created_by: Uuid,
     pub assigned_user_id: Option<Uuid>,
@@ -106,6 +109,35 @@ pub struct KeyListResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn created_response_serializes_approval_fields() {
+        let created = KeyCreatedResponse {
+            id: Uuid::new_v4(),
+            name: "prod".to_owned(),
+            key: "sk-mf-secret".to_owned(),
+            key_prefix: "sk-mf-secret".to_owned(),
+            status: "active".to_owned(),
+            approval_status: "pending".to_owned(),
+            reviewed_by: None,
+            reviewed_at: None,
+            tenant_id: Uuid::new_v4(),
+            created_by: Uuid::new_v4(),
+            assigned_user_id: None,
+            allowed_models: Vec::new(),
+            rpm_limit: None,
+            tpm_limit: None,
+            created_at: Utc::now(),
+        };
+        let value = serde_json::to_value(&created).expect("serialize created key");
+        assert_eq!(value["approval_status"], "pending");
+        assert!(value
+            .get("reviewed_by")
+            .is_some_and(serde_json::Value::is_null));
+        assert!(value
+            .get("reviewed_at")
+            .is_some_and(serde_json::Value::is_null));
+    }
 
     #[test]
     fn update_request_distinguishes_absent_and_null_assignment() {
