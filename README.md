@@ -90,7 +90,7 @@ openssl pkcs8 -topk8 -nocrypt -in login.pem -outform DER | openssl base64 -A
 cargo run -p mf-admin -- migrate
 ```
 
-`migrate` 子命令执行迁移后退出，不启动 HTTP。设置 `DB_AUTO_MIGRATE=false` 可关闭启动自动迁移。当前内嵌迁移版本为 `0001~0018`（`0015_email_verification_codes.sql` 新增邮箱验证码记录表，`0016_email_verification_plaintext.sql` 将验证码改为明文 `code` 列，`0017_unnamed_tenant_name_to_slug.sql` 将历史未命名租户名称回填为 slug，`0018_channel_auth_config.sql` 为 `providers`/`channels` 增加认证类型、Header/Query 与额外参数配置字段及中文注释）：`0007_portal_registration.sql` 为 `users` 补充门户登录/注册字段与每租户唯一 owner 索引，新增 `tenant_member_invites`、`portal_sessions` 两表并扩展凭证 purpose；`0008_user_disabled_reason.sql` 为 `users` 增加可空的 `disabled_reason`（`manual`/`tenant_disabled`）及中文注释；`0009_recharge_orders.sql` 新增 `recharge_orders` 与 `recharge_attachments`（充值申请单与凭证附件，含 CHECK/外键/索引与中文注释）；`0010_virtual_keys.sql` 新增 `virtual_keys`（租户 API Key，`status CHECK(active,disabled)`、`key_hash` 唯一、三个索引与中文注释）；`0011_providers_channels.sql` 新增 `providers`、`channels`、`channel_keys`（供应商、渠道与加密密钥池，含 CHECK/外键/唯一索引/中文注释）；`0012_models_routes_prices.sql` 新增 `model_aliases`、`route_targets`、`model_prices`、`groups`（模型别名、路由目标、模型价格与分组倍率，含 CHECK/FK/唯一及二级索引与中文注释）；已应用的 `0001~0017` 不再修改。
+`migrate` 子命令执行迁移后退出，不启动 HTTP。设置 `DB_AUTO_MIGRATE=false` 可关闭启动自动迁移。当前内嵌迁移版本为 `0001~0019`（`0015_email_verification_codes.sql` 新增邮箱验证码记录表，`0016_email_verification_plaintext.sql` 将验证码改为明文 `code` 列，`0017_unnamed_tenant_name_to_slug.sql` 将历史未命名租户名称回填为 slug，`0018_channel_auth_config.sql` 为 `providers`/`channels` 增加认证类型、Header/Query 与额外参数配置字段及中文注释，`0019_drop_channel_key_priority_group.sql` 移除 `channel_keys.priority_group`）：`0007_portal_registration.sql` 为 `users` 补充门户登录/注册字段与每租户唯一 owner 索引，新增 `tenant_member_invites`、`portal_sessions` 两表并扩展凭证 purpose；`0008_user_disabled_reason.sql` 为 `users` 增加可空的 `disabled_reason`（`manual`/`tenant_disabled`）及中文注释；`0009_recharge_orders.sql` 新增 `recharge_orders` 与 `recharge_attachments`（充值申请单与凭证附件，含 CHECK/外键/索引与中文注释）；`0010_virtual_keys.sql` 新增 `virtual_keys`（租户 API Key，`status CHECK(active,disabled)`、`key_hash` 唯一、三个索引与中文注释）；`0011_providers_channels.sql` 新增 `providers`、`channels`、`channel_keys`（供应商、渠道与加密密钥池，含 CHECK/外键/唯一索引/中文注释）；`0012_models_routes_prices.sql` 新增 `model_aliases`、`route_targets`、`model_prices`、`groups`（模型别名、路由目标、模型价格与分组倍率，含 CHECK/FK/唯一及二级索引与中文注释）；已应用的 `0001~0018` 不再修改。
 
 `migrate` 不会创建管理员。`serve` 启动时在迁移步骤完成后检查 `admin_users`：仅当表为空时创建一个 `role=super_admin`、`status=active`、显示名为 `超级管理员` 的管理员，用户名、邮箱和密码取 `ADMIN_INITIAL_*` 或对应的内置默认值。邮箱按输入原样保存，密码以带随机盐的 Argon2id PHC 字符串写入 `password_hash`，并在同一事务内写入 `admin_seeded` 审计（`detail.source=auto_init`）。重复启动或表非空时跳过并输出说明日志；修改环境变量不会覆盖既有管理员。启动日志不包含初始密码或哈希。
 
@@ -358,7 +358,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 
 ## 供应商、渠道与渠道密钥池（REQ-009）
 
-迁移 `0011_providers_channels.sql` 新增 `providers`、`channels`、`channel_keys` 三表（外键、`status`/`priority_group`/`weight` CHECK、`code` 唯一与 `(provider_id,lower(name))`/`(channel_id,lower(label))` 唯一索引、中文注释）；`0001~0010` 未改动。后端模块为 `modules/providers` 与 `modules/channels`（含 `crypto.rs` 与 `keys.rs`），路由挂载在 `/api/admin/v1`，均要求任意 active 管理员。
+迁移 `0011_providers_channels.sql` 新增 `providers`、`channels`、`channel_keys` 三表（外键、`status`/`weight` CHECK、`code` 唯一与 `(provider_id,lower(name))`/`(channel_id,lower(label))` 唯一索引、中文注释）；`0019_drop_channel_key_priority_group.sql` 移除 `channel_keys.priority_group`（`0011` 未改动）；`0001~0010` 未改动。后端模块为 `modules/providers` 与 `modules/channels`（含 `crypto.rs` 与 `keys.rs`），路由挂载在 `/api/admin/v1`，均要求任意 active 管理员。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
@@ -366,7 +366,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 | GET/PATCH/DELETE | `/api/admin/v1/providers/{id}` | 详情含 `auth_config`；PATCH `{name?,status?,remark?,auth_config?}`（`auth_config` 整体替换，缺省不改）；被渠道引用删除 `409 conflict` |
 | GET/POST | `/api/admin/v1/channels` | `?provider_id&status&keyword&page&page_size`；创建 `{provider_id,name,base_url,weight?,status?,remark?,auth_config?,initial_secret?}`，`auth_config` 缺省复制供应商完整模板，供应商不存在 `400`，同供应商 `lower(name)` 冲突 `409` |
 | GET/PATCH/DELETE | `/api/admin/v1/channels/{id}` | 详情含 `auth_config`/`key_count`；PATCH 全部字段可选（`auth_config` 整体替换）；`base_url` 必须 `http://`/`https://` 且 ≤255、`weight 0..1000`；有密钥删除 `409` |
-| GET/POST | `/api/admin/v1/channels/{id}/keys` | 列表（仅 `secret_last4`）；创建 `{label,secret,priority_group?,weight?,status?,expires_at?}`，`secret` 8..512 字符 |
+| GET/POST | `/api/admin/v1/channels/{id}/keys` | 列表（仅 `secret_last4`，可按 `status` 过滤）；创建 `{label,secret,weight?,status?,expires_at?}`，`secret` 8..512 字符 |
 | PATCH/DELETE | `/api/admin/v1/channels/{id}/keys/{key_id}` | PATCH 可轮换 `secret`、`expires_at` 显式 `null` 清空；同渠道 `lower(label)` 冲突 `409`；跨渠道 `404` |
 | POST | `/api/admin/v1/channels/{id}/test` | 连通性测试占位：`200 {"channel_id","status":"not_implemented","message":"连通性测试占位：网关数据面接入后启用"}`，不发起外部请求 |
 
@@ -381,7 +381,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 
 校验（失败统一 `400 invalid_request`，请求体 `deny_unknown_fields`）：`auth_type` 必须为四个枚举值之一；`bearer`/`api_key_header` 必须提供 1~100 字符的 HTTP token 字符集 Header 名；`query` 必须提供 1~64 字符且不含 `&`/`=`/`#`/空白/控制字符的 Query 名；`auth_value_prefix` ≤64 字符且不含 CR/LF（`bearer` 常用 `"Bearer "`，`api_key_header` 可为空）；`extra_headers`/`extra_query` 各 ≤20 项、`name` 1~100、`value` 1~500、同列表 `name` 不区分大小写唯一且不含控制字符；`none` 允许 Header/Query/前缀为空，额外参数仍可配置。
 
-`POST /channels` 可选 `initial_secret`（trim 后 8~512 字符）：与渠道同事务写入 `channel_keys`（`label=default`、`priority_group=primary`、`weight=1`、`status=active`，AES-256-GCM 加密并记录 `secret_last4`），审计 `channel_created` + `channel_key_created`；任一校验或写入失败整体回滚，非法 `initial_secret` 返回 `400` 且不创建渠道。响应 `key_count=1`；`initial_secret` 不进入渠道摘要，任何响应/审计/日志均无 secret 明文。
+`POST /channels` 可选 `initial_secret`（trim 后 8~512 字符）：与渠道同事务写入 `channel_keys`（`label=default`、`weight=1`、`status=active`，AES-256-GCM 加密并记录 `secret_last4`），审计 `channel_created` + `channel_key_created`；任一校验或写入失败整体回滚，非法 `initial_secret` 返回 `400` 且不创建渠道。响应 `key_count=1`；`initial_secret` 不进入渠道摘要，任何响应/审计/日志均无 secret 明文。
 
 ## 模型、路由、价格与分组（REQ-010）
 

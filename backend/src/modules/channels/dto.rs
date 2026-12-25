@@ -94,8 +94,6 @@ pub struct CreateChannelKeyRequest {
     pub label: String,
     pub secret: String,
     #[serde(default)]
-    pub priority_group: Option<String>,
-    #[serde(default)]
     pub weight: Option<i64>,
     #[serde(default)]
     pub status: Option<String>,
@@ -111,8 +109,6 @@ pub struct UpdateChannelKeyRequest {
     #[serde(default)]
     pub secret: Option<String>,
     #[serde(default)]
-    pub priority_group: Option<String>,
-    #[serde(default)]
     pub weight: Option<i64>,
     #[serde(default)]
     pub status: Option<String>,
@@ -124,7 +120,6 @@ impl UpdateChannelKeyRequest {
     pub fn has_fields(&self) -> bool {
         self.label.is_some()
             || self.secret.is_some()
-            || self.priority_group.is_some()
             || self.weight.is_some()
             || self.status.is_some()
             || self.expires_at.is_some()
@@ -136,7 +131,6 @@ pub struct ListChannelKeysQuery {
     pub page: Option<String>,
     pub page_size: Option<String>,
     pub status: Option<String>,
-    pub priority_group: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -172,6 +166,14 @@ mod tests {
             .expect("empty object")
             .has_fields());
         assert!(serde_json::from_str::<UpdateChannelKeyRequest>(r#"{"unknown":1}"#).is_err());
+        assert!(serde_json::from_str::<CreateChannelKeyRequest>(
+            r#"{"label":"primary","secret":"12345678","priority_group":"primary"}"#
+        )
+        .is_err());
+        assert!(serde_json::from_str::<UpdateChannelKeyRequest>(
+            r#"{"priority_group":"fallback"}"#
+        )
+        .is_err());
     }
 
     #[test]

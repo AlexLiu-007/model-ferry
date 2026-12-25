@@ -18,7 +18,6 @@ use uuid::Uuid;
 const DEFAULT_STATUS: &str = "active";
 const DEFAULT_WEIGHT: i64 = 1;
 const INITIAL_KEY_LABEL: &str = "default";
-const INITIAL_KEY_PRIORITY_GROUP: &str = "primary";
 
 pub struct ChannelsService {
     pool: PgPool,
@@ -206,7 +205,6 @@ impl ChannelsService {
                         label: INITIAL_KEY_LABEL,
                         secret_ciphertext: &ciphertext,
                         secret_last4: &last4,
-                        priority_group: INITIAL_KEY_PRIORITY_GROUP,
                         weight: 1,
                         status: DEFAULT_STATUS,
                         expires_at: None,
@@ -250,7 +248,6 @@ impl ChannelsService {
                     "channel_id": created_key.channel_id,
                     "label": &created_key.label,
                     "secret_last4": &created_key.secret_last4,
-                    "priority_group": &created_key.priority_group,
                 }),
                 request_id: Some(request_id),
                 ip_address: client_ip,
