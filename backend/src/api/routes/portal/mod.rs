@@ -9,6 +9,7 @@ pub mod keys;
 pub mod recharge;
 pub mod tenant;
 pub mod usage;
+pub mod wallet;
 
 const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
 const REGISTRATION_RATE_LIMIT: usize = 30;
@@ -29,4 +30,5 @@ pub fn router() -> Router<AppState> {
         .nest("/recharge-orders", recharge::router())
         .nest("/tenant", tenant::router())
         .nest("/usage", usage::router())
+        .nest("/wallet", wallet::router())
 }

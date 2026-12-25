@@ -110,6 +110,13 @@ backend/src/modules/<feature>/
 - 钱包余额的唯一写入路径是 `modules/wallets/ledger.rs::append_entry`：钱包行 `FOR UPDATE` → `INSERT quota_ledger ... ON CONFLICT (idempotency_key) DO NOTHING`（冲突不重复入账）→ 成功才 `UPDATE wallets` 余额/`version + 1`/`updated_at` 并回填 `balance_after`；`amount` 不可为 0，不变量为 `wallets.balance = SUM(quota_ledger.amount)`。禁止任何 handler/service 直接改余额，REQ-008 充值/调账复用该函数。
 - 迁移 `0006_tenant_user_wallet.sql` 建立 `tenants/users/wallets/quota_ledger` 四表（含中文表/列注释）；`0007_portal_registration.sql` 追加门户注册字段/表；`0008_user_disabled_reason.sql` 为 `users` 增加可空 `disabled_reason`（`manual`/`tenant_disabled` CHECK）与中文注释；`0009_recharge_orders.sql` 新增充值申请与凭证附件两表；`0010_virtual_keys.sql` 新增租户 API Key 表 `virtual_keys`；`0001~0009` 保持不变。
 
+## 门户钱包余额（REQ-023）
+
+- 接口：`GET /api/portal/v1/wallet`（`PortalAuth`，owner 与 member 均可调用），只读当前登录用户所属租户的钱包；复用 `modules/wallets/service.rs::find_by_tenant`（主库读，保证充值审核/调账入账后读到最新余额）。
+- 响应：`{ "balance": 12345, "currency": "CNY", "updated_at": "2026-12-25T06:00:00Z" }`；`balance` 为整数分，`updated_at` 为 RFC3339；最小字段集，不返回 `tenant_id`/`tenant_name`/`version` 等其他数据。
+- 错误：未认证/无效令牌 `401 unauthorized`；禁用用户 `403 account_disabled`、禁用租户 `403 forbidden`；租户或钱包不存在 `404 not_found`；内部错误 `500`，统一错误包并带 `request_id`。
+- 路由：`api/routes/portal/wallet.rs`，挂载到 `/api/portal/v1/wallet`；无新迁移，不改钱包/账本写入路径与权限。
+
 ## 充值审核与调账
 
 - 模块：`modules/recharge/{dto,repository,service,validation}.rs`；路由在 `api/routes/portal/recharge.rs`（挂 `/api/portal/v1/recharge-orders`）与 `api/routes/admin/recharge.rs`（挂 `/api/admin/v1/recharge-orders`）；调账复用管理端钱包路由 `POST /api/admin/v1/tenants/{id}/wallet/adjust`（`routes/admin/wallets.rs`）。
