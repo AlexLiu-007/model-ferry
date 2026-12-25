@@ -62,11 +62,15 @@ export function PortalLayout() {
       icon: <BarChartOutlined aria-hidden="true" />,
       label: '用量与账单'
     },
-    {
-      key: '/recharge',
-      icon: <WalletOutlined aria-hidden="true" />,
-      label: '充值'
-    },
+    ...(user.role === 'owner'
+      ? [
+          {
+            key: '/recharge',
+            icon: <WalletOutlined aria-hidden="true" />,
+            label: '充值'
+          }
+        ]
+      : []),
     {
       key: '/keys',
       icon: <KeyOutlined aria-hidden="true" />,
