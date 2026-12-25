@@ -109,6 +109,7 @@ export function PortalLayout() {
           <AppLogo src="/brand/logo-lockup-light.svg" markSrc="/brand/logo-icon.svg" />
           <Menu
             mode="horizontal"
+            disabledOverflow
             selectedKeys={[location.pathname]}
             items={menuItems}
             onClick={({ key }) => navigate(key)}
