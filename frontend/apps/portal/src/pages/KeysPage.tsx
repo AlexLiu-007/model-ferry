@@ -25,11 +25,14 @@ import {
   type TenantMemberRecord
 } from '../api/invites';
 import {
+  approveKey,
   createKey,
   deleteKey,
   listKeys,
+  rejectKey,
   updateKey,
   type CreatedKey,
+  type KeyApprovalStatus,
   type KeyStatus,
   type KeySummary
 } from '../api/keys';
@@ -47,6 +50,13 @@ const STATUS_META: Record<KeyStatus, { label: string; color: string }> = {
   active: { label: '启用', color: 'green' },
   disabled: { label: '停用', color: 'default' }
 };
+
+const APPROVAL_META: Record<KeyApprovalStatus, { label: string; color: string }> =
+  {
+    pending: { label: '待审批', color: 'orange' },
+    approved: { label: '已通过', color: 'success' },
+    rejected: { label: '已拒绝', color: 'error' }
+  };
 
 const STATUS_OPTIONS = (
   Object.keys(STATUS_META) as KeyStatus[]
@@ -211,6 +221,13 @@ function CreateKeyModal({
     >
       {created ? (
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+          {created.approval_status === 'pending' && (
+            <Alert
+              type="info"
+              showIcon
+              message="已提交租户管理员审批，审批通过后方可使用"
+            />
+          )}
           <Alert
             type="warning"
             showIcon
@@ -598,6 +615,12 @@ export function KeysPage() {
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteKey(id)
   });
+  const reviewMutation = useMutation({
+    mutationFn: (input: { id: string; action: 'approve' | 'reject' }) =>
+      input.action === 'approve'
+        ? approveKey(input.id)
+        : rejectKey(input.id)
+  });
 
   if (!user) {
     return null;
@@ -629,6 +652,25 @@ export function KeysPage() {
     }
   };
 
+  const handleReview = async (
+    record: KeySummary,
+    action: 'approve' | 'reject'
+  ) => {
+    try {
+      await reviewMutation.mutateAsync({ id: record.id, action });
+      notification.success({
+        message: action === 'approve' ? 'Key 已通过审批' : 'Key 已拒绝'
+      });
+      await invalidateList();
+    } catch (error) {
+      showApiError(
+        notification,
+        error,
+        action === 'approve' ? '通过 Key 审批失败' : '拒绝 Key 审批失败'
+      );
+    }
+  };
+
   const columns: TableProps<KeySummary>['columns'] = [
     { title: '名称', dataIndex: 'name', key: 'name', width: 120 },
     {
@@ -649,6 +691,16 @@ export function KeysPage() {
       width: 76,
       render: (value: KeyStatus) => {
         const meta = STATUS_META[value];
+        return <Tag color={meta?.color}>{meta?.label ?? value}</Tag>;
+      }
+    },
+    {
+      title: '审批',
+      dataIndex: 'approval_status',
+      key: 'approval_status',
+      width: 84,
+      render: (value: KeyApprovalStatus) => {
+        const meta = APPROVAL_META[value];
         return <Tag color={meta?.color}>{meta?.label ?? value}</Tag>;
       }
     },
@@ -732,6 +784,44 @@ export function KeysPage() {
         }
         return (
           <Space size="small">
+            {isOwner && record.approval_status === 'pending' && (
+              <>
+                <Button
+                  type="link"
+                  size="small"
+                  loading={
+                    reviewMutation.isPending &&
+                    reviewMutation.variables?.id === record.id &&
+                    reviewMutation.variables?.action === 'approve'
+                  }
+                  disabled={reviewMutation.isPending}
+                  onClick={() => void handleReview(record, 'approve')}
+                >
+                  通过
+                </Button>
+                <Popconfirm
+                  title="确认拒绝该 Key？"
+                  okText="拒绝"
+                  cancelText="取消"
+                  okButtonProps={{ danger: true }}
+                  onConfirm={() => void handleReview(record, 'reject')}
+                >
+                  <Button
+                    type="link"
+                    size="small"
+                    danger
+                    loading={
+                      reviewMutation.isPending &&
+                      reviewMutation.variables?.id === record.id &&
+                      reviewMutation.variables?.action === 'reject'
+                    }
+                    disabled={reviewMutation.isPending}
+                  >
+                    拒绝
+                  </Button>
+                </Popconfirm>
+              </>
+            )}
             <Button
               type="link"
               size="small"
@@ -845,7 +935,7 @@ export function KeysPage() {
           dataSource={listQuery.data?.items ?? []}
           loading={listQuery.isFetching}
           locale={{ emptyText: '暂无 API Key' }}
-          scroll={{ x: 1324 }}
+          scroll={{ x: 1408 }}
           pagination={{
             current: page,
             pageSize,

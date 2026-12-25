@@ -2,11 +2,16 @@ import { httpClient } from './http';
 
 export type KeyStatus = 'active' | 'disabled';
 
+export type KeyApprovalStatus = 'pending' | 'approved' | 'rejected';
+
 export interface KeySummary {
   id: string;
   name: string;
   key_prefix: string;
   status: KeyStatus;
+  approval_status: KeyApprovalStatus;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
   created_by: string;
   created_by_name: string;
   assigned_user_id: string | null;
@@ -39,6 +44,9 @@ export interface CreatedKey {
   key: string;
   key_prefix: string;
   status: KeyStatus;
+  approval_status: KeyApprovalStatus;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
   tenant_id: string;
   created_by: string;
   assigned_user_id: string | null;
@@ -120,3 +128,15 @@ export const deleteKey = (id: string): Promise<void> =>
   httpClient.request<void>(`${KEYS_PATH}/${encodeURIComponent(id)}`, {
     method: 'DELETE'
   });
+
+export const approveKey = (id: string): Promise<KeySummary> =>
+  httpClient.request<KeySummary>(
+    `${KEYS_PATH}/${encodeURIComponent(id)}/approve`,
+    { method: 'POST' }
+  );
+
+export const rejectKey = (id: string): Promise<KeySummary> =>
+  httpClient.request<KeySummary>(
+    `${KEYS_PATH}/${encodeURIComponent(id)}/reject`,
+    { method: 'POST' }
+  );
