@@ -20,6 +20,12 @@ const jsonResponse = (body: unknown, status = 200): Response =>
     headers: { 'Content-Type': 'application/json', 'x-request-id': 'req-026' }
   });
 
+const APPROVAL_COLUMN = 3;
+const ACTIONS_COLUMN = 10;
+
+const cellAt = (row: Element | null, index: number): HTMLElement =>
+  (row as HTMLElement).querySelectorAll('td')[index] as HTMLElement;
+
 const renderPortal = (initialEntry: string) =>
   render(
     <MemoryRouter
@@ -195,13 +201,18 @@ it('member 创建 Key 后提示待审批，列表展示待审批标签且无审�
   fireEvent.click(screen.getByRole('button', { name: /完\s*成/ }));
   const row = (await screen.findByText('member-key')).closest('tr');
   expect(row).not.toBeNull();
-  const rowScope = within(row as HTMLElement);
-  expect(rowScope.getByText('待审批')).toBeInTheDocument();
+  const approvalCell = within(cellAt(row, APPROVAL_COLUMN));
+  expect(approvalCell.getByText('待审批')).toBeInTheDocument();
   expect(
-    rowScope.queryByRole('button', { name: /通\s*过/ })
+    approvalCell.queryByRole('button', { name: /通\s*过/ })
   ).not.toBeInTheDocument();
   expect(
-    rowScope.queryByRole('button', { name: /拒\s*绝/ })
+    approvalCell.queryByRole('button', { name: /拒\s*绝/ })
+  ).not.toBeInTheDocument();
+  expect(
+    within(cellAt(row, ACTIONS_COLUMN)).queryByRole('button', {
+      name: /通\s*过/
+    })
   ).not.toBeInTheDocument();
 }, 30000);
 
@@ -231,16 +242,26 @@ it('owner 可通过或拒绝待审批 Key 并刷新列表', async () => {
   const rowB = screen.getByText('pending-b').closest('tr');
   expect(rowA).not.toBeNull();
   expect(rowB).not.toBeNull();
+  const approvalA = within(cellAt(rowA, APPROVAL_COLUMN));
+  expect(approvalA.getByText('待审批')).toBeInTheDocument();
   expect(
-    within(rowA as HTMLElement).getByRole('button', { name: /通\s*过/ })
+    approvalA.getByRole('button', { name: /通\s*过/ })
   ).toBeInTheDocument();
   expect(
-    within(rowA as HTMLElement).getByRole('button', { name: /拒\s*绝/ })
+    approvalA.getByRole('button', { name: /拒\s*绝/ })
   ).toBeInTheDocument();
+  const actionsA = within(cellAt(rowA, ACTIONS_COLUMN));
+  for (const label of [/停\s*用/, /编\s*辑/, /分\s*配/, /删\s*除/]) {
+    expect(actionsA.getByRole('button', { name: label })).toBeInTheDocument();
+  }
+  expect(
+    actionsA.queryByRole('button', { name: /通\s*过/ })
+  ).not.toBeInTheDocument();
+  expect(
+    actionsA.queryByRole('button', { name: /拒\s*绝/ })
+  ).not.toBeInTheDocument();
 
-  fireEvent.click(
-    within(rowA as HTMLElement).getByRole('button', { name: /通\s*过/ })
-  );
+  fireEvent.click(approvalA.getByRole('button', { name: /通\s*过/ }));
   await waitFor(() =>
     expect(requests).toContainEqual({
       url: '/api/portal/v1/keys/pending-a/approve',
@@ -255,16 +276,26 @@ it('owner 可通过或拒绝待审批 Key 并刷新列表', async () => {
       )
     ).toBeInTheDocument()
   );
-  const approvedRow = screen.getByText('pending-a').closest('tr') as HTMLElement;
+  const approvedRow = screen.getByText('pending-a').closest('tr');
   expect(
-    within(approvedRow).queryByRole('button', { name: /通\s*过/ })
+    within(cellAt(approvedRow, APPROVAL_COLUMN)).getByText('已通过')
+  ).toBeInTheDocument();
+  expect(
+    within(cellAt(approvedRow, APPROVAL_COLUMN)).queryByRole('button', {
+      name: /通\s*过/
+    })
   ).not.toBeInTheDocument();
   expect(
-    within(approvedRow).queryByRole('button', { name: /拒\s*绝/ })
+    within(cellAt(approvedRow, APPROVAL_COLUMN)).queryByRole('button', {
+      name: /拒\s*绝/
+    })
   ).not.toBeInTheDocument();
 
+  const pendingRowB = screen.getByText('pending-b').closest('tr');
   fireEvent.click(
-    within(rowB as HTMLElement).getByRole('button', { name: /拒\s*绝/ })
+    within(cellAt(pendingRowB, APPROVAL_COLUMN)).getByRole('button', {
+      name: /拒\s*绝/
+    })
   );
   const popover = (
     await screen.findByText('确认拒绝该 Key？')
@@ -317,12 +348,16 @@ it('owner 创建的 Key 直接已通过且无审批操作与待审批提示', as
   fireEvent.click(screen.getByRole('button', { name: /完\s*成/ }));
   const row = (await screen.findByText('owner-key')).closest('tr');
   expect(row).not.toBeNull();
-  const rowScope = within(row as HTMLElement);
-  expect(rowScope.getByText('已通过')).toBeInTheDocument();
+  const approvalCell = within(cellAt(row, APPROVAL_COLUMN));
+  expect(approvalCell.getByText('已通过')).toBeInTheDocument();
   expect(
-    rowScope.queryByRole('button', { name: /通\s*过/ })
+    approvalCell.queryByRole('button', { name: /通\s*过/ })
   ).not.toBeInTheDocument();
   expect(
-    rowScope.queryByRole('button', { name: /拒\s*绝/ })
+    approvalCell.queryByRole('button', { name: /拒\s*绝/ })
   ).not.toBeInTheDocument();
+  const actionsCell = within(cellAt(row, ACTIONS_COLUMN));
+  for (const label of [/停\s*用/, /编\s*辑/, /分\s*配/, /删\s*除/]) {
+    expect(actionsCell.getByRole('button', { name: label })).toBeInTheDocument();
+  }
 }, 30000);

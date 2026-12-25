@@ -65,6 +65,12 @@ const STATUS_OPTIONS = (
 const formatTime = (value: string | null | undefined): string =>
   value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '—';
 
+const ellipsisText = (value: string) => (
+  <span className="keys-table__ellipsis" title={value}>
+    {value}
+  </span>
+);
+
 const memberOptions = (members: TenantMemberRecord[]) =>
   members.map((member) => ({
     label: `${member.display_name}（${member.email}）`,
@@ -672,23 +678,31 @@ export function KeysPage() {
   };
 
   const columns: TableProps<KeySummary>['columns'] = [
-    { title: '名称', dataIndex: 'name', key: 'name', width: 120 },
+    {
+      title: '名称',
+      dataIndex: 'name',
+      key: 'name',
+      width: 90,
+      render: (value: string) => ellipsisText(value)
+    },
     {
       title: '前缀',
       dataIndex: 'key_prefix',
       key: 'key_prefix',
-      width: 120,
+      width: 90,
       render: (value: string) => (
-        <Text code style={{ fontFamily: 'monospace' }}>
-          {value}
-        </Text>
+        <span className="keys-table__ellipsis" title={value}>
+          <Text code style={{ fontFamily: 'monospace' }}>
+            {value}
+          </Text>
+        </span>
       )
     },
     {
       title: '状态',
       dataIndex: 'status',
       key: 'status',
-      width: 76,
+      width: 60,
       render: (value: KeyStatus) => {
         const meta = STATUS_META[value];
         return <Tag color={meta?.color}>{meta?.label ?? value}</Tag>;
@@ -698,93 +712,13 @@ export function KeysPage() {
       title: '审批',
       dataIndex: 'approval_status',
       key: 'approval_status',
-      width: 84,
-      render: (value: KeyApprovalStatus) => {
+      width: 150,
+      render: (value: KeyApprovalStatus, record) => {
         const meta = APPROVAL_META[value];
-        return <Tag color={meta?.color}>{meta?.label ?? value}</Tag>;
-      }
-    },
-    {
-      title: '模型范围',
-      dataIndex: 'allowed_models',
-      key: 'allowed_models',
-      width: 240,
-      render: (value: string[]) => {
-        if (value.length === 0) {
-          return <Text type="secondary">无法访问任何模型</Text>;
-        }
-        const visible = value.slice(0, MAX_VISIBLE_MODELS);
-        const hiddenCount = value.length - visible.length;
         return (
-          <Space size={[4, 4]} className="keys-table__models">
-            {visible.map((name) => (
-              <Tooltip key={name} title={name}>
-                <Tag className="keys-table__model-tag">{name}</Tag>
-              </Tooltip>
-            ))}
-            {hiddenCount > 0 && (
-              <Tooltip title={value.join('、')}>
-                <Tag className="keys-table__model-tag">+{hiddenCount}</Tag>
-              </Tooltip>
-            )}
-          </Space>
-        );
-      }
-    },
-    {
-      title: '创建者',
-      dataIndex: 'created_by_name',
-      key: 'created_by_name',
-      width: 86
-    },
-    {
-      title: '分配对象',
-      dataIndex: 'assigned_user_name',
-      key: 'assigned_user_name',
-      width: 96,
-      render: (value: string | null) => value ?? '—'
-    },
-    {
-      title: '速率限制',
-      key: 'rate_limit',
-      width: 150,
-      render: (_, record) => {
-        if (record.rpm_limit === null && record.tpm_limit === null) {
-          return <Text type="secondary">不限额</Text>;
-        }
-        return (
-          <Text>
-            RPM {record.rpm_limit ?? '不限'} · TPM {record.tpm_limit ?? '不限'}
-          </Text>
-        );
-      }
-    },
-    {
-      title: '最近使用',
-      dataIndex: 'last_used_at',
-      key: 'last_used_at',
-      width: 96,
-      render: (value: string | null) => formatTime(value)
-    },
-    {
-      title: '创建时间',
-      dataIndex: 'created_at',
-      key: 'created_at',
-      width: 150,
-      render: (value: string) => formatTime(value)
-    },
-    {
-      title: '操作',
-      key: 'actions',
-      width: 190,
-      render: (_, record) => {
-        const manageable = isOwner || record.created_by === user.id;
-        if (!manageable) {
-          return <Text type="secondary">只读（分配给您的 Key）</Text>;
-        }
-        return (
-          <Space size="small">
-            {isOwner && record.approval_status === 'pending' && (
+          <div className="keys-table__approval">
+            <Tag color={meta?.color}>{meta?.label ?? value}</Tag>
+            {isOwner && value === 'pending' && (
               <>
                 <Button
                   type="link"
@@ -822,6 +756,103 @@ export function KeysPage() {
                 </Popconfirm>
               </>
             )}
+          </div>
+        );
+      }
+    },
+    {
+      title: '模型范围',
+      dataIndex: 'allowed_models',
+      key: 'allowed_models',
+      width: 240,
+      render: (value: string[]) => {
+        if (value.length === 0) {
+          return <Text type="secondary">无法访问任何模型</Text>;
+        }
+        const visible = value.slice(0, MAX_VISIBLE_MODELS);
+        const hiddenCount = value.length - visible.length;
+        return (
+          <Space size={[4, 4]} className="keys-table__models">
+            {visible.map((name) => (
+              <Tooltip key={name} title={name}>
+                <Tag className="keys-table__model-tag">{name}</Tag>
+              </Tooltip>
+            ))}
+            {hiddenCount > 0 && (
+              <Tooltip title={value.join('、')}>
+                <Tag className="keys-table__model-tag">+{hiddenCount}</Tag>
+              </Tooltip>
+            )}
+          </Space>
+        );
+      }
+    },
+    {
+      title: '创建者',
+      dataIndex: 'created_by_name',
+      key: 'created_by_name',
+      width: 68,
+      render: (value: string) => ellipsisText(value)
+    },
+    {
+      title: '分配对象',
+      dataIndex: 'assigned_user_name',
+      key: 'assigned_user_name',
+      width: 76,
+      render: (value: string | null) => ellipsisText(value ?? '—')
+    },
+    {
+      title: '速率限制',
+      key: 'rate_limit',
+      width: 168,
+      render: (_, record) => {
+        const unlimited =
+          record.rpm_limit === null && record.tpm_limit === null;
+        const text = unlimited
+          ? '不限额'
+          : `RPM ${record.rpm_limit ?? '不限'} · TPM ${record.tpm_limit ?? '不限'}`;
+        return (
+          <span
+            className="keys-table__ellipsis keys-table__rate-limit"
+            title={text}
+          >
+            <Text type={unlimited ? 'secondary' : undefined}>{text}</Text>
+          </span>
+        );
+      }
+    },
+    {
+      title: '最近使用',
+      dataIndex: 'last_used_at',
+      key: 'last_used_at',
+      width: 74,
+      render: (value: string | null) => ellipsisText(formatTime(value))
+    },
+    {
+      title: '创建时间',
+      dataIndex: 'created_at',
+      key: 'created_at',
+      width: 136,
+      render: (value: string) => ellipsisText(formatTime(value))
+    },
+    {
+      title: '操作',
+      key: 'actions',
+      width: 170,
+      render: (_, record) => {
+        const manageable = isOwner || record.created_by === user.id;
+        if (!manageable) {
+          return (
+            <span
+              className="keys-table__ellipsis"
+              title="只读（分配给您的 Key）"
+            >
+              <Text type="secondary">只读（分配给您的 Key）</Text>
+            </span>
+          );
+        }
+        return (
+          <div className="keys-table__actions">
             <Button
               type="link"
               size="small"
@@ -857,7 +888,7 @@ export function KeysPage() {
                 删除
               </Button>
             </Popconfirm>
-          </Space>
+          </div>
         );
       }
     }
@@ -929,13 +960,14 @@ export function KeysPage() {
           />
         )}
         <Table<KeySummary>
+          tableLayout="fixed"
           className="keys-table"
           rowKey="id"
           columns={columns}
           dataSource={listQuery.data?.items ?? []}
           loading={listQuery.isFetching}
           locale={{ emptyText: '暂无 API Key' }}
-          scroll={{ x: 1408 }}
+          scroll={{ x: 1322 }}
           pagination={{
             current: page,
             pageSize,
