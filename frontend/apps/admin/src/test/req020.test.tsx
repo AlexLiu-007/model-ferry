@@ -398,6 +398,15 @@ it('渠道 Query 认证校验必填 Query 名与额外 Header 重名', async () 
   fireEvent.change(await screen.findByLabelText('渠道名称'), {
     target: { value: 'anthropic-query' }
   });
+  expect(
+    screen.getByText(
+      '请填写到 /v1 结束的上游地址，例如 https://api.openai.com/v1'
+    )
+  ).toBeInTheDocument();
+  expect(screen.getByLabelText('Base URL')).toHaveAttribute(
+    'placeholder',
+    'https://api.openai.com/v1'
+  );
   fireEvent.change(screen.getByLabelText('Base URL'), {
     target: { value: 'https://api.anthropic.com' }
   });

@@ -125,6 +125,7 @@ export function ChannelFormModal({
         <Form.Item
           label="Base URL"
           name="base_url"
+          extra="请填写到 /v1 结束的上游地址，例如 https://api.openai.com/v1"
           rules={[
             { required: true, whitespace: true, message: '请输入 Base URL' },
             { max: 255, message: 'Base URL 不能超过 255 个字符' },
@@ -138,7 +139,7 @@ export function ChannelFormModal({
             maxLength={255}
             autoComplete="off"
             aria-label="Base URL"
-            placeholder="https://api.example.com"
+            placeholder="https://api.openai.com/v1"
           />
         </Form.Item>
         <Form.Item
