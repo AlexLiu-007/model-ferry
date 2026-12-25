@@ -1,7 +1,7 @@
 import { httpClient } from './http';
+import type { AuthConfig } from './providers';
 
 export type ChannelStatus = 'active' | 'disabled';
-export type PriorityGroup = 'primary' | 'fallback';
 
 export interface ChannelSummary {
   id: string;
@@ -14,6 +14,7 @@ export interface ChannelSummary {
   status: ChannelStatus;
   remark: string;
   key_count: number;
+  auth_config: AuthConfig;
   created_at: string;
   updated_at: string;
 }
@@ -40,6 +41,8 @@ export interface CreateChannelInput {
   weight?: number;
   status?: ChannelStatus;
   remark?: string;
+  auth_config?: AuthConfig;
+  initial_secret?: string;
 }
 
 export interface UpdateChannelInput {
@@ -49,6 +52,7 @@ export interface UpdateChannelInput {
   weight?: number;
   status?: ChannelStatus;
   remark?: string;
+  auth_config?: AuthConfig;
 }
 
 export interface ChannelTestResponse {
@@ -62,7 +66,6 @@ export interface ChannelKeySummary {
   channel_id: string;
   label: string;
   secret_last4: string;
-  priority_group: PriorityGroup;
   weight: number;
   status: ChannelStatus;
   expires_at: string | null;
@@ -81,13 +84,11 @@ export interface ChannelKeyListParams {
   page: number;
   pageSize: number;
   status?: ChannelStatus;
-  priorityGroup?: PriorityGroup;
 }
 
 export interface CreateChannelKeyInput {
   label: string;
   secret: string;
-  priority_group?: PriorityGroup;
   weight?: number;
   status?: ChannelStatus;
   expires_at?: string;
@@ -96,7 +97,6 @@ export interface CreateChannelKeyInput {
 export interface UpdateChannelKeyInput {
   label?: string;
   secret?: string;
-  priority_group?: PriorityGroup;
   weight?: number;
   status?: ChannelStatus;
   expires_at?: string | null;
@@ -165,7 +165,7 @@ export const testChannel = (id: string): Promise<ChannelTestResponse> =>
 
 export const listChannelKeys = (
   channelId: string,
-  { page, pageSize, status, priorityGroup }: ChannelKeyListParams
+  { page, pageSize, status }: ChannelKeyListParams
 ): Promise<ChannelKeyListResponse> => {
   const query = new URLSearchParams({
     page: String(page),
@@ -173,9 +173,6 @@ export const listChannelKeys = (
   });
   if (status) {
     query.set('status', status);
-  }
-  if (priorityGroup) {
-    query.set('priority_group', priorityGroup);
   }
   return httpClient.request<ChannelKeyListResponse>(
     `${channelPath(channelId)}/keys?${query.toString()}`

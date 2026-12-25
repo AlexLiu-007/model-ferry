@@ -21,7 +21,7 @@ import {
   type ProviderSummary
 } from '../../api/providers';
 import { describeApiError, showApiError } from '../../app/feedback';
-import { PAGE_SIZE_OPTIONS, STATUS_OPTIONS } from './constants';
+import { PAGE_SIZE_OPTIONS, STATUS_OPTIONS, toAuthConfig } from './constants';
 import { ProviderFormModal, type ProviderFormValues } from './ProviderFormModal';
 
 const STATUS_LABELS: Record<ProviderStatus, string> = {
@@ -52,19 +52,23 @@ export function ProvidersTab() {
     }: {
       record: ProviderSummary | null;
       values: ProviderFormValues;
-    }) =>
-      record
+    }) => {
+      const auth_config = toAuthConfig(values);
+      return record
         ? updateProvider(record.id, {
             name: values.name.trim(),
             status: values.status,
-            remark: (values.remark ?? '').trim()
+            remark: (values.remark ?? '').trim(),
+            auth_config
           })
         : createProvider({
             code: values.code.trim(),
             name: values.name.trim(),
             status: values.status,
-            remark: (values.remark ?? '').trim()
-          })
+            remark: (values.remark ?? '').trim(),
+            auth_config
+          });
+    }
   });
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteProvider(id)

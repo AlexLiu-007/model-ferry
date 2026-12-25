@@ -33,10 +33,6 @@ pub fn status_is_valid(status: &str) -> bool {
     matches!(status, "active" | "disabled")
 }
 
-pub fn priority_group_is_valid(priority_group: &str) -> bool {
-    matches!(priority_group, "primary" | "fallback")
-}
-
 pub fn remark_is_valid(remark: &str) -> bool {
     remark.chars().count() <= MAX_REMARK_CHARS
 }
@@ -82,16 +78,12 @@ mod tests {
     }
 
     #[test]
-    fn channel_key_label_secret_and_priority_boundaries() {
+    fn channel_key_label_secret_and_delete_boundaries() {
         assert!(label_is_valid("primary-key"));
         assert!(label_is_valid(&"名".repeat(64)));
         assert!(!label_is_valid(""));
         assert!(!label_is_valid("   "));
         assert!(!label_is_valid(&"名".repeat(65)));
-
-        assert!(priority_group_is_valid("primary"));
-        assert!(priority_group_is_valid("fallback"));
-        assert!(!priority_group_is_valid("backup"));
 
         assert!(secret_is_valid("12345678"));
         assert!(secret_is_valid("  sk-secret-1234  "));

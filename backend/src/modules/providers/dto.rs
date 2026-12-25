@@ -1,3 +1,4 @@
+use crate::modules::channels::auth::AuthConfigInput;
 use crate::modules::providers::repository::ProviderSummary;
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +11,8 @@ pub struct CreateProviderRequest {
     pub status: Option<String>,
     #[serde(default)]
     pub remark: Option<String>,
+    #[serde(default)]
+    pub auth_config: Option<AuthConfigInput>,
 }
 
 #[derive(Deserialize)]
@@ -21,11 +24,45 @@ pub struct UpdateProviderRequest {
     pub status: Option<String>,
     #[serde(default)]
     pub remark: Option<String>,
+    #[serde(default)]
+    pub auth_config: Option<AuthConfigInput>,
 }
 
 impl UpdateProviderRequest {
     pub fn has_fields(&self) -> bool {
-        self.name.is_some() || self.status.is_some() || self.remark.is_some()
+        self.name.is_some()
+            || self.status.is_some()
+            || self.remark.is_some()
+            || self.auth_config.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_requests_carry_optional_auth_config() {
+        let create: CreateProviderRequest = serde_json::from_str(
+            r#"{"code":"anthropic","name":"Anthropic","auth_config":{"auth_type":"api_key_header","auth_header_name":"x-api-key","extra_headers":[{"name":"anthropic-version","value":"2023-06-01"}]}}"#,
+        )
+        .expect("create provider with auth config");
+        assert_eq!(
+            create
+                .auth_config
+                .as_ref()
+                .map(|config| config.auth_type.as_deref()),
+            Some(Some("api_key_header"))
+        );
+        let update: UpdateProviderRequest =
+            serde_json::from_str(r#"{"auth_config":{"auth_type":"none"}}"#)
+                .expect("update provider auth only");
+        assert!(update.has_fields());
+        assert!(serde_json::from_str::<CreateProviderRequest>(
+            r#"{"code":"anthropic","name":"Anthropic","auth_config":{"unknown":true}}"#
+        )
+        .is_err());
+        assert!(serde_json::from_str::<UpdateProviderRequest>(r#"{"auth_config":1}"#).is_err());
     }
 }
 

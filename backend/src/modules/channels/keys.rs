@@ -14,7 +14,6 @@ use sqlx::{FromRow, PgConnection, PgPool};
 use std::net::IpAddr;
 use uuid::Uuid;
 
-const DEFAULT_PRIORITY_GROUP: &str = "primary";
 const DEFAULT_STATUS: &str = "active";
 const DEFAULT_WEIGHT: i64 = 1;
 
@@ -24,7 +23,6 @@ pub struct ChannelKeySummary {
     pub channel_id: Uuid,
     pub label: String,
     pub secret_last4: String,
-    pub priority_group: String,
     pub weight: i32,
     pub status: String,
     pub expires_at: Option<DateTime<Utc>>,
@@ -37,7 +35,6 @@ pub struct NewChannelKey<'a> {
     pub label: &'a str,
     pub secret_ciphertext: &'a str,
     pub secret_last4: &'a str,
-    pub priority_group: &'a str,
     pub weight: i32,
     pub status: &'a str,
     pub expires_at: Option<DateTime<Utc>>,
@@ -47,31 +44,26 @@ pub struct ChannelKeyUpdate<'a> {
     pub label: Option<&'a str>,
     pub secret_ciphertext: Option<&'a str>,
     pub secret_last4: Option<&'a str>,
-    pub priority_group: Option<&'a str>,
     pub weight: Option<i32>,
     pub status: Option<&'a str>,
     pub expires_at: Option<Option<DateTime<Utc>>>,
 }
 
-const SUMMARY_COLUMNS: &str =
-    "id, channel_id, label, secret_last4, priority_group, weight, status, \
+const SUMMARY_COLUMNS: &str = "id, channel_id, label, secret_last4, weight, status, \
      expires_at, created_at, updated_at";
 
 pub async fn count_keys(
     connection: &mut PgConnection,
     channel_id: Uuid,
     status: Option<&str>,
-    priority_group: Option<&str>,
 ) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT count(*) FROM channel_keys \
          WHERE channel_id = $1 \
-           AND ($2::text IS NULL OR status = $2) \
-           AND ($3::text IS NULL OR priority_group = $3)",
+           AND ($2::text IS NULL OR status = $2)",
     )
     .bind(channel_id)
     .bind(status)
-    .bind(priority_group)
     .fetch_one(connection)
     .await
 }
@@ -80,7 +72,6 @@ pub async fn list_keys(
     connection: &mut PgConnection,
     channel_id: Uuid,
     status: Option<&str>,
-    priority_group: Option<&str>,
     limit: i64,
     offset: i64,
 ) -> Result<Vec<ChannelKeySummary>, sqlx::Error> {
@@ -88,14 +79,12 @@ pub async fn list_keys(
         "SELECT {SUMMARY_COLUMNS} FROM channel_keys \
          WHERE channel_id = $1 \
            AND ($2::text IS NULL OR status = $2) \
-           AND ($3::text IS NULL OR priority_group = $3) \
          ORDER BY created_at DESC, id DESC \
-         LIMIT $4 OFFSET $5"
+         LIMIT $3 OFFSET $4"
     );
     sqlx::query_as::<_, ChannelKeySummary>(&query)
         .bind(channel_id)
         .bind(status)
-        .bind(priority_group)
         .bind(limit)
         .bind(offset)
         .fetch_all(connection)
@@ -155,8 +144,8 @@ pub async fn insert_key(
 ) -> Result<ChannelKeySummary, sqlx::Error> {
     let query = format!(
         "INSERT INTO channel_keys \
-         (channel_id, label, secret_ciphertext, secret_last4, priority_group, weight, status, expires_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
+         (channel_id, label, secret_ciphertext, secret_last4, weight, status, expires_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7) \
          RETURNING {SUMMARY_COLUMNS}"
     );
     sqlx::query_as::<_, ChannelKeySummary>(&query)
@@ -164,7 +153,6 @@ pub async fn insert_key(
         .bind(key.label)
         .bind(key.secret_ciphertext)
         .bind(key.secret_last4)
-        .bind(key.priority_group)
         .bind(key.weight)
         .bind(key.status)
         .bind(key.expires_at)
@@ -185,10 +173,9 @@ pub async fn update_key(
             label = COALESCE($3, label), \
             secret_ciphertext = COALESCE($4, secret_ciphertext), \
             secret_last4 = COALESCE($5, secret_last4), \
-            priority_group = COALESCE($6, priority_group), \
-            weight = COALESCE($7, weight), \
-            status = COALESCE($8, status), \
-            expires_at = CASE WHEN $9 THEN $10::timestamptz ELSE expires_at END, \
+            weight = COALESCE($6, weight), \
+            status = COALESCE($7, status), \
+            expires_at = CASE WHEN $8 THEN $9::timestamptz ELSE expires_at END, \
             updated_at = now() \
          WHERE channel_id = $1 AND id = $2",
     )
@@ -197,7 +184,6 @@ pub async fn update_key(
     .bind(update.label)
     .bind(update.secret_ciphertext)
     .bind(update.secret_last4)
-    .bind(update.priority_group)
     .bind(update.weight)
     .bind(update.status)
     .bind(has_expires_at)
@@ -248,11 +234,6 @@ impl ChannelKeysService {
                 return Err(DomainError::InvalidRequest);
             }
         }
-        if let Some(priority_group) = query.priority_group.as_deref() {
-            if !validation::priority_group_is_valid(priority_group) {
-                return Err(DomainError::InvalidRequest);
-            }
-        }
         let offset = (page - 1)
             .checked_mul(page_size)
             .ok_or(DomainError::InvalidRequest)?;
@@ -263,19 +244,13 @@ impl ChannelKeysService {
         {
             return Err(DomainError::NotFound);
         }
-        let total = count_keys(
-            &mut transaction,
-            channel_id,
-            query.status.as_deref(),
-            query.priority_group.as_deref(),
-        )
-        .await
-        .map_err(DomainError::internal)?;
+        let total = count_keys(&mut transaction, channel_id, query.status.as_deref())
+            .await
+            .map_err(DomainError::internal)?;
         let items = list_keys(
             &mut transaction,
             channel_id,
             query.status.as_deref(),
-            query.priority_group.as_deref(),
             page_size,
             offset,
         )
@@ -301,14 +276,6 @@ impl ChannelKeysService {
         if !validation::label_is_valid(&request.label)
             || !validation::secret_is_valid(&request.secret)
         {
-            return Err(DomainError::InvalidRequest);
-        }
-        let priority_group = request
-            .priority_group
-            .as_deref()
-            .unwrap_or(DEFAULT_PRIORITY_GROUP)
-            .to_owned();
-        if !validation::priority_group_is_valid(&priority_group) {
             return Err(DomainError::InvalidRequest);
         }
         let status = request
@@ -347,7 +314,6 @@ impl ChannelKeysService {
                 label: &request.label,
                 secret_ciphertext: &ciphertext,
                 secret_last4: &last4,
-                priority_group: &priority_group,
                 weight: weight as i32,
                 status: &status,
                 expires_at: request.expires_at,
@@ -369,7 +335,6 @@ impl ChannelKeysService {
                 "channel_id": created.channel_id,
                 "label": &created.label,
                 "secret_last4": &created.secret_last4,
-                "priority_group": &created.priority_group,
             }),
             request_id: Some(request_id),
             ip_address: client_ip,
@@ -400,11 +365,6 @@ impl ChannelKeysService {
         }
         if let Some(secret) = &request.secret {
             if !validation::secret_is_valid(secret) {
-                return Err(DomainError::InvalidRequest);
-            }
-        }
-        if let Some(priority_group) = &request.priority_group {
-            if !validation::priority_group_is_valid(priority_group) {
                 return Err(DomainError::InvalidRequest);
             }
         }
@@ -449,7 +409,6 @@ impl ChannelKeysService {
             label: request.label.as_deref(),
             secret_ciphertext: secret.as_deref(),
             secret_last4: last4.as_deref(),
-            priority_group: request.priority_group.as_deref(),
             weight: request.weight.map(|value| value as i32),
             status: request.status.as_deref(),
             expires_at: request.expires_at,
@@ -470,9 +429,6 @@ impl ChannelKeysService {
         if request.secret.is_some() {
             changed_fields.push("secret");
         }
-        if request.priority_group.is_some() {
-            changed_fields.push("priority_group");
-        }
         if request.weight.is_some() {
             changed_fields.push("weight");
         }
@@ -486,7 +442,6 @@ impl ChannelKeysService {
             "channel_id": updated.channel_id,
             "label": &updated.label,
             "status": &updated.status,
-            "priority_group": &updated.priority_group,
             "secret_last4": &updated.secret_last4,
             "changed_fields": changed_fields,
         });

@@ -22,12 +22,11 @@ import {
   updateChannelKey,
   type ChannelKeySummary,
   type ChannelStatus,
-  type ChannelSummary,
-  type PriorityGroup
+  type ChannelSummary
 } from '../../api/channels';
 import { describeApiError, showApiError } from '../../app/feedback';
 import { ChannelKeyFormModal, type ChannelKeyFormValues } from './ChannelKeyFormModal';
-import { PRIORITY_GROUP_OPTIONS, STATUS_OPTIONS } from './constants';
+import { STATUS_OPTIONS } from './constants';
 
 const { Text } = Typography;
 
@@ -45,25 +44,14 @@ export function ChannelKeysDrawer({ channel, onClose }: ChannelKeysDrawerProps) 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [status, setStatus] = useState<ChannelStatus | undefined>(undefined);
-  const [priorityGroup, setPriorityGroup] = useState<PriorityGroup | undefined>(
-    undefined
-  );
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ChannelKeySummary | null>(null);
 
   const channelId = channel?.id ?? '';
 
   const keysQuery = useQuery({
-    queryKey: [
-      'channel-keys',
-      channelId,
-      page,
-      pageSize,
-      status,
-      priorityGroup
-    ],
-    queryFn: () =>
-      listChannelKeys(channelId, { page, pageSize, status, priorityGroup }),
+    queryKey: ['channel-keys', channelId, page, pageSize, status],
+    queryFn: () => listChannelKeys(channelId, { page, pageSize, status }),
     enabled: channel !== null
   });
 
@@ -81,7 +69,6 @@ export function ChannelKeysDrawer({ channel, onClose }: ChannelKeysDrawerProps) 
       if (record) {
         return updateChannelKey(channelId, record.id, {
           label: values.label.trim(),
-          priority_group: values.priority_group,
           weight: values.weight,
           status: values.status,
           expires_at: expiresAt,
@@ -91,7 +78,6 @@ export function ChannelKeysDrawer({ channel, onClose }: ChannelKeysDrawerProps) 
       return createChannelKey(channelId, {
         label: values.label.trim(),
         secret: values.secret ?? '',
-        priority_group: values.priority_group,
         weight: values.weight,
         status: values.status,
         ...(expiresAt ? { expires_at: expiresAt } : {})
@@ -160,14 +146,6 @@ export function ChannelKeysDrawer({ channel, onClose }: ChannelKeysDrawerProps) 
       dataIndex: 'secret_last4',
       key: 'secret_last4',
       render: (value: string) => <Text code>{`••••${value}`}</Text>
-    },
-    {
-      title: '优先级分组',
-      dataIndex: 'priority_group',
-      key: 'priority_group',
-      render: (value: PriorityGroup) => (
-        <Tag color={value === 'primary' ? 'blue' : 'orange'}>{value}</Tag>
-      )
     },
     { title: '权重', dataIndex: 'weight', key: 'weight' },
     {
@@ -263,18 +241,6 @@ export function ChannelKeysDrawer({ channel, onClose }: ChannelKeysDrawerProps) 
           options={STATUS_OPTIONS}
           onChange={(value) => {
             setStatus(value);
-            setPage(1);
-          }}
-        />
-        <Select
-          allowClear
-          value={priorityGroup}
-          placeholder="优先级分组"
-          aria-label="筛选优先级分组"
-          style={{ width: 160 }}
-          options={PRIORITY_GROUP_OPTIONS}
-          onChange={(value) => {
-            setPriorityGroup(value);
             setPage(1);
           }}
         />
