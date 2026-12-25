@@ -66,6 +66,8 @@ cargo run -p mf-admin
 | `SMTP_PASSWORD` | 否 | 空 | SMTP 登录密码，日志与 Debug 输出均脱敏 |
 | `SMTP_FROM` | 设置 `SMTP_HOST` 时必填 | 空 | 发件人纯邮箱地址，如 `no-reply@example.com` |
 | `SMTP_TLS` | 否 | `starttls` | SMTP TLS 模式：`starttls`（默认）、`tls`（SMTPS 465）或 `none`（本地调试） |
+| `CHANNEL_KEY_EXPIRY_REMIND_DAYS` | 否 | `7` | 渠道密钥过期提醒窗口（天），整数 1~365；非法值启动失败并指出变量名 |
+| `CHANNEL_KEY_EXPIRY_SCAN_INTERVAL_SECS` | 否 | `3600` | 渠道密钥过期后台扫描周期（秒），整数 30~86400；非法值启动失败并指出变量名 |
 
 `.env` 可由 dotenvy 从进程工作目录加载，勿提交真实凭据。`.dockerignore` 已排除 `.env` 与 `.env.*`（仅保留 `.env.example` 占位模板），本地凭据不会进入 Docker 构建上下文。
 
@@ -90,7 +92,9 @@ openssl pkcs8 -topk8 -nocrypt -in login.pem -outform DER | openssl base64 -A
 cargo run -p mf-admin -- migrate
 ```
 
-`migrate` 子命令执行迁移后退出，不启动 HTTP。设置 `DB_AUTO_MIGRATE=false` 可关闭启动自动迁移。当前内嵌迁移版本为 `0001~0020`（`0015_email_verification_codes.sql` 新增邮箱验证码记录表，`0016_email_verification_plaintext.sql` 将验证码改为明文 `code` 列，`0017_unnamed_tenant_name_to_slug.sql` 将历史未命名租户名称回填为 slug，`0018_channel_auth_config.sql` 为 `providers`/`channels` 增加认证类型、Header/Query 与额外参数配置字段及中文注释，`0019_drop_channel_key_priority_group.sql` 移除 `channel_keys.priority_group`，`0020_drop_auth_query_default_authorization.sql` 移除认证 Query 字段、将 `auth_type` 收敛为 none/bearer/api_key_header 并把默认值改为 bearer/Authorization/`Bearer `、回填既有 bearer 空 Header）：`0007_portal_registration.sql` 为 `users` 补充门户登录/注册字段与每租户唯一 owner 索引，新增 `tenant_member_invites`、`portal_sessions` 两表并扩展凭证 purpose；`0008_user_disabled_reason.sql` 为 `users` 增加可空的 `disabled_reason`（`manual`/`tenant_disabled`）及中文注释；`0009_recharge_orders.sql` 新增 `recharge_orders` 与 `recharge_attachments`（充值申请单与凭证附件，含 CHECK/外键/索引与中文注释）；`0010_virtual_keys.sql` 新增 `virtual_keys`（租户 API Key，`status CHECK(active,disabled)`、`key_hash` 唯一、三个索引与中文注释）；`0011_providers_channels.sql` 新增 `providers`、`channels`、`channel_keys`（供应商、渠道与加密密钥池，含 CHECK/外键/唯一索引/中文注释）；`0012_models_routes_prices.sql` 新增 `model_aliases`、`route_targets`、`model_prices`、`groups`（模型别名、路由目标、模型价格与分组倍率，含 CHECK/FK/唯一及二级索引与中文注释）；已应用的 `0001~0019` 不再修改。
+`migrate` 子命令执行迁移后退出，不启动 HTTP。设置 `DB_AUTO_MIGRATE=false` 可关闭启动自动迁移。当前内嵌迁移版本为 `0001~0021`（`0021_channel_key_expiry_reminders.sql` 新增渠道密钥过期提醒去重表 `channel_key_expiry_reminders`（`key_id` 级联外键、`(key_id, expires_at)` 唯一索引、中文注释）；`0015_email_verification_codes.sql` 新增邮箱验证码记录表，`0016_email_verification_plaintext.sql` 将验证码改为明文 `code` 列，`0017_unnamed_tenant_name_to_slug.sql` 将历史未命名租户名称回填为 slug，`0018_channel_auth_config.sql` 为 `providers`/`channels` 增加认证类型、Header/Query 与额外参数配置字段及中文注释，`0019_drop_channel_key_priority_group.sql` 移除 `channel_keys.priority_group`，`0020_drop_auth_query_default_authorization.sql` 移除认证 Query 字段、将 `auth_type` 收敛为 none/bearer/api_key_header 并把默认值改为 bearer/Authorization/`Bearer `、回填既有 bearer 空 Header）：`0007_portal_registration.sql` 为 `users` 补充门户登录/注册字段与每租户唯一 owner 索引，新增 `tenant_member_invites`、`portal_sessions` 两表并扩展凭证 purpose；`0008_user_disabled_reason.sql` 为 `users` 增加可空的 `disabled_reason`（`manual`/`tenant_disabled`）及中文注释；`0009_recharge_orders.sql` 新增 `recharge_orders` 与 `recharge_attachments`（充值申请单与凭证附件，含 CHECK/外键/索引与中文注释）；`0010_virtual_keys.sql` 新增 `virtual_keys`（租户 API Key，`status CHECK(active,disabled)`、`key_hash` 唯一、三个索引与中文注释）；`0011_providers_channels.sql` 新增 `providers`、`channels`、`channel_keys`（供应商、渠道与加密密钥池，含 CHECK/外键/唯一索引/中文注释）；`0012_models_routes_prices.sql` 新增 `model_aliases`、`route_targets`、`model_prices`、`groups`（模型别名、路由目标、模型价格与分组倍率，含 CHECK/FK/唯一及二级索引与中文注释）；已应用的 `0001~0020` 不再修改。
+
+`notify-expiry` 子命令执行一次渠道密钥过期扫描并发送提醒邮件后退出：SMTP 未配置时记日志并退出 0；SMTP 已配置但发送失败时以非 0 退出且不写去重记录。`serve` 在 SMTP 已配置时启动后台定时扫描（启动后立即扫描一次，之后按 `CHANNEL_KEY_EXPIRY_SCAN_INTERVAL_SECS` 周期执行），SMTP 未配置时不启动并记日志。
 
 `migrate` 不会创建管理员。`serve` 启动时在迁移步骤完成后检查 `admin_users`：仅当表为空时创建一个 `role=super_admin`、`status=active`、显示名为 `超级管理员` 的管理员，用户名、邮箱和密码取 `ADMIN_INITIAL_*` 或对应的内置默认值。邮箱按输入原样保存，密码以带随机盐的 Argon2id PHC 字符串写入 `password_hash`，并在同一事务内写入 `admin_seeded` 审计（`detail.source=auto_init`）。重复启动或表非空时跳过并输出说明日志；修改环境变量不会覆盖既有管理员。启动日志不包含初始密码或哈希。
 
@@ -372,6 +376,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 
 - 渠道密钥仅以 AES-256-GCM 密文存储，格式 `v1:` + base64(随机 12 字节 nonce || ciphertext+tag)；API/列表/审计/日志只返回 `secret_last4`，永不含明文或密文。加密密钥来自 `CHANNEL_SECRET_KEY`（prod 必填，dev/test 可由 `JWT_SECRET` 派生），轮换后需重录 secret（见上文环境变量说明）。
 - 审计动作 `provider_*`、`channel_*`、`channel_key_*`（各 created/updated/deleted，共 9 个），`target_type` 分别为 `provider`/`channel`/`channel_key`，全部带 `request_id` 与 `ip_address`，`detail` 不含 secret/ciphertext。
+- 渠道密钥过期提醒（REQ-021）：后台每 `CHANNEL_KEY_EXPIRY_SCAN_INTERVAL_SECS` 扫描 `status=active` 密钥与 `status=active` 渠道中 `expires_at` 落在 `(now, now + CHANNEL_KEY_EXPIRY_REMIND_DAYS 天]` 的密钥，排除 `channel_key_expiry_reminders` 已提醒的 `(key_id, expires_at)`；收件人为全部 `admin_users.status='active'` 管理员邮箱（去重、忽略空值），多个密钥合并为一封邮件的 To 列表；邮件仅含渠道名、密钥标签、末 4 位、到期时间与剩余天数，不含明文/密文密钥或 SMTP 凭据。发送成功后才写入去重记录，失败仅记日志（后台）或非 0 退出（`notify-expiry`）供下次重试；`expires_at` 变更后可重新提醒，删除密钥级联清理提醒记录。
 
 ### 渠道认证配置（REQ-020 / REQ-027）
 

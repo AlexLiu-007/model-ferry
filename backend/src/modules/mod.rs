@@ -6,11 +6,13 @@
 pub mod admin_users;
 pub mod audit;
 pub mod auth;
+pub mod channel_expiry;
 pub mod channels;
 pub mod common;
 pub mod config_revisions;
 pub mod email_verification;
 pub mod groups;
+pub mod mail;
 pub mod models;
 pub mod portal_auth;
 pub mod prices;

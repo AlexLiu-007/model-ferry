@@ -3,6 +3,7 @@ use crate::modules::email_verification::dto::{
     EmailCodePurpose, SendEmailCodeRequest, SendEmailCodeResponse,
 };
 use crate::modules::email_verification::repository;
+use crate::modules::mail;
 use crate::modules::portal_auth::error::PortalError;
 use crate::modules::settings::{dto as settings_dto, service as settings_service};
 use crate::modules::tenant_invites::{
@@ -11,16 +12,10 @@ use crate::modules::tenant_invites::{
 use crate::modules::users::{repository as user_repository, validation as user_validation};
 use crate::state::AppState;
 use chrono::Utc;
-use lettre::message::{header::ContentType, Mailbox, Message};
-use lettre::transport::smtp::authentication::Credentials;
-use lettre::transport::smtp::SmtpTransport;
-use lettre::Address;
-use lettre::Transport;
-use mf_config::{Config, SmtpTlsMode};
+use mf_config::Config;
 use sqlx::PgPool;
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::time::Duration;
 
 pub struct EmailVerificationService {
     pool: PgPool,
@@ -123,7 +118,19 @@ impl EmailVerificationService {
         };
 
         if self.config.smtp.is_some() {
-            if let Err(error) = deliver_smtp(Arc::clone(&self.config), email.clone(), code).await {
+            let minutes = repository::CODE_TTL_SECS / 60;
+            let body = format!(
+                "Your Model Ferry verification code is {code}.\n\
+                 It expires in {minutes} minutes. If you did not request this code, ignore this email.\n"
+            );
+            if let Err(error) = mail::send_plain_text(
+                &self.config,
+                vec![email.clone()],
+                "Model Ferry verification code".to_owned(),
+                body,
+            )
+            .await
+            {
                 let _ = repository::delete_code(&self.pool, code_id).await;
                 tracing::error!(
                     error = %mf_obs::redact_credentials(&error),
@@ -148,57 +155,4 @@ impl EmailVerificationService {
             })
         }
     }
-}
-
-async fn deliver_smtp(config: Arc<Config>, to: String, code: String) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || send_smtp(&config, &to, &code))
-        .await
-        .map_err(|error| format!("mail task failed: {error}"))?
-}
-
-fn send_smtp(config: &Config, to: &str, code: &str) -> Result<(), String> {
-    let smtp = config
-        .smtp
-        .as_ref()
-        .ok_or_else(|| "SMTP is not configured".to_owned())?;
-    let from_address: Address = smtp
-        .from
-        .parse()
-        .map_err(|error| format!("invalid SMTP_FROM: {error}"))?;
-    let to_address: Address = to
-        .parse()
-        .map_err(|error| format!("invalid recipient address: {error}"))?;
-    let minutes = repository::CODE_TTL_SECS / 60;
-    let email = Message::builder()
-        .from(Mailbox::new(Some("Model Ferry".to_owned()), from_address))
-        .to(Mailbox::new(None, to_address))
-        .subject("Model Ferry verification code")
-        .header(ContentType::TEXT_PLAIN)
-        .date_now()
-        .body(format!(
-            "Your Model Ferry verification code is {code}.\n\
-             It expires in {minutes} minutes. If you did not request this code, ignore this email.\n"
-        ))
-        .map_err(|error| format!("failed to build email: {error}"))?;
-
-    let builder = match smtp.tls {
-        SmtpTlsMode::Tls => SmtpTransport::relay(&smtp.host),
-        SmtpTlsMode::StartTls => SmtpTransport::starttls_relay(&smtp.host),
-        SmtpTlsMode::None => Ok(SmtpTransport::builder_dangerous(&smtp.host)),
-    }
-    .map_err(|error| format!("failed to configure SMTP transport: {error}"))?;
-    let mut builder = builder
-        .port(smtp.port)
-        .timeout(Some(Duration::from_secs(10)));
-    if let (Some(username), Some(password)) = (&smtp.username, &smtp.password) {
-        builder = builder.credentials(Credentials::new(
-            username.clone(),
-            password.expose().to_owned(),
-        ));
-    }
-    builder
-        .build()
-        .send(&email)
-        .map(|_| ())
-        .map_err(|error| format!("SMTP delivery failed: {error}"))
 }

@@ -16,6 +16,8 @@ pub const DEFAULT_ADMIN_INITIAL_EMAIL: &str = "admin@model-ferry.local";
 pub const DEFAULT_ADMIN_INITIAL_PASSWORD: &str = "model_ferry@123";
 pub const DEFAULT_AUTH_LOGIN_KEY_ID: &str = "v1";
 pub const CHANNEL_SECRET_KEY_BYTES: usize = 32;
+pub const DEFAULT_CHANNEL_KEY_EXPIRY_REMIND_DAYS: u32 = 7;
+pub const DEFAULT_CHANNEL_KEY_EXPIRY_SCAN_INTERVAL_SECS: u64 = 3_600;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -217,6 +219,8 @@ pub struct Config {
     pub portal_public_url: Option<String>,
     pub channel_secret_key: Option<SecretString>,
     pub smtp: Option<SmtpConfig>,
+    pub channel_key_expiry_remind_days: u32,
+    pub channel_key_expiry_scan_interval_secs: u64,
 }
 
 impl Config {
@@ -292,6 +296,22 @@ impl Config {
             optional("SMTP_FROM"),
             optional("SMTP_TLS"),
         )?;
+        let channel_key_expiry_remind_days = match optional("CHANNEL_KEY_EXPIRY_REMIND_DAYS") {
+            None => DEFAULT_CHANNEL_KEY_EXPIRY_REMIND_DAYS,
+            Some(value) => {
+                parse_integer_in_range::<u32>("CHANNEL_KEY_EXPIRY_REMIND_DAYS", &value, 1, 365)?
+            }
+        };
+        let channel_key_expiry_scan_interval_secs =
+            match optional("CHANNEL_KEY_EXPIRY_SCAN_INTERVAL_SECS") {
+                None => DEFAULT_CHANNEL_KEY_EXPIRY_SCAN_INTERVAL_SECS,
+                Some(value) => parse_integer_in_range::<u64>(
+                    "CHANNEL_KEY_EXPIRY_SCAN_INTERVAL_SECS",
+                    &value,
+                    30,
+                    86_400,
+                )?,
+            };
 
         Ok(Self {
             app_env,
@@ -311,6 +331,8 @@ impl Config {
             portal_public_url,
             channel_secret_key,
             smtp,
+            channel_key_expiry_remind_days,
+            channel_key_expiry_scan_interval_secs,
         })
     }
 
@@ -533,6 +555,28 @@ fn parse_admin_initial_password(value: Option<String>) -> Result<SecretString, C
         });
     }
     Ok(SecretString(password))
+}
+
+fn parse_integer_in_range<T>(
+    name: &'static str,
+    value: &str,
+    min: T,
+    max: T,
+) -> Result<T, ConfigError>
+where
+    T: FromStr + PartialOrd,
+{
+    let parsed: T = value.parse().map_err(|_| ConfigError::Invalid {
+        name,
+        reason: "expected an integer",
+    })?;
+    if parsed < min || parsed > max {
+        return Err(ConfigError::Invalid {
+            name,
+            reason: "value is out of allowed range",
+        });
+    }
+    Ok(parsed)
 }
 
 fn parse_positive_integer<T>(name: &'static str, value: &str) -> Result<T, ConfigError>
@@ -800,6 +844,45 @@ mod tests {
             .expect_err("production requires smtp")
             .to_string()
             .contains("SMTP_HOST"));
+    }
+
+    #[test]
+    fn channel_key_expiry_configuration_defaults_bounds_and_rejects_invalid_values() {
+        let config = load(&base_entries(Some(JWT_SECRET_VALUE))).expect("defaults load");
+        assert_eq!(
+            config.channel_key_expiry_remind_days,
+            DEFAULT_CHANNEL_KEY_EXPIRY_REMIND_DAYS
+        );
+        assert_eq!(
+            config.channel_key_expiry_scan_interval_secs,
+            DEFAULT_CHANNEL_KEY_EXPIRY_SCAN_INTERVAL_SECS
+        );
+
+        for (days, interval) in [("1", "30"), ("365", "86400")] {
+            let mut entries = base_entries(Some(JWT_SECRET_VALUE));
+            entries.push(("CHANNEL_KEY_EXPIRY_REMIND_DAYS", days.to_owned()));
+            entries.push(("CHANNEL_KEY_EXPIRY_SCAN_INTERVAL_SECS", interval.to_owned()));
+            let config = load(&entries).expect("boundary values load");
+            assert_eq!(config.channel_key_expiry_remind_days.to_string(), days);
+            assert_eq!(
+                config.channel_key_expiry_scan_interval_secs.to_string(),
+                interval
+            );
+        }
+
+        for (name, value) in [
+            ("CHANNEL_KEY_EXPIRY_REMIND_DAYS", "0"),
+            ("CHANNEL_KEY_EXPIRY_REMIND_DAYS", "366"),
+            ("CHANNEL_KEY_EXPIRY_REMIND_DAYS", "abc"),
+            ("CHANNEL_KEY_EXPIRY_SCAN_INTERVAL_SECS", "29"),
+            ("CHANNEL_KEY_EXPIRY_SCAN_INTERVAL_SECS", "86401"),
+            ("CHANNEL_KEY_EXPIRY_SCAN_INTERVAL_SECS", "abc"),
+        ] {
+            let mut entries = base_entries(Some(JWT_SECRET_VALUE));
+            entries.push((name, value.to_owned()));
+            let error = load(&entries).expect_err("invalid expiry configuration rejected");
+            assert!(error.to_string().contains(name), "{error}");
+        }
     }
 
     #[test]

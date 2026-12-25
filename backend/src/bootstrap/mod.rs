@@ -1,13 +1,14 @@
 pub mod cli;
 pub mod server;
 
+use crate::modules::channel_expiry;
 use anyhow::Context;
 use cli::Command;
 use mf_config::Config;
 use mf_store::DbPools;
 use std::time::Duration;
 use tokio::net::TcpListener;
-use tracing::info;
+use tracing::{error, info};
 
 pub async fn run() -> anyhow::Result<()> {
     match dotenvy::dotenv() {
@@ -27,6 +28,7 @@ pub async fn run() -> anyhow::Result<()> {
     match command {
         Command::Serve => run_serve(config, pools).await,
         Command::Migrate => run_migrate(pools).await,
+        Command::NotifyExpiry => run_notify_expiry(config, pools).await,
     }
 }
 
@@ -39,6 +41,11 @@ pub async fn run_serve(config: Config, pools: DbPools) -> anyhow::Result<()> {
         .await
         .map_err(anyhow::Error::new)
         .context("failed to initialize super administrator")?;
+    if config.smtp.is_some() {
+        spawn_expiry_scanner(pools.clone(), config.clone());
+    } else {
+        info!("channel key expiry background scan disabled: SMTP is not configured");
+    }
     let shutdown_timeout = Duration::from_secs(config.shutdown_timeout_secs);
     let listener = TcpListener::bind(config.http_addr)
         .await
@@ -58,6 +65,33 @@ pub async fn run_migrate(pools: DbPools) -> anyhow::Result<()> {
     mf_store::run_migrations(pools.writer()).await?;
     info!("migrations applied");
     Ok(())
+}
+
+pub async fn run_notify_expiry(config: Config, pools: DbPools) -> anyhow::Result<()> {
+    channel_expiry::scan_and_notify(&pools, &config, chrono::Utc::now())
+        .await
+        .map_err(anyhow::Error::msg)?;
+    Ok(())
+}
+
+fn spawn_expiry_scanner(pools: DbPools, config: Config) {
+    let interval_secs = config.channel_key_expiry_scan_interval_secs;
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_secs(interval_secs));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            ticker.tick().await;
+            if let Err(error) =
+                channel_expiry::scan_and_notify(&pools, &config, chrono::Utc::now()).await
+            {
+                error!(
+                    error = %mf_obs::redact_credentials(&error),
+                    "channel key expiry background scan failed"
+                );
+            }
+        }
+    });
+    info!(interval_secs, "channel key expiry background scan started");
 }
 
 pub fn report_fatal(error: &anyhow::Error) {
