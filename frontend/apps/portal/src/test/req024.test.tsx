@@ -181,7 +181,7 @@ it('创建 Key 时选择模型，请求体携带 allowed_models 且列表展示�
     target: { value: 'scoped-key' }
   });
   expect(
-    screen.getAllByText('不选择表示可访问全部模型').length
+    screen.getAllByText('不选择任何模型时，该 Key 将无法访问任何模型').length
   ).toBeGreaterThan(0);
   await chooseOption('gpt-4o');
   await chooseOption('claude-3.5');
@@ -209,7 +209,7 @@ it('创建 Key 时选择模型，请求体携带 allowed_models 且列表展示�
   ).toBeInTheDocument();
 });
 
-it('创建 Key 时不选择模型，请求体 allowed_models 为空数组且列表展示全部模型', async () => {
+it('创建 Key 时不选择模型，请求体 allowed_models 为空数组且列表展示无法访问任何模型', async () => {
   const { requests } = setupBackend([]);
   window.localStorage.setItem('mf_portal_token', 'owner-token');
 
@@ -220,7 +220,7 @@ it('创建 Key 时不选择模型，请求体 allowed_models 为空数组且列�
 
   fireEvent.click(screen.getByRole('button', { name: /创建 Key/ }));
   fireEvent.change(await screen.findByLabelText('Key 名称'), {
-    target: { value: 'all-models' }
+    target: { value: 'no-models' }
   });
   fireEvent.click(screen.getByRole('button', { name: /^创\s*建$/ }));
 
@@ -230,7 +230,7 @@ it('创建 Key 时不选择模型，请求体 allowed_models 为空数组且列�
       request.url === '/api/portal/v1/keys' && request.method === 'POST'
   );
   expect(createRequest?.body).toEqual({
-    name: 'all-models',
+    name: 'no-models',
     allowed_models: []
   });
 
@@ -238,10 +238,10 @@ it('创建 Key 时不选择模型，请求体 allowed_models 为空数组且列�
   await waitFor(() =>
     expect(screen.queryByText('API Key 已创建')).not.toBeInTheDocument()
   );
-  const row = (await screen.findByText('all-models')).closest('tr');
+  const row = (await screen.findByText('no-models')).closest('tr');
   expect(row).not.toBeNull();
   expect(
-    within(row as HTMLElement).getByText('全部模型')
+    within(row as HTMLElement).getByText('无法访问任何模型')
   ).toBeInTheDocument();
 });
 
@@ -263,6 +263,10 @@ it('编辑 Key 回显当前模型，保存提交 name 与 allowed_models 并刷�
   );
   const dialog = await screen.findByRole('dialog');
   expect(within(dialog).getByText('编辑 Key')).toBeInTheDocument();
+  expect(
+    within(dialog).getAllByText('不选择任何模型时，该 Key 将无法访问任何模型')
+      .length
+  ).toBeGreaterThan(0);
   expect(within(dialog).getByLabelText('Key 名称')).toHaveValue('scoped-key');
   await waitFor(() =>
     expect(within(dialog).getByText('gpt-4o')).toBeInTheDocument()

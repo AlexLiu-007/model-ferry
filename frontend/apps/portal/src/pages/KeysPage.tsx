@@ -254,14 +254,14 @@ function CreateKeyModal({
           <Form.Item
             label="可访问模型"
             name="allowed_models"
-            extra="不选择表示可访问全部模型"
+            extra="不选择任何模型时，该 Key 将无法访问任何模型"
           >
             <Select
               mode="multiple"
               allowClear
               showSearch
               optionFilterProp="label"
-              placeholder="不选择表示可访问全部模型"
+              placeholder="不选择任何模型时，该 Key 将无法访问任何模型"
               aria-label="可访问模型"
               options={(modelsQuery.data?.items ?? []).map((model) => ({
                 label: model.name,
@@ -510,14 +510,14 @@ function EditKeyModal({
         <Form.Item
           label="可访问模型"
           name="allowed_models"
-          extra="不选择表示可访问全部模型"
+          extra="不选择任何模型时，该 Key 将无法访问任何模型"
         >
           <Select
             mode="multiple"
             allowClear
             showSearch
             optionFilterProp="label"
-            placeholder="不选择表示可访问全部模型"
+            placeholder="不选择任何模型时，该 Key 将无法访问任何模型"
             aria-label="可访问模型"
             options={(modelsQuery.data?.items ?? []).map((model) => ({
               label: model.name,
@@ -653,7 +653,7 @@ export function KeysPage() {
       key: 'allowed_models',
       render: (value: string[]) =>
         value.length === 0 ? (
-          <Text type="secondary">全部模型</Text>
+          <Text type="secondary">无法访问任何模型</Text>
         ) : (
           <Space size={[4, 4]} wrap>
             {value.map((name) => (
