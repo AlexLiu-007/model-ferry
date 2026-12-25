@@ -10,6 +10,8 @@ pub struct KeySummary {
     pub key_prefix: String,
     pub status: String,
     pub allowed_models: Vec<String>,
+    pub rpm_limit: Option<i64>,
+    pub tpm_limit: Option<i64>,
     pub created_by: Uuid,
     pub created_by_name: String,
     pub assigned_user_id: Option<Uuid>,
@@ -29,6 +31,8 @@ pub struct KeyCreatedRow {
     pub key_prefix: String,
     pub status: String,
     pub allowed_models: Vec<String>,
+    pub rpm_limit: Option<i64>,
+    pub tpm_limit: Option<i64>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -41,10 +45,13 @@ pub struct KeyState {
     pub key_prefix: String,
     pub status: String,
     pub allowed_models: Vec<String>,
+    pub rpm_limit: Option<i64>,
+    pub tpm_limit: Option<i64>,
     pub disabled_at: Option<DateTime<Utc>>,
 }
 
 const SUMMARY_SELECT: &str = "SELECT k.id, k.name, k.key_prefix, k.status, k.allowed_models, \
+            k.rpm_limit, k.tpm_limit, \
             k.created_by, creator.display_name AS created_by_name, k.assigned_user_id, \
             assignee.display_name AS assigned_user_name, k.last_used_at, \
             k.created_at, k.updated_at \
@@ -52,8 +59,8 @@ const SUMMARY_SELECT: &str = "SELECT k.id, k.name, k.key_prefix, k.status, k.all
      JOIN users creator ON creator.id = k.created_by \
      LEFT JOIN users assignee ON assignee.id = k.assigned_user_id";
 
-const KEY_STATE_COLUMNS: &str =
-    "id, created_by, assigned_user_id, name, key_prefix, status, allowed_models, disabled_at";
+const KEY_STATE_COLUMNS: &str = "id, created_by, assigned_user_id, name, key_prefix, status, \
+    allowed_models, rpm_limit, tpm_limit, disabled_at";
 
 pub async fn lock_tenant(
     connection: &mut PgConnection,
@@ -176,12 +183,14 @@ pub async fn insert_key(
     key_hash: &[u8],
     key_prefix: &str,
     allowed_models: &[String],
+    rpm_limit: Option<i64>,
+    tpm_limit: Option<i64>,
 ) -> Result<KeyCreatedRow, sqlx::Error> {
     sqlx::query_as::<_, KeyCreatedRow>(
         "INSERT INTO virtual_keys \
-         (tenant_id, created_by, assigned_user_id, name, key_hash, key_prefix, status, allowed_models) \
-         VALUES ($1, $2, $3, $4, $5, $6, 'active', $7) \
-         RETURNING id, tenant_id, created_by, assigned_user_id, name, key_prefix, status, allowed_models, created_at",
+         (tenant_id, created_by, assigned_user_id, name, key_hash, key_prefix, status, allowed_models, rpm_limit, tpm_limit) \
+         VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9) \
+         RETURNING id, tenant_id, created_by, assigned_user_id, name, key_prefix, status, allowed_models, rpm_limit, tpm_limit, created_at",
     )
     .bind(tenant_id)
     .bind(created_by)
@@ -190,10 +199,13 @@ pub async fn insert_key(
     .bind(key_hash)
     .bind(key_prefix)
     .bind(allowed_models)
+    .bind(rpm_limit)
+    .bind(tpm_limit)
     .fetch_one(connection)
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn update_key(
     connection: &mut PgConnection,
     key_id: Uuid,
@@ -202,11 +214,13 @@ pub async fn update_key(
     assigned_user_id: Option<Uuid>,
     disabled_at: Option<DateTime<Utc>>,
     allowed_models: &[String],
+    rpm_limit: Option<i64>,
+    tpm_limit: Option<i64>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE virtual_keys \
          SET name = $2, status = $3, assigned_user_id = $4, disabled_at = $5, \
-             allowed_models = $6, updated_at = now() \
+             allowed_models = $6, rpm_limit = $7, tpm_limit = $8, updated_at = now() \
          WHERE id = $1",
     )
     .bind(key_id)
@@ -215,6 +229,8 @@ pub async fn update_key(
     .bind(assigned_user_id)
     .bind(disabled_at)
     .bind(allowed_models)
+    .bind(rpm_limit)
+    .bind(tpm_limit)
     .execute(connection)
     .await
     .map(|_| ())

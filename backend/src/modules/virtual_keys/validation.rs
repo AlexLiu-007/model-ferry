@@ -12,6 +12,8 @@ pub const KEY_PREFIX_CHARS: usize = 12;
 pub const MAX_NAME_CHARS: usize = 64;
 pub const MAX_KEYS_PER_TENANT: i64 = 100;
 pub const MAX_ALLOWED_MODELS: usize = 100;
+pub const MAX_RPM_LIMIT: i64 = 1_000_000;
+pub const MAX_TPM_LIMIT: i64 = 1_000_000_000;
 
 pub const STATUS_ACTIVE: &str = "active";
 pub const STATUS_DISABLED: &str = "disabled";
@@ -47,6 +49,14 @@ pub fn key_limit_reached(existing: i64) -> bool {
 
 pub fn can_assign(role: &str) -> bool {
     role == ROLE_OWNER
+}
+
+pub fn rpm_limit_is_valid(value: i64) -> bool {
+    (1..=MAX_RPM_LIMIT).contains(&value)
+}
+
+pub fn tpm_limit_is_valid(value: i64) -> bool {
+    (1..=MAX_TPM_LIMIT).contains(&value)
 }
 
 pub fn visible_to(
@@ -180,6 +190,21 @@ mod tests {
         assert!(!visible_to("member", member, other, None));
         assert!(!visible_to("member", member, other, Some(owner)));
         assert!(!can_manage("member", member, other));
+    }
+
+    #[test]
+    fn rate_limit_boundaries() {
+        assert!(!rpm_limit_is_valid(0));
+        assert!(rpm_limit_is_valid(1));
+        assert!(rpm_limit_is_valid(MAX_RPM_LIMIT));
+        assert!(!rpm_limit_is_valid(MAX_RPM_LIMIT + 1));
+        assert!(!rpm_limit_is_valid(-1));
+
+        assert!(!tpm_limit_is_valid(0));
+        assert!(tpm_limit_is_valid(1));
+        assert!(tpm_limit_is_valid(MAX_TPM_LIMIT));
+        assert!(!tpm_limit_is_valid(MAX_TPM_LIMIT + 1));
+        assert!(!tpm_limit_is_valid(-1));
     }
 
     #[test]

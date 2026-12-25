@@ -12,6 +12,8 @@ export interface KeySummary {
   assigned_user_id: string | null;
   assigned_user_name: string | null;
   allowed_models: string[];
+  rpm_limit: number | null;
+  tpm_limit: number | null;
   last_used_at: string | null;
   created_at: string;
   updated_at: string;
@@ -41,6 +43,8 @@ export interface CreatedKey {
   created_by: string;
   assigned_user_id: string | null;
   allowed_models: string[];
+  rpm_limit: number | null;
+  tpm_limit: number | null;
   created_at: string;
 }
 
@@ -52,6 +56,8 @@ export interface CreateKeyInput {
   name: string;
   assigned_user_id?: string;
   allowed_models?: string[];
+  rpm_limit?: number | null;
+  tpm_limit?: number | null;
 }
 
 export interface UpdateKeyInput {
@@ -59,6 +65,8 @@ export interface UpdateKeyInput {
   status?: KeyStatus;
   assigned_user_id?: string | null;
   allowed_models?: string[];
+  rpm_limit?: number | null;
+  tpm_limit?: number | null;
 }
 
 const KEYS_PATH = '/api/portal/v1/keys';

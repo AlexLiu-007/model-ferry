@@ -86,6 +86,8 @@ const ownerKey: KeySummary = {
   assigned_user_id: 'u-member',
   assigned_user_name: 'Member',
   allowed_models: [],
+  rpm_limit: null,
+  tpm_limit: null,
   last_used_at: null,
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
@@ -101,6 +103,8 @@ const memberKey: KeySummary = {
   assigned_user_id: null,
   assigned_user_name: null,
   allowed_models: [],
+  rpm_limit: null,
+  tpm_limit: null,
   last_used_at: null,
   created_at: '2026-12-25T02:00:00Z',
   updated_at: '2026-12-25T02:00:00Z'
@@ -167,6 +171,8 @@ it('创建成功后在同一弹窗展示一次性密钥并可复制，关闭后�
             created_by: 'u-owner',
             assigned_user_id: null,
             allowed_models: [],
+            rpm_limit: null,
+            tpm_limit: null,
             created_at: '2026-12-25T03:00:00Z'
           },
           201
