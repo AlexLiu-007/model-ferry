@@ -1,3 +1,4 @@
+use crate::modules::channels::auth::AuthConfigInput;
 use crate::modules::channels::keys::ChannelKeySummary;
 use crate::modules::channels::repository::ChannelSummary;
 use chrono::{DateTime, Utc};
@@ -24,6 +25,10 @@ pub struct CreateChannelRequest {
     pub status: Option<String>,
     #[serde(default)]
     pub remark: Option<String>,
+    #[serde(default)]
+    pub auth_config: Option<AuthConfigInput>,
+    #[serde(default)]
+    pub initial_secret: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -41,6 +46,8 @@ pub struct UpdateChannelRequest {
     pub status: Option<String>,
     #[serde(default)]
     pub remark: Option<String>,
+    #[serde(default)]
+    pub auth_config: Option<AuthConfigInput>,
 }
 
 impl UpdateChannelRequest {
@@ -51,6 +58,7 @@ impl UpdateChannelRequest {
             || self.weight.is_some()
             || self.status.is_some()
             || self.remark.is_some()
+            || self.auth_config.is_some()
     }
 }
 
@@ -164,5 +172,34 @@ mod tests {
             .expect("empty object")
             .has_fields());
         assert!(serde_json::from_str::<UpdateChannelKeyRequest>(r#"{"unknown":1}"#).is_err());
+    }
+
+    #[test]
+    fn channel_requests_accept_auth_config_and_initial_secret() {
+        let provider_id = Uuid::nil();
+        let create: CreateChannelRequest = serde_json::from_str(&format!(
+            r#"{{"provider_id":"{provider_id}","name":"main","base_url":"https://api.example.com","auth_config":{{"auth_type":"bearer","auth_header_name":"Authorization","auth_value_prefix":"Bearer "}},"initial_secret":"sk-test-12345678"}}"#
+        ))
+        .expect("create channel");
+        let auth = create.auth_config.expect("auth config");
+        assert_eq!(auth.auth_type.as_deref(), Some("bearer"));
+        assert_eq!(create.initial_secret.as_deref(), Some("sk-test-12345678"));
+
+        let create_without_auth: CreateChannelRequest = serde_json::from_str(&format!(
+            r#"{{"provider_id":"{provider_id}","name":"main","base_url":"https://api.example.com"}}"#
+        ))
+        .expect("create channel defaults");
+        assert!(create_without_auth.auth_config.is_none());
+        assert!(create_without_auth.initial_secret.is_none());
+
+        let update: UpdateChannelRequest = serde_json::from_str(
+            r#"{"auth_config":{"auth_type":"query","auth_query_name":"key"}}"#,
+        )
+        .expect("update auth only");
+        assert!(update.has_fields());
+        assert!(serde_json::from_str::<CreateChannelRequest>(&format!(
+            r#"{{"provider_id":"{provider_id}","name":"main","base_url":"https://api.example.com","auth_config":{{"extra":[]}}}}"#
+        ))
+        .is_err());
     }
 }

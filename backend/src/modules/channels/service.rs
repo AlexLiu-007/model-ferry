@@ -1,8 +1,11 @@
 use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
+use crate::modules::channels::auth;
+use crate::modules::channels::crypto::{self, KEY_BYTES};
 use crate::modules::channels::dto::{
     ChannelListResponse, ChannelTestResponse, CreateChannelRequest, ListChannelsQuery,
     UpdateChannelRequest, CHANNEL_TEST_MESSAGE,
 };
+use crate::modules::channels::keys::{insert_key, NewChannelKey};
 use crate::modules::channels::repository::{self, ChannelSummary, ChannelUpdate, NewChannel};
 use crate::modules::channels::validation;
 use crate::modules::common::{is_foreign_key_violation, is_unique_violation, DomainError};
@@ -14,15 +17,19 @@ use uuid::Uuid;
 
 const DEFAULT_STATUS: &str = "active";
 const DEFAULT_WEIGHT: i64 = 1;
+const INITIAL_KEY_LABEL: &str = "default";
+const INITIAL_KEY_PRIORITY_GROUP: &str = "primary";
 
 pub struct ChannelsService {
     pool: PgPool,
+    key: [u8; KEY_BYTES],
 }
 
 impl ChannelsService {
     pub fn new(state: &AppState) -> Self {
         Self {
             pool: state.db.writer().clone(),
+            key: *state.channel_key,
         }
     }
 
@@ -126,6 +133,24 @@ impl ChannelsService {
         if !validation::remark_is_valid(&remark) {
             return Err(DomainError::InvalidRequest);
         }
+        let requested_auth = request
+            .auth_config
+            .as_ref()
+            .map(auth::validate)
+            .transpose()
+            .map_err(|_| DomainError::InvalidRequest)?;
+        let initial_key = match request.initial_secret.as_deref() {
+            Some(secret) => {
+                if !validation::secret_is_valid(secret) {
+                    return Err(DomainError::InvalidRequest);
+                }
+                let secret = secret.trim();
+                let ciphertext =
+                    crypto::encrypt_secret(&self.key, secret).map_err(DomainError::internal)?;
+                Some((ciphertext, crypto::secret_last4(secret)))
+            }
+            None => None,
+        };
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
         if !repository::provider_exists(&mut transaction, request.provider_id)
             .await
@@ -133,6 +158,13 @@ impl ChannelsService {
         {
             return Err(DomainError::InvalidRequest);
         }
+        let auth_config = match requested_auth {
+            Some(auth_config) => auth_config,
+            None => repository::provider_auth(&mut transaction, request.provider_id)
+                .await
+                .map_err(DomainError::internal)?
+                .ok_or(DomainError::InvalidRequest)?,
+        };
         if repository::name_exists_for_other_channel(
             &mut transaction,
             request.provider_id,
@@ -153,6 +185,7 @@ impl ChannelsService {
                 weight: weight as i32,
                 status: &status,
                 remark: &remark,
+                auth: &auth_config,
             },
         )
         .await
@@ -163,6 +196,26 @@ impl ChannelsService {
                 return Err(DomainError::InvalidRequest)
             }
             Err(error) => return Err(DomainError::internal(error)),
+        };
+        let initial_key = match initial_key {
+            Some((ciphertext, last4)) => Some(
+                insert_key(
+                    &mut transaction,
+                    &NewChannelKey {
+                        channel_id,
+                        label: INITIAL_KEY_LABEL,
+                        secret_ciphertext: &ciphertext,
+                        secret_last4: &last4,
+                        priority_group: INITIAL_KEY_PRIORITY_GROUP,
+                        weight: 1,
+                        status: DEFAULT_STATUS,
+                        expires_at: None,
+                    },
+                )
+                .await
+                .map_err(DomainError::internal)?,
+            ),
+            None => None,
         };
         let created = repository::find_channel(&mut transaction, channel_id)
             .await
@@ -186,6 +239,26 @@ impl ChannelsService {
         insert_audit_on(&mut transaction, &audit)
             .await
             .map_err(DomainError::internal)?;
+        if let Some(created_key) = &initial_key {
+            let key_audit = AuditEntry {
+                actor_type: "admin",
+                actor_id: Some(actor_id),
+                action: "channel_key_created",
+                target_type: "channel_key",
+                target_id: Some(created_key.id.to_string()),
+                detail: json!({
+                    "channel_id": created_key.channel_id,
+                    "label": &created_key.label,
+                    "secret_last4": &created_key.secret_last4,
+                    "priority_group": &created_key.priority_group,
+                }),
+                request_id: Some(request_id),
+                ip_address: client_ip,
+            };
+            insert_audit_on(&mut transaction, &key_audit)
+                .await
+                .map_err(DomainError::internal)?;
+        }
         transaction.commit().await.map_err(DomainError::internal)?;
         Ok(created)
     }
@@ -226,6 +299,12 @@ impl ChannelsService {
                 return Err(DomainError::InvalidRequest);
             }
         }
+        let auth_config = request
+            .auth_config
+            .as_ref()
+            .map(auth::validate)
+            .transpose()
+            .map_err(|_| DomainError::InvalidRequest)?;
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
         if !repository::lock_channel(&mut transaction, target_id)
             .await
@@ -267,6 +346,7 @@ impl ChannelsService {
                 weight: request.weight.map(|value| value as i32),
                 status: request.status.as_deref(),
                 remark: request.remark.as_deref(),
+                auth: auth_config.as_ref(),
             },
         )
         .await
@@ -300,6 +380,9 @@ impl ChannelsService {
         }
         if request.remark.is_some() {
             changed_fields.push("remark");
+        }
+        if auth_config.is_some() {
+            changed_fields.push("auth_config");
         }
         let audit = AuditEntry {
             actor_type: "admin",
