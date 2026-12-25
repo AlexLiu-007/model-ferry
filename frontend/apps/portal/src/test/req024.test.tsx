@@ -69,6 +69,8 @@ const makeKey = (overrides: Partial<KeySummary> = {}): KeySummary => ({
   assigned_user_id: null,
   assigned_user_name: null,
   allowed_models: [],
+  rpm_limit: null,
+  tpm_limit: null,
   last_used_at: null,
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z',
@@ -281,7 +283,9 @@ it('编辑 Key 回显当前模型，保存提交 name 与 allowed_models 并刷�
   );
   expect(patchRequest?.body).toEqual({
     name: 'renamed-key',
-    allowed_models: ['claude-3.5']
+    allowed_models: ['claude-3.5'],
+    rpm_limit: null,
+    tpm_limit: null
   });
 
   const updatedRow = (await screen.findByText('renamed-key')).closest('tr');

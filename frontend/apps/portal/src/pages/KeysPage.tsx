@@ -65,10 +65,50 @@ const copySecret = async (secret: string): Promise<void> => {
   await navigator.clipboard.writeText(secret);
 };
 
+const RPM_LIMIT_MAX = 1_000_000;
+const TPM_LIMIT_MAX = 1_000_000_000;
+
+const parseRateLimit = (text: string | undefined, max: number): number | null => {
+  const trimmed = (text ?? '').trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return null;
+  }
+  const value = Number(trimmed);
+  if (!Number.isSafeInteger(value) || value <= 0 || value > max) {
+    return null;
+  }
+  return value;
+};
+
+const createRateLimitValidator =
+  (label: string, max: number) =>
+  (_rule: unknown, value: string | undefined): Promise<void> => {
+    const trimmed = (value ?? '').trim();
+    if (trimmed === '' || parseRateLimit(trimmed, max) !== null) {
+      return Promise.resolve();
+    }
+    return Promise.reject(
+      new Error(`${label} 限额必须为 1~${max} 的正整数`)
+    );
+  };
+
+const parseRateLimitInput = (
+  text: string | undefined,
+  max: number
+): number | null | undefined => {
+  const trimmed = (text ?? '').trim();
+  if (trimmed === '') {
+    return null;
+  }
+  return parseRateLimit(trimmed, max) ?? undefined;
+};
+
 interface CreateKeyFormValues {
   name: string;
   assigned_user_id?: string;
   allowed_models?: string[];
+  rpm_limit_input?: string;
+  tpm_limit_input?: string;
 }
 
 function CreateKeyModal({
@@ -105,12 +145,25 @@ function CreateKeyModal({
 
   const handleSubmit = async (values: CreateKeyFormValues) => {
     try {
+      const rpmLimit = parseRateLimitInput(
+        values.rpm_limit_input,
+        RPM_LIMIT_MAX
+      );
+      const tpmLimit = parseRateLimitInput(
+        values.tpm_limit_input,
+        TPM_LIMIT_MAX
+      );
+      if (rpmLimit === undefined || tpmLimit === undefined) {
+        return;
+      }
       const result = await createMutation.mutateAsync({
         name: values.name.trim(),
         allowed_models: values.allowed_models ?? [],
         ...(isOwner && values.assigned_user_id
           ? { assigned_user_id: values.assigned_user_id }
-          : {})
+          : {}),
+        ...(isOwner && rpmLimit !== null ? { rpm_limit: rpmLimit } : {}),
+        ...(isOwner && tpmLimit !== null ? { tpm_limit: tpmLimit } : {})
       });
       setCreated(result);
       setCopied(false);
@@ -217,14 +270,46 @@ function CreateKeyModal({
             />
           </Form.Item>
           {isOwner && (
-            <Form.Item label="分配给成员（可选）" name="assigned_user_id">
-              <Select
-                allowClear
-                placeholder="不分配"
-                aria-label="分配给成员"
-                options={memberOptions(members)}
-              />
-            </Form.Item>
+            <>
+              <Form.Item label="分配给成员（可选）" name="assigned_user_id">
+                <Select
+                  allowClear
+                  placeholder="不分配"
+                  aria-label="分配给成员"
+                  options={memberOptions(members)}
+                />
+              </Form.Item>
+              <Form.Item
+                label="RPM 限额（次/分钟，可选）"
+                name="rpm_limit_input"
+                rules={[
+                  {
+                    validator: createRateLimitValidator('RPM', RPM_LIMIT_MAX)
+                  }
+                ]}
+              >
+                <Input
+                  autoComplete="off"
+                  placeholder="不填表示不限额"
+                  aria-label="RPM 限额（次/分钟，可选）"
+                />
+              </Form.Item>
+              <Form.Item
+                label="TPM 限额（Token/分钟，可选）"
+                name="tpm_limit_input"
+                rules={[
+                  {
+                    validator: createRateLimitValidator('TPM', TPM_LIMIT_MAX)
+                  }
+                ]}
+              >
+                <Input
+                  autoComplete="off"
+                  placeholder="不填表示不限额"
+                  aria-label="TPM 限额（Token/分钟，可选）"
+                />
+              </Form.Item>
+            </>
           )}
         </Form>
       )}
@@ -301,13 +386,17 @@ function AssignKeyModal({
 interface EditKeyFormValues {
   name: string;
   allowed_models?: string[];
+  rpm_limit_input?: string;
+  tpm_limit_input?: string;
 }
 
 function EditKeyModal({
   record,
+  isOwner,
   onClose
 }: {
   record: KeySummary | null;
+  isOwner: boolean;
   onClose: () => void;
 }) {
   const { notification } = App.useApp();
@@ -321,10 +410,22 @@ function EditKeyModal({
   });
 
   const editMutation = useMutation({
-    mutationFn: (input: { id: string; name: string; allowed_models: string[] }) =>
+    mutationFn: (input: {
+      id: string;
+      name: string;
+      allowed_models: string[];
+      rpm_limit?: number | null;
+      tpm_limit?: number | null;
+    }) =>
       updateKey(input.id, {
         name: input.name,
-        allowed_models: input.allowed_models
+        allowed_models: input.allowed_models,
+        ...(isOwner
+          ? {
+              rpm_limit: input.rpm_limit ?? null,
+              tpm_limit: input.tpm_limit ?? null
+            }
+          : {})
       })
   });
 
@@ -332,11 +433,23 @@ function EditKeyModal({
     if (!record) {
       return;
     }
+    const rpmLimit = isOwner
+      ? parseRateLimitInput(values.rpm_limit_input, RPM_LIMIT_MAX)
+      : null;
+    const tpmLimit = isOwner
+      ? parseRateLimitInput(values.tpm_limit_input, TPM_LIMIT_MAX)
+      : null;
+    if (rpmLimit === undefined || tpmLimit === undefined) {
+      return;
+    }
     try {
       await editMutation.mutateAsync({
         id: record.id,
         name: values.name.trim(),
-        allowed_models: values.allowed_models ?? []
+        allowed_models: values.allowed_models ?? [],
+        ...(isOwner
+          ? { rpm_limit: rpmLimit, tpm_limit: tpmLimit }
+          : {})
       });
       notification.success({ message: 'Key 已更新' });
       await queryClient.invalidateQueries({ queryKey: ['portal-keys'] });
@@ -364,7 +477,19 @@ function EditKeyModal({
         preserve={false}
         initialValues={{
           name: record?.name ?? '',
-          allowed_models: record?.allowed_models ?? []
+          allowed_models: record?.allowed_models ?? [],
+          rpm_limit_input:
+            isOwner &&
+            record?.rpm_limit !== null &&
+            record?.rpm_limit !== undefined
+              ? String(record.rpm_limit)
+              : '',
+          tpm_limit_input:
+            isOwner &&
+            record?.tpm_limit !== null &&
+            record?.tpm_limit !== undefined
+              ? String(record.tpm_limit)
+              : ''
         }}
         onFinish={handleSubmit}
       >
@@ -400,6 +525,36 @@ function EditKeyModal({
             }))}
           />
         </Form.Item>
+        {isOwner && (
+          <>
+            <Form.Item
+              label="RPM 限额（次/分钟，可选）"
+              name="rpm_limit_input"
+              rules={[
+                { validator: createRateLimitValidator('RPM', RPM_LIMIT_MAX) }
+              ]}
+            >
+              <Input
+                autoComplete="off"
+                placeholder="不填表示不限额"
+                aria-label="RPM 限额（次/分钟，可选）"
+              />
+            </Form.Item>
+            <Form.Item
+              label="TPM 限额（Token/分钟，可选）"
+              name="tpm_limit_input"
+              rules={[
+                { validator: createRateLimitValidator('TPM', TPM_LIMIT_MAX) }
+              ]}
+            >
+              <Input
+                autoComplete="off"
+                placeholder="不填表示不限额"
+                aria-label="TPM 限额（Token/分钟，可选）"
+              />
+            </Form.Item>
+          </>
+        )}
       </Form>
     </Modal>
   );
@@ -513,6 +668,20 @@ export function KeysPage() {
       dataIndex: 'assigned_user_name',
       key: 'assigned_user_name',
       render: (value: string | null) => value ?? '—'
+    },
+    {
+      title: '速率限制',
+      key: 'rate_limit',
+      render: (_, record) => {
+        if (record.rpm_limit === null && record.tpm_limit === null) {
+          return <Text type="secondary">不限额</Text>;
+        }
+        return (
+          <Text>
+            RPM {record.rpm_limit ?? '不限'} · TPM {record.tpm_limit ?? '不限'}
+          </Text>
+        );
+      }
     },
     {
       title: '最近使用',
@@ -681,6 +850,7 @@ export function KeysPage() {
       <EditKeyModal
         key={editing?.id ?? 'edit-none'}
         record={editing}
+        isOwner={isOwner}
         onClose={() => setEditing(null)}
       />
     </PageContainer>

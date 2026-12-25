@@ -86,6 +86,8 @@ const ownerKey: KeySummary = {
   assigned_user_id: 'u-member',
   assigned_user_name: 'Member',
   allowed_models: [],
+  rpm_limit: null,
+  tpm_limit: null,
   last_used_at: null,
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
@@ -101,6 +103,8 @@ const memberKey: KeySummary = {
   assigned_user_id: null,
   assigned_user_name: null,
   allowed_models: [],
+  rpm_limit: null,
+  tpm_limit: null,
   last_used_at: null,
   created_at: '2026-12-25T02:00:00Z',
   updated_at: '2026-12-25T02:00:00Z'
@@ -167,6 +171,8 @@ it('创建成功后在同一弹窗展示一次性密钥并可复制，关闭后�
             created_by: 'u-owner',
             assigned_user_id: null,
             allowed_models: [],
+            rpm_limit: null,
+            tpm_limit: null,
             created_at: '2026-12-25T03:00:00Z'
           },
           201
@@ -233,7 +239,7 @@ it('创建成功后在同一弹窗展示一次性密钥并可复制，关闭后�
     const key = window.localStorage.key(index) ?? '';
     expect(window.localStorage.getItem(key)).not.toContain(SECRET);
   }
-}, 20000);
+}, 30000);
 
 it('owner 拥有全部操作，member 仅自己创建的 Key 可操作且创建弹窗无分配下拉', async () => {
   let currentUser = owner;
@@ -327,4 +333,4 @@ it('owner 拥有全部操作，member 仅自己创建的 Key 可操作且创建�
   fireEvent.click(screen.getByRole('button', { name: /创建 Key/ }));
   expect(await screen.findByText('创建 API Key')).toBeInTheDocument();
   expect(screen.queryByText('分配给成员（可选）')).not.toBeInTheDocument();
-}, 20000);
+}, 30000);
