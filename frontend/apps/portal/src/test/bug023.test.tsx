@@ -48,6 +48,13 @@ it('portal /keys 同时挂载分配与改名弹窗时无 duplicate-key console e
           }
         });
       }
+      if (url === '/api/portal/v1/wallet') {
+        return jsonResponse({
+          balance: 0,
+          currency: 'CNY',
+          updated_at: '2026-12-25T06:00:00Z'
+        });
+      }
       if (url.startsWith('/api/portal/v1/tenant/members?')) {
         return jsonResponse({
           items: [],

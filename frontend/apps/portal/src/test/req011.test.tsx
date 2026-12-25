@@ -102,6 +102,13 @@ it('portal 用量页展示 KPI、请求行与按 Key 账单空态', async () => 
           }
         });
       }
+      if (url === '/api/portal/v1/wallet') {
+        return jsonResponse({
+          balance: 0,
+          currency: 'CNY',
+          updated_at: '2026-12-25T06:00:00Z'
+        });
+      }
       if (url.startsWith('/api/portal/v1/usage/overview')) {
         return jsonResponse(overview);
       }

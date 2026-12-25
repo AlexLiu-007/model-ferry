@@ -73,6 +73,13 @@ it('充值表单校验金额/流水号/附件限制并按分提交', async () =>
         tenant: { id: 'tenant-1', name: 'Acme', slug: 'acme', status: 'active' }
       });
     }
+    if (url === '/api/portal/v1/wallet') {
+      return jsonResponse({
+        balance: 0,
+        currency: 'CNY',
+        updated_at: '2026-12-25T06:00:00Z'
+      });
+    }
     if (url.startsWith('/api/portal/v1/recharge-orders?') && method === 'GET') {
       return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
     }

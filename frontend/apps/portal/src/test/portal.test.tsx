@@ -227,6 +227,13 @@ it('租户所有者可在个人中心维护公司信息并刷新顶栏租户名'
         }
       });
     }
+    if (url === '/api/portal/v1/wallet') {
+      return jsonResponse({
+        balance: 0,
+        currency: 'CNY',
+        updated_at: '2026-12-25T06:00:00Z'
+      });
+    }
     if (url === '/api/portal/v1/tenant/profile' && method === 'PUT') {
       profile = {
         name: String(body.name),
@@ -331,6 +338,13 @@ it('owner 可生成邀请链接并复制，member 访问成员管理提示无权
           tenant_id: 'tenant-1'
         },
         tenant: { id: 'tenant-1', name: 'Acme', slug: 'acme', status: 'active' }
+      });
+    }
+    if (url === '/api/portal/v1/wallet') {
+      return jsonResponse({
+        balance: 0,
+        currency: 'CNY',
+        updated_at: '2026-12-25T06:00:00Z'
       });
     }
     if (url.startsWith('/api/portal/v1/tenant/members?')) {
