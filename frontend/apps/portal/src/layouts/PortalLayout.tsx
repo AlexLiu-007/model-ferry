@@ -45,7 +45,8 @@ export function PortalLayout() {
   const [loggingOut, setLoggingOut] = useState(false);
   const walletQuery = useQuery({
     queryKey: WALLET_QUERY_KEY,
-    queryFn: getWallet
+    queryFn: getWallet,
+    refetchOnWindowFocus: true
   });
 
   if (!user || !tenant) {

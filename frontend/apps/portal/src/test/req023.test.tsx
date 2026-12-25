@@ -5,12 +5,17 @@ import {
   waitFor,
   within
 } from '@testing-library/react';
+import { focusManager } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { AppProviders, createAppQueryClient } from '../app/providers';
 import { AppRoutes } from '../app/router';
 
 configure({ asyncUtilTimeout: 8000 });
+
+afterEach(() => {
+  focusManager.setFocused(undefined);
+});
 
 const jsonResponse = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -110,6 +115,42 @@ it('零余额显示 ¥0.00 且个人中心展示格式化后的更新时间', as
   expect(await screen.findByText('钱包余额')).toBeInTheDocument();
   await waitFor(() => expect(screen.getAllByText('¥0.00')).toHaveLength(2));
   expect(screen.getByText('2026-12-25 06:00:00')).toBeInTheDocument();
+});
+
+it('窗口重新聚焦时重新请求钱包并更新顶栏与个人中心余额', async () => {
+  const walletRequests: string[] = [];
+  let balance = 12345;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/portal/v1/auth/me') {
+        return meResponse(member);
+      }
+      if (url === '/api/portal/v1/wallet') {
+        walletRequests.push(url);
+        return jsonResponse({
+          balance,
+          currency: 'CNY',
+          updated_at: '2026-12-25T06:00:00'
+        });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    })
+  );
+  window.localStorage.setItem('mf_portal_token', 'member-token');
+
+  renderPortal('/');
+  expect(await screen.findByText('钱包余额')).toBeInTheDocument();
+  await waitFor(() => expect(screen.getAllByText('¥123.45')).toHaveLength(2));
+  expect(walletRequests).toHaveLength(1);
+
+  balance = 67890;
+  focusManager.setFocused(false);
+  focusManager.setFocused(true);
+
+  await waitFor(() => expect(screen.getAllByText('¥678.90')).toHaveLength(2));
+  expect(walletRequests).toHaveLength(2);
 });
 
 it('钱包接口 500 时顶栏与个人中心降级为 — 且共享查询只请求一次', async () => {
