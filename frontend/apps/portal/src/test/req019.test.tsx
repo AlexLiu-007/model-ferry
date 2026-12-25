@@ -239,7 +239,7 @@ it('创建成功后在同一弹窗展示一次性密钥并可复制，关闭后�
     const key = window.localStorage.key(index) ?? '';
     expect(window.localStorage.getItem(key)).not.toContain(SECRET);
   }
-}, 30000);
+}, 20000);
 
 it('owner 拥有全部操作，member 仅自己创建的 Key 可操作且创建弹窗无分配下拉', async () => {
   let currentUser = owner;
@@ -333,4 +333,4 @@ it('owner 拥有全部操作，member 仅自己创建的 Key 可操作且创建�
   fireEvent.click(screen.getByRole('button', { name: /创建 Key/ }));
   expect(await screen.findByText('创建 API Key')).toBeInTheDocument();
   expect(screen.queryByText('分配给成员（可选）')).not.toBeInTheDocument();
-}, 30000);
+}, 20000);

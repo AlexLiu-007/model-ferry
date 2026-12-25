@@ -1,5 +1,5 @@
 ALTER TABLE public.virtual_keys
-    ADD COLUMN rpm_limit integer
+    ADD COLUMN rpm_limit bigint
         CONSTRAINT virtual_keys_rpm_limit_positive CHECK (rpm_limit IS NULL OR rpm_limit > 0),
     ADD COLUMN tpm_limit bigint
         CONSTRAINT virtual_keys_tpm_limit_positive CHECK (tpm_limit IS NULL OR tpm_limit > 0);
