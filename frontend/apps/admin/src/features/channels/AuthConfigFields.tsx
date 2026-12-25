@@ -86,6 +86,7 @@ export function AuthConfigFields({
               style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}
             >
               <Form.Item
+                preserve
                 name={[field.name, 'name']}
                 rules={nameRules(label)}
                 style={{ flex: 1, marginBottom: 8 }}
@@ -97,6 +98,7 @@ export function AuthConfigFields({
                 />
               </Form.Item>
               <Form.Item
+                preserve
                 name={[field.name, 'value']}
                 rules={valueRules(label)}
                 style={{ flex: 2, marginBottom: 8 }}
@@ -138,7 +140,7 @@ export function AuthConfigFields({
         {sectionTitle}
       </Divider>
       {showPreset && (
-        <Form.Item label="认证模板预设" name="preset">
+        <Form.Item label="认证模板预设" name="preset" preserve>
           <Select
             aria-label="认证模板预设"
             options={AUTH_PRESET_OPTIONS}
@@ -147,6 +149,7 @@ export function AuthConfigFields({
         </Form.Item>
       )}
       <Form.Item
+        preserve
         label="认证类型"
         name="auth_type"
         rules={[{ required: true, message: '请选择认证类型' }]}
@@ -156,6 +159,7 @@ export function AuthConfigFields({
       {needsHeader && (
         <>
           <Form.Item
+            preserve
             label="认证 Header 名"
             name="auth_header_name"
             dependencies={['auth_type']}
@@ -181,6 +185,7 @@ export function AuthConfigFields({
             />
           </Form.Item>
           <Form.Item
+            preserve
             label="认证值前缀"
             name="auth_value_prefix"
             dependencies={['auth_type']}
@@ -202,6 +207,7 @@ export function AuthConfigFields({
       )}
       {needsQuery && (
         <Form.Item
+          preserve
           label="认证 Query 名"
           name="auth_query_name"
           dependencies={['auth_type']}

@@ -6,6 +6,7 @@ import {
   waitFor,
   within
 } from '@testing-library/react';
+import { StrictMode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import type { ChannelSummary } from '../api/channels';
@@ -27,9 +28,11 @@ const renderAdmin = (initialEntry: string) =>
       initialEntries={[initialEntry]}
       future={{ v7_relativeSplatPath: true, v7_startTransition: true }}
     >
-      <AppProviders queryClient={createAppQueryClient()}>
-        <AppRoutes />
-      </AppProviders>
+      <StrictMode>
+        <AppProviders queryClient={createAppQueryClient()}>
+          <AppRoutes />
+        </AppProviders>
+      </StrictMode>
     </MemoryRouter>
   );
 
@@ -168,10 +171,25 @@ it('供应商选择 Anthropic 预设填充 x-api-key 与 anthropic-version，校
 
   expect(screen.getByText('API Key Header')).toBeInTheDocument();
   expect(screen.getByLabelText('认证 Header 名')).toHaveValue('x-api-key');
+  expect(screen.getByLabelText('认证值前缀')).toHaveValue('');
   expect(screen.getByLabelText('额外 Header 名')).toHaveValue(
     'anthropic-version'
   );
   expect(screen.getByLabelText('额外 Header 值')).toHaveValue('2023-06-01');
+
+  await chooseOption('认证模板预设', 'OpenAI');
+  expect(screen.getByText('Bearer')).toBeInTheDocument();
+  expect(screen.getByLabelText('认证 Header 名')).toHaveValue(
+    'Authorization'
+  );
+  expect(screen.getByLabelText('认证值前缀')).toHaveValue('Bearer ');
+  expect(screen.queryByLabelText('额外 Header 名')).not.toBeInTheDocument();
+
+  await chooseOption('认证模板预设', 'Anthropic');
+  expect(screen.getByLabelText('认证 Header 名')).toHaveValue('x-api-key');
+  expect(screen.getByLabelText('额外 Header 名')).toHaveValue(
+    'anthropic-version'
+  );
 
   fireEvent.change(screen.getByLabelText('认证 Header 名'), {
     target: { value: '' }
@@ -235,9 +253,11 @@ it('新建渠道选择供应商预填认证配置，「重置为供应商默认�
 
   await chooseOption('渠道供应商', 'Anthropic（anthropic）');
   expect(screen.getByLabelText('认证 Header 名')).toHaveValue('x-api-key');
+  expect(screen.getByLabelText('认证值前缀')).toHaveValue('');
   expect(screen.getByLabelText('额外 Header 名')).toHaveValue(
     'anthropic-version'
   );
+  expect(screen.getByLabelText('额外 Header 值')).toHaveValue('2023-06-01');
 
   await chooseOption('认证类型', 'Query 参数');
   expect(screen.getByLabelText('认证 Query 名')).toHaveValue('');
