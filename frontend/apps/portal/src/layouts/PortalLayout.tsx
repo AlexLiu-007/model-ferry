@@ -18,7 +18,13 @@ import {
 } from 'antd';
 import { useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { AppLogo } from '@model-ferry/shared-ui';
+import {
+  formatWalletBalance,
+  getWallet,
+  WALLET_QUERY_KEY
+} from '../api/wallet';
 import { showApiError } from '../app/feedback';
 import { useAuth } from '../auth/useAuth';
 import { hasCompanyInfo } from '../utils/tenant';
@@ -37,10 +43,18 @@ export function PortalLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [loggingOut, setLoggingOut] = useState(false);
+  const walletQuery = useQuery({
+    queryKey: WALLET_QUERY_KEY,
+    queryFn: getWallet
+  });
 
   if (!user || !tenant) {
     return null;
   }
+
+  const balanceText = walletQuery.data
+    ? formatWalletBalance(walletQuery.data)
+    : '—';
 
   const handleLogout = async () => {
     setLoggingOut(true);
@@ -101,6 +115,10 @@ export function PortalLayout() {
           />
         </div>
         <Space size="middle" className="portal-header__right">
+          <Space size="small" className="portal-wallet-balance">
+            <Text type="secondary">余额</Text>
+            <Text strong>{balanceText}</Text>
+          </Space>
           <Tag color="blue">{ROLE_LABELS[user.role] ?? user.role}</Tag>
           <Space size="small" className="portal-user">
             <Avatar size="small">{user.display_name.slice(0, 1).toUpperCase()}</Avatar>

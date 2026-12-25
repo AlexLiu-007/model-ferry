@@ -54,6 +54,13 @@ it('成员导航不显示充值，仅保留个人中心/用量与账单/API Key'
       if (url === '/api/portal/v1/auth/me') {
         return meResponse(member);
       }
+      if (url === '/api/portal/v1/wallet') {
+        return jsonResponse({
+          balance: 0,
+          currency: 'CNY',
+          updated_at: '2026-12-25T06:00:00Z'
+        });
+      }
       throw new Error(`unexpected fetch ${url}`);
     })
   );
@@ -77,6 +84,13 @@ it('成员直达 /recharge 显示无权限且不请求充值订单', async () =>
       if (url === '/api/portal/v1/auth/me') {
         return meResponse(member);
       }
+      if (url === '/api/portal/v1/wallet') {
+        return jsonResponse({
+          balance: 0,
+          currency: 'CNY',
+          updated_at: '2026-12-25T06:00:00Z'
+        });
+      }
       throw new Error(`unexpected fetch ${url}`);
     })
   );
@@ -99,6 +113,13 @@ it('owner 导航显示充值并可正常进入充值页加载订单列表', asyn
       requests.push(url);
       if (url === '/api/portal/v1/auth/me') {
         return meResponse(owner);
+      }
+      if (url === '/api/portal/v1/wallet') {
+        return jsonResponse({
+          balance: 0,
+          currency: 'CNY',
+          updated_at: '2026-12-25T06:00:00Z'
+        });
       }
       if (url.startsWith('/api/portal/v1/recharge-orders?')) {
         return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });

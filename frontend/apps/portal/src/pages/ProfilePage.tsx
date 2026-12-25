@@ -11,9 +11,16 @@ import {
   Tag
 } from 'antd';
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { PageContainer } from '@model-ferry/shared-ui';
 import { updateTenantProfileRequest, type PortalMeTenant } from '../api/auth';
+import {
+  formatWalletBalance,
+  formatWalletUpdatedAt,
+  getWallet,
+  WALLET_QUERY_KEY
+} from '../api/wallet';
 import { showApiError } from '../app/feedback';
 import { useAuth } from '../auth/useAuth';
 import { hasCompanyInfo } from '../utils/tenant';
@@ -122,10 +129,16 @@ export function ProfilePage() {
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const walletQuery = useQuery({
+    queryKey: WALLET_QUERY_KEY,
+    queryFn: getWallet
+  });
 
   if (!user || !tenant) {
     return null;
   }
+
+  const wallet = walletQuery.data;
 
   const handleSubmit = async (values: TenantProfileValues) => {
     setSaving(true);
@@ -189,6 +202,16 @@ export function ProfilePage() {
           </Descriptions>
         </Card>
       ) : null}
+      <Card title="钱包余额" className="wallet-balance-card">
+        <Descriptions column={1} bordered size="middle">
+          <Descriptions.Item label="当前余额">
+            {wallet ? formatWalletBalance(wallet) : '—'}
+          </Descriptions.Item>
+          <Descriptions.Item label="更新时间">
+            {wallet ? formatWalletUpdatedAt(wallet.updated_at) : '—'}
+          </Descriptions.Item>
+        </Descriptions>
+      </Card>
       <Card title={user.role === 'owner' ? '管理员信息' : '用户信息'}>
         <Descriptions column={1} bordered size="middle">
           <Descriptions.Item label="角色">
