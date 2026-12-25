@@ -117,3 +117,9 @@ export const revokeInviteRequest = (id: string): Promise<void> =>
     `${TENANT_PATH}/member-invites/${encodeURIComponent(id)}`,
     { method: 'DELETE' }
   );
+
+export const removeTenantMember = (memberId: string): Promise<void> =>
+  httpClient.request<void>(
+    `${TENANT_PATH}/members/${encodeURIComponent(memberId)}`,
+    { method: 'DELETE' }
+  );

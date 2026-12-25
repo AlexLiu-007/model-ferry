@@ -198,12 +198,12 @@ npm run dev:portal
 | `/register?token=...` | 仅未登录 | 成员邀请注册；成功后跳 `/login` |
 | `/login` | 仅未登录 | 邮箱 + 密码（凭证信封，purpose=`portal_login`）；成功存 `mf_portal_token` 并进入 `/` |
 | `/` | 需要登录 | 个人中心：公司信息未维护时只显示管理员信息（owner）/用户信息（member）（角色/显示名/邮箱），顶栏不显示占位租户名；维护后展示公司信息（公司名/标识/联系人邮箱/联系电话/状态）与管理员信息；所有已登录页面顶栏展示当前钱包余额（owner 与 member 均可见），个人中心增加「钱包余额」卡片（当前余额与更新时间）；owner 显示「编辑公司信息」与「成员管理」入口，member 只读 |
-| `/members` | 需要登录且 `role=owner`；member 显示无权限提示且不请求数据 | 租户成员只读列表（分页/搜索，展示禁用原因标签）；「邀请成员」弹窗（生成链接、展示过期时间、`Space.Compact` 复制输入框）；邀请记录（pending/accepted/revoked/expired）与撤销（仅 pending/expired） |
+| `/members` | 需要登录且 `role=owner`；member 显示无权限提示且不请求数据 | 租户成员列表（分页/搜索，展示禁用原因标签；普通成员行提供「移除」操作，经 Popconfirm 确认后调用 `DELETE /api/portal/v1/tenant/members/{id}`，owner 行不显示移除）；「邀请成员」弹窗（生成链接、展示过期时间、`Space.Compact` 复制输入框）；邀请记录（pending/accepted/revoked/expired）与撤销（仅 pending/expired） |
 | `/keys` | 需要登录（owner/member 均可见，后端按角色过滤） | 租户 API Key 管理：列表（名称、等宽前缀、状态 Tag、模型范围、速率限制、创建者、分配对象、最近使用、创建时间；模型范围空数组显示「无法访问任何模型」，否则以 Tag 展示所选模型名；速率限制在 `rpm_limit`/`tpm_limit` 均为空时显示「不限额」，否则显示 `RPM x · TPM y`，缺项显示「不限」）、状态筛选/关键字搜索/分页；「创建 Key」弹窗（名称；「可访问模型」多选下拉，选项来自 `GET /api/portal/v1/models`，支持搜索/清空并提示「不选择任何模型时，该 Key 将无法访问任何模型」，提交 `allowed_models`（空选择提交空数组=不可访问任何模型）；owner 另有可清空的「分配给成员（可选）」下拉，选项含 owner 自己，以及「RPM 限额（次/分钟，可选）」「TPM 限额（Token/分钟，可选）」输入（正整数，上限分别为 1,000,000 与 1,000,000,000，留空不提交）；提交成功后同一弹窗切换为一次性密钥视图：明文 + 复制按钮 + 「仅显示一次」警告，关闭后 state 清空、不写 localStorage、列表只显示前缀）；操作列按权限：owner 全部操作（启用/停用、编辑、分配/取消分配、删除），member 仅自己创建的 Key 可启用/停用、编辑、删除，分配给自己的 Key 显示只读提示且无操作按钮；分配弹窗仅提交 PATCH `{assigned_user_id}`（清空选择即取消分配）；「编辑 Key」弹窗回显名称与已选模型（「可访问模型」提示同创建弹窗），owner 额外显示并回显「RPM 限额（次/分钟，可选）」「TPM 限额（Token/分钟，可选）」输入（校验后保存 PATCH `{name, allowed_models, rpm_limit, tpm_limit}`，清空输入提交 `null`），member 编辑时仅提交 `{name, allowed_models}`；编辑/分配弹窗与删除确认均带 loading，成功后刷新列表 |
 | `/recharge` | 需要登录且 `role=owner`；member 导航不显示「充值」，直达显示无权限提示且不请求数据 | 充值申请表单（金额元文本严格解析为整数分、流水号 1~128 字、备注 ≤500 字、凭证上传 ≤3 个且单个 ≤2 MiB、支持 PNG/JPEG/WEBP/PDF，提交前读为 base64）；订单列表（状态筛选、分页、待审核/已通过/已驳回 Tag）与详情抽屉（字段与凭证下载）；owner 可见本租户全部订单 |
 | `/usage` | 需要登录（owner/member 均可见，后端按 Key 可见性收敛） | 用量与账单：近 7 天 KPI（请求数/总 Token/成本/成功率/平均首包，空数据为 0 并显示「暂无用量数据」）；Tabs「请求日志」「账单（按 Key）」。请求日志支持关键字/模型/状态/日期范围筛选、分页列表与详情抽屉（请求字段 + 上游尝试，空态「暂无上游尝试」）；账单支持按 Key/模型切换维度、日期范围筛选与分页，空态「暂无账单数据」；member 只渲染后端返回的可见 Key 数据，前端不额外隐藏 |
 
-portal 接口（`/api/portal/v1`）：`GET /auth/credential-challenge?purpose=tenant_register|member_register|portal_login`、`POST /auth/email-verification/send`、`POST /auth/register/tenant`、`GET /auth/registration-info?token=`、`POST /auth/register/member`、`POST /auth/login`、`GET /auth/me`、`POST /auth/logout`、`PUT /tenant/profile`、`GET /wallet`、`GET /tenant/members`、`GET/POST /tenant/member-invites`、`DELETE /tenant/member-invites/{id}`、`GET/POST /recharge-orders`、`GET /recharge-orders/{id}`、`GET /recharge-orders/{id}/attachments/{attachment_id}`、`GET /models`、`GET/POST /keys`、`GET/PATCH/DELETE /keys/{id}`、`GET /usage/requests`、`GET /usage/requests/{request_id}`、`GET /usage/overview`、`GET /usage/report`。充值订单金额与钱包余额一律以整数分传输与保存，前端仅在展示/输入时按 `formatCents` / `parseYuanToCents`（严格字符串解析，禁止 `parseFloat*100`）转换为元；凭证限制为每单 ≤3 个、单个解码后 ≤2 MiB、MIME 仅 `image/png|jpeg|webp|application/pdf`。错误体沿用统一 `{error:{code,message,request_id}}`，公开端点限流超限返回 429 `too_many_requests`。
+portal 接口（`/api/portal/v1`）：`GET /auth/credential-challenge?purpose=tenant_register|member_register|portal_login`、`POST /auth/email-verification/send`、`POST /auth/register/tenant`、`GET /auth/registration-info?token=`、`POST /auth/register/member`、`POST /auth/login`、`GET /auth/me`、`POST /auth/logout`、`PUT /tenant/profile`、`GET /wallet`、`GET /tenant/members`、`DELETE /tenant/members/{id}`、`GET/POST /tenant/member-invites`、`DELETE /tenant/member-invites/{id}`、`GET/POST /recharge-orders`、`GET /recharge-orders/{id}`、`GET /recharge-orders/{id}/attachments/{attachment_id}`、`GET /models`、`GET/POST /keys`、`GET/PATCH/DELETE /keys/{id}`、`GET /usage/requests`、`GET /usage/requests/{request_id}`、`GET /usage/overview`、`GET /usage/report`。充值订单金额与钱包余额一律以整数分传输与保存，前端仅在展示/输入时按 `formatCents` / `parseYuanToCents`（严格字符串解析，禁止 `parseFloat*100`）转换为元；凭证限制为每单 ≤3 个、单个解码后 ≤2 MiB、MIME 仅 `image/png|jpeg|webp|application/pdf`。错误体沿用统一 `{error:{code,message,request_id}}`，公开端点限流超限返回 429 `too_many_requests`。
 
 余额展示（REQ-023）：`GET /wallet` 返回本租户 `{balance,currency,updated_at}`（`balance` 为整数分）。顶栏与个人中心「钱包余额」卡片共享 `['portal-wallet']` 查询缓存（同页只请求一次）；CNY 显示 `¥{formatCents(balance)}`，非 CNY 显示 `{currency} {formatCents(balance)}`；更新时间格式化为 `YYYY-MM-DD HH:mm:ss`；加载或接口失败静默显示 `—`，不弹全局错误，owner 与 member 均可见。
 
@@ -289,7 +289,7 @@ npm run preview:admin
   35. REQ-027 渠道新增/编辑弹窗无认证配置区与重置按钮，Base URL `/v1` 提示保留，新建不提交 `auth_config` 且携带 `initial_secret`，列表不渲染明文且 `key_count=1` 后显示「密钥池」；
   36. REQ-027 渠道列表「认证配置」：未配置默认 Bearer/`Authorization`/`Bearer `，保存 PATCH `auth_config` 并刷新，重新打开回显，可切回 Bearer 并删除额外 Header；
   37. REQ-027 渠道认证配置弹窗无 Query 选项，额外 Header 重名校验拦截。
-- `npm run test:portal`：Vitest + jsdom + Testing Library 共 25 条测试：
+- `npm run test:portal`：Vitest + jsdom + Testing Library 共 28 条测试：
   1. 租户注册表单不展示公司信息、校验显示名/邮箱/验证码/密码与确认密码，并仅提交加密凭证信封（含 WebCrypto 往返解密）；
   2. 邀请链接有效时预填只读邮箱，无效时提示并隐藏表单；
   3. owner 可生成邀请链接并复制，member 访问成员管理提示无权限且不请求数据；
@@ -314,5 +314,8 @@ npm run preview:admin
   22. REQ-024 编辑 Key 回显当前模型，PATCH 提交 `name` 与 `allowed_models` 并刷新列表，重开回显新范围。
   23. REQ-025 owner 编辑弹窗校验 RPM/TPM 限额并 PATCH 提交 `rpm_limit`/`tpm_limit`，重开回显，清空提交 `null`；
   24. REQ-025 列表展示「不限额」与 `RPM x · TPM y`，owner 创建携带限额，member 创建/编辑弹窗无 RPM/TPM 字段且 PATCH 不带限额。
+  25. REQ-032 普通成员行显示「移除」操作，owner 行不显示；
+  26. REQ-032 确认移除触发 `DELETE /api/portal/v1/tenant/members/{id}`、刷新成员列表并提示「成员已移除」；
+  27. REQ-032 取消移除不调用 DELETE 且成员保留。
 
 本阶段不包含 Playwright/E2E、i18n 语言切换、主题切换或前端 CI 流水线。portal 开放注册/邀请/登录、充值申请与 admin 充值审核/调账的真实后端联调、浏览器 E2E 由 QA/BA 验收覆盖。

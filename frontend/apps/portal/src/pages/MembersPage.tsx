@@ -24,6 +24,7 @@ import {
   createInviteRequest,
   listInvitesRequest,
   listMembersRequest,
+  removeTenantMember,
   revokeInviteRequest,
   type CreatedInvite,
   type InviteRecord,
@@ -186,7 +187,7 @@ function InviteModal({
 }
 
 export function MembersPage() {
-  const { notification } = App.useApp();
+  const { notification, message } = App.useApp();
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -230,6 +231,10 @@ export function MembersPage() {
     mutationFn: (id: string) => revokeInviteRequest(id)
   });
 
+  const removeMemberMutation = useMutation({
+    mutationFn: (id: string) => removeTenantMember(id)
+  });
+
   if (!user) {
     return null;
   }
@@ -251,6 +256,16 @@ export function MembersPage() {
       await queryClient.invalidateQueries({ queryKey: ['portal-invites'] });
     } catch (error) {
       showApiError(notification, error, '撤销邀请失败');
+    }
+  };
+
+  const handleRemoveMember = async (record: TenantMemberRecord) => {
+    try {
+      await removeMemberMutation.mutateAsync(record.id);
+      message.success('成员已移除');
+      await queryClient.invalidateQueries({ queryKey: ['portal-members'] });
+    } catch (error) {
+      message.error(describeApiError(error, '移除成员失败').message);
     }
   };
 
@@ -302,6 +317,35 @@ export function MembersPage() {
       dataIndex: 'last_login_at',
       key: 'last_login_at',
       render: (value: string | null) => formatTime(value)
+    },
+    {
+      title: '操作',
+      key: 'actions',
+      render: (_, record) =>
+        record.role === 'member' ? (
+          <Popconfirm
+            title="确认移除成员？"
+            description="移除后该成员将无法登录，历史数据保留。"
+            okText="移除"
+            cancelText="取消"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => handleRemoveMember(record)}
+          >
+            <Button
+              type="link"
+              size="small"
+              danger
+              loading={
+                removeMemberMutation.isPending &&
+                removeMemberMutation.variables === record.id
+              }
+            >
+              移除
+            </Button>
+          </Popconfirm>
+        ) : (
+          '--'
+        )
     }
   ];
 
