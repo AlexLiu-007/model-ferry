@@ -20,8 +20,7 @@ export const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 export const AUTH_TYPE_OPTIONS: { label: string; value: AuthType }[] = [
   { label: '无认证', value: 'none' },
   { label: 'Bearer', value: 'bearer' },
-  { label: 'API Key Header', value: 'api_key_header' },
-  { label: 'Query 参数', value: 'query' }
+  { label: 'API Key Header', value: 'api_key_header' }
 ];
 
 export interface AuthPreset {
@@ -38,9 +37,7 @@ export const AUTH_PRESETS: AuthPreset[] = [
       auth_type: 'bearer',
       auth_header_name: 'Authorization',
       auth_value_prefix: 'Bearer ',
-      auth_query_name: null,
-      extra_headers: [],
-      extra_query: []
+      extra_headers: []
     }
   },
   {
@@ -50,9 +47,7 @@ export const AUTH_PRESETS: AuthPreset[] = [
       auth_type: 'api_key_header',
       auth_header_name: 'x-api-key',
       auth_value_prefix: '',
-      auth_query_name: null,
-      extra_headers: [{ name: 'anthropic-version', value: '2023-06-01' }],
-      extra_query: []
+      extra_headers: [{ name: 'anthropic-version', value: '2023-06-01' }]
     }
   },
   {
@@ -62,9 +57,7 @@ export const AUTH_PRESETS: AuthPreset[] = [
       auth_type: 'api_key_header',
       auth_header_name: 'api-key',
       auth_value_prefix: '',
-      auth_query_name: null,
-      extra_headers: [],
-      extra_query: [{ name: 'api-version', value: '2024-02-01' }]
+      extra_headers: []
     }
   },
   {
@@ -74,9 +67,7 @@ export const AUTH_PRESETS: AuthPreset[] = [
       auth_type: 'api_key_header',
       auth_header_name: 'x-goog-api-key',
       auth_value_prefix: '',
-      auth_query_name: null,
-      extra_headers: [],
-      extra_query: []
+      extra_headers: []
     }
   },
   {
@@ -86,9 +77,7 @@ export const AUTH_PRESETS: AuthPreset[] = [
       auth_type: 'bearer',
       auth_header_name: 'Authorization',
       auth_value_prefix: 'Bearer ',
-      auth_query_name: null,
-      extra_headers: [],
-      extra_query: []
+      extra_headers: []
     }
   },
   {
@@ -98,9 +87,7 @@ export const AUTH_PRESETS: AuthPreset[] = [
       auth_type: 'none',
       auth_header_name: null,
       auth_value_prefix: null,
-      auth_query_name: null,
-      extra_headers: [],
-      extra_query: []
+      extra_headers: []
     }
   }
 ];
@@ -114,9 +101,7 @@ export interface AuthConfigFormValues {
   auth_type: AuthType;
   auth_header_name?: string | null;
   auth_value_prefix?: string | null;
-  auth_query_name?: string | null;
   extra_headers?: AuthNameValue[];
-  extra_query?: AuthNameValue[];
 }
 
 const cleanNameValues = (
@@ -127,15 +112,22 @@ const cleanNameValues = (
     value: String(item?.value ?? '').trim()
   }));
 
+export const DEFAULT_AUTH_FORM_VALUES: AuthConfigFormValues = {
+  auth_type: 'bearer',
+  auth_header_name: 'Authorization',
+  auth_value_prefix: 'Bearer ',
+  extra_headers: []
+};
+
 export const authConfigToFormValues = (
   config?: AuthConfig | null
 ): AuthConfigFormValues => ({
-  auth_type: config?.auth_type ?? 'none',
-  auth_header_name: config?.auth_header_name ?? '',
-  auth_value_prefix: config?.auth_value_prefix ?? '',
-  auth_query_name: config?.auth_query_name ?? '',
-  extra_headers: (config?.extra_headers ?? []).map((item) => ({ ...item })),
-  extra_query: (config?.extra_query ?? []).map((item) => ({ ...item }))
+  auth_type: config?.auth_type ?? DEFAULT_AUTH_FORM_VALUES.auth_type,
+  auth_header_name:
+    config?.auth_header_name ?? DEFAULT_AUTH_FORM_VALUES.auth_header_name,
+  auth_value_prefix:
+    config?.auth_value_prefix ?? DEFAULT_AUTH_FORM_VALUES.auth_value_prefix,
+  extra_headers: (config?.extra_headers ?? []).map((item) => ({ ...item }))
 });
 
 export const toAuthConfig = (values: AuthConfigFormValues): AuthConfig => {
@@ -147,11 +139,6 @@ export const toAuthConfig = (values: AuthConfigFormValues): AuthConfig => {
       ? String(values.auth_header_name ?? '').trim()
       : null,
     auth_value_prefix: hasHeader ? (values.auth_value_prefix ?? '') : null,
-    auth_query_name:
-      authType === 'query'
-        ? String(values.auth_query_name ?? '').trim()
-        : null,
-    extra_headers: cleanNameValues(values.extra_headers),
-    extra_query: cleanNameValues(values.extra_query)
+    extra_headers: cleanNameValues(values.extra_headers)
   };
 };

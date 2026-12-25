@@ -1,4 +1,5 @@
 import { Button, Divider, Form, Input, Select } from 'antd';
+import type { AuthType } from '../../api/providers';
 import {
   AUTH_PRESETS,
   AUTH_PRESET_OPTIONS,
@@ -8,13 +9,6 @@ import {
 
 const HTTP_TOKEN_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]*$/;
 const NO_CRLF_PATTERN = /^[^\r\n]*$/;
-const QUERY_NAME_PATTERN = /^[^&=#\s]+$/;
-
-const hasControlCharacter = (value: string): boolean =>
-  Array.from(value).some((character) => {
-    const code = character.charCodeAt(0);
-    return code < 0x20 || code === 0x7f;
-  });
 
 const uniqueNameRule = (label: string) => ({
   validator: async (_rule: unknown, items: AuthConfigFormValues['extra_headers']) => {
@@ -55,7 +49,6 @@ export function AuthConfigFields({
   const form = Form.useFormInstance<AuthConfigFormValues>();
   const authType = Form.useWatch('auth_type', form) ?? 'none';
   const needsHeader = authType === 'bearer' || authType === 'api_key_header';
-  const needsQuery = authType === 'query';
 
   const applyPreset = (presetValue: string) => {
     const preset = AUTH_PRESETS.find((item) => item.value === presetValue);
@@ -66,18 +59,28 @@ export function AuthConfigFields({
       auth_type: preset.config.auth_type,
       auth_header_name: preset.config.auth_header_name ?? '',
       auth_value_prefix: preset.config.auth_value_prefix ?? '',
-      auth_query_name: preset.config.auth_query_name ?? '',
-      extra_headers: preset.config.extra_headers.map((item) => ({ ...item })),
-      extra_query: preset.config.extra_query.map((item) => ({ ...item }))
+      extra_headers: preset.config.extra_headers.map((item) => ({ ...item }))
     });
   };
 
+  const handleAuthTypeChange = (value: AuthType) => {
+    if (value !== 'bearer') {
+      return;
+    }
+    const current = form.getFieldsValue();
+    if (!String(current.auth_header_name ?? '').trim()) {
+      form.setFieldsValue({ auth_header_name: 'Authorization' });
+    }
+    if (!String(current.auth_value_prefix ?? '')) {
+      form.setFieldsValue({ auth_value_prefix: 'Bearer ' });
+    }
+  };
+
   const renderExtraList = (
-    name: 'extra_headers' | 'extra_query',
     label: string,
     ariaLabel: string
   ) => (
-    <Form.List name={name} rules={[uniqueNameRule(label)]}>
+    <Form.List name="extra_headers" rules={[uniqueNameRule(label)]}>
       {(fields, { add, remove }, { errors }) => (
         <>
           {fields.map((field) => (
@@ -154,7 +157,11 @@ export function AuthConfigFields({
         name="auth_type"
         rules={[{ required: true, message: '请选择认证类型' }]}
       >
-        <Select aria-label="认证类型" options={AUTH_TYPE_OPTIONS} />
+        <Select
+          aria-label="认证类型"
+          options={AUTH_TYPE_OPTIONS}
+          onChange={handleAuthTypeChange}
+        />
       </Form.Item>
       {needsHeader && (
         <>
@@ -205,40 +212,7 @@ export function AuthConfigFields({
           </Form.Item>
         </>
       )}
-      {needsQuery && (
-        <Form.Item
-          preserve
-          label="认证 Query 名"
-          name="auth_query_name"
-          dependencies={['auth_type']}
-          rules={[
-            {
-              validator: async (_rule, value) => {
-                const name = String(value ?? '');
-                if (!name.trim()) {
-                  throw new Error('请输入认证 Query 名');
-                }
-                if (hasControlCharacter(name)) {
-                  throw new Error('认证 Query 名不能包含控制字符');
-                }
-              }
-            },
-            { max: 64, message: '认证 Query 名不能超过 64 个字符' },
-            {
-              pattern: QUERY_NAME_PATTERN,
-              message: '认证 Query 名不能包含 &、=、# 或空格'
-            }
-          ]}
-        >
-          <Input
-            maxLength={64}
-            aria-label="认证 Query 名"
-            placeholder="如 key"
-          />
-        </Form.Item>
-      )}
-      {renderExtraList('extra_headers', '额外 Header', '额外 Header ')}
-      {renderExtraList('extra_query', '额外 Query', '额外 Query ')}
+      {renderExtraList('额外 Header', '额外 Header ')}
     </>
   );
 }
