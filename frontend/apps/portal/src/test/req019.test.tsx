@@ -85,6 +85,7 @@ const ownerKey: KeySummary = {
   created_by_name: 'Owner',
   assigned_user_id: 'u-member',
   assigned_user_name: 'Member',
+  allowed_models: [],
   last_used_at: null,
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
@@ -99,6 +100,7 @@ const memberKey: KeySummary = {
   created_by_name: 'Member',
   assigned_user_id: null,
   assigned_user_name: null,
+  allowed_models: [],
   last_used_at: null,
   created_at: '2026-12-25T02:00:00Z',
   updated_at: '2026-12-25T02:00:00Z'
@@ -128,6 +130,9 @@ const baseHandler = (
   }
   if (url.startsWith('/api/portal/v1/tenant/members?')) {
     return jsonResponse(memberList);
+  }
+  if (url === '/api/portal/v1/models') {
+    return jsonResponse({ items: [] });
   }
   return null;
 };
@@ -161,6 +166,7 @@ it('创建成功后在同一弹窗展示一次性密钥并可复制，关闭后�
             tenant_id: 'tenant-1',
             created_by: 'u-owner',
             assigned_user_id: null,
+            allowed_models: [],
             created_at: '2026-12-25T03:00:00Z'
           },
           201
@@ -215,7 +221,7 @@ it('创建成功后在同一弹窗展示一次性密钥并可复制，关闭后�
   const createRequest = requests.find(
     (request) => request.url === '/api/portal/v1/keys' && request.method === 'POST'
   );
-  expect(createRequest?.body).toEqual({ name: 'prod' });
+  expect(createRequest?.body).toEqual({ name: 'prod', allowed_models: [] });
 
   fireEvent.click(screen.getByRole('button', { name: /完\s*成/ }));
   await waitFor(() =>
@@ -270,7 +276,7 @@ it('owner 拥有全部操作，member 仅自己创建的 Key 可操作且创建�
   ).toBeInTheDocument();
   for (const actions of [ownerActions, memberActions]) {
     expect(
-      actions.getByRole('button', { name: /改\s*名/ })
+      actions.getByRole('button', { name: /编\s*辑/ })
     ).toBeInTheDocument();
     expect(
       actions.getByRole('button', { name: /分\s*配/ })
@@ -309,7 +315,7 @@ it('owner 拥有全部操作，member 仅自己创建的 Key 可操作且创建�
     ownActions.getByRole('button', { name: /启\s*用/ })
   ).toBeInTheDocument();
   expect(
-    ownActions.getByRole('button', { name: /改\s*名/ })
+    ownActions.getByRole('button', { name: /编\s*辑/ })
   ).toBeInTheDocument();
   expect(
     ownActions.getByRole('button', { name: /删\s*除/ })

@@ -32,6 +32,7 @@ import {
   type KeyStatus,
   type KeySummary
 } from '../api/keys';
+import { listPortalModels } from '../api/models';
 import { describeApiError, showApiError } from '../app/feedback';
 import { useAuth } from '../auth/useAuth';
 
@@ -67,6 +68,7 @@ const copySecret = async (secret: string): Promise<void> => {
 interface CreateKeyFormValues {
   name: string;
   assigned_user_id?: string;
+  allowed_models?: string[];
 }
 
 function CreateKeyModal({
@@ -86,6 +88,12 @@ function CreateKeyModal({
   const [created, setCreated] = useState<CreatedKey | null>(null);
   const [copied, setCopied] = useState(false);
 
+  const modelsQuery = useQuery({
+    queryKey: ['portal-models'],
+    queryFn: listPortalModels,
+    enabled: open
+  });
+
   const createMutation = useMutation({ mutationFn: createKey });
 
   const handleClose = () => {
@@ -99,6 +107,7 @@ function CreateKeyModal({
     try {
       const result = await createMutation.mutateAsync({
         name: values.name.trim(),
+        allowed_models: values.allowed_models ?? [],
         ...(isOwner && values.assigned_user_id
           ? { assigned_user_id: values.assigned_user_id }
           : {})
@@ -189,6 +198,24 @@ function CreateKeyModal({
               aria-label="Key 名称"
             />
           </Form.Item>
+          <Form.Item
+            label="可访问模型"
+            name="allowed_models"
+            extra="不选择表示可访问全部模型"
+          >
+            <Select
+              mode="multiple"
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder="不选择表示可访问全部模型"
+              aria-label="可访问模型"
+              options={(modelsQuery.data?.items ?? []).map((model) => ({
+                label: model.name,
+                value: model.name
+              }))}
+            />
+          </Form.Item>
           {isOwner && (
             <Form.Item label="分配给成员（可选）" name="assigned_user_id">
               <Select
@@ -271,7 +298,12 @@ function AssignKeyModal({
   );
 }
 
-function RenameKeyModal({
+interface EditKeyFormValues {
+  name: string;
+  allowed_models?: string[];
+}
+
+function EditKeyModal({
   record,
   onClose
 }: {
@@ -280,47 +312,60 @@ function RenameKeyModal({
 }) {
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
-  const [form] = Form.useForm<{ name: string }>();
+  const [form] = Form.useForm<EditKeyFormValues>();
 
-  const renameMutation = useMutation({
-    mutationFn: (input: { id: string; name: string }) =>
-      updateKey(input.id, { name: input.name })
+  const modelsQuery = useQuery({
+    queryKey: ['portal-models'],
+    queryFn: listPortalModels,
+    enabled: record !== null
   });
 
-  const handleSubmit = async (values: { name: string }) => {
+  const editMutation = useMutation({
+    mutationFn: (input: { id: string; name: string; allowed_models: string[] }) =>
+      updateKey(input.id, {
+        name: input.name,
+        allowed_models: input.allowed_models
+      })
+  });
+
+  const handleSubmit = async (values: EditKeyFormValues) => {
     if (!record) {
       return;
     }
     try {
-      await renameMutation.mutateAsync({
+      await editMutation.mutateAsync({
         id: record.id,
-        name: values.name.trim()
+        name: values.name.trim(),
+        allowed_models: values.allowed_models ?? []
       });
-      notification.success({ message: '名称已更新' });
+      notification.success({ message: 'Key 已更新' });
       await queryClient.invalidateQueries({ queryKey: ['portal-keys'] });
       onClose();
     } catch (error) {
-      showApiError(notification, error, '更新名称失败');
+      showApiError(notification, error, '更新 Key 失败');
     }
   };
 
   return (
     <Modal
       open={record !== null}
-      title="修改 Key 名称"
+      title="编辑 Key"
       okText="保存"
       cancelText="取消"
-      confirmLoading={renameMutation.isPending}
+      confirmLoading={editMutation.isPending}
       onOk={() => form.submit()}
       onCancel={onClose}
       destroyOnHidden
     >
-      <Form<{ name: string }>
+      <Form<EditKeyFormValues>
         form={form}
         layout="vertical"
         requiredMark={false}
         preserve={false}
-        initialValues={{ name: record?.name ?? '' }}
+        initialValues={{
+          name: record?.name ?? '',
+          allowed_models: record?.allowed_models ?? []
+        }}
         onFinish={handleSubmit}
       >
         <Form.Item
@@ -335,6 +380,24 @@ function RenameKeyModal({
             maxLength={64}
             autoComplete="off"
             aria-label="Key 名称"
+          />
+        </Form.Item>
+        <Form.Item
+          label="可访问模型"
+          name="allowed_models"
+          extra="不选择表示可访问全部模型"
+        >
+          <Select
+            mode="multiple"
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder="不选择表示可访问全部模型"
+            aria-label="可访问模型"
+            options={(modelsQuery.data?.items ?? []).map((model) => ({
+              label: model.name,
+              value: model.name
+            }))}
           />
         </Form.Item>
       </Form>
@@ -354,7 +417,7 @@ export function KeysPage() {
   const [keyword, setKeyword] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [assigning, setAssigning] = useState<KeySummary | null>(null);
-  const [renaming, setRenaming] = useState<KeySummary | null>(null);
+  const [editing, setEditing] = useState<KeySummary | null>(null);
 
   const isOwner = user?.role === 'owner';
 
@@ -429,6 +492,21 @@ export function KeysPage() {
         return <Tag color={meta?.color}>{meta?.label ?? value}</Tag>;
       }
     },
+    {
+      title: '模型范围',
+      dataIndex: 'allowed_models',
+      key: 'allowed_models',
+      render: (value: string[]) =>
+        value.length === 0 ? (
+          <Text type="secondary">全部模型</Text>
+        ) : (
+          <Space size={[4, 4]} wrap>
+            {value.map((name) => (
+              <Tag key={name}>{name}</Tag>
+            ))}
+          </Space>
+        )
+    },
     { title: '创建者', dataIndex: 'created_by_name', key: 'created_by_name' },
     {
       title: '分配对象',
@@ -468,9 +546,9 @@ export function KeysPage() {
             <Button
               type="link"
               size="small"
-              onClick={() => setRenaming(record)}
+              onClick={() => setEditing(record)}
             >
-              改名
+              编辑
             </Button>
             {isOwner && (
               <Button
@@ -600,10 +678,10 @@ export function KeysPage() {
         members={members}
         onClose={() => setAssigning(null)}
       />
-      <RenameKeyModal
-        key={renaming?.id ?? 'rename-none'}
-        record={renaming}
-        onClose={() => setRenaming(null)}
+      <EditKeyModal
+        key={editing?.id ?? 'edit-none'}
+        record={editing}
+        onClose={() => setEditing(null)}
       />
     </PageContainer>
   );

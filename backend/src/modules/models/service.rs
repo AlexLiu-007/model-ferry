@@ -1,7 +1,8 @@
 use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
 use crate::modules::common::{is_foreign_key_violation, is_unique_violation, DomainError};
 use crate::modules::models::dto::{
-    CreateModelAliasRequest, ListModelAliasesQuery, ModelAliasListResponse, UpdateModelAliasRequest,
+    CreateModelAliasRequest, ListModelAliasesQuery, ModelAliasListResponse,
+    PortalModelListResponse, UpdateModelAliasRequest,
 };
 use crate::modules::models::repository::{
     self, ModelAliasSummary, ModelAliasUpdate, NewModelAlias,
@@ -71,6 +72,14 @@ impl ModelsService {
             page,
             page_size,
         })
+    }
+
+    pub async fn list_portal(&self) -> Result<PortalModelListResponse, DomainError> {
+        let mut connection = self.pool.acquire().await.map_err(DomainError::internal)?;
+        let items = repository::list_active_portal_models(&mut connection)
+            .await
+            .map_err(DomainError::internal)?;
+        Ok(PortalModelListResponse { items })
     }
 
     pub async fn find(&self, id: Uuid) -> Result<ModelAliasSummary, DomainError> {

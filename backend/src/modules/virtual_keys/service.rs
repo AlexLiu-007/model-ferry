@@ -11,7 +11,7 @@ use crate::modules::virtual_keys::validation;
 use crate::state::AppState;
 use chrono::Utc;
 use serde_json::{json, Value};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use std::net::IpAddr;
 use uuid::Uuid;
 
@@ -49,6 +49,9 @@ impl VirtualKeysService {
         if !validation::can_assign(&actor.role) && request.assigned_user_id.is_some() {
             return Err(PortalError::InvalidRequest);
         }
+        let normalized_allowed_models =
+            validation::normalize_allowed_models(request.allowed_models.as_deref().unwrap_or(&[]))
+                .ok_or(PortalError::InvalidRequest)?;
         let assigned_user_id = request.assigned_user_id;
         let (secret, key_prefix, key_hash) = validation::generate_key();
 
@@ -71,6 +74,8 @@ impl VirtualKeysService {
                 return Err(PortalError::InvalidRequest);
             }
         }
+        let allowed_models =
+            resolve_allowed_models(&mut transaction, &normalized_allowed_models).await?;
         let key = repository::insert_key(
             &mut transaction,
             actor.tenant_id,
@@ -79,6 +84,7 @@ impl VirtualKeysService {
             &name,
             &key_hash,
             &key_prefix,
+            &allowed_models,
         )
         .await
         .map_err(PortalError::internal)?;
@@ -93,6 +99,7 @@ impl VirtualKeysService {
                 "name": &key.name,
                 "key_prefix": &key.key_prefix,
                 "assigned_user_id": key.assigned_user_id,
+                "allowed_models": &key.allowed_models,
             }),
             request_id: Some(request_id),
             ip_address: client_ip,
@@ -110,6 +117,7 @@ impl VirtualKeysService {
             tenant_id: key.tenant_id,
             created_by: key.created_by,
             assigned_user_id: key.assigned_user_id,
+            allowed_models: key.allowed_models,
             created_at: key.created_at,
         })
     }
@@ -200,6 +208,12 @@ impl VirtualKeysService {
         if !validation::can_assign(&actor.role) && request.assigned_user_id.is_some() {
             return Err(PortalError::Forbidden);
         }
+        let normalized_allowed_models = match request.allowed_models.as_deref() {
+            Some(models) => Some(
+                validation::normalize_allowed_models(models).ok_or(PortalError::InvalidRequest)?,
+            ),
+            None => None,
+        };
 
         let mut transaction = self.pool.begin().await.map_err(PortalError::internal)?;
         let key = repository::find_key_for_update(&mut transaction, actor.tenant_id, key_id)
@@ -245,6 +259,10 @@ impl VirtualKeysService {
         let status = request.status.as_deref().unwrap_or(key.status.as_str());
         let disabled_at =
             validation::next_disabled_at(&key.status, status, key.disabled_at, Utc::now());
+        let allowed_models = match &normalized_allowed_models {
+            Some(normalized) => resolve_allowed_models(&mut transaction, normalized).await?,
+            None => key.allowed_models.clone(),
+        };
         let mut changed_fields = Vec::new();
         if request.name.is_some() {
             changed_fields.push("name");
@@ -255,6 +273,9 @@ impl VirtualKeysService {
         if request.assigned_user_id.is_some() {
             changed_fields.push("assigned_user_id");
         }
+        if request.allowed_models.is_some() {
+            changed_fields.push("allowed_models");
+        }
         repository::update_key(
             &mut transaction,
             key_id,
@@ -262,6 +283,7 @@ impl VirtualKeysService {
             status,
             assigned_user_id,
             disabled_at,
+            &allowed_models,
         )
         .await
         .map_err(PortalError::internal)?;
@@ -269,20 +291,24 @@ impl VirtualKeysService {
             .await
             .map_err(PortalError::internal)?
             .ok_or(PortalError::NotFound)?;
+        let mut detail = json!({
+            "tenant_id": actor.tenant_id,
+            "changed_fields": changed_fields,
+            "name": &updated.name,
+            "key_prefix": &updated.key_prefix,
+            "status": &updated.status,
+            "assigned_user_id": updated.assigned_user_id,
+        });
+        if request.allowed_models.is_some() {
+            detail["allowed_models"] = json!(&updated.allowed_models);
+        }
         let audit = AuditEntry {
             actor_type: ACTOR_PORTAL_USER,
             actor_id: Some(actor.user_id),
             action: AUDIT_VIRTUAL_KEY_UPDATED,
             target_type: TARGET_TYPE,
             target_id: Some(key_id.to_string()),
-            detail: json!({
-                "tenant_id": actor.tenant_id,
-                "changed_fields": changed_fields,
-                "name": &updated.name,
-                "key_prefix": &updated.key_prefix,
-                "status": &updated.status,
-                "assigned_user_id": updated.assigned_user_id,
-            }),
+            detail,
             request_id: Some(request_id),
             ip_address: client_ip,
         };
@@ -405,6 +431,7 @@ impl VirtualKeysService {
             status,
             key.assigned_user_id,
             disabled_at,
+            &key.allowed_models,
         )
         .await
         .map_err(DomainError::internal)?;
@@ -428,6 +455,20 @@ impl VirtualKeysService {
         transaction.commit().await.map_err(DomainError::internal)?;
         Ok(updated)
     }
+}
+
+async fn resolve_allowed_models(
+    connection: &mut PgConnection,
+    normalized: &[String],
+) -> Result<Vec<String>, PortalError> {
+    if normalized.is_empty() {
+        return Ok(Vec::new());
+    }
+    let lower_names: Vec<String> = normalized.iter().map(|name| name.to_lowercase()).collect();
+    let active = repository::active_model_names(connection, &lower_names)
+        .await
+        .map_err(PortalError::internal)?;
+    validation::canonicalize_allowed_models(normalized, &active).ok_or(PortalError::InvalidRequest)
 }
 
 fn admin_update_detail(tenant_id: Uuid, updated: &KeySummary) -> Value {

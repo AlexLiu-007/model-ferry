@@ -17,6 +17,8 @@ pub struct CreateKeyRequest {
     pub name: String,
     #[serde(default)]
     pub assigned_user_id: Option<Uuid>,
+    #[serde(default)]
+    pub allowed_models: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -28,11 +30,16 @@ pub struct UpdateKeyRequest {
     pub status: Option<String>,
     #[serde(default, deserialize_with = "deserialize_optional_field")]
     pub assigned_user_id: Option<Option<Uuid>>,
+    #[serde(default)]
+    pub allowed_models: Option<Vec<String>>,
 }
 
 impl UpdateKeyRequest {
     pub fn has_fields(&self) -> bool {
-        self.name.is_some() || self.status.is_some() || self.assigned_user_id.is_some()
+        self.name.is_some()
+            || self.status.is_some()
+            || self.assigned_user_id.is_some()
+            || self.allowed_models.is_some()
     }
 }
 
@@ -67,6 +74,7 @@ pub struct KeyCreatedResponse {
     pub tenant_id: Uuid,
     pub created_by: Uuid,
     pub assigned_user_id: Option<Uuid>,
+    pub allowed_models: Vec<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -109,5 +117,31 @@ mod tests {
             .expect("empty object")
             .has_fields());
         assert!(serde_json::from_str::<UpdateKeyRequest>(r#"{"unknown":1}"#).is_err());
+    }
+
+    #[test]
+    fn requests_parse_allowed_models_absent_present_and_invalid() {
+        let created: CreateKeyRequest = serde_json::from_str(r#"{"name":"k"}"#).expect("create");
+        assert_eq!(created.allowed_models, None);
+
+        let created: CreateKeyRequest =
+            serde_json::from_str(r#"{"name":"k","allowed_models":["a","b"]}"#)
+                .expect("create with models");
+        assert_eq!(
+            created.allowed_models,
+            Some(vec!["a".to_owned(), "b".to_owned()])
+        );
+
+        let updated: UpdateKeyRequest =
+            serde_json::from_str(r#"{"allowed_models":[]}"#).expect("clear models");
+        assert_eq!(updated.allowed_models, Some(Vec::new()));
+        assert!(updated.has_fields());
+
+        let updated: UpdateKeyRequest =
+            serde_json::from_str(r#"{"name":"renamed"}"#).expect("absent models");
+        assert_eq!(updated.allowed_models, None);
+
+        assert!(serde_json::from_str::<UpdateKeyRequest>(r#"{"allowed_models":"a"}"#).is_err());
+        assert!(serde_json::from_str::<UpdateKeyRequest>(r#"{"allowed_models":[1]}"#).is_err());
     }
 }
