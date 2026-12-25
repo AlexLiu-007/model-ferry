@@ -627,11 +627,12 @@ export function KeysPage() {
   };
 
   const columns: TableProps<KeySummary>['columns'] = [
-    { title: '名称', dataIndex: 'name', key: 'name' },
+    { title: '名称', dataIndex: 'name', key: 'name', width: 140 },
     {
       title: '前缀',
       dataIndex: 'key_prefix',
       key: 'key_prefix',
+      width: 130,
       render: (value: string) => (
         <Text code style={{ fontFamily: 'monospace' }}>
           {value}
@@ -642,6 +643,7 @@ export function KeysPage() {
       title: '状态',
       dataIndex: 'status',
       key: 'status',
+      width: 90,
       render: (value: KeyStatus) => {
         const meta = STATUS_META[value];
         return <Tag color={meta?.color}>{meta?.label ?? value}</Tag>;
@@ -651,27 +653,35 @@ export function KeysPage() {
       title: '模型范围',
       dataIndex: 'allowed_models',
       key: 'allowed_models',
+      width: 190,
       render: (value: string[]) =>
         value.length === 0 ? (
           <Text type="secondary">无法访问任何模型</Text>
         ) : (
-          <Space size={[4, 4]} wrap>
+          <Space size={[4, 4]}>
             {value.map((name) => (
               <Tag key={name}>{name}</Tag>
             ))}
           </Space>
         )
     },
-    { title: '创建者', dataIndex: 'created_by_name', key: 'created_by_name' },
+    {
+      title: '创建者',
+      dataIndex: 'created_by_name',
+      key: 'created_by_name',
+      width: 100
+    },
     {
       title: '分配对象',
       dataIndex: 'assigned_user_name',
       key: 'assigned_user_name',
+      width: 120,
       render: (value: string | null) => value ?? '—'
     },
     {
       title: '速率限制',
       key: 'rate_limit',
+      width: 170,
       render: (_, record) => {
         if (record.rpm_limit === null && record.tpm_limit === null) {
           return <Text type="secondary">不限额</Text>;
@@ -687,17 +697,21 @@ export function KeysPage() {
       title: '最近使用',
       dataIndex: 'last_used_at',
       key: 'last_used_at',
+      width: 110,
       render: (value: string | null) => formatTime(value)
     },
     {
       title: '创建时间',
       dataIndex: 'created_at',
       key: 'created_at',
+      width: 180,
       render: (value: string) => formatTime(value)
     },
     {
       title: '操作',
       key: 'actions',
+      width: 230,
+      fixed: 'right',
       render: (_, record) => {
         const manageable = isOwner || record.created_by === user.id;
         if (!manageable) {
@@ -812,11 +826,13 @@ export function KeysPage() {
           />
         )}
         <Table<KeySummary>
+          className="keys-table"
           rowKey="id"
           columns={columns}
           dataSource={listQuery.data?.items ?? []}
           loading={listQuery.isFetching}
           locale={{ emptyText: '暂无 API Key' }}
+          scroll={{ x: 1400 }}
           pagination={{
             current: page,
             pageSize,

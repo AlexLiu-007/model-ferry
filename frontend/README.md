@@ -217,6 +217,8 @@ portal 视觉（REQ-028）：登录后的 portal 页面使用与登录页同系�
 
 portal 视觉（REQ-029）：`/login` 的 `.login-brand-panel` 增加与 admin 一致的装饰环（`::before` 右上圆环 + `::after` 左下模糊光晕）并将子内容置于装饰之上（`/register` 使用独立 `.register-panel`，保留既有 `.login-page` 背景与 REQ-028 装饰圈，不变）；在 `max-width: 1279px` 收紧顶栏内边距、logo 与导航间距及菜单项水平内边距，并在 1440px 以下隐藏顶栏用户区次级租户名，使 owner 五项导航在 1189/1200/1279/1280px 完整显示不裁剪，1440px 起保持原视觉，窄屏仍可横向滚动。
 
+portal 视觉（REQ-034）：主题完全取自 LOGO 色板（主蓝 `#1677E8`、青 `#36C5F0`、深海军蓝 `#102B50`、次级文字 `#5B6B82`、页面底 `#F5F9FD`、边框 `#E3ECF7`），`ConfigProvider` 与 `styles.css` 同步：主按钮采用品牌渐变（hover/active 加深，禁用态保持既有灰化）；卡片统一白底、`#E3ECF7` 细边框、柔和阴影与 16px 圆角；KPI/钱包/公司信息卡片以克制的品牌色顶边条与品牌渐变条点缀；Tabs 激活项与下划线使用主蓝。全站表格（含 Tabs/抽屉内）统一为白色圆角表面 + `#EAF2FC` 表头（`#3D4E66` 600 字重、不换行）+ 偶数行 `#F7FAFE`/奇数行 `#FFFFFF` 斑马纹 + hover `#EFF6FF`（固定列同步）。`/keys` 表格（`keys-table`）设置 `scroll={{ x: 1400 }}` 与固定列宽（名称 140、前缀 130、状态 90、模型范围 190、创建者 100、分配对象 120、速率限制 170、最近使用 110、创建时间 180、操作 230 且 `fixed: 'right'`），表头/单元格与模型范围 Tag、操作按钮均单行不换行，窄宽度下仅表格容器内横向滚动、页面整体不溢出。
+
 品牌资产位于 `apps/admin/public/brand/` 与 `apps/portal/public/brand/`（内容一致）：
 
 - `logo-icon.svg`、`logo-lockup-light.svg`、`logo-lockup-dark.svg`（登录与浅色侧栏使用浅色锁定版，折叠侧栏使用图标）；

@@ -17,6 +17,9 @@
   --mf-radius: 12px;
   --mf-radius-lg: 16px;
   --mf-gradient: linear-gradient(135deg, #1677e8 0%, #36c5f0 100%);
+  --mf-table-head: #eaf2fc;
+  --mf-row-alt: #f7fafe;
+  --mf-row-hover: #eff6ff;
   font-family: "Inter", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
   color: var(--mf-text);
   background: var(--mf-bg);
@@ -48,6 +51,106 @@ input {
 
 .ant-app {
   min-height: 100vh;
+}
+
+.ant-btn-primary:not(:disabled):not(.ant-btn-disabled) {
+  border: none;
+  background: var(--mf-gradient);
+}
+
+.ant-btn-primary:not(:disabled):not(.ant-btn-disabled):hover {
+  background: linear-gradient(135deg, #0f63c8 0%, #28b4e0 100%);
+}
+
+.ant-btn-primary:not(:disabled):not(.ant-btn-disabled):active {
+  background: linear-gradient(135deg, #0c55b0 0%, #1e9fc9 100%);
+}
+
+.ant-card {
+  border: 1px solid var(--mf-border);
+  border-radius: var(--mf-radius-lg);
+  background: var(--mf-surface);
+  box-shadow: 0 8px 24px var(--mf-shadow-soft);
+}
+
+.ant-card .ant-card-head {
+  border-bottom-color: var(--mf-border);
+}
+
+.ant-card .ant-card-head-title {
+  color: var(--mf-navy);
+  font-weight: 650;
+}
+
+.ant-tabs .ant-tabs-tab.ant-tabs-tab-active .ant-tabs-tab-btn {
+  color: var(--mf-primary);
+  font-weight: 600;
+}
+
+.ant-tabs .ant-tabs-ink-bar {
+  background: var(--mf-primary);
+}
+
+.ant-tabs-top > .ant-tabs-nav::before {
+  border-bottom-color: var(--mf-border);
+}
+
+.ant-descriptions-bordered .ant-descriptions-item-label {
+  color: #3d4e66;
+  font-weight: 600;
+  background: var(--mf-row-alt);
+}
+
+.ant-table-wrapper .ant-table {
+  background: #ffffff;
+}
+
+.ant-table-wrapper .ant-table-container {
+  overflow: hidden;
+  border: 1px solid #e3ecf7;
+  border-radius: 12px;
+}
+
+.ant-table-wrapper .ant-table-thead > tr > th {
+  color: #3d4e66;
+  font-weight: 600;
+  white-space: nowrap;
+  background: #eaf2fc;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr > td {
+  border-bottom-color: var(--mf-border);
+}
+
+.ant-table-wrapper .ant-table-tbody > tr.ant-table-row:nth-child(even) > td {
+  background: #f7fafe;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr.ant-table-row:nth-child(odd) > td {
+  background: #ffffff;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr.ant-table-row:hover > td,
+.ant-table-wrapper .ant-table-tbody > tr.ant-table-row:hover > td.ant-table-cell-fix-left,
+.ant-table-wrapper .ant-table-tbody > tr.ant-table-row:hover > td.ant-table-cell-fix-right {
+  background: #eff6ff;
+}
+
+.ant-result .ant-result-title {
+  color: var(--mf-navy);
+}
+
+.keys-table .ant-table-thead > tr > th,
+.keys-table .ant-table-tbody > tr > td {
+  white-space: nowrap;
+}
+
+.keys-table .ant-table-tbody > tr > td .ant-space {
+  flex-wrap: nowrap;
+}
+
+.keys-table .ant-table-tbody > tr > td .ant-btn {
+  white-space: nowrap;
 }
 
 .mf-logo {
@@ -418,19 +521,47 @@ input {
   line-height: 1.6;
 }
 
+.mf-page__body > .ant-card {
+  margin-bottom: 20px;
+}
+
 .portal-card {
   margin-bottom: 20px;
   border-radius: var(--mf-radius-lg);
 }
 
+.portal-usage-card {
+  border-top: 3px solid var(--mf-primary);
+}
+
+.wallet-balance-card {
+  border-top: 3px solid var(--mf-primary);
+}
+
+.tenant-profile-card {
+  border-top: 3px solid var(--mf-primary);
+}
+
 .usage-kpi-item {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 14px 16px;
+  padding: 14px 16px 14px 18px;
+  overflow: hidden;
   border: 1px solid var(--mf-border);
   border-radius: var(--mf-radius);
-  background: var(--mf-bg-subtle, #f7fafe);
+  background: linear-gradient(180deg, #ffffff 0%, var(--mf-row-alt) 100%);
+}
+
+.usage-kpi-item::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background: var(--mf-gradient);
+  content: "";
 }
 
 .usage-kpi-label {
