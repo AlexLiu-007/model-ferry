@@ -215,6 +215,8 @@ API Key 相关：`POST /keys` 请求体 `{name, assigned_user_id?}`（member 传
 
 portal 视觉（REQ-028）：登录后的 portal 页面使用与登录页同系的浅蓝渐变底（`.portal-shell`），内容区透明透出，顶栏保持白色表面；`/login` 与 `/register` 共用 `.login-page` 及右上角装饰圈；顶栏水平菜单禁用 AntD 溢出折叠（所有项直接显示，窄屏可横向滚动），去下划线，选中态与 admin 一致（主色文字、600 字重、`#e8f2fe` 背景、8px 圆角）。
 
+portal 视觉（REQ-029）：`/login` 的 `.login-brand-panel` 增加与 admin 一致的装饰环（`::before` 右上圆环 + `::after` 左下模糊光晕）并将子内容置于装饰之上（`/register` 使用独立 `.register-panel`，保留既有 `.login-page` 背景与 REQ-028 装饰圈，不变）；在 `max-width: 1279px` 收紧顶栏内边距、logo 与导航间距及菜单项水平内边距，并在 1440px 以下隐藏顶栏用户区次级租户名，使 owner 五项导航在 1189/1200/1279/1280px 完整显示不裁剪，1440px 起保持原视觉，窄屏仍可横向滚动。
+
 品牌资产位于 `apps/admin/public/brand/` 与 `apps/portal/public/brand/`（内容一致）：
 
 - `logo-icon.svg`、`logo-lockup-light.svg`、`logo-lockup-dark.svg`（登录与浅色侧栏使用浅色锁定版，折叠侧栏使用图标）；

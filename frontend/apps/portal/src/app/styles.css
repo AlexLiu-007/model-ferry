@@ -118,6 +118,39 @@ input {
     linear-gradient(158deg, #f6fbff 0%, #e9f4ff 62%, #eef8ff 100%);
 }
 
+.login-brand-panel::before {
+  position: absolute;
+  top: -120px;
+  right: -120px;
+  width: 320px;
+  height: 320px;
+  border: 1px solid rgba(22, 119, 232, 0.12);
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 44px rgba(22, 119, 232, 0.04),
+    0 0 0 88px rgba(22, 119, 232, 0.025);
+  content: "";
+  pointer-events: none;
+}
+
+.login-brand-panel::after {
+  position: absolute;
+  bottom: -90px;
+  left: -80px;
+  width: 260px;
+  height: 260px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, rgba(22, 119, 232, 0.16), rgba(54, 197, 240, 0.14));
+  content: "";
+  filter: blur(48px);
+  pointer-events: none;
+}
+
+.login-brand-panel > * {
+  position: relative;
+  z-index: 1;
+}
+
 .login-brand-panel .mf-logo__img {
   height: 48px;
 }
@@ -464,6 +497,26 @@ input {
   color: var(--mf-text-secondary);
   font-size: 13px;
   background: var(--mf-bg);
+}
+
+@media (max-width: 1439px) {
+  .portal-header__right .portal-user .ant-typography-secondary {
+    display: none;
+  }
+}
+
+@media (max-width: 1279px) {
+  .portal-header.ant-layout-header {
+    padding: 0 16px;
+  }
+
+  .portal-header__left {
+    gap: 16px;
+  }
+
+  .portal-header__left .portal-nav.ant-menu .ant-menu-item {
+    padding-inline: 10px;
+  }
 }
 
 @media (max-width: 960px) {
