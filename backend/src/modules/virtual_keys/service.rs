@@ -49,10 +49,27 @@ impl VirtualKeysService {
         if !validation::can_assign(&actor.role) && request.assigned_user_id.is_some() {
             return Err(PortalError::InvalidRequest);
         }
+        if !validation::can_assign(&actor.role)
+            && (request.rpm_limit.is_some() || request.tpm_limit.is_some())
+        {
+            return Err(PortalError::InvalidRequest);
+        }
+        if let Some(limit) = request.rpm_limit {
+            if !validation::rpm_limit_is_valid(limit) {
+                return Err(PortalError::InvalidRequest);
+            }
+        }
+        if let Some(limit) = request.tpm_limit {
+            if !validation::tpm_limit_is_valid(limit) {
+                return Err(PortalError::InvalidRequest);
+            }
+        }
         let normalized_allowed_models =
             validation::normalize_allowed_models(request.allowed_models.as_deref().unwrap_or(&[]))
                 .ok_or(PortalError::InvalidRequest)?;
         let assigned_user_id = request.assigned_user_id;
+        let rpm_limit = request.rpm_limit;
+        let tpm_limit = request.tpm_limit;
         let (secret, key_prefix, key_hash) = validation::generate_key();
 
         let mut transaction = self.pool.begin().await.map_err(PortalError::internal)?;
@@ -85,6 +102,8 @@ impl VirtualKeysService {
             &key_hash,
             &key_prefix,
             &allowed_models,
+            rpm_limit,
+            tpm_limit,
         )
         .await
         .map_err(PortalError::internal)?;
@@ -100,6 +119,8 @@ impl VirtualKeysService {
                 "key_prefix": &key.key_prefix,
                 "assigned_user_id": key.assigned_user_id,
                 "allowed_models": &key.allowed_models,
+                "rpm_limit": key.rpm_limit,
+                "tpm_limit": key.tpm_limit,
             }),
             request_id: Some(request_id),
             ip_address: client_ip,
@@ -118,6 +139,8 @@ impl VirtualKeysService {
             created_by: key.created_by,
             assigned_user_id: key.assigned_user_id,
             allowed_models: key.allowed_models,
+            rpm_limit: key.rpm_limit,
+            tpm_limit: key.tpm_limit,
             created_at: key.created_at,
         })
     }
@@ -208,6 +231,21 @@ impl VirtualKeysService {
         if !validation::can_assign(&actor.role) && request.assigned_user_id.is_some() {
             return Err(PortalError::Forbidden);
         }
+        if !validation::can_assign(&actor.role)
+            && (request.rpm_limit.is_some() || request.tpm_limit.is_some())
+        {
+            return Err(PortalError::Forbidden);
+        }
+        if let Some(Some(limit)) = request.rpm_limit {
+            if !validation::rpm_limit_is_valid(limit) {
+                return Err(PortalError::InvalidRequest);
+            }
+        }
+        if let Some(Some(limit)) = request.tpm_limit {
+            if !validation::tpm_limit_is_valid(limit) {
+                return Err(PortalError::InvalidRequest);
+            }
+        }
         let normalized_allowed_models = match request.allowed_models.as_deref() {
             Some(models) => Some(
                 validation::normalize_allowed_models(models).ok_or(PortalError::InvalidRequest)?,
@@ -263,6 +301,14 @@ impl VirtualKeysService {
             Some(normalized) => resolve_allowed_models(&mut transaction, normalized).await?,
             None => key.allowed_models.clone(),
         };
+        let rpm_limit = match request.rpm_limit {
+            None => key.rpm_limit,
+            Some(value) => value,
+        };
+        let tpm_limit = match request.tpm_limit {
+            None => key.tpm_limit,
+            Some(value) => value,
+        };
         let mut changed_fields = Vec::new();
         if request.name.is_some() {
             changed_fields.push("name");
@@ -276,6 +322,12 @@ impl VirtualKeysService {
         if request.allowed_models.is_some() {
             changed_fields.push("allowed_models");
         }
+        if request.rpm_limit.is_some() {
+            changed_fields.push("rpm_limit");
+        }
+        if request.tpm_limit.is_some() {
+            changed_fields.push("tpm_limit");
+        }
         repository::update_key(
             &mut transaction,
             key_id,
@@ -284,6 +336,8 @@ impl VirtualKeysService {
             assigned_user_id,
             disabled_at,
             &allowed_models,
+            rpm_limit,
+            tpm_limit,
         )
         .await
         .map_err(PortalError::internal)?;
@@ -298,6 +352,8 @@ impl VirtualKeysService {
             "key_prefix": &updated.key_prefix,
             "status": &updated.status,
             "assigned_user_id": updated.assigned_user_id,
+            "rpm_limit": updated.rpm_limit,
+            "tpm_limit": updated.tpm_limit,
         });
         if request.allowed_models.is_some() {
             detail["allowed_models"] = json!(&updated.allowed_models);
@@ -432,6 +488,8 @@ impl VirtualKeysService {
             key.assigned_user_id,
             disabled_at,
             &key.allowed_models,
+            key.rpm_limit,
+            key.tpm_limit,
         )
         .await
         .map_err(DomainError::internal)?;

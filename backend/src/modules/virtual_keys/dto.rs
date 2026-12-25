@@ -19,6 +19,10 @@ pub struct CreateKeyRequest {
     pub assigned_user_id: Option<Uuid>,
     #[serde(default)]
     pub allowed_models: Option<Vec<String>>,
+    #[serde(default)]
+    pub rpm_limit: Option<i64>,
+    #[serde(default)]
+    pub tpm_limit: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -32,6 +36,10 @@ pub struct UpdateKeyRequest {
     pub assigned_user_id: Option<Option<Uuid>>,
     #[serde(default)]
     pub allowed_models: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "deserialize_optional_field")]
+    pub rpm_limit: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "deserialize_optional_field")]
+    pub tpm_limit: Option<Option<i64>>,
 }
 
 impl UpdateKeyRequest {
@@ -40,6 +48,8 @@ impl UpdateKeyRequest {
             || self.status.is_some()
             || self.assigned_user_id.is_some()
             || self.allowed_models.is_some()
+            || self.rpm_limit.is_some()
+            || self.tpm_limit.is_some()
     }
 }
 
@@ -75,6 +85,8 @@ pub struct KeyCreatedResponse {
     pub created_by: Uuid,
     pub assigned_user_id: Option<Uuid>,
     pub allowed_models: Vec<String>,
+    pub rpm_limit: Option<i64>,
+    pub tpm_limit: Option<i64>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -117,6 +129,36 @@ mod tests {
             .expect("empty object")
             .has_fields());
         assert!(serde_json::from_str::<UpdateKeyRequest>(r#"{"unknown":1}"#).is_err());
+    }
+
+    #[test]
+    fn rate_limit_tri_state_parsing() {
+        let absent: UpdateKeyRequest =
+            serde_json::from_str(r#"{"status":"disabled"}"#).expect("absent limits");
+        assert_eq!(absent.rpm_limit, None);
+        assert_eq!(absent.tpm_limit, None);
+        assert!(absent.has_fields());
+
+        let cleared: UpdateKeyRequest =
+            serde_json::from_str(r#"{"rpm_limit":null,"tpm_limit":null}"#).expect("null limits");
+        assert_eq!(cleared.rpm_limit, Some(None));
+        assert_eq!(cleared.tpm_limit, Some(None));
+        assert!(cleared.has_fields());
+
+        let set: UpdateKeyRequest =
+            serde_json::from_str(r#"{"rpm_limit":60,"tpm_limit":1000000}"#).expect("set limits");
+        assert_eq!(set.rpm_limit, Some(Some(60)));
+        assert_eq!(set.tpm_limit, Some(Some(1_000_000)));
+        assert!(set.has_fields());
+
+        assert!(serde_json::from_str::<UpdateKeyRequest>(r#"{"rpm_limit":"60"}"#).is_err());
+        assert!(serde_json::from_str::<UpdateKeyRequest>(r#"{"tpm_limit":1.5}"#).is_err());
+        assert!(
+            serde_json::from_str::<UpdateKeyRequest>(r#"{"rpm_limit":60}"#)
+                .expect("only rpm")
+                .tpm_limit
+                .is_none()
+        );
     }
 
     #[test]
