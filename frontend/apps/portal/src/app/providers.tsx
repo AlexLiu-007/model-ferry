@@ -68,11 +68,17 @@ const theme: ThemeConfig = {
     Modal: {
       borderRadiusLG: brandTokens.radiusLg
     },
+    Tabs: {
+      itemSelectedColor: brandTokens.primary,
+      inkBarColor: brandTokens.primary
+    },
     Table: {
-      headerBg: '#F5F9FD',
-      headerColor: brandTokens.textSecondary,
-      rowHoverBg: '#F7FBFF',
-      borderColor: '#EDF3FA'
+      headerBg: '#EAF2FC',
+      headerColor: '#3D4E66',
+      headerSplitColor: 'transparent',
+      rowHoverBg: '#EFF6FF',
+      borderColor: brandTokens.border,
+      headerBorderRadius: 12
     }
   }
 };

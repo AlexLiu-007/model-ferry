@@ -13,6 +13,7 @@ import {
   Space,
   Table,
   Tag,
+  Tooltip,
   Typography,
   type TableProps
 } from 'antd';
@@ -39,6 +40,8 @@ import { useAuth } from '../auth/useAuth';
 const { Text } = Typography;
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
+
+const MAX_VISIBLE_MODELS = 2;
 
 const STATUS_META: Record<KeyStatus, { label: string; color: string }> = {
   active: { label: '启用', color: 'green' },
@@ -627,11 +630,12 @@ export function KeysPage() {
   };
 
   const columns: TableProps<KeySummary>['columns'] = [
-    { title: '名称', dataIndex: 'name', key: 'name' },
+    { title: '名称', dataIndex: 'name', key: 'name', width: 120 },
     {
       title: '前缀',
       dataIndex: 'key_prefix',
       key: 'key_prefix',
+      width: 120,
       render: (value: string) => (
         <Text code style={{ fontFamily: 'monospace' }}>
           {value}
@@ -642,6 +646,7 @@ export function KeysPage() {
       title: '状态',
       dataIndex: 'status',
       key: 'status',
+      width: 76,
       render: (value: KeyStatus) => {
         const meta = STATUS_META[value];
         return <Tag color={meta?.color}>{meta?.label ?? value}</Tag>;
@@ -651,27 +656,46 @@ export function KeysPage() {
       title: '模型范围',
       dataIndex: 'allowed_models',
       key: 'allowed_models',
-      render: (value: string[]) =>
-        value.length === 0 ? (
-          <Text type="secondary">无法访问任何模型</Text>
-        ) : (
-          <Space size={[4, 4]} wrap>
-            {value.map((name) => (
-              <Tag key={name}>{name}</Tag>
+      width: 240,
+      render: (value: string[]) => {
+        if (value.length === 0) {
+          return <Text type="secondary">无法访问任何模型</Text>;
+        }
+        const visible = value.slice(0, MAX_VISIBLE_MODELS);
+        const hiddenCount = value.length - visible.length;
+        return (
+          <Space size={[4, 4]} className="keys-table__models">
+            {visible.map((name) => (
+              <Tooltip key={name} title={name}>
+                <Tag className="keys-table__model-tag">{name}</Tag>
+              </Tooltip>
             ))}
+            {hiddenCount > 0 && (
+              <Tooltip title={value.join('、')}>
+                <Tag className="keys-table__model-tag">+{hiddenCount}</Tag>
+              </Tooltip>
+            )}
           </Space>
-        )
+        );
+      }
     },
-    { title: '创建者', dataIndex: 'created_by_name', key: 'created_by_name' },
+    {
+      title: '创建者',
+      dataIndex: 'created_by_name',
+      key: 'created_by_name',
+      width: 86
+    },
     {
       title: '分配对象',
       dataIndex: 'assigned_user_name',
       key: 'assigned_user_name',
+      width: 96,
       render: (value: string | null) => value ?? '—'
     },
     {
       title: '速率限制',
       key: 'rate_limit',
+      width: 150,
       render: (_, record) => {
         if (record.rpm_limit === null && record.tpm_limit === null) {
           return <Text type="secondary">不限额</Text>;
@@ -687,17 +711,20 @@ export function KeysPage() {
       title: '最近使用',
       dataIndex: 'last_used_at',
       key: 'last_used_at',
+      width: 96,
       render: (value: string | null) => formatTime(value)
     },
     {
       title: '创建时间',
       dataIndex: 'created_at',
       key: 'created_at',
+      width: 150,
       render: (value: string) => formatTime(value)
     },
     {
       title: '操作',
       key: 'actions',
+      width: 190,
       render: (_, record) => {
         const manageable = isOwner || record.created_by === user.id;
         if (!manageable) {
@@ -812,11 +839,13 @@ export function KeysPage() {
           />
         )}
         <Table<KeySummary>
+          className="keys-table"
           rowKey="id"
           columns={columns}
           dataSource={listQuery.data?.items ?? []}
           loading={listQuery.isFetching}
           locale={{ emptyText: '暂无 API Key' }}
+          scroll={{ x: 1324 }}
           pagination={{
             current: page,
             pageSize,

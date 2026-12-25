@@ -17,6 +17,9 @@
   --mf-radius: 12px;
   --mf-radius-lg: 16px;
   --mf-gradient: linear-gradient(135deg, #1677e8 0%, #36c5f0 100%);
+  --mf-table-head: #eaf2fc;
+  --mf-row-alt: #f7fafe;
+  --mf-row-hover: #eff6ff;
   font-family: "Inter", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
   color: var(--mf-text);
   background: var(--mf-bg);
@@ -362,7 +365,11 @@ input {
 }
 
 .admin-menu .ant-menu-item {
+  position: relative;
   font-weight: 500;
+  transition:
+    color 0.2s ease,
+    background 0.2s ease;
 }
 
 .admin-menu .ant-menu-item:hover {
@@ -373,6 +380,18 @@ input {
   color: var(--mf-primary);
   font-weight: 600;
   background: #e8f2fe;
+}
+
+.admin-menu .ant-menu-item-selected::before {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 3px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--mf-gradient);
+  content: "";
+  transform: translateY(-50%);
 }
 
 .admin-menu .ant-menu-item-selected::after {
@@ -622,7 +641,10 @@ input {
 .admin-content.ant-layout-content {
   min-width: 0;
   padding: 28px 30px 40px;
-  background: var(--mf-bg);
+  background:
+    radial-gradient(circle at 12% 8%, rgba(54, 197, 240, 0.08), transparent 30%),
+    radial-gradient(circle at 92% 92%, rgba(22, 119, 232, 0.06), transparent 28%),
+    var(--mf-bg);
 }
 
 .mf-page {
@@ -715,6 +737,14 @@ input {
   border: 1px solid var(--mf-border);
   border-radius: var(--mf-radius-lg);
   box-shadow: 0 8px 22px var(--mf-shadow-soft);
+  transition:
+    box-shadow 0.2s ease,
+    transform 0.2s ease;
+}
+
+.dashboard-card.ant-card:hover {
+  box-shadow: 0 12px 28px rgba(16, 43, 80, 0.1);
+  transform: translateY(-1px);
 }
 
 .dashboard-card .ant-card-head {
@@ -833,10 +863,14 @@ input {
 }
 
 .usage-kpi-value {
-  color: var(--mf-navy);
+  color: var(--mf-primary);
   font-size: 20px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
+  background: var(--mf-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 
 .usage-kpi-hint {
@@ -914,6 +948,113 @@ input {
   color: var(--mf-text-secondary);
   font-size: 13px;
   background: var(--mf-bg);
+}
+
+.ant-btn-primary:not(:disabled):not(.ant-btn-disabled):not(
+    .ant-btn-dangerous
+  ):not(.ant-btn-background-ghost) {
+  border: none;
+  background: var(--mf-gradient);
+}
+
+.ant-btn-primary:not(:disabled):not(.ant-btn-disabled):not(
+    .ant-btn-dangerous
+  ):not(.ant-btn-background-ghost):hover,
+.ant-btn-primary:not(:disabled):not(.ant-btn-disabled):not(
+    .ant-btn-dangerous
+  ):not(.ant-btn-background-ghost):focus-visible {
+  background: linear-gradient(135deg, #0f63c8 0%, #2bb6e6 100%);
+}
+
+.ant-btn-primary:not(:disabled):not(.ant-btn-disabled):not(
+    .ant-btn-dangerous
+  ):not(.ant-btn-background-ghost):active {
+  background: linear-gradient(135deg, #0c56b0 0%, #22a4d2 100%);
+}
+
+.ant-card {
+  border: 1px solid var(--mf-border);
+  border-radius: var(--mf-radius-lg);
+  background: var(--mf-surface);
+  box-shadow: 0 8px 22px var(--mf-shadow-soft);
+}
+
+.ant-tabs .ant-tabs-ink-bar {
+  background: var(--mf-gradient);
+}
+
+.ant-pagination .ant-pagination-item-active {
+  border-color: var(--mf-primary);
+  background: #e8f2fe;
+}
+
+.ant-pagination .ant-pagination-item-active a {
+  color: var(--mf-primary);
+}
+
+.ant-table-wrapper .ant-table {
+  background: #ffffff;
+}
+
+.ant-table-wrapper .ant-table-container {
+  overflow: hidden;
+  border: 1px solid #e3ecf7;
+  border-radius: 12px;
+  box-shadow: 0 6px 18px var(--mf-shadow-soft);
+}
+
+.ant-table-wrapper .ant-table-thead > tr > th,
+.ant-table-wrapper .ant-table-thead > tr > th.ant-table-cell-fix-left,
+.ant-table-wrapper .ant-table-thead > tr > th.ant-table-cell-fix-right {
+  color: #3d4e66;
+  font-weight: 600;
+  white-space: nowrap;
+  background: #eaf2fc;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr.ant-table-row:nth-child(even) > td,
+.ant-table-wrapper
+  .ant-table-tbody
+  > tr.ant-table-row:nth-child(even)
+  > td.ant-table-cell-fix-left,
+.ant-table-wrapper
+  .ant-table-tbody
+  > tr.ant-table-row:nth-child(even)
+  > td.ant-table-cell-fix-right {
+  background: #f7fafe;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr.ant-table-row:nth-child(odd) > td,
+.ant-table-wrapper
+  .ant-table-tbody
+  > tr.ant-table-row:nth-child(odd)
+  > td.ant-table-cell-fix-left,
+.ant-table-wrapper
+  .ant-table-tbody
+  > tr.ant-table-row:nth-child(odd)
+  > td.ant-table-cell-fix-right {
+  background: #ffffff;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr.ant-table-row:hover > td,
+.ant-table-wrapper
+  .ant-table-tbody
+  > tr.ant-table-row:hover
+  > td.ant-table-cell-fix-left,
+.ant-table-wrapper
+  .ant-table-tbody
+  > tr.ant-table-row:hover
+  > td.ant-table-cell-fix-right {
+  background: #eff6ff;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr.ant-table-placeholder > td,
+.ant-table-wrapper .ant-table-tbody > tr.ant-table-placeholder:hover > td {
+  background: #ffffff;
+}
+
+.ant-table-wrapper .ant-table-cell {
+  border-color: var(--mf-border);
 }
 
 @media (prefers-reduced-motion: reduce) {
