@@ -1,12 +1,18 @@
 import { Form, Input, Modal, Select } from 'antd';
 import type { ProviderStatus, ProviderSummary } from '../../api/providers';
-import { STATUS_OPTIONS } from './constants';
+import { AuthConfigFields } from './AuthConfigFields';
+import {
+  authConfigToFormValues,
+  STATUS_OPTIONS,
+  type AuthConfigFormValues
+} from './constants';
 
-export interface ProviderFormValues {
+export interface ProviderFormValues extends AuthConfigFormValues {
   code: string;
   name: string;
   status: ProviderStatus;
   remark?: string;
+  preset?: string;
 }
 
 interface ProviderFormModalProps {
@@ -48,7 +54,9 @@ export function ProviderFormModal({
           code: record?.code ?? '',
           name: record?.name ?? '',
           status: record?.status ?? 'active',
-          remark: record?.remark ?? ''
+          remark: record?.remark ?? '',
+          preset: 'custom',
+          ...authConfigToFormValues(record?.auth_config)
         }}
         onFinish={(values) => {
           void onSubmit(values);
@@ -98,6 +106,7 @@ export function ProviderFormModal({
         >
           <Input.TextArea maxLength={500} rows={3} aria-label="供应商备注" />
         </Form.Item>
+        <AuthConfigFields showPreset sectionTitle="默认认证配置" />
       </Form>
     </Modal>
   );

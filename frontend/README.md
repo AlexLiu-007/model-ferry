@@ -151,7 +151,7 @@ npm run dev:portal
 | `/wallets` | 需要登录（任意 active 管理员） | 钱包列表（余额/冻结/信用额度/版本，余额展示为元）与账本只读抽屉；操作列「调账」打开调账弹窗（金额元可正可负、原因必填、可选 8~128 字符幂等键），成功后刷新钱包与账本 |
 | `/recharges` | 需要登录（任意 active 管理员） | 充值审核：状态/租户/关键字筛选与分页列表（金额格式化为 `1,234.56` 元、状态 Tag），详情抽屉展示订单与凭证并可下载凭证；待审核订单可通过（确认弹窗，提交 JSON 对象）或驳回（备注 1~500 字必填） |
 | `/admin-users` | 需要登录且 `role=super_admin`；普通 `admin` 显示 403「仅超级管理员可访问」且不请求账号列表 | 管理员账号管理（列表、搜索、分页、新增、编辑、启停、重置密码） |
-| `/channels` | 需要登录（任意 active 管理员） | 渠道管理：Tabs 切换「渠道」与「供应商」；渠道 Tab 支持供应商/状态/关键字筛选、分页列表（名称、供应商、Base URL、权重、状态、密钥数）、新建/编辑（供应商下拉、名称、Base URL、权重 0~1000、状态、备注）与删除确认（有密钥返回 409 并提示），行内提供「密钥池」抽屉与「连通性测试」占位提示；供应商 Tab 支持状态/关键字筛选、分页列表（标识、名称、状态、渠道数）与新建/编辑/删除确认（被渠道引用返回 409 并提示）。密钥池抽屉展示标签、`••••`+末 4 位、优先级分组、权重、启停开关与过期时间，支持新建密钥（密钥为密码输入框，仅创建/轮换时提交，保存后不回显）与编辑（密钥留空不轮换），列表与详情永不显示明文或密文 |
+| `/channels` | 需要登录（任意 active 管理员） | 渠道管理：Tabs 切换「渠道」与「供应商」；渠道 Tab 支持供应商/状态/关键字筛选、分页列表（名称、供应商、Base URL、权重、状态、密钥数）、新建/编辑（供应商下拉、名称、Base URL、权重 0~1000、状态、备注、认证配置区与仅创建时可选「首个密钥」）与删除确认（有密钥返回 409 并提示），行内密钥入口在密钥数为 0 时显示「配置密钥」否则「密钥池」，并提供「连通性测试」占位提示；渠道表单选择供应商时预填其默认认证模板，可全量修改认证类型/Header 名/值前缀/Query 名与额外 Header/Query，并可用「重置为供应商默认」恢复；编辑渠道展示其自身已保存配置且不随供应商变化；供应商 Tab 支持状态/关键字筛选、分页列表（标识、名称、状态、渠道数）与新建/编辑/删除确认（被渠道引用返回 409 并提示），新建/编辑含「认证模板预设」（OpenAI/Anthropic/Azure OpenAI/Gemini/通义/自定义）与默认认证配置。密钥池抽屉展示标签、`••••`+末 4 位、优先级分组、权重、启停开关与过期时间，支持新建密钥（密钥为密码输入框，仅创建/轮换时提交，保存后不回显）与编辑（密钥留空不轮换），列表与详情永不显示明文或密文 |
 | `/models` | 需要登录（任意 active 管理员） | 模型与路由：Tabs 切换「模型别名」「价格」「分组」；模型别名 Tab 支持关键字/状态筛选与分页列表（名称、归属方、状态、路由目标数、更新时间），新建/编辑（名称校验、`owned_by`、描述、状态）与删除确认（存在路由目标或价格返回 409 并提示），行内「路由目标」抽屉展示渠道名/供应商/上游模型/优先级/权重/变换/能力覆盖，支持新建（渠道下拉来自 `/channels`，优先/权重 0~1000、变换 passthrough/canonical、能力覆盖 ≤20 项）、编辑、删除；价格 Tab 支持关键字筛选与分页列表（别名、币种、售价输入/输出、每请求固定费），新建/编辑弹窗（别名下拉、币种、售价与成本共 10 个微单位字段、每请求固定费，辅助文案 `1000000 = 1 单位/百万 token`）与删除确认；分组 Tab 支持关键字/状态筛选与分页列表（名称、倍率如 `1.2×`/`0.8×`、状态），新建/编辑弹窗（名称、倍率 0.0001~10.0 且最多 4 位小数，换算为 `multiplier_bp` 万分比整数）与删除确认 |
 | `/usage-logs` | 需要登录（任意 active 管理员） | 用量日志：Tabs「请求日志」「账单报表」。请求日志支持关键字/模型/状态/租户/日期范围筛选与分页列表（请求 ID、Key、租户、模型、状态、Token、成本、耗时、创建时间），行点击或「详情」打开抽屉展示请求全字段、价格快照/原始用量与上游尝试（attempt_index/渠道/上游模型/状态/错误分类/HTTP/Token/成本/首包/耗时，空态「暂无上游尝试」）；账单报表支持按 Key/租户/模型/渠道切换维度、租户/日期范围筛选与分页，空态「暂无账单数据」 |
 | `/audit-logs` | 需要登录（任意 active 管理员，只读） | 审计日志：动作/对象类型/操作者类型/日期范围筛选与分页列表（时间、操作者 `actor_name` 或 `actor_type`、动作、对象 `target_type:target_id`、IP），行点击打开详情抽屉展示 detail JSON、请求 ID、IP 与创建时间，空态「暂无审计记录」 |
@@ -174,8 +174,8 @@ npm run dev:portal
 - `POST /api/admin/v1/recharge-orders/{id}/approve`：请求体必须为 JSON 对象（无备注时为 `{}`，有备注时为 `{review_remark}`），通过后订单入账并返回 `{order, wallet}`；重复或非待审核返回 409。`POST /api/admin/v1/recharge-orders/{id}/reject`：请求体 `{review_remark}`（1~500 字必填），不产生账本变动。
 - `GET /api/admin/v1/tenants/{id}/keys?status&page&page_size`：租户 Key 只读列表（同 KeySummary 字段，不含明文/哈希；租户不存在 404）。`PATCH /api/admin/v1/tenants/{id}/keys/{key_id}` 请求体 `{status}`（active/disabled）用于启停；不提供 admin 创建/删除/分配/改名。
 - `POST /api/admin/v1/tenants/{id}/wallet/adjust`：`{amount, reason, idempotency_key?}`，`amount` 为有符号整数分（`0` 非法，负数不得使余额为负，越界返回 409），`reason` 1~500 字必填，`idempotency_key` 可选 8~128 字符且不含空白；成功返回 `{wallet, ledger}`。
-- `GET/POST /api/admin/v1/providers` 与 `GET/PATCH/DELETE /api/admin/v1/providers/{id}`：供应商分页/状态/关键字列表（含 `channel_count`）、新建（`code` 唯一且不可修改）、编辑与删除（被渠道引用返回 409）。
-- `GET/POST /api/admin/v1/channels` 与 `GET/PATCH/DELETE /api/admin/v1/channels/{id}`：渠道分页列表（支持 `provider_id`/`status`/`keyword`，含 `provider_code`/`provider_name`/`key_count`）、新建/编辑（`base_url` 必须 `http(s)://` 且 ≤255、`weight` 0~1000）、删除（有密钥返回 409）与连通性测试占位 `POST /api/admin/v1/channels/{id}/test` → `{channel_id,status:"not_implemented",message}`（不发起外部请求）。
+- `GET/POST /api/admin/v1/providers` 与 `GET/PATCH/DELETE /api/admin/v1/providers/{id}`：供应商分页/状态/关键字列表（含 `channel_count`）、新建（`code` 唯一且不可修改）、编辑与删除（被渠道引用返回 409）；响应与创建/更新请求含 `auth_config`（`auth_type` none/bearer/api_key_header/query、`auth_header_name`、`auth_value_prefix`、`auth_query_name`、`extra_headers`/`extra_query` 的 name-value 数组）。
+- `GET/POST /api/admin/v1/channels` 与 `GET/PATCH/DELETE /api/admin/v1/channels/{id}`：渠道分页列表（支持 `provider_id`/`status`/`keyword`，含 `provider_code`/`provider_name`/`key_count`/`auth_config`）、新建/编辑（`base_url` 必须 `http(s)://` 且 ≤255、`weight` 0~1000）、删除（有密钥返回 409）与连通性测试占位 `POST /api/admin/v1/channels/{id}/test` → `{channel_id,status:"not_implemented",message}`（不发起外部请求）；新建未传 `auth_config` 时复制供应商默认值，PATCH 整体替换渠道配置，新建可传可选 `initial_secret`（8~512）同事务创建首个密钥并返回 `key_count=1`。
 - `GET/POST /api/admin/v1/channels/{id}/keys` 与 `PATCH/DELETE /api/admin/v1/channels/{id}/keys/{key_id}`：渠道密钥池分页列表（支持 `status`/`priority_group`，仅返回 `secret_last4`，响应永不含明文或密文）、新建（`label` 同渠道唯一、`secret` 8~512 仅提交一次）、编辑（`secret` 提供则轮换、`expires_at` 显式 `null` 清空）与删除。
 - `GET/POST /api/admin/v1/models` 与 `GET/PATCH/DELETE /api/admin/v1/models/{id}`：模型别名分页列表（支持 `keyword`/`status`，含 `target_count`）、新建/编辑（`name` 1~128 且仅字母/数字/`. _ : / -`，小写唯一 409；`owned_by` ≤64、`description` ≤500、`status` active/disabled）与删除（存在路由目标或价格返回 409）。
 - `GET/POST /api/admin/v1/models/{id}/targets` 与 `PATCH/DELETE /api/admin/v1/models/{id}/targets/{target_id}`：路由目标列表（含 `channel_name`/`provider_code`/`channel_status`）、新建/编辑（`channel_id`、`upstream_model` 1~128、`priority` 0~1000 默认 100 且**升序 = 高优先**、`weight` 0~1000 默认 1、`transform` passthrough/canonical、`capabilities` ≤20 项去重；同别名+渠道+小写上游模型 409）与删除。
@@ -245,7 +245,7 @@ npm run preview:admin
 
 - `npm run typecheck`：严格的 TypeScript 检查，包含测试与 Vite 配置。
 - `npm run lint`：ESLint flat config，开启 typescript-eslint、react-hooks、`no-console`（禁止 `console.log`）、`no-debugger` 与未使用变量检查。
-- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 33 条测试：
+- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 37 条测试：
   1. 登录失败展示后端 message、错误码与 request_id，按钮恢复；随后成功写入 token 并进入仪表盘；
   2. 未登录守卫重定向 `/login`，已有 token 通过 `/auth/me` 恢复用户并离开登录页；
   3. 登出请求携带 Bearer，清理 token、用户与 React Query 缓存后回到登录页；
@@ -279,6 +279,10 @@ npm run preview:admin
   31. REQ-012 审计日志页：空态、动作/对象类型筛选发送查询参数；
   32. REQ-012 系统设置基础 Tab：加载默认值、超级管理员保存参数，普通管理员隐藏保存并禁用表单；
   33. REQ-012 配置版本 Tab：最新 revision 卡片、版本行与「网关节点未接入（Phase 3）」说明。
+  34. REQ-020 供应商认证预设：选择 Anthropic 预填 `x-api-key` 与 `anthropic-version`，必填 Header 校验并提交完整 `auth_config`；
+  35. REQ-020 渠道认证配置：选择供应商预填默认模板，「重置为供应商默认」恢复预填值；
+  36. REQ-020 新建渠道覆盖为 Bearer 并携带 `initial_secret` 提交，列表不渲染明文且 `key_count=1` 后显示「密钥池」；
+  37. REQ-020 渠道 Query 认证：校验必填 Query 名与额外 Header 同名（不区分大小写）拦截。
 - `npm run test:portal`：Vitest + jsdom + Testing Library 共 11 条测试：
   1. 租户注册表单不展示公司信息、校验显示名/邮箱/验证码/密码与确认密码，并仅提交加密凭证信封（含 WebCrypto 往返解密）；
   2. 邀请链接有效时预填只读邮箱，无效时提示并隐藏表单；

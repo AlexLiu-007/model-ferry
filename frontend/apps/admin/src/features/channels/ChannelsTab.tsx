@@ -25,7 +25,7 @@ import { listProviders, type ProviderSummary } from '../../api/providers';
 import { describeApiError, showApiError } from '../../app/feedback';
 import { ChannelFormModal, type ChannelFormValues } from './ChannelFormModal';
 import { ChannelKeysDrawer } from './ChannelKeysDrawer';
-import { PAGE_SIZE_OPTIONS, STATUS_OPTIONS } from './constants';
+import { PAGE_SIZE_OPTIONS, STATUS_OPTIONS, toAuthConfig } from './constants';
 
 export function ChannelsTab() {
   const { message, notification } = App.useApp();
@@ -80,11 +80,17 @@ export function ChannelsTab() {
         base_url: values.base_url.trim(),
         weight: values.weight,
         status: values.status,
-        remark: (values.remark ?? '').trim()
+        remark: (values.remark ?? '').trim(),
+        auth_config: toAuthConfig(values)
       };
-      return record
-        ? updateChannel(record.id, input)
-        : createChannel(input);
+      if (record) {
+        return updateChannel(record.id, input);
+      }
+      const initialSecret = values.initial_secret ?? '';
+      return createChannel({
+        ...input,
+        ...(initialSecret ? { initial_secret: initialSecret } : {})
+      });
     }
   });
 
@@ -172,7 +178,7 @@ export function ChannelsTab() {
             size="small"
             onClick={() => setViewingKeys(record)}
           >
-            密钥池
+            {record.key_count === 0 ? '配置密钥' : '密钥池'}
           </Button>
           <Button
             type="link"

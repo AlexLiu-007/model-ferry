@@ -1,4 +1,5 @@
 import { httpClient } from './http';
+import type { AuthConfig } from './providers';
 
 export type ChannelStatus = 'active' | 'disabled';
 export type PriorityGroup = 'primary' | 'fallback';
@@ -14,6 +15,7 @@ export interface ChannelSummary {
   status: ChannelStatus;
   remark: string;
   key_count: number;
+  auth_config: AuthConfig;
   created_at: string;
   updated_at: string;
 }
@@ -40,6 +42,8 @@ export interface CreateChannelInput {
   weight?: number;
   status?: ChannelStatus;
   remark?: string;
+  auth_config?: AuthConfig;
+  initial_secret?: string;
 }
 
 export interface UpdateChannelInput {
@@ -49,6 +53,7 @@ export interface UpdateChannelInput {
   weight?: number;
   status?: ChannelStatus;
   remark?: string;
+  auth_config?: AuthConfig;
 }
 
 export interface ChannelTestResponse {
