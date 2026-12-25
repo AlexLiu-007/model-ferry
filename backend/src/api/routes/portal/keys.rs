@@ -5,12 +5,13 @@ use crate::api::routes::portal::auth::PortalAuth;
 use crate::modules::portal_auth::error::PortalError;
 use crate::modules::virtual_keys::dto::{CreateKeyRequest, ListKeysQuery, UpdateKeyRequest};
 use crate::modules::virtual_keys::service::VirtualKeysService;
+use crate::modules::virtual_keys::validation;
 use crate::state::AppState;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Extension, Json, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::Router;
 use uuid::Uuid;
 
@@ -18,6 +19,8 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/", get(list).post(create))
         .route("/{id}", get(detail).patch(update).delete(delete_key))
+        .route("/{id}/approve", post(approve))
+        .route("/{id}/reject", post(reject))
 }
 
 async fn create(
@@ -102,6 +105,63 @@ async fn update(
         .await
     {
         Ok(updated) => Json(updated).into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
+}
+
+async fn approve(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    Extension(client_ip): Extension<ClientIp>,
+    auth: PortalAuth,
+    path: Result<Path<Uuid>, PathRejection>,
+) -> Response {
+    review_key(
+        state,
+        request_id,
+        client_ip,
+        auth,
+        path,
+        validation::APPROVAL_APPROVED,
+    )
+    .await
+}
+
+async fn reject(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    Extension(client_ip): Extension<ClientIp>,
+    auth: PortalAuth,
+    path: Result<Path<Uuid>, PathRejection>,
+) -> Response {
+    review_key(
+        state,
+        request_id,
+        client_ip,
+        auth,
+        path,
+        validation::APPROVAL_REJECTED,
+    )
+    .await
+}
+
+async fn review_key(
+    state: AppState,
+    request_id: RequestId,
+    client_ip: ClientIp,
+    auth: PortalAuth,
+    path: Result<Path<Uuid>, PathRejection>,
+    decision: &str,
+) -> Response {
+    let Ok(Path(key_id)) = path else {
+        return PortalError::InvalidRequest.into_response(&request_id.0);
+    };
+    let service = VirtualKeysService::new(&state);
+    match service
+        .review(&auth.0, key_id, decision, &request_id.0, client_ip.0)
+        .await
+    {
+        Ok(reviewed) => Json(reviewed).into_response(),
         Err(error) => error.into_response(&request_id.0),
     }
 }

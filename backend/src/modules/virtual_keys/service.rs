@@ -3,6 +3,7 @@ use crate::modules::auth::service::AuthenticatedAdmin;
 use crate::modules::common::DomainError;
 use crate::modules::portal_auth::dto::AuthenticatedPortalUser;
 use crate::modules::portal_auth::error::PortalError;
+use crate::modules::portal_auth::service::ROLE_OWNER;
 use crate::modules::virtual_keys::dto::{
     CreateKeyRequest, KeyCreatedResponse, KeyDetailResponse, KeyListResponse, UpdateKeyRequest,
 };
@@ -18,6 +19,8 @@ use uuid::Uuid;
 pub const AUDIT_VIRTUAL_KEY_CREATED: &str = "virtual_key_created";
 pub const AUDIT_VIRTUAL_KEY_UPDATED: &str = "virtual_key_updated";
 pub const AUDIT_VIRTUAL_KEY_DELETED: &str = "virtual_key_deleted";
+pub const AUDIT_VIRTUAL_KEY_APPROVED: &str = "virtual_key_approved";
+pub const AUDIT_VIRTUAL_KEY_REJECTED: &str = "virtual_key_rejected";
 
 const MAX_PAGE_SIZE: i64 = 100;
 const ACTOR_PORTAL_USER: &str = "portal_user";
@@ -70,6 +73,7 @@ impl VirtualKeysService {
         let assigned_user_id = request.assigned_user_id;
         let rpm_limit = request.rpm_limit;
         let tpm_limit = request.tpm_limit;
+        let approval_status = validation::initial_approval_status(&actor.role);
         let (secret, key_prefix, key_hash) = validation::generate_key();
 
         let mut transaction = self.pool.begin().await.map_err(PortalError::internal)?;
@@ -104,6 +108,7 @@ impl VirtualKeysService {
             &allowed_models,
             rpm_limit,
             tpm_limit,
+            approval_status,
         )
         .await
         .map_err(PortalError::internal)?;
@@ -121,6 +126,7 @@ impl VirtualKeysService {
                 "allowed_models": &key.allowed_models,
                 "rpm_limit": key.rpm_limit,
                 "tpm_limit": key.tpm_limit,
+                "approval_status": &key.approval_status,
             }),
             request_id: Some(request_id),
             ip_address: client_ip,
@@ -135,6 +141,9 @@ impl VirtualKeysService {
             key: secret,
             key_prefix: key.key_prefix,
             status: key.status,
+            approval_status: key.approval_status,
+            reviewed_by: key.reviewed_by,
+            reviewed_at: key.reviewed_at,
             tenant_id: key.tenant_id,
             created_by: key.created_by,
             assigned_user_id: key.assigned_user_id,
@@ -373,6 +382,65 @@ impl VirtualKeysService {
             .map_err(PortalError::internal)?;
         transaction.commit().await.map_err(PortalError::internal)?;
         Ok(updated)
+    }
+
+    pub async fn review(
+        &self,
+        actor: &AuthenticatedPortalUser,
+        key_id: Uuid,
+        decision: &str,
+        request_id: &str,
+        client_ip: Option<IpAddr>,
+    ) -> Result<KeySummary, PortalError> {
+        if actor.role != ROLE_OWNER {
+            return Err(PortalError::Forbidden);
+        }
+        let action = match decision {
+            validation::APPROVAL_APPROVED => AUDIT_VIRTUAL_KEY_APPROVED,
+            validation::APPROVAL_REJECTED => AUDIT_VIRTUAL_KEY_REJECTED,
+            _ => return Err(PortalError::InvalidRequest),
+        };
+        let mut transaction = self.pool.begin().await.map_err(PortalError::internal)?;
+        let key = repository::find_key_for_update(&mut transaction, actor.tenant_id, key_id)
+            .await
+            .map_err(PortalError::internal)?
+            .ok_or(PortalError::NotFound)?;
+        if !validation::can_review(&key.approval_status) {
+            return Err(PortalError::Conflict);
+        }
+        repository::set_approval(
+            &mut transaction,
+            key_id,
+            decision,
+            actor.user_id,
+            Utc::now(),
+        )
+        .await
+        .map_err(PortalError::internal)?;
+        let audit = AuditEntry {
+            actor_type: ACTOR_PORTAL_USER,
+            actor_id: Some(actor.user_id),
+            action,
+            target_type: TARGET_TYPE,
+            target_id: Some(key_id.to_string()),
+            detail: json!({
+                "tenant_id": actor.tenant_id,
+                "name": &key.name,
+                "key_prefix": &key.key_prefix,
+                "approval_status": decision,
+            }),
+            request_id: Some(request_id),
+            ip_address: client_ip,
+        };
+        insert_audit_on(&mut transaction, &audit)
+            .await
+            .map_err(PortalError::internal)?;
+        transaction.commit().await.map_err(PortalError::internal)?;
+        let mut connection = self.pool.acquire().await.map_err(PortalError::internal)?;
+        repository::find_key_summary(&mut connection, actor.tenant_id, key_id)
+            .await
+            .map_err(PortalError::internal)?
+            .ok_or(PortalError::NotFound)
     }
 
     pub async fn delete(

@@ -18,6 +18,10 @@ pub const MAX_TPM_LIMIT: i64 = 1_000_000_000;
 pub const STATUS_ACTIVE: &str = "active";
 pub const STATUS_DISABLED: &str = "disabled";
 
+pub const APPROVAL_PENDING: &str = "pending";
+pub const APPROVAL_APPROVED: &str = "approved";
+pub const APPROVAL_REJECTED: &str = "rejected";
+
 pub fn generate_key_from_bytes(bytes: [u8; KEY_RANDOM_BYTES]) -> (String, String, Vec<u8>) {
     let secret = format!("{KEY_PREFIX_LITERAL}{}", URL_SAFE_NO_PAD.encode(bytes));
     let key_prefix = secret[..KEY_PREFIX_CHARS].to_owned();
@@ -49,6 +53,18 @@ pub fn key_limit_reached(existing: i64) -> bool {
 
 pub fn can_assign(role: &str) -> bool {
     role == ROLE_OWNER
+}
+
+pub fn initial_approval_status(role: &str) -> &'static str {
+    if role == ROLE_OWNER {
+        APPROVAL_APPROVED
+    } else {
+        APPROVAL_PENDING
+    }
+}
+
+pub fn can_review(approval_status: &str) -> bool {
+    approval_status == APPROVAL_PENDING
 }
 
 pub fn rpm_limit_is_valid(value: i64) -> bool {
@@ -205,6 +221,18 @@ mod tests {
         assert!(tpm_limit_is_valid(MAX_TPM_LIMIT));
         assert!(!tpm_limit_is_valid(MAX_TPM_LIMIT + 1));
         assert!(!tpm_limit_is_valid(-1));
+    }
+
+    #[test]
+    fn approval_status_rules() {
+        assert_eq!(initial_approval_status("owner"), APPROVAL_APPROVED);
+        assert_eq!(initial_approval_status("member"), APPROVAL_PENDING);
+        assert_eq!(initial_approval_status(""), APPROVAL_PENDING);
+
+        assert!(can_review(APPROVAL_PENDING));
+        assert!(!can_review(APPROVAL_APPROVED));
+        assert!(!can_review(APPROVAL_REJECTED));
+        assert!(!can_review(""));
     }
 
     #[test]
