@@ -2,7 +2,8 @@ use crate::modules::recharge::dto::AttachmentInput;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 
-pub const MAX_ORDER_AMOUNT: i64 = 1_000_000_000_000;
+pub const MIN_ORDER_AMOUNT: i64 = 10_000;
+pub const MAX_ORDER_AMOUNT: i64 = 1_000_000_000_000_000;
 pub const MAX_ATTACHMENTS: usize = 3;
 pub const MAX_ATTACHMENT_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_RECHARGE_BODY_BYTES: usize = 12 * 1024 * 1024;
@@ -28,12 +29,17 @@ pub struct DecodedAttachment {
     pub content: Vec<u8>,
 }
 
+/// 充值金额范围：0.01 元 ~ 10 亿元，单位 micro-CNY（1 元 = 1,000,000 micro）。
 pub fn order_amount_is_valid(amount: i64) -> bool {
-    (1..=MAX_ORDER_AMOUNT).contains(&amount)
+    (MIN_ORDER_AMOUNT..=MAX_ORDER_AMOUNT).contains(&amount)
 }
 
+/// 调账金额：非 0 且绝对值不超过 10 亿元（micro-CNY），注意 i64::MIN 不能取绝对值。
 pub fn adjust_amount_is_valid(amount: i64) -> bool {
     amount != 0
+        && amount
+            .checked_abs()
+            .is_some_and(|absolute| absolute <= MAX_ORDER_AMOUNT)
 }
 
 pub fn order_status_is_valid(status: &str) -> bool {
@@ -135,13 +141,23 @@ mod tests {
 
     #[test]
     fn order_amount_bounds() {
-        assert!(order_amount_is_valid(1));
+        assert!(order_amount_is_valid(MIN_ORDER_AMOUNT));
+        assert!(order_amount_is_valid(100_500_000));
         assert!(order_amount_is_valid(MAX_ORDER_AMOUNT));
+        assert!(!order_amount_is_valid(MIN_ORDER_AMOUNT - 1));
+        assert!(!order_amount_is_valid(1));
         assert!(!order_amount_is_valid(0));
         assert!(!order_amount_is_valid(-1));
         assert!(!order_amount_is_valid(MAX_ORDER_AMOUNT + 1));
+
         assert!(!adjust_amount_is_valid(0));
         assert!(adjust_amount_is_valid(-5));
+        assert!(adjust_amount_is_valid(MAX_ORDER_AMOUNT));
+        assert!(adjust_amount_is_valid(-MAX_ORDER_AMOUNT));
+        assert!(!adjust_amount_is_valid(MAX_ORDER_AMOUNT + 1));
+        assert!(!adjust_amount_is_valid(-MAX_ORDER_AMOUNT - 1));
+        assert!(!adjust_amount_is_valid(i64::MIN));
+        assert!(!adjust_amount_is_valid(i64::MAX));
     }
 
     #[test]
@@ -239,10 +255,10 @@ mod tests {
 
     #[test]
     fn negative_adjust_cannot_overdraw_balance() {
-        assert!(balance_allows(100_000, -100_000));
-        assert!(balance_allows(100_000, -20_000));
-        assert!(!balance_allows(100_000, -200_000));
-        assert!(balance_allows(0, 50_000));
+        assert!(balance_allows(100_000_000, -100_000_000));
+        assert!(balance_allows(100_000_000, -20_000_000));
+        assert!(!balance_allows(100_000_000, -200_000_000));
+        assert!(balance_allows(0, 50_000_000));
         assert!(!balance_allows(1, i64::MIN));
         assert!(!balance_allows(i64::MAX, 1));
     }

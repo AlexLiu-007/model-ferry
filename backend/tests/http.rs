@@ -300,6 +300,81 @@ async fn tenant_user_wallet_routes_require_active_admin() {
 }
 
 #[tokio::test]
+async fn req035_routes_require_admin_and_are_mounted() {
+    let app = test_app();
+    for (method, uri, body) in [
+        ("GET", "/api/admin/v1/billing-items", ""),
+        ("POST", "/api/admin/v1/billing-items", "{}"),
+        (
+            "GET",
+            "/api/admin/v1/billing-items/00000000-0000-0000-0000-000000000000",
+            "",
+        ),
+        (
+            "PATCH",
+            "/api/admin/v1/billing-items/00000000-0000-0000-0000-000000000000",
+            "{}",
+        ),
+        (
+            "DELETE",
+            "/api/admin/v1/billing-items/00000000-0000-0000-0000-000000000000",
+            "",
+        ),
+        ("GET", "/api/admin/v1/usage-mappings", ""),
+        ("POST", "/api/admin/v1/usage-mappings", "{}"),
+        (
+            "PATCH",
+            "/api/admin/v1/usage-mappings/00000000-0000-0000-0000-000000000000",
+            "{}",
+        ),
+        (
+            "DELETE",
+            "/api/admin/v1/usage-mappings/00000000-0000-0000-0000-000000000000",
+            "",
+        ),
+        ("GET", "/api/admin/v1/usage-mappings/templates", ""),
+        ("POST", "/api/admin/v1/usage-mappings/apply-template", "{}"),
+        ("GET", "/api/admin/v1/models/prices", ""),
+        ("POST", "/api/admin/v1/models/prices", "{}"),
+        (
+            "GET",
+            "/api/admin/v1/models/prices/00000000-0000-0000-0000-000000000000",
+            "",
+        ),
+        (
+            "PATCH",
+            "/api/admin/v1/models/prices/00000000-0000-0000-0000-000000000000",
+            "{}",
+        ),
+        (
+            "DELETE",
+            "/api/admin/v1/models/prices/00000000-0000-0000-0000-000000000000",
+            "",
+        ),
+        ("GET", "/api/admin/v1/prices", ""),
+        ("GET", "/api/admin/v1/holidays", ""),
+        ("POST", "/api/admin/v1/holidays", "{}"),
+        ("DELETE", "/api/admin/v1/holidays/2026-10-01", ""),
+        ("GET", "/api/admin/v1/fx/rates", ""),
+        ("GET", "/api/admin/v1/settings", ""),
+        ("PATCH", "/api/admin/v1/settings", "{}"),
+    ] {
+        let mut builder = Request::builder().method(method).uri(uri);
+        if !body.is_empty() {
+            builder = builder.header("content-type", "application/json");
+        }
+        let request = builder.body(Body::from(body)).expect("build request");
+        let response = app.clone().oneshot(request).await.expect("route response");
+        assert_eq!(
+            response.status(),
+            StatusCode::UNAUTHORIZED,
+            "{method} {uri}"
+        );
+        assert_eq!(body_json(response).await["error"]["code"], "unauthorized");
+    }
+}
+
+#[tokio::test]
 async fn portal_routes_reject_missing_or_invalid_tokens_with_unauthorized() {
     let app = test_app();
     for (method, uri) in [

@@ -108,13 +108,16 @@ backend/src/modules/<feature>/
 - 写操作在同一事务内写 `audit_logs`（`tenant_created/updated/deleted/disabled/enabled`、`users_restored`、`user_created/updated/deleted`），带 `request_id` 与来源 IP，`detail` 不含敏感信息。
 - 租户禁用级联：`PATCH /tenants/{id}` 的 `status` 实际变为 `disabled` 时，同事务将该租户全部 `active` 用户置 `disabled` 并写 `disabled_reason='tenant_disabled'`（手动禁用者不覆盖）；`disabled→active` 且提供非空 `restore_user_ids` 时先校验 id 全部属于该租户（否则 `400 invalid_request` 回滚），仅恢复所选且当前 `disabled` 的用户并清空原因；同一状态变更不级联/不恢复。`GET /tenants/{id}/disabled-users` 返回该租户被禁用用户（`tenant_disabled` 在前、`manual` 在后，再按邮箱）。
 - 用户手动启停维护原因：`PATCH /users/{id}` 禁用写 `disabled_reason='manual'`、启用清空；`UserSummary` 与门户 `TenantMemberSummary` 均返回 `disabled_reason`。
+- 单位（REQ-035）：钱包余额/冻结/信用额度、账本金额/余额、充值金额统一为 **micro-CNY（1 元 = 1,000,000 micro）**；迁移 `0027_billing_units_micro_cny.sql` 将既有「分」数据 ×10000 并更新列注释。
 - 钱包余额的唯一写入路径是 `modules/wallets/ledger.rs::append_entry`：钱包行 `FOR UPDATE` → `INSERT quota_ledger ... ON CONFLICT (idempotency_key) DO NOTHING`（冲突不重复入账）→ 成功才 `UPDATE wallets` 余额/`version + 1`/`updated_at` 并回填 `balance_after`；`amount` 不可为 0，不变量为 `wallets.balance = SUM(quota_ledger.amount)`。禁止任何 handler/service 直接改余额，REQ-008 充值/调账复用该函数。
+- 冻结账本（REQ-035）：`quota_ledger` 增加 `frozen_delta`/`frozen_after`（默认 0），CHECK 放宽为 `amount <> 0 OR frozen_delta <> 0`（允许 reserve/refund 仅变更冻结额）；现有充值/调账入账写 `frozen_delta=0`、`frozen_after=钱包当前 frozen`，账本列表/调账响应返回 `frozen_delta/frozen_after`；不变量 `wallets.frozen = SUM(quota_ledger.frozen_delta)`。
+- 租户分组（REQ-035）：迁移 `0029` 为 `tenants` 增加可空 `group_id uuid REFERENCES groups(id)` 与索引；租户列表/详情/更新 DTO 返回 `group_id/group_name`；`PATCH /tenants/{id}` 的 `group_id` 支持 `uuid` 绑定或 `null` 清空（省略不变），绑定时校验分组存在且 `status='active'`，否则 `400`。
 - 迁移 `0006_tenant_user_wallet.sql` 建立 `tenants/users/wallets/quota_ledger` 四表（含中文表/列注释）；`0007_portal_registration.sql` 追加门户注册字段/表；`0008_user_disabled_reason.sql` 为 `users` 增加可空 `disabled_reason`（`manual`/`tenant_disabled` CHECK）与中文注释；`0009_recharge_orders.sql` 新增充值申请与凭证附件两表；`0010_virtual_keys.sql` 新增租户 API Key 表 `virtual_keys`；`0001~0009` 保持不变。
 
 ## 门户钱包余额（REQ-023）
 
 - 接口：`GET /api/portal/v1/wallet`（`PortalAuth`，owner 与 member 均可调用），只读当前登录用户所属租户的钱包；复用 `modules/wallets/service.rs::find_by_tenant`（主库读，保证充值审核/调账入账后读到最新余额）。
-- 响应：`{ "balance": 12345, "currency": "CNY", "updated_at": "2026-12-25T06:00:00Z" }`；`balance` 为整数分，`updated_at` 为 RFC3339；最小字段集，不返回 `tenant_id`/`tenant_name`/`version` 等其他数据。
+- 响应：`{ "balance": 100500000, "currency": "CNY", "updated_at": "2026-12-25T06:00:00Z" }`；`balance` 为整数 micro-CNY（1 元 = 1,000,000 micro；REQ-035 起），`updated_at` 为 RFC3339；最小字段集，不返回 `tenant_id`/`tenant_name`/`version` 等其他数据。
 - 错误：未认证/无效令牌 `401 unauthorized`；禁用用户 `403 account_disabled`、禁用租户 `403 forbidden`；租户或钱包不存在 `404 not_found`；内部错误 `500`，统一错误包并带 `request_id`。
 - 路由：`api/routes/portal/wallet.rs`，挂载到 `/api/portal/v1/wallet`；无新迁移，不改钱包/账本写入路径与权限。
 
@@ -122,11 +125,11 @@ backend/src/modules/<feature>/
 
 - 模块：`modules/recharge/{dto,repository,service,validation}.rs`；路由在 `api/routes/portal/recharge.rs`（挂 `/api/portal/v1/recharge-orders`）与 `api/routes/admin/recharge.rs`（挂 `/api/admin/v1/recharge-orders`）；调账复用管理端钱包路由 `POST /api/admin/v1/tenants/{id}/wallet/adjust`（`routes/admin/wallets.rs`）。
 - 迁移 `0009_recharge_orders.sql`：`recharge_orders`（`amount > 0`、`status IN ('pending','approved','rejected')`、`tenant_id`/`submitted_by`/`reviewed_by` 外键，`(tenant_id, created_at DESC)`、`(status, created_at DESC)`、`(created_at DESC)` 索引）与 `recharge_attachments`（`order_id` 级联外键、`file_name/content_type/size_bytes/content bytea`、`(order_id)` 索引），全部表/列带中文注释。
-- 校验常量集中在 `modules/recharge/validation.rs`：`MAX_ORDER_AMOUNT=1_000_000_000_000`、`MAX_ATTACHMENTS=3`、`MAX_ATTACHMENT_BYTES=2 MiB`、MIME 白名单（`image/png`、`image/jpeg`、`image/webp`、`application/pdf` 及 `png/jpeg/webp/pdf` 简写归一化）、`transfer_ref` 1~128、`remark` ≤500、`reason`/`review_remark` 1~500、调账幂等键 8~128；base64 严格解码使用 workspace 既有 `base64 0.22`，未新增依赖。
+- 校验常量集中在 `modules/recharge/validation.rs`（单位 micro-CNY，REQ-035）：充值金额 `MIN_ORDER_AMOUNT=10_000`（0.01 元）~ `MAX_ORDER_AMOUNT=1_000_000_000_000_000`（10 亿元）；调账金额非 0 且 `|amount| <= MAX_ORDER_AMOUNT`（`i64::MIN` 拒绝）；`MAX_ATTACHMENTS=3`、`MAX_ATTACHMENT_BYTES=2 MiB`、MIME 白名单（`image/png`、`image/jpeg`、`image/webp`、`application/pdf` 及 `png/jpeg/webp/pdf` 简写归一化）、`transfer_ref` 1~128、`remark` ≤500、`reason`/`review_remark` 1~500、调账幂等键 8~128；base64 严格解码使用 workspace 既有 `base64 0.22`，未新增依赖。
 - 请求体上限：portal 充值路由局部配置 `DefaultBodyLimit::max(12 MiB)`（`MAX_RECHARGE_BODY_BYTES`），覆盖 3 个附件 × 2 MiB 解码后经 base64 膨胀（≈8 MiB）加 JSON 开销；单文件解码后仍以 2 MiB 校验（超过返回 `400 invalid_request`），其它路由保持 axum 默认 2 MiB 限制。
 - 门户可见性：owner 可见本租户全部申请，member 仅本人提交的；详情/附件越权或跨租户统一 `404 not_found`。列表与审计只含附件元数据，附件内容仅由下载端点按需读取。
 - 审核通过单事务：订单 `FOR UPDATE` → 非 `pending` 返回 `409` → 更新 `approved`/`reviewed_by`/`reviewed_at`/`review_remark` → `append_entry(kind=recharge_approve, amount=+order.amount, idempotency_key="recharge:{order_id}", ref_id=order_id)` → 审计 `recharge_approved` → 返回 `{order,wallet}`；重复审核由状态守卫拒绝，账本幂等键兜底不重复入账。驳回仅更新订单状态并审计 `recharge_rejected`，不写账本、不动钱包。
-- 手动调账单事务：租户存在（`404`）→ 钱包 `FOR UPDATE`（`404`）→ 校验 `amount != 0`、`reason` 1~500、幂等键 8~128（缺省生成 `adjust:{uuid}`）→ 负数先校验 `balance + amount >= 0`（否则 `409`）→ `append_entry(kind=adjust, ref_id=idempotency_key)` → 审计 `wallet_adjusted`（Duplicate 时返回既有账本行且不重复审计）。钱包写入仍只经 `append_entry`。
+- 手动调账单事务：租户存在（`404`）→ 钱包 `FOR UPDATE`（`404`）→ 校验 `amount != 0 && |amount| <= 1e15`、`reason` 1~500、幂等键 8~128（缺省生成 `adjust:{uuid}`）→ 负数先校验 `balance + amount >= 0`（否则 `409`）→ `append_entry(kind=adjust, ref_id=idempotency_key)` → 审计 `wallet_adjusted`（Duplicate 时返回既有账本行且不重复审计）。钱包写入仍只经 `append_entry`；入账写 `frozen_delta=0/frozen_after=frozen`。
 - 审计：`recharge_submitted`、`recharge_approved`、`recharge_rejected`（`target_type='recharge_order'`）与 `wallet_adjusted`（`target_type='wallet'`），带 `request_id` 与来源 `ip_address`，`detail` 含金额/余额/备注，不含附件内容或敏感信息。
 
 ## 租户 API Key（虚拟密钥）
@@ -168,14 +171,16 @@ backend/src/modules/<feature>/
 
 ## 模型、路由、价格与分组
 
-- 模块：`modules/models/{mod,dto,repository,service,validation}.rs`、`modules/route_targets/…`、`modules/prices/…`、`modules/groups/…`；路由 `api/routes/admin/{models,route_targets,prices,groups}.rs`，targets 路由与 models 一起 nest 到 `/api/admin/v1/models`；prices/groups 为顶层资源，挂 `/api/admin/v1/prices`、`/api/admin/v1/groups`；全部要求 `AdminAuth`（任意 active 管理员）。
+- 模块：`modules/models/{mod,dto,repository,service,validation}.rs`、`modules/route_targets/…`、`modules/prices/…`、`modules/groups/…`；路由 `api/routes/admin/{models,route_targets,prices,groups}.rs`，targets 与 prices 路由分别 nest 到 `/api/admin/v1/models` 相关路径，groups 挂 `/api/admin/v1/groups`；全部要求 `AdminAuth`（任意 active 管理员）。
+- 价格（REQ-035 新结构）：`GET/POST /api/admin/v1/models/prices`、`GET/PATCH/DELETE /api/admin/v1/models/prices/{id}`（同时保留 `/api/admin/v1/prices[/{id}]` 兼容旧地址）；响应 `ModelPriceSummary = {id,alias_id,alias_name,currency,tier_scheme,schedule,items:[{id,item_code,per_units,prices,cost_prices,cost_mode,cost_mapping,status}],created_at,updated_at}`；列表批量 `WHERE price_id = ANY($1)` 取明细避免 N+1。
+- 价格请求体：create `{alias_id,currency?,tier_scheme?,schedule?,items}`（items 必填非空）；update `{currency?,tier_scheme?,schedule?,items?}`（至少一项；提供 `items` 时事务内全量删除后重建，未提供保持）；`currency` 3 位大写默认 USD；`tier_scheme` 默认 `{"levels":[]}`，非空时最后必须默认档 `when:{}`，level key 唯一，条件键仅 `context/pixels/resolution/service_tier`；`schedule` 默认 `{}`，`rules` 非空时最后一条 `when` 为空，`multiplier_bp` 0..=1000000，`days`/`time`/`holiday` 按设计校验，`applies_to ∈ sale|cost|both`；`items` 的 `item_code` 必须存在且不重复、`per_units` 1..=1e9（默认 1,000,000）、价格/成本键须覆盖所有 level 或 `default`（无档位时必须有 `default`）、值 0..=1e15、`cost_mode ∈ computed|mapped`（mapped 需 `{sources,currency}`）；`alias_id` 重复 `409`；未知字段由 `deny_unknown_fields` 拒绝；校验失败 `400`。
 - 迁移 `0012_models_routes_prices.sql`：新增 `model_aliases`（`UNIQUE lower(name)`、`status` CHECK、status 索引）、`route_targets`（`alias_id`/`channel_id` 外键、`priority`/`weight` 0~1000、`transform IN ('passthrough','canonical')`、`capabilities text[]`、`UNIQUE(alias_id, channel_id, lower(upstream_model))`、alias/channel 索引）、`model_prices`（`alias_id UNIQUE` 外键、`currency` 3 位、十个价格字段与 `per_request` 非负 CHECK、`tiers jsonb`、currency 索引）与 `groups`（`UNIQUE lower(name)`、`multiplier_bp 1..=100000` CHECK、status 索引），全部表/列带中文注释；`0001~0011` 未改动，不建 usage 表。
 - 接口（19 个）：`GET/POST /models`、`GET/PATCH/DELETE /models/{id}`（keyword 匹配 name/owned_by，items 含 `target_count`；存在路由目标或价格行删除 `409`）；`GET/POST /models/{id}/targets`、`PATCH/DELETE /models/{id}/targets/{target_id}`（列表 `{items}` 含 `channel_name`/`provider_code`/`channel_status` 并按 priority 升序；创建时别名/渠道不存在或不合法 `400`；跨别名或不存在 `404`）；`GET/POST /prices`、`GET/PATCH/DELETE /prices/{id}`（alias 不存在 `400`、同别名重复 `409`）；`GET/POST /groups`、`GET/PATCH/DELETE /groups/{id}`。分页统一 `{items,total,page,page_size}`（沿用既有校验：page ≥1、page_size 1~100）；keyword 使用 ILIKE + LIKE 转义（`modules/common.rs::like_pattern`）。
-- 校验（纯函数 + 单测）：模型名/上游模型名 trim 后 1~128 字符、字符集 `[A-Za-z0-9._:/-]`；`owned_by` ≤64、`description` ≤500；`priority`/`weight` 0..=1000（默认 100/1）；`transform` ∈ {passthrough, canonical}；`capabilities` 去重（保留首次顺序）、≤20 项、每项 trim 1..=64；`currency` 3 位大写（默认 USD）且价格字段 0..=1_000_000_000_000；`tiers` JSON 数组 ≤10 项、项为对象且值仅 string/number/bool；`multiplier_bp` 1..=100000、分组名 1..=64。
-- 单位与语义：价格全部为整数微货币单位（1e-6 货币）；`sale_*_per_million`/`cost_*_per_million` 按每百万 token 计（如 `2500000` = 2.5 单位/百万 token），`per_request` 为每次请求固定费；`multiplier_bp` 为万分比（`10000 = 1.0×`）。`priority` **数值升序 = 优先级从高到低**，同优先级内按 `weight` 加权（ADR-001 §5.2）。`tiers` MVP 仅存储并校验结构，不参与计费。
-- 审计动作 `model_alias_created/updated/deleted`、`route_target_created/updated/deleted`、`model_price_created/updated/deleted`、`group_created/updated/deleted`（共 12 个），`target_type` 分别为 `model_alias`/`route_target`/`model_price`/`group`，全部携带 `request_id` 与 `ip_address`，`detail` 含关键字段摘要与 `changed_fields`。
+- 校验（纯函数 + 单测）：模型名/上游模型名 trim 后 1~128 字符、字符集 `[A-Za-z0-9._:/-]`；`owned_by` ≤64、`description` ≤500；`priority`/`weight` 0..=1000（默认 100/1）；`transform` ∈ {passthrough, canonical}；`capabilities` 去重（保留首次顺序）、≤20 项、每项 trim 1..=64；`multiplier_bp` 1..=100000、分组名 1..=64。
+- 单位与语义（REQ-035 起）：价格明细在 `model_price_items` 中，`prices`/`cost_prices` 为 `level_key|default -> 定价币种 micro 整数`（每 `per_units`；token 类默认 `per_units=1_000_000`，张/秒/次 `1`），`cost_mode=computed` 用成本价、`mapped` 用 `cost_mapping`；`multiplier_bp` 为万分比（`10000 = 1.0×`）。`priority` **数值升序 = 优先级从高到低**，同优先级内按 `weight` 加权（ADR-001 §5.2）。
+- 迁移 `0028_billing_catalog_prices.sql`：`model_prices` 增加 `tier_scheme`/`schedule`，旧 10 个固定价格列 + `per_request` 回填为 6 条 `model_price_items`（`text_input/text_output/cache_read/cache_write_m/reasoning_output/request`，全量生成含 0 价）后删除旧列与 `tiers`；旧 `/prices` 固定列 DTO/代码/测试已删除。
+- 审计动作 `model_alias_created/updated/deleted`、`route_target_created/updated/deleted`、`model_price_created/updated/deleted`、`group_created/updated/deleted`（共 12 个），`target_type` 分别为 `model_alias`/`route_target`/`model_price`/`group`，全部携带 `request_id` 与 `ip_address`，`detail` 含关键字段摘要与 `changed_fields`（价格仅存 alias/currency/item_count 等摘要，不存大 JSON）。
 - 错误语义：校验失败 `400`、资源不存在 `404`、唯一冲突（23505）/删除守卫（alias 有路由目标或价格行，显式检查 + FK 23503 兜底）`409`；响应价格字段均为整数。
-- 测试：新增 9 条无数据库单测（LIKE 转义、模型名与删除守卫、上游模型/priority/weight/transform、capabilities 去重与上限、currency、价格整数边界、tiers 结构、价格默认值、分组名与 multiplier_bp），既有 58 条保持通过。
 
 ## 用量日志、仪表盘与报表（REQ-011）
 - 模块：`modules/usage/{mod,dto,validation,repository,service}.rs`（**纯只读**，无 INSERT/UPDATE/DELETE、不写审计）；路由 `api/routes/admin/usage.rs` 与 `api/routes/portal/usage.rs`，分别挂 `/api/admin/v1/usage`（`AdminAuth`）与 `/api/portal/v1/usage`（`PortalAuth`），共 8 个 GET 端点。
@@ -203,8 +208,8 @@ backend/src/modules/<feature>/
 ## 配置版本、审计与系统设置（REQ-012）
 
 - 模块：`modules/audit/{mod,dto,repository,service}.rs`（审计查询，只读）、`modules/config_revisions/…`（配置版本查询，只读）、`modules/settings/…`（设置读写 + portal 行为开关）；路由 `api/routes/admin/{audit,config_revisions,settings}.rs`，挂载到 `/api/admin/v1/audit-logs`、`/api/admin/v1/config/revisions[/latest]`、`/api/admin/v1/settings`。
-- 迁移 `0014_config_revisions_settings.sql`：新增 `config_revisions`（`id bigserial` PK = 单调 revision、`table_name` CHECK 于 7 张配置表白名单、`op IN ('insert','update','delete')`、`row_id`/`summary`/`author_type`/`actor_id`/`detail jsonb`/`created_at`，`(created_at DESC, id DESC)` 与 `(table_name, created_at DESC)` 索引）与 `system_settings`（`key` PK、`value jsonb`、`updated_by`、`created_at`/`updated_at`），全部表/列带中文注释；补建 `audit_logs` 的 `(created_at DESC)`、`(action, created_at DESC)`、`(target_type, target_id)` 索引（`IF NOT EXISTS`）；`0001~0013` 未改动。
-- 触发器：`mf_bump_config_revision()` 挂在 `providers`/`channels`/`channel_keys`/`model_aliases`/`route_targets`/`model_prices`/`groups` 的 `AFTER INSERT OR UPDATE OR DELETE FOR EACH ROW` 上（`trg_<table>_config_revision`），每次写入同一事务内追加一行 `config_revisions`（`op = lower(TG_OP)`）；`detail` 只保存 `new_id`/`old_id`，**不复制** secret/ciphertext/hash 等敏感列；事务回滚时版本行一同回滚，既有 REQ-009/010 写路径无需改造即自动产生版本。
+- 迁移 `0014_config_revisions_settings.sql`：新增 `config_revisions`（`id bigserial` PK = 单调 revision、`table_name` CHECK 于配置表白名单、`op IN ('insert','update','delete')`、`row_id`/`summary`/`author_type`/`actor_id`/`detail jsonb`/`created_at`，`(created_at DESC, id DESC)` 与 `(table_name, created_at DESC)` 索引）与 `system_settings`（`key` PK、`value jsonb`、`updated_by`、`created_at`/`updated_at`），全部表/列带中文注释；补建 `audit_logs` 的 `(created_at DESC)`、`(action, created_at DESC)`、`(target_type, target_id)` 索引（`IF NOT EXISTS`）；`0001~0013` 未改动。
+- 触发器：`mf_bump_config_revision()` 挂在 `providers`/`channels`/`channel_keys`/`model_aliases`/`route_targets`/`model_prices`/`groups`（0014）以及 `billing_items`/`usage_mappings`/`model_price_items`（0028 扩展白名单）的 `AFTER INSERT OR UPDATE OR DELETE FOR EACH ROW` 上（`trg_<table>_config_revision`），每次写入同一事务内追加一行 `config_revisions`（`op = lower(TG_OP)`）；`detail` 只保存 `new_id`/`old_id`，**不复制** secret/ciphertext/hash 等敏感列；事务回滚时版本行一同回滚，既有 REQ-009/010 写路径无需改造即自动产生版本。
 - 池：审计与配置版本查询固定 `DbPools::reader()`；设置读写与 portal 开关读取固定 `DbPools::writer()`（primary，读己之写、无缓存）。
 
 | 方法 | 路径 | 鉴权 | 说明 |
@@ -222,9 +227,14 @@ backend/src/modules/<feature>/
 | `platform_name` | string | `模渡` | trim 后 1..=64 字符 | 管理端展示平台名（前端回退「模渡」） |
 | `portal_registration_enabled` | boolean | `true` | JSON bool | `false` 时 `POST /api/portal/v1/auth/register/tenant` 与 `/register/member` 返回 `403 registration_disabled`；`GET /api/portal/v1/auth/registration-info` 返回 `registration_enabled:false` |
 | `portal_invite_enabled` | boolean | `true` | JSON bool | `false` 时 `POST /api/portal/v1/tenant/member-invites` 返回 `403 invites_disabled` |
+| `fx_markup` | json | `{"default_bp":200,"by_currency":{}}` | 对象，键仅 `default_bp`（0..=100000 整数）与 `by_currency`（3 位大写币种 -> 同范围整数），至少一项 | 汇率换算成本加价（万分比）；`effective_rate = market_rate × (1 + bp/10000)` |
+| `fx_provider_url` | string | `""` | 空或 `http(s)://` 且无空白、≤255 字符 | 实时汇率源（抓取由 REQ-038 worker 使用） |
+| `fx_refresh_seconds` | int | `600` | 整数 ≥60 | 汇率抓取周期（秒） |
+| `fx_stale_seconds` | int | `3600` | 整数 ≥60 且不得小于生效的 `fx_refresh_seconds` | 汇率过期告警阈值（秒）；与 `fx_refresh_seconds` 的跨字段校验在 PATCH 事务内按提交值/已有值/默认值判定 |
+| `fx_manual_rates` | json | `{}` | 对象，3 位大写币种 -> 正数（>0） | 手动覆盖汇率，优先于自动抓取 |
 
 - 审计：`PATCH /settings` 写入 `settings.update`（`target_type='settings'`、`target_id='platform'`，`detail={changed,before,after}` 仅白名单非敏感值；`changed` 只含提交前后实际不同的键，`before`/`after` 与之一一对应；无实际变化不写审计行），携带 `request_id` 与来源 `ip_address`；读端点不写审计。审计筛选中 `actor_id` 非法 UUID、`from`/`to` 非 RFC3339 或倒置区间、`page_size` 不在 1..=100 均 `400`。
-- 单元测试：新增 8 条无数据库单测（设置白名单顺序与默认值、PATCH 未知键/类型/空串/超长校验、默认值合并、设置 diff 仅保留实际变化且默认值等值不产生变化、审计分页边界、审计筛选归一化与非法值、配置版本表白名单、latest 映射）。
+- `fx_*` 键写入 `system_settings` 不触发 `config_revisions`（由 REQ-038 worker 重算并追加 `fx_rates`/`fx_revision`）；`GET /settings` 对未落库键合并默认值返回（`type` 新增 `int`/`json`，与前端 `SettingType` 对齐；`fx_markup` 写入时补全缺省 `default_bp=200`/`by_currency={}`）。
 
 ## 渠道密钥过期邮件提醒（REQ-021）
 
@@ -234,6 +244,18 @@ backend/src/modules/<feature>/
 - 扫描范围：`channel_keys.status='active'` 且所属 `channels.status='active'`，`expires_at IS NOT NULL` 且位于 `(now, now + 提醒窗口]`，排除 `channel_key_expiry_reminders` 中同 `(key_id, expires_at)` 的记录，按 `expires_at` 升序；收件人为全部 `status='active'` 管理员邮箱（`lower(email)` 去重、忽略空值），全部合并为一封邮件。
 - 邮件内容：主题 `[Model Ferry] 渠道密钥即将过期提醒（N 个）`，正文列出渠道名、密钥标签、末 4 位、到期时间与剩余天数，绝不含明文/密文密钥或 SMTP 凭据；发送成功后才在同一事务写入去重记录（`ON CONFLICT (key_id, expires_at) DO NOTHING`），发送失败不写去重记录。SMTP 未配置时跳过并记日志；发送失败只记日志（后台循环）或返回非 0（CLI）。
 - 入口：`mf-admin notify-expiry` 执行一次扫描发送并退出（SMTP 未配置退出 0）；`mf-admin serve` 在 SMTP 已配置时以 `tokio::time::interval` 启动后台扫描（首 tick 立即执行），SMTP 未配置不启动。
+
+## 计费数据模型与配置面（REQ-035）
+
+- 迁移（`0001~0026` 未改动）：
+  - `0027_billing_units_micro_cny.sql`：`wallets.balance/frozen/credit_limit`、`quota_ledger.amount/balance_after`、`recharge_orders.amount` ×10000 转 micro-CNY；`quota_ledger` 增 `frozen_delta/frozen_after` 并放宽 CHECK 为 `amount <> 0 OR frozen_delta <> 0`；更新中文列注释。
+  - `0028_billing_catalog_prices.sql`：新建 `billing_items`（标准种子 18 项，code 小写 snake_case 唯一）、`usage_mappings`（provider/alias 二选一 CHECK + 部分唯一索引）、`model_price_items`（按 `price_id,item_code` 部分唯一，渠道列预留）；`model_prices` 增 `tier_scheme/schedule`；旧固定价格列回填 6 项明细后删除旧列与 `tiers`；`config_revisions` 白名单与触发器扩展至 10 张配置表；全部中文 COMMENT。
+  - `0029_fx_usage_items.sql`：新建 `fx_rates`（append-only，`(base_currency, quote_currency, fetched_at DESC)` 索引）、`holiday_calendar`（date 主键）、`usage_request_items`（行级汇率/换汇成本、网关上下文/上游错误、性能指标列与 9 个索引，见 ADR-007 §8.6）；`usage_requests`/`usage_attempts` 补汇率、上下文与性能列；`tenants` 增 `group_id` 外键与索引；更新 `system_settings` 注释。
+- 计量项目录：`modules/billing_items` + `api/routes/admin/billing_items.rs`，`GET/POST /api/admin/v1/billing-items`、`GET/PATCH/DELETE /api/admin/v1/billing-items/{id}`；`code` 仅 `^[a-z][a-z0-9_]{1,63}$` 且按小写唯一（重复 409），`unit`/`category` 枚举校验，PATCH 不允许改 code；被 `usage_mappings` 或 `model_price_items` 引用时删除返回 409；审计 `billing_item.create/update/delete`（含 IP）。
+- 用量映射：`modules/usage_mappings`（含 `templates.rs`）+ `api/routes/admin/usage_mappings.rs`，`GET/POST /api/admin/v1/usage-mappings`、`GET/PATCH/DELETE /api/admin/v1/usage-mappings/{id}`、`GET /api/admin/v1/usage-mappings/templates`、`POST /api/admin/v1/usage-mappings/apply-template`；作用域 provider/alias 二选一（否则 400），按作用域+item upsert（新建 201/更新 200），config 支持简写路径字符串或 `{sources,array,scale_num,scale_den,clamp_min,constant}` 结构校验（未知字段拒绝）；内置 12 个 provider 模板（openai/anthropic/gemini/bedrock/deepseek/moonshot(含 kimi)/qwen(含 dashscope)/ark(含 volcengine)/zhipu/minimax/openrouter/xai），apply-template 事务幂等 upsert 并返回应用条数；审计 `usage_mapping.upsert/delete/apply_template`。
+- 节假日：`modules/holidays` + `api/routes/admin/holidays.rs`，`GET/POST /api/admin/v1/holidays`（`?year&page&page_size`，按日期升序）、`DELETE /api/admin/v1/holidays/{date}`；日期严格 `YYYY-MM-DD`，重复 409，默认时区 `Asia/Shanghai`；审计 `holiday.create/delete`。
+- 汇率查询：`modules/fx` + `api/routes/admin/fx.rs`，`GET /api/admin/v1/fx/rates?page&page_size` 返回 `{current,history,total,page,page_size}`；`current` 为每个币种对最新一条（`DISTINCT ON`），`history` 按 `fetched_at DESC` 分页，空表返回空数组；汇率抓取/写入不在本期。
+- 测试：无数据库单测覆盖计量项/映射 config/模板（全部内置模板通过校验）/价格档位与时段/设置 fx 键/节假日/租户 group_id/充值调账 micro 边界；设 `MF_TEST_DATABASE_URL`（可建库的维护库 URL）时额外运行 `tests/migrations_req035.rs`（0001~0026 + 旧数据 → 0027~0029 回填/约束/触发器断言 + 全量迁移器幂等）与 `tests/req035_services.rs`（各模块 CRUD/校验/审计/fx/分组/充值审核/调账/钱包账本 micro 端到端）；未设置时自动跳过。
 
 ## 本地门禁
 

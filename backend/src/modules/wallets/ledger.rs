@@ -38,6 +38,8 @@ pub struct LedgerEntrySummary {
     pub kind: String,
     pub amount: i64,
     pub balance_after: i64,
+    pub frozen_delta: i64,
+    pub frozen_after: i64,
     pub ref_id: Option<String>,
     pub operator_type: Option<String>,
     pub operator_id: Option<String>,
@@ -101,6 +103,7 @@ pub enum LedgerError {
 struct WalletLockRow {
     id: Uuid,
     balance: i64,
+    frozen: i64,
     version: i64,
 }
 
@@ -142,7 +145,7 @@ pub async fn append_entry(
         return Err(LedgerError::InvalidAmount);
     }
     let wallet = sqlx::query_as::<_, WalletLockRow>(
-        "SELECT id, balance, version FROM wallets WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
+        "SELECT id, balance, frozen, version FROM wallets WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
     )
     .bind(entry.wallet_id)
     .bind(entry.tenant_id)
@@ -154,8 +157,8 @@ pub async fn append_entry(
     let inserted = sqlx::query_scalar::<_, Uuid>(
         "INSERT INTO quota_ledger \
          (idempotency_key, tenant_id, wallet_id, user_id, kind, amount, balance_after, \
-          ref_id, operator_type, operator_id, note) \
-         VALUES ($1, $2, $3, $4, $5, $6, 0, $7, $8, $9, $10) \
+          frozen_delta, frozen_after, ref_id, operator_type, operator_id, note) \
+         VALUES ($1, $2, $3, $4, $5, $6, 0, 0, $7, $8, $9, $10, $11) \
          ON CONFLICT (idempotency_key) DO NOTHING \
          RETURNING id",
     )
@@ -165,6 +168,7 @@ pub async fn append_entry(
     .bind(entry.user_id)
     .bind(entry.kind.as_str())
     .bind(entry.amount)
+    .bind(wallet.frozen)
     .bind(&entry.ref_id)
     .bind(&entry.operator_type)
     .bind(&entry.operator_id)
@@ -218,7 +222,7 @@ async fn find_by_idempotency_key(
 ) -> Result<Option<LedgerEntrySummary>, LedgerError> {
     sqlx::query_as::<_, LedgerEntrySummary>(
         "SELECT id, idempotency_key, tenant_id, wallet_id, user_id, kind, amount, balance_after, \
-                ref_id, operator_type, operator_id, note, created_at \
+                frozen_delta, frozen_after, ref_id, operator_type, operator_id, note, created_at \
          FROM quota_ledger WHERE idempotency_key = $1",
     )
     .bind(idempotency_key)
@@ -245,7 +249,7 @@ pub async fn list_entries(
 ) -> Result<Vec<LedgerEntrySummary>, sqlx::Error> {
     sqlx::query_as::<_, LedgerEntrySummary>(
         "SELECT id, idempotency_key, tenant_id, wallet_id, user_id, kind, amount, balance_after, \
-                ref_id, operator_type, operator_id, note, created_at \
+                frozen_delta, frozen_after, ref_id, operator_type, operator_id, note, created_at \
          FROM quota_ledger WHERE wallet_id = $1 \
          ORDER BY created_at DESC, id DESC \
          LIMIT $2 OFFSET $3",

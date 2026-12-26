@@ -42,6 +42,9 @@ impl SettingsService {
         let existing = repository::list_on(&mut transaction)
             .await
             .map_err(DomainError::internal)?;
+        if !fx_thresholds_allow(&existing, &changes) {
+            return Err(DomainError::InvalidRequest);
+        }
         let diff = build_diff(&existing, changes);
         for key in &diff.changed {
             if let Some(value) = diff.after.get(*key) {
@@ -82,6 +85,30 @@ pub async fn get_bool(pool: &PgPool, key: &str, default: bool) -> Result<bool, s
     Ok(repository::fetch_bool(pool, key).await?.unwrap_or(default))
 }
 
+/// 校验 `fx_stale_seconds >= fx_refresh_seconds`：以本次提交值优先，否则取已有行/默认值。
+fn fx_thresholds_allow(
+    existing: &[dto::SettingRow],
+    changes: &[(&'static str, dto::SettingValue)],
+) -> bool {
+    let effective = |key: &str| -> Option<i64> {
+        changes
+            .iter()
+            .find(|(change_key, _)| *change_key == key)
+            .map(|(_, value)| value.to_json())
+            .or_else(|| {
+                existing
+                    .iter()
+                    .find(|row| row.key == key)
+                    .map(|row| row.value.clone())
+            })
+            .or_else(|| dto::default_value(key))
+            .and_then(|value| value.as_i64())
+    };
+    let refresh = effective(dto::KEY_FX_REFRESH_SECONDS).unwrap_or(dto::DEFAULT_FX_REFRESH_SECONDS);
+    let stale = effective(dto::KEY_FX_STALE_SECONDS).unwrap_or(dto::DEFAULT_FX_STALE_SECONDS);
+    stale >= refresh
+}
+
 /// 提交值与当前有效值（数据库行或默认值）的差异；无变化的键不进入任何集合。
 #[derive(Debug, Default, PartialEq)]
 struct SettingDiff {
@@ -117,8 +144,8 @@ fn build_diff(
 mod tests {
     use super::*;
     use crate::modules::settings::dto::{
-        SettingRow, SettingValue, KEY_PLATFORM_NAME, KEY_PORTAL_INVITE_ENABLED,
-        KEY_PORTAL_REGISTRATION_ENABLED,
+        SettingRow, SettingValue, KEY_FX_REFRESH_SECONDS, KEY_FX_STALE_SECONDS, KEY_PLATFORM_NAME,
+        KEY_PORTAL_INVITE_ENABLED, KEY_PORTAL_REGISTRATION_ENABLED,
     };
     use chrono::{TimeZone, Utc};
 
@@ -129,6 +156,35 @@ mod tests {
             updated_by: None,
             updated_at: Utc.timestamp_opt(0, 0).unwrap(),
         }
+    }
+
+    #[test]
+    fn stale_must_not_be_below_refresh() {
+        let existing = vec![row(KEY_FX_REFRESH_SECONDS, json!(600))];
+        assert!(!fx_thresholds_allow(
+            &existing,
+            &[(KEY_FX_STALE_SECONDS, SettingValue::Int(599))]
+        ));
+        assert!(fx_thresholds_allow(
+            &existing,
+            &[(KEY_FX_STALE_SECONDS, SettingValue::Int(600))]
+        ));
+        assert!(!fx_thresholds_allow(
+            &existing,
+            &[(KEY_FX_REFRESH_SECONDS, SettingValue::Int(3601))]
+        ));
+        assert!(fx_thresholds_allow(
+            &existing,
+            &[
+                (KEY_FX_REFRESH_SECONDS, SettingValue::Int(1200)),
+                (KEY_FX_STALE_SECONDS, SettingValue::Int(1200)),
+            ]
+        ));
+        assert!(fx_thresholds_allow(
+            &existing,
+            &[(KEY_FX_REFRESH_SECONDS, SettingValue::Int(120))]
+        ));
+        assert!(fx_thresholds_allow(&[], &[]));
     }
 
     #[test]

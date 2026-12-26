@@ -46,6 +46,7 @@ pub async fn insert_tenant_with_wallet(
     contact_email: Option<&str>,
     contact_phone: Option<&str>,
     remark: &str,
+    group_id: Option<Uuid>,
 ) -> Result<TenantSummary, DomainError> {
     let new_tenant = NewTenant {
         name,
@@ -53,6 +54,7 @@ pub async fn insert_tenant_with_wallet(
         contact_email,
         contact_phone,
         remark,
+        group_id,
     };
     let created = match repository::insert_tenant(connection, &new_tenant).await {
         Ok(created) => created,
@@ -63,6 +65,19 @@ pub async fn insert_tenant_with_wallet(
         .await
         .map_err(DomainError::internal)?;
     Ok(created)
+}
+
+async fn validate_group_active(
+    connection: &mut PgConnection,
+    group_id: Uuid,
+) -> Result<(), DomainError> {
+    match repository::group_status(connection, group_id)
+        .await
+        .map_err(DomainError::internal)?
+    {
+        Some(status) if status == "active" => Ok(()),
+        _ => Err(DomainError::InvalidRequest),
+    }
 }
 
 pub struct TenantsService {
@@ -145,6 +160,9 @@ impl TenantsService {
             return Err(DomainError::InvalidRequest);
         }
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
+        if let Some(group_id) = request.group_id {
+            validate_group_active(&mut transaction, group_id).await?;
+        }
         if repository::slug_exists_for_other_tenant(&mut transaction, None, &request.slug)
             .await
             .map_err(DomainError::internal)?
@@ -158,6 +176,7 @@ impl TenantsService {
             request.contact_email.as_deref(),
             request.contact_phone.as_deref(),
             &remark,
+            request.group_id,
         )
         .await?;
         let target_id = created.id.to_string();
@@ -257,6 +276,9 @@ impl TenantsService {
                 return Err(DomainError::Conflict);
             }
         }
+        if let Some(Some(group_id)) = request.group_id {
+            validate_group_active(&mut transaction, group_id).await?;
+        }
         let update = repository::TenantUpdate {
             name: request.name.as_deref(),
             slug: request.slug.as_deref(),
@@ -264,6 +286,7 @@ impl TenantsService {
             contact_phone: request.contact_phone.as_deref(),
             remark: request.remark.as_deref(),
             status: request.status.as_deref(),
+            group_id: request.group_id,
         };
         let updated = match repository::update_tenant(&mut transaction, target_id, &update).await {
             Ok(updated) => updated,
@@ -291,6 +314,9 @@ impl TenantsService {
         }
         if request.restore_user_ids.is_some() {
             changed_fields.push("restore_user_ids");
+        }
+        if request.group_id.is_some() {
+            changed_fields.push("group_id");
         }
         let target_id_string = updated.id.to_string();
         let audit = AuditEntry {
@@ -471,6 +497,25 @@ mod tests {
     }
 
     #[test]
+    fn update_request_parses_double_option_group_id() {
+        let absent: UpdateTenantRequest = serde_json::from_str("{}").expect("absent");
+        assert!(absent.group_id.is_none());
+        let clear: UpdateTenantRequest =
+            serde_json::from_str(r#"{"group_id":null}"#).expect("clear");
+        assert_eq!(clear.group_id, Some(None));
+        assert!(clear.has_fields());
+        let set: UpdateTenantRequest =
+            serde_json::from_str(r#"{"group_id":"11111111-1111-1111-1111-111111111111"}"#)
+                .expect("set");
+        assert_eq!(
+            set.group_id,
+            Some(Some(
+                Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap()
+            ))
+        );
+    }
+
+    #[test]
     fn update_request_has_fields_including_restore_ids() {
         let empty = UpdateTenantRequest {
             name: None,
@@ -480,6 +525,7 @@ mod tests {
             remark: None,
             status: None,
             restore_user_ids: None,
+            group_id: None,
         };
         assert!(!empty.has_fields());
 

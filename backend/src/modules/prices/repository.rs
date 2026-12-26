@@ -1,71 +1,101 @@
 use crate::modules::common::like_pattern;
+use crate::modules::prices::validation::ValidatedPriceItem;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
-#[derive(Clone, Debug, FromRow, Serialize)]
+#[derive(Clone, Debug, Serialize)]
+pub struct ModelPriceItemSummary {
+    pub id: Uuid,
+    pub item_code: String,
+    pub per_units: i64,
+    pub prices: Value,
+    pub cost_prices: Value,
+    pub cost_mode: String,
+    pub cost_mapping: Value,
+    pub status: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub struct ModelPriceSummary {
     pub id: Uuid,
     pub alias_id: Uuid,
     pub alias_name: String,
     pub currency: String,
-    pub sale_input_per_million: i64,
-    pub sale_output_per_million: i64,
-    pub sale_cached_input_per_million: i64,
-    pub sale_cache_write_per_million: i64,
-    pub sale_reasoning_per_million: i64,
-    pub cost_input_per_million: i64,
-    pub cost_output_per_million: i64,
-    pub cost_cached_input_per_million: i64,
-    pub cost_cache_write_per_million: i64,
-    pub cost_reasoning_per_million: i64,
-    pub per_request: i64,
-    pub tiers: Value,
+    pub tier_scheme: Value,
+    pub schedule: Value,
+    pub items: Vec<ModelPriceItemSummary>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
-pub struct NewModelPrice<'a> {
+#[derive(FromRow)]
+pub struct ModelPriceRow {
+    pub id: Uuid,
     pub alias_id: Uuid,
-    pub currency: &'a str,
-    pub sale_input_per_million: i64,
-    pub sale_output_per_million: i64,
-    pub sale_cached_input_per_million: i64,
-    pub sale_cache_write_per_million: i64,
-    pub sale_reasoning_per_million: i64,
-    pub cost_input_per_million: i64,
-    pub cost_output_per_million: i64,
-    pub cost_cached_input_per_million: i64,
-    pub cost_cache_write_per_million: i64,
-    pub cost_reasoning_per_million: i64,
-    pub per_request: i64,
-    pub tiers: &'a Value,
+    pub alias_name: String,
+    pub currency: String,
+    pub tier_scheme: Value,
+    pub schedule: Value,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
 }
 
-pub struct ModelPriceUpdate<'a> {
-    pub currency: Option<&'a str>,
-    pub sale_input_per_million: Option<i64>,
-    pub sale_output_per_million: Option<i64>,
-    pub sale_cached_input_per_million: Option<i64>,
-    pub sale_cache_write_per_million: Option<i64>,
-    pub sale_reasoning_per_million: Option<i64>,
-    pub cost_input_per_million: Option<i64>,
-    pub cost_output_per_million: Option<i64>,
-    pub cost_cached_input_per_million: Option<i64>,
-    pub cost_cache_write_per_million: Option<i64>,
-    pub cost_reasoning_per_million: Option<i64>,
-    pub per_request: Option<i64>,
-    pub tiers: Option<&'a Value>,
+impl ModelPriceRow {
+    pub fn into_summary(self, items: Vec<ModelPriceItemSummary>) -> ModelPriceSummary {
+        ModelPriceSummary {
+            id: self.id,
+            alias_id: self.alias_id,
+            alias_name: self.alias_name,
+            currency: self.currency,
+            tier_scheme: self.tier_scheme,
+            schedule: self.schedule,
+            items,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        }
+    }
 }
 
-const SUMMARY_COLUMNS: &str = "p.id, p.alias_id, a.name AS alias_name, p.currency, \
-     p.sale_input_per_million, p.sale_output_per_million, p.sale_cached_input_per_million, \
-     p.sale_cache_write_per_million, p.sale_reasoning_per_million, \
-     p.cost_input_per_million, p.cost_output_per_million, p.cost_cached_input_per_million, \
-     p.cost_cache_write_per_million, p.cost_reasoning_per_million, \
-     p.per_request, p.tiers, p.created_at, p.updated_at";
+#[derive(FromRow)]
+struct ItemRow {
+    id: Uuid,
+    price_id: Uuid,
+    item_code: String,
+    per_units: i64,
+    prices: Value,
+    cost_prices: Value,
+    cost_mode: String,
+    cost_mapping: Value,
+    status: String,
+}
+
+impl ItemRow {
+    fn into_summary(self) -> (Uuid, ModelPriceItemSummary) {
+        (
+            self.price_id,
+            ModelPriceItemSummary {
+                id: self.id,
+                item_code: self.item_code,
+                per_units: self.per_units,
+                prices: self.prices,
+                cost_prices: self.cost_prices,
+                cost_mode: self.cost_mode,
+                cost_mapping: self.cost_mapping,
+                status: self.status,
+            },
+        )
+    }
+}
+
+const SUMMARY_SELECT: &str = "SELECT p.id, p.alias_id, a.name AS alias_name, p.currency, \
+     p.tier_scheme, p.schedule, p.created_at, p.updated_at \
+     FROM model_prices p JOIN model_aliases a ON a.id = p.alias_id";
+
+const ITEM_COLUMNS: &str = "id, price_id, item_code, per_units, prices, cost_prices, \
+     cost_mode, cost_mapping, status";
 
 pub async fn count_model_prices(
     connection: &mut PgConnection,
@@ -81,21 +111,20 @@ pub async fn count_model_prices(
     .await
 }
 
-pub async fn list_model_prices(
+pub async fn list_model_price_rows(
     connection: &mut PgConnection,
     keyword: Option<&str>,
     limit: i64,
     offset: i64,
-) -> Result<Vec<ModelPriceSummary>, sqlx::Error> {
+) -> Result<Vec<ModelPriceRow>, sqlx::Error> {
     let pattern = keyword.map(like_pattern);
     let query = format!(
-        "SELECT {SUMMARY_COLUMNS} FROM model_prices p \
-         JOIN model_aliases a ON a.id = p.alias_id \
+        "{SUMMARY_SELECT} \
          WHERE ($1::text IS NULL OR a.name ILIKE $1 OR p.currency ILIKE $1) \
          ORDER BY p.created_at DESC, p.id DESC \
          LIMIT $2 OFFSET $3"
     );
-    sqlx::query_as::<_, ModelPriceSummary>(&query)
+    sqlx::query_as::<_, ModelPriceRow>(&query)
         .bind(pattern)
         .bind(limit)
         .bind(offset)
@@ -103,19 +132,34 @@ pub async fn list_model_prices(
         .await
 }
 
-pub async fn find_model_price(
+pub async fn find_model_price_row(
     connection: &mut PgConnection,
     id: Uuid,
-) -> Result<Option<ModelPriceSummary>, sqlx::Error> {
-    let query = format!(
-        "SELECT {SUMMARY_COLUMNS} FROM model_prices p \
-         JOIN model_aliases a ON a.id = p.alias_id \
-         WHERE p.id = $1"
-    );
-    sqlx::query_as::<_, ModelPriceSummary>(&query)
+) -> Result<Option<ModelPriceRow>, sqlx::Error> {
+    let query = format!("{SUMMARY_SELECT} WHERE p.id = $1");
+    sqlx::query_as::<_, ModelPriceRow>(&query)
         .bind(id)
         .fetch_optional(connection)
         .await
+}
+
+pub async fn list_items_for_prices(
+    connection: &mut PgConnection,
+    price_ids: &[Uuid],
+) -> Result<Vec<(Uuid, ModelPriceItemSummary)>, sqlx::Error> {
+    if price_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let query = format!(
+        "SELECT {ITEM_COLUMNS} FROM model_price_items \
+         WHERE price_id = ANY($1) \
+         ORDER BY price_id ASC, created_at ASC, item_code ASC"
+    );
+    let rows = sqlx::query_as::<_, ItemRow>(&query)
+        .bind(price_ids)
+        .fetch_all(connection)
+        .await?;
+    Ok(rows.into_iter().map(ItemRow::into_summary).collect())
 }
 
 pub async fn lock_model_price(
@@ -146,34 +190,31 @@ pub async fn price_exists_for_alias(
         .await
 }
 
+pub async fn existing_item_codes(
+    connection: &mut PgConnection,
+    codes: &[String],
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT code FROM billing_items WHERE code = ANY($1)")
+        .bind(codes)
+        .fetch_all(connection)
+        .await
+}
+
 pub async fn insert_model_price(
     connection: &mut PgConnection,
-    price: &NewModelPrice<'_>,
+    alias_id: Uuid,
+    currency: &str,
+    tier_scheme: &Value,
+    schedule: &Value,
 ) -> Result<Uuid, sqlx::Error> {
     sqlx::query_scalar(
-        "INSERT INTO model_prices (\
-            alias_id, currency, \
-            sale_input_per_million, sale_output_per_million, sale_cached_input_per_million, \
-            sale_cache_write_per_million, sale_reasoning_per_million, \
-            cost_input_per_million, cost_output_per_million, cost_cached_input_per_million, \
-            cost_cache_write_per_million, cost_reasoning_per_million, \
-            per_request, tiers\
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id",
+        "INSERT INTO model_prices (alias_id, currency, tier_scheme, schedule) \
+         VALUES ($1, $2, $3, $4) RETURNING id",
     )
-    .bind(price.alias_id)
-    .bind(price.currency)
-    .bind(price.sale_input_per_million)
-    .bind(price.sale_output_per_million)
-    .bind(price.sale_cached_input_per_million)
-    .bind(price.sale_cache_write_per_million)
-    .bind(price.sale_reasoning_per_million)
-    .bind(price.cost_input_per_million)
-    .bind(price.cost_output_per_million)
-    .bind(price.cost_cached_input_per_million)
-    .bind(price.cost_cache_write_per_million)
-    .bind(price.cost_reasoning_per_million)
-    .bind(price.per_request)
-    .bind(price.tiers.clone())
+    .bind(alias_id)
+    .bind(currency)
+    .bind(tier_scheme)
+    .bind(schedule)
     .fetch_one(connection)
     .await
 }
@@ -181,40 +222,56 @@ pub async fn insert_model_price(
 pub async fn update_model_price(
     connection: &mut PgConnection,
     id: Uuid,
-    update: &ModelPriceUpdate<'_>,
+    currency: Option<&str>,
+    tier_scheme: Option<&Value>,
+    schedule: Option<&Value>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE model_prices SET \
             currency = COALESCE($2, currency), \
-            sale_input_per_million = COALESCE($3, sale_input_per_million), \
-            sale_output_per_million = COALESCE($4, sale_output_per_million), \
-            sale_cached_input_per_million = COALESCE($5, sale_cached_input_per_million), \
-            sale_cache_write_per_million = COALESCE($6, sale_cache_write_per_million), \
-            sale_reasoning_per_million = COALESCE($7, sale_reasoning_per_million), \
-            cost_input_per_million = COALESCE($8, cost_input_per_million), \
-            cost_output_per_million = COALESCE($9, cost_output_per_million), \
-            cost_cached_input_per_million = COALESCE($10, cost_cached_input_per_million), \
-            cost_cache_write_per_million = COALESCE($11, cost_cache_write_per_million), \
-            cost_reasoning_per_million = COALESCE($12, cost_reasoning_per_million), \
-            per_request = COALESCE($13, per_request), \
-            tiers = COALESCE($14, tiers), \
+            tier_scheme = COALESCE($3, tier_scheme), \
+            schedule = COALESCE($4, schedule), \
             updated_at = now() \
          WHERE id = $1",
     )
     .bind(id)
-    .bind(update.currency)
-    .bind(update.sale_input_per_million)
-    .bind(update.sale_output_per_million)
-    .bind(update.sale_cached_input_per_million)
-    .bind(update.sale_cache_write_per_million)
-    .bind(update.sale_reasoning_per_million)
-    .bind(update.cost_input_per_million)
-    .bind(update.cost_output_per_million)
-    .bind(update.cost_cached_input_per_million)
-    .bind(update.cost_cache_write_per_million)
-    .bind(update.cost_reasoning_per_million)
-    .bind(update.per_request)
-    .bind(update.tiers.cloned())
+    .bind(currency)
+    .bind(tier_scheme)
+    .bind(schedule)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+pub async fn delete_items_for_price(
+    connection: &mut PgConnection,
+    price_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM model_price_items WHERE price_id = $1")
+        .bind(price_id)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
+pub async fn insert_item(
+    connection: &mut PgConnection,
+    price_id: Uuid,
+    item: &ValidatedPriceItem,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO model_price_items \
+         (price_id, item_code, per_units, prices, cost_prices, cost_mode, cost_mapping, status) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+    )
+    .bind(price_id)
+    .bind(&item.item_code)
+    .bind(item.per_units)
+    .bind(&item.prices)
+    .bind(&item.cost_prices)
+    .bind(&item.cost_mode)
+    .bind(&item.cost_mapping)
+    .bind(&item.status)
     .execute(connection)
     .await?;
     Ok(())

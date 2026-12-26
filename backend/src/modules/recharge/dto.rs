@@ -130,6 +130,8 @@ pub struct LedgerEntryBrief {
     pub kind: String,
     pub amount: i64,
     pub balance_after: i64,
+    pub frozen_delta: i64,
+    pub frozen_after: i64,
     pub idempotency_key: String,
 }
 

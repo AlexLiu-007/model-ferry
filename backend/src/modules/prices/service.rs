@@ -1,20 +1,61 @@
 use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
 use crate::modules::common::{is_unique_violation, DomainError};
 use crate::modules::prices::dto::{
-    CreateModelPriceRequest, ListModelPricesQuery, ModelPriceListResponse, UpdateModelPriceRequest,
+    CreateModelPriceRequest, ListModelPricesQuery, ModelPriceItemInput, ModelPriceListResponse,
+    UpdateModelPriceRequest,
 };
 use crate::modules::prices::repository::{
-    self, ModelPriceSummary, ModelPriceUpdate, NewModelPrice,
+    self, ModelPriceItemSummary, ModelPriceRow, ModelPriceSummary,
 };
-use crate::modules::prices::validation;
+use crate::modules::prices::validation::{self, ValidatedPriceItem};
 use crate::state::AppState;
-use serde_json::json;
-use sqlx::PgPool;
+use serde_json::{json, Value};
+use sqlx::{PgConnection, PgPool};
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use uuid::Uuid;
 
 pub struct PricesService {
     pool: PgPool,
+}
+
+fn validate_items_shape(
+    items: &[ModelPriceItemInput],
+    levels: &[String],
+) -> Result<Vec<ValidatedPriceItem>, DomainError> {
+    validation::validate_items(items, levels).ok_or(DomainError::InvalidRequest)
+}
+
+async fn ensure_items_exist(
+    connection: &mut PgConnection,
+    items: &[ValidatedPriceItem],
+) -> Result<(), DomainError> {
+    let codes: Vec<String> = items.iter().map(|item| item.item_code.clone()).collect();
+    let existing: HashSet<String> = repository::existing_item_codes(connection, &codes)
+        .await
+        .map_err(DomainError::internal)?
+        .into_iter()
+        .collect();
+    if codes.iter().all(|code| existing.contains(code)) {
+        Ok(())
+    } else {
+        Err(DomainError::InvalidRequest)
+    }
+}
+
+async fn load_summary(
+    connection: &mut PgConnection,
+    price_id: Uuid,
+) -> Result<ModelPriceSummary, DomainError> {
+    let row = repository::find_model_price_row(connection, price_id)
+        .await
+        .map_err(DomainError::internal)?
+        .ok_or(DomainError::NotFound)?;
+    let items = repository::list_items_for_prices(connection, &[row.id])
+        .await
+        .map_err(DomainError::internal)?;
+    let items = items.into_iter().map(|(_, item)| item).collect();
+    Ok(row.into_summary(items))
 }
 
 impl PricesService {
@@ -44,10 +85,29 @@ impl PricesService {
         let total = repository::count_model_prices(&mut transaction, keyword.as_deref())
             .await
             .map_err(DomainError::internal)?;
-        let items =
-            repository::list_model_prices(&mut transaction, keyword.as_deref(), page_size, offset)
-                .await
-                .map_err(DomainError::internal)?;
+        let rows = repository::list_model_price_rows(
+            &mut transaction,
+            keyword.as_deref(),
+            page_size,
+            offset,
+        )
+        .await
+        .map_err(DomainError::internal)?;
+        let price_ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+        let mut items_by_price: HashMap<Uuid, Vec<ModelPriceItemSummary>> = HashMap::new();
+        for (price_id, item) in repository::list_items_for_prices(&mut transaction, &price_ids)
+            .await
+            .map_err(DomainError::internal)?
+        {
+            items_by_price.entry(price_id).or_default().push(item);
+        }
+        let items = rows
+            .into_iter()
+            .map(|row| {
+                let items = items_by_price.remove(&row.id).unwrap_or_default();
+                row.into_summary(items)
+            })
+            .collect();
         transaction.commit().await.map_err(DomainError::internal)?;
         Ok(ModelPriceListResponse {
             items,
@@ -59,10 +119,7 @@ impl PricesService {
 
     pub async fn find(&self, id: Uuid) -> Result<ModelPriceSummary, DomainError> {
         let mut connection = self.pool.acquire().await.map_err(DomainError::internal)?;
-        repository::find_model_price(&mut connection, id)
-            .await
-            .map_err(DomainError::internal)?
-            .ok_or(DomainError::NotFound)
+        load_summary(&mut connection, id).await
     }
 
     pub async fn create(
@@ -76,46 +133,18 @@ impl PricesService {
         if !validation::currency_is_valid(&currency) {
             return Err(DomainError::InvalidRequest);
         }
-        let sale_input_per_million = validation::price_or_default(request.sale_input_per_million);
-        let sale_output_per_million = validation::price_or_default(request.sale_output_per_million);
-        let sale_cached_input_per_million =
-            validation::price_or_default(request.sale_cached_input_per_million);
-        let sale_cache_write_per_million =
-            validation::price_or_default(request.sale_cache_write_per_million);
-        let sale_reasoning_per_million =
-            validation::price_or_default(request.sale_reasoning_per_million);
-        let cost_input_per_million = validation::price_or_default(request.cost_input_per_million);
-        let cost_output_per_million = validation::price_or_default(request.cost_output_per_million);
-        let cost_cached_input_per_million =
-            validation::price_or_default(request.cost_cached_input_per_million);
-        let cost_cache_write_per_million =
-            validation::price_or_default(request.cost_cache_write_per_million);
-        let cost_reasoning_per_million =
-            validation::price_or_default(request.cost_reasoning_per_million);
-        let per_request = validation::price_or_default(request.per_request);
-        let prices = [
-            sale_input_per_million,
-            sale_output_per_million,
-            sale_cached_input_per_million,
-            sale_cache_write_per_million,
-            sale_reasoning_per_million,
-            cost_input_per_million,
-            cost_output_per_million,
-            cost_cached_input_per_million,
-            cost_cache_write_per_million,
-            cost_reasoning_per_million,
-            per_request,
-        ];
-        if !prices
-            .iter()
-            .all(|value| validation::price_is_valid(*value))
-        {
+        let tier_scheme = request
+            .tier_scheme
+            .unwrap_or_else(validation::default_tier_scheme);
+        if !validation::tier_scheme_is_valid(&tier_scheme) {
             return Err(DomainError::InvalidRequest);
         }
-        let tiers = request.tiers.unwrap_or_else(|| json!([]));
-        if !validation::tiers_is_valid(&tiers) {
+        let schedule = request.schedule.unwrap_or_else(|| json!({}));
+        if !validation::schedule_is_valid(&schedule) {
             return Err(DomainError::InvalidRequest);
         }
+        let levels = validation::level_keys(&tier_scheme);
+        let items = validate_items_shape(&request.items, &levels)?;
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
         if !repository::alias_exists(&mut transaction, request.alias_id)
             .await
@@ -123,6 +152,7 @@ impl PricesService {
         {
             return Err(DomainError::InvalidRequest);
         }
+        ensure_items_exist(&mut transaction, &items).await?;
         if repository::price_exists_for_alias(&mut transaction, request.alias_id)
             .await
             .map_err(DomainError::internal)?
@@ -131,22 +161,10 @@ impl PricesService {
         }
         let price_id = match repository::insert_model_price(
             &mut transaction,
-            &NewModelPrice {
-                alias_id: request.alias_id,
-                currency: &currency,
-                sale_input_per_million,
-                sale_output_per_million,
-                sale_cached_input_per_million,
-                sale_cache_write_per_million,
-                sale_reasoning_per_million,
-                cost_input_per_million,
-                cost_output_per_million,
-                cost_cached_input_per_million,
-                cost_cache_write_per_million,
-                cost_reasoning_per_million,
-                per_request,
-                tiers: &tiers,
-            },
+            request.alias_id,
+            &currency,
+            &tier_scheme,
+            &schedule,
         )
         .await
         {
@@ -154,10 +172,12 @@ impl PricesService {
             Err(error) if is_unique_violation(&error) => return Err(DomainError::Conflict),
             Err(error) => return Err(DomainError::internal(error)),
         };
-        let created = repository::find_model_price(&mut transaction, price_id)
-            .await
-            .map_err(DomainError::internal)?
-            .ok_or(DomainError::NotFound)?;
+        for item in &items {
+            repository::insert_item(&mut transaction, price_id, item)
+                .await
+                .map_err(DomainError::internal)?;
+        }
+        let created = load_summary(&mut transaction, price_id).await?;
         let audit = AuditEntry {
             actor_type: "admin",
             actor_id: Some(actor_id),
@@ -168,9 +188,8 @@ impl PricesService {
                 "alias_id": created.alias_id,
                 "alias_name": &created.alias_name,
                 "currency": &created.currency,
-                "sale_input_per_million": created.sale_input_per_million,
-                "sale_output_per_million": created.sale_output_per_million,
-                "per_request": created.per_request,
+                "item_count": created.items.len(),
+                "levels": levels,
             }),
             request_id: Some(request_id),
             ip_address: client_ip,
@@ -198,28 +217,13 @@ impl PricesService {
                 return Err(DomainError::InvalidRequest);
             }
         }
-        let requested_prices = [
-            request.sale_input_per_million,
-            request.sale_output_per_million,
-            request.sale_cached_input_per_million,
-            request.sale_cache_write_per_million,
-            request.sale_reasoning_per_million,
-            request.cost_input_per_million,
-            request.cost_output_per_million,
-            request.cost_cached_input_per_million,
-            request.cost_cache_write_per_million,
-            request.cost_reasoning_per_million,
-            request.per_request,
-        ];
-        if requested_prices
-            .iter()
-            .flatten()
-            .any(|value| !validation::price_is_valid(*value))
-        {
-            return Err(DomainError::InvalidRequest);
+        if let Some(tier_scheme) = &request.tier_scheme {
+            if !validation::tier_scheme_is_valid(tier_scheme) {
+                return Err(DomainError::InvalidRequest);
+            }
         }
-        if let Some(tiers) = &request.tiers {
-            if !validation::tiers_is_valid(tiers) {
+        if let Some(schedule) = &request.schedule {
+            if !validation::schedule_is_valid(schedule) {
                 return Err(DomainError::InvalidRequest);
             }
         }
@@ -230,70 +234,53 @@ impl PricesService {
         {
             return Err(DomainError::NotFound);
         }
-        repository::update_model_price(
-            &mut transaction,
-            price_id,
-            &ModelPriceUpdate {
-                currency: request.currency.as_deref(),
-                sale_input_per_million: request.sale_input_per_million,
-                sale_output_per_million: request.sale_output_per_million,
-                sale_cached_input_per_million: request.sale_cached_input_per_million,
-                sale_cache_write_per_million: request.sale_cache_write_per_million,
-                sale_reasoning_per_million: request.sale_reasoning_per_million,
-                cost_input_per_million: request.cost_input_per_million,
-                cost_output_per_million: request.cost_output_per_million,
-                cost_cached_input_per_million: request.cost_cached_input_per_million,
-                cost_cache_write_per_million: request.cost_cache_write_per_million,
-                cost_reasoning_per_million: request.cost_reasoning_per_million,
-                per_request: request.per_request,
-                tiers: request.tiers.as_ref(),
-            },
-        )
-        .await
-        .map_err(DomainError::internal)?;
-        let updated = repository::find_model_price(&mut transaction, price_id)
+        let current = repository::find_model_price_row(&mut transaction, price_id)
             .await
             .map_err(DomainError::internal)?
             .ok_or(DomainError::NotFound)?;
+        let effective_tier_scheme: &Value =
+            request.tier_scheme.as_ref().unwrap_or(&current.tier_scheme);
+        let levels = validation::level_keys(effective_tier_scheme);
+        let items = match request.items.as_ref() {
+            Some(items) => {
+                let validated = validate_items_shape(items, &levels)?;
+                ensure_items_exist(&mut transaction, &validated).await?;
+                Some(validated)
+            }
+            None => None,
+        };
+        repository::update_model_price(
+            &mut transaction,
+            price_id,
+            request.currency.as_deref(),
+            request.tier_scheme.as_ref(),
+            request.schedule.as_ref(),
+        )
+        .await
+        .map_err(DomainError::internal)?;
+        if let Some(items) = &items {
+            repository::delete_items_for_price(&mut transaction, price_id)
+                .await
+                .map_err(DomainError::internal)?;
+            for item in items {
+                repository::insert_item(&mut transaction, price_id, item)
+                    .await
+                    .map_err(DomainError::internal)?;
+            }
+        }
+        let updated = load_summary(&mut transaction, price_id).await?;
         let mut changed_fields = Vec::new();
         if request.currency.is_some() {
             changed_fields.push("currency");
         }
-        if request.sale_input_per_million.is_some() {
-            changed_fields.push("sale_input_per_million");
+        if request.tier_scheme.is_some() {
+            changed_fields.push("tier_scheme");
         }
-        if request.sale_output_per_million.is_some() {
-            changed_fields.push("sale_output_per_million");
+        if request.schedule.is_some() {
+            changed_fields.push("schedule");
         }
-        if request.sale_cached_input_per_million.is_some() {
-            changed_fields.push("sale_cached_input_per_million");
-        }
-        if request.sale_cache_write_per_million.is_some() {
-            changed_fields.push("sale_cache_write_per_million");
-        }
-        if request.sale_reasoning_per_million.is_some() {
-            changed_fields.push("sale_reasoning_per_million");
-        }
-        if request.cost_input_per_million.is_some() {
-            changed_fields.push("cost_input_per_million");
-        }
-        if request.cost_output_per_million.is_some() {
-            changed_fields.push("cost_output_per_million");
-        }
-        if request.cost_cached_input_per_million.is_some() {
-            changed_fields.push("cost_cached_input_per_million");
-        }
-        if request.cost_cache_write_per_million.is_some() {
-            changed_fields.push("cost_cache_write_per_million");
-        }
-        if request.cost_reasoning_per_million.is_some() {
-            changed_fields.push("cost_reasoning_per_million");
-        }
-        if request.per_request.is_some() {
-            changed_fields.push("per_request");
-        }
-        if request.tiers.is_some() {
-            changed_fields.push("tiers");
+        if request.items.is_some() {
+            changed_fields.push("items");
         }
         let audit = AuditEntry {
             actor_type: "admin",
@@ -305,6 +292,7 @@ impl PricesService {
                 "alias_id": updated.alias_id,
                 "alias_name": &updated.alias_name,
                 "currency": &updated.currency,
+                "item_count": updated.items.len(),
                 "changed_fields": changed_fields,
             }),
             request_id: Some(request_id),
@@ -331,7 +319,7 @@ impl PricesService {
         {
             return Err(DomainError::NotFound);
         }
-        let current = repository::find_model_price(&mut transaction, price_id)
+        let current: ModelPriceRow = repository::find_model_price_row(&mut transaction, price_id)
             .await
             .map_err(DomainError::internal)?
             .ok_or(DomainError::NotFound)?;
