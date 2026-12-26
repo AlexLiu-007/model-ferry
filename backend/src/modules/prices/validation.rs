@@ -3,7 +3,7 @@ use crate::modules::usage_mappings::validation as mapping_validation;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 
-pub const DEFAULT_CURRENCY: &str = "USD";
+pub const DEFAULT_CURRENCY: &str = "CNY";
 pub const DEFAULT_PER_UNITS: i64 = 1_000_000;
 pub const MAX_PER_UNITS: i64 = 1_000_000_000;
 pub const MAX_PRICE_MICRO: i64 = 1_000_000_000_000_000;
@@ -308,13 +308,6 @@ fn rule_when_is_valid(value: &Value) -> bool {
 
 pub const MAX_SCHEDULE_RULES: usize = 20;
 
-fn rule_when_is_empty(rule: &Map<String, Value>) -> bool {
-    match rule.get("when") {
-        Some(when) => when.as_object().is_some_and(Map::is_empty),
-        None => true,
-    }
-}
-
 fn rule_is_valid(rule: &Value) -> bool {
     let Some(rule) = rule.as_object() else {
         return false;
@@ -354,7 +347,7 @@ fn rule_is_valid(rule: &Value) -> bool {
 }
 
 /// 时段规则数组校验（billing_schedules.rules）：至少 1 条、至多 20 条，
-/// 每条规则合法且最后一条必须为无条件兜底规则。
+/// 每条规则合法；不要求兜底规则（未命中任何规则时按基础价 1× 计算）。
 pub fn schedule_rules_are_valid(value: &Value) -> bool {
     let Some(rules) = value.as_array() else {
         return false;
@@ -362,10 +355,7 @@ pub fn schedule_rules_are_valid(value: &Value) -> bool {
     if rules.is_empty() || rules.len() > MAX_SCHEDULE_RULES {
         return false;
     }
-    let Some(last) = rules.last().and_then(Value::as_object) else {
-        return false;
-    };
-    rule_when_is_empty(last) && rules.iter().all(rule_is_valid)
+    rules.iter().all(rule_is_valid)
 }
 
 pub fn schedule_is_valid(value: &Value) -> bool {
@@ -530,7 +520,7 @@ mod tests {
         assert!(per_units_is_valid(MAX_PER_UNITS));
         assert!(!per_units_is_valid(0));
         assert!(!per_units_is_valid(MAX_PER_UNITS + 1));
-        assert_eq!(currency_or_default(None), "USD");
+        assert_eq!(currency_or_default(None), "CNY");
         assert_eq!(default_tier_scheme(), json!({"levels": []}));
     }
 
@@ -604,11 +594,20 @@ mod tests {
                 {"when": {}, "multiplier_bp": 10000}
             ]
         })));
-        assert!(!schedule_is_valid(&json!({
+        assert!(schedule_is_valid(&json!({
             "rules": [{"when": {"days": ["sat", "sun"], "time": "22:00-06:00"}, "multiplier_bp": 5000, "applies_to": "sale"}]
         })));
-        assert!(!schedule_is_valid(
+        assert!(schedule_is_valid(
             &json!({"rules": [{"when": {"days": "mon-fri"}, "multiplier_bp": 10000}]})
+        ));
+        assert!(schedule_is_valid(&json!({
+            "rules": [
+                {"key": "peak-am", "when": {"days": "mon-fri", "time": ["09:00-12:00"]}, "multiplier_bp": 20000},
+                {"key": "peak-pm", "when": {"days": "mon-fri", "time": ["14:00-18:00"]}, "multiplier_bp": 20000}
+            ]
+        })));
+        assert!(schedule_is_valid(
+            &json!({"rules": [{"when": {}, "multiplier_bp": 10000}]})
         ));
         assert!(!schedule_is_valid(
             &json!({"rules": [{"when": {}, "multiplier_bp": 1000001}]})

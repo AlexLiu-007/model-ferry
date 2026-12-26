@@ -278,6 +278,9 @@ impl VirtualKeysService {
         if !validation::can_manage(&actor.role, actor.user_id, key.created_by) {
             return Err(PortalError::Forbidden);
         }
+        if request.assigned_user_id.is_some() && key.created_by_role != ROLE_OWNER {
+            return Err(PortalError::KeyAssignForbidden);
+        }
 
         let assigned_user_id = match request.assigned_user_id {
             Some(target) => {

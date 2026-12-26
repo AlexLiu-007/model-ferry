@@ -16,6 +16,8 @@ pub enum PortalError {
     AccountDisabled,
     #[error("forbidden")]
     Forbidden,
+    #[error("member-created key cannot be assigned")]
+    KeyAssignForbidden,
     #[error("conflict")]
     Conflict,
     #[error("resource not found")]
@@ -71,6 +73,7 @@ impl PortalError {
             Self::InvalidCredentials => ApiError::invalid_credentials(),
             Self::AccountDisabled => ApiError::account_disabled(),
             Self::Forbidden => ApiError::forbidden(),
+            Self::KeyAssignForbidden => ApiError::key_assign_forbidden(),
             Self::Conflict => ApiError::conflict(),
             Self::NotFound => ApiError::not_found(),
             Self::RegistrationDisabled => ApiError::new(

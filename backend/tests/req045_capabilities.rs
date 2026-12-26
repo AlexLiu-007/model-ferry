@@ -169,17 +169,29 @@ async fn issue_portal_token(pool: &PgPool, slug: &str, email: &str) -> String {
             .fetch_one(pool)
             .await
             .expect("tenant");
+    issue_portal_token_for_role(pool, tenant_id, email, "owner")
+        .await
+        .0
+}
+
+async fn issue_portal_token_for_role(
+    pool: &PgPool,
+    tenant_id: Uuid,
+    email: &str,
+    role: &str,
+) -> (String, Uuid) {
     let user_id: Uuid = sqlx::query_scalar(
         "INSERT INTO users (tenant_id, email, display_name, role) \
-         VALUES ($1, $2, 'Portal User', 'owner') RETURNING id",
+         VALUES ($1, $2, 'Portal User', $3) RETURNING id",
     )
     .bind(tenant_id)
     .bind(email)
+    .bind(role)
     .fetch_one(pool)
     .await
     .expect("portal user");
     let issuer = TokenIssuer::new(JWT_SECRET.to_owned(), 3_600);
-    let issued = issuer.issue(user_id, "owner").expect("issue portal token");
+    let issued = issuer.issue(user_id, role).expect("issue portal token");
     sqlx::query(
         "INSERT INTO portal_sessions (id, user_id, token_jti, expires_at) \
          VALUES ($1, $2, $3, $4)",
@@ -191,7 +203,7 @@ async fn issue_portal_token(pool: &PgPool, slug: &str, email: &str) -> String {
     .execute(pool)
     .await
     .expect("portal session");
-    issued.token
+    (issued.token, user_id)
 }
 
 async fn send(
@@ -390,6 +402,50 @@ async fn req045_migration_fresh_upgrade_checks_comments_and_idempotence() {
         }
         assert_column_comment(&mut connection, "model_prices", "currency").await;
 
+        // 0033 将 0032 种子更新为仅高峰 2 条 ×2（无 off-peak），并更新描述。
+        let seed_rules: Value = sqlx::query_scalar(
+            "SELECT rules FROM billing_schedules WHERE name = 'DeepSeek 分时（工作日高峰）'",
+        )
+        .fetch_one(&mut *connection)
+        .await
+        .expect("seed rules");
+        let rules = seed_rules.as_array().expect("seed rules array");
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[0]["key"], "peak-am");
+        assert_eq!(
+            rules[0]["when"],
+            json!({"days": "mon-fri", "time": ["09:00-12:00"]})
+        );
+        assert_eq!(rules[0]["multiplier_bp"], 20000);
+        assert_eq!(rules[1]["key"], "peak-pm");
+        assert_eq!(
+            rules[1]["when"],
+            json!({"days": "mon-fri", "time": ["14:00-18:00"]})
+        );
+        assert_eq!(rules[1]["multiplier_bp"], 20000);
+        assert!(rules.iter().all(|rule| rule["when"] != json!({})));
+        let seed_description: String = sqlx::query_scalar(
+            "SELECT description FROM billing_schedules WHERE name = 'DeepSeek 分时（工作日高峰）'",
+        )
+        .fetch_one(&mut *connection)
+        .await
+        .expect("seed description");
+        assert_eq!(
+            seed_description,
+            "高峰 2 倍（工作日 09:00-12:00、14:00-18:00），其余时段按基础价（空闲价）1×"
+        );
+        let currency_default: Option<String> = sqlx::query_scalar(
+            "SELECT column_default FROM information_schema.columns \
+             WHERE table_schema = 'public' AND table_name = 'model_prices' \
+               AND column_name = 'currency'",
+        )
+        .fetch_one(&mut *connection)
+        .await
+        .expect("currency default");
+        assert!(currency_default
+            .as_deref()
+            .is_some_and(|value| value.contains("CNY")));
+
         let marker: Uuid = sqlx::query_scalar(
             "INSERT INTO model_aliases (name) VALUES ('fresh-defaults') RETURNING id",
         )
@@ -506,11 +562,24 @@ async fn req045_migration_fresh_upgrade_checks_comments_and_idempotence() {
         .expect("revisions after");
         assert_eq!(revisions_after, revisions_before + 1);
 
-        // 重跑 0033 幂等。
+        // 重跑 0033 幂等（种子 UPDATE 命中条件不重复写配置版本）。
+        let schedule_revisions_before: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM config_revisions WHERE table_name = 'billing_schedules'",
+        )
+        .fetch_one(&mut *connection)
+        .await
+        .expect("schedule revisions before");
         sqlx::raw_sql(&sql_0033)
             .execute(&mut *connection)
             .await
             .expect("re-apply 0033 is idempotent");
+        let schedule_revisions_after: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM config_revisions WHERE table_name = 'billing_schedules'",
+        )
+        .fetch_one(&mut *connection)
+        .await
+        .expect("schedule revisions after");
+        assert_eq!(schedule_revisions_after, schedule_revisions_before);
     }
     drop_isolated_database(&maintenance, pool, &db_name).await;
 
@@ -586,6 +655,20 @@ async fn req045_migration_fresh_upgrade_checks_comments_and_idempotence() {
         .await
         .expect("trigger");
         assert_eq!(trigger_count, 1);
+
+        let seed_rules: Value = sqlx::query_scalar(
+            "SELECT rules FROM billing_schedules WHERE name = 'DeepSeek 分时（工作日高峰）'",
+        )
+        .fetch_one(&mut *connection)
+        .await
+        .expect("upgrade seed rules");
+        let rules = seed_rules.as_array().expect("upgrade seed rules array");
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[0]["key"], "peak-am");
+        assert_eq!(rules[1]["key"], "peak-pm");
+        assert!(rules
+            .iter()
+            .all(|rule| rule["key"] != "off-peak" && rule["multiplier_bp"] == 20000));
     }
     drop_isolated_database(&maintenance, pool, &db_name).await;
 
@@ -655,7 +738,7 @@ async fn req045_model_capabilities_create_update_validation_and_audit() {
     assert_eq!(full["target_count"], 0);
     let full_id = full["id"].as_str().expect("full id").to_owned();
 
-    // 缺省创建 → 默认能力值；模态去重保序
+    // 缺省创建 → 默认能力值
     let (status, defaults) =
         create_model(&app, &token, &provider_id, json!({"name": "cap-default"})).await;
     assert_eq!(status, StatusCode::CREATED);
@@ -668,31 +751,34 @@ async fn req045_model_capabilities_create_update_validation_and_audit() {
     assert_eq!(defaults["is_listed"], false);
     let defaults_id = defaults["id"].as_str().expect("defaults id").to_owned();
 
-    let (status, deduped) = create_model(
+    // 合法模态保持输入顺序（不再静默去重）
+    let (status, ordered) = create_model(
         &app,
         &token,
         &provider_id,
         json!({
-            "name": "cap-dedupe",
-            "input_modalities": ["image", "text", "image", "audio"],
-            "output_modalities": ["video", "text", "video"]
+            "name": "cap-order",
+            "input_modalities": ["image", "text", "audio"],
+            "output_modalities": ["video", "text"]
         }),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(
-        deduped["input_modalities"],
+        ordered["input_modalities"],
         json!(["image", "text", "audio"])
     );
-    assert_eq!(deduped["output_modalities"], json!(["video", "text"]));
+    assert_eq!(ordered["output_modalities"], json!(["video", "text"]));
 
-    // 非法创建矩阵 → 400 invalid_request
+    // 非法创建矩阵 → 400 invalid_request（含重复模态）
     let invalid_payloads = [
         json!({"name": "bad-empty-in", "input_modalities": []}),
         json!({"name": "bad-empty-out", "output_modalities": []}),
         json!({"name": "bad-unknown", "input_modalities": ["pdf"]}),
         json!({"name": "bad-null", "input_modalities": ["text", null]}),
         json!({"name": "bad-empty-str", "output_modalities": [""]}),
+        json!({"name": "bad-dup-in", "input_modalities": ["image", "text", "image"]}),
+        json!({"name": "bad-dup-out", "output_modalities": ["video", "video"]}),
         json!({"name": "bad-ctx-zero", "max_context_tokens": 0}),
         json!({"name": "bad-ctx-neg", "max_context_tokens": -5}),
         json!({"name": "bad-ctx-big", "max_context_tokens": 10_000_001}),
@@ -711,7 +797,7 @@ async fn req045_model_capabilities_create_update_validation_and_audit() {
         Method::PATCH,
         &format!("/api/admin/v1/models/{full_id}"),
         &token,
-        Some(json!({"supports_tools": false, "input_modalities": ["audio", "text", "audio"]})),
+        Some(json!({"supports_tools": false, "input_modalities": ["audio", "text"]})),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -814,6 +900,8 @@ async fn req045_model_capabilities_create_update_validation_and_audit() {
     for payload in [
         json!({"input_modalities": []}),
         json!({"output_modalities": ["pdf"]}),
+        json!({"input_modalities": ["text", "text"]}),
+        json!({"output_modalities": ["text", "image", "image"]}),
         json!({"max_context_tokens": 0}),
         json!({"max_output_tokens": 10_000_001}),
         json!({"supports_tools": null}),
@@ -1579,7 +1667,7 @@ async fn req045_prices_alias_filter_and_currency_whitelist() {
         assert_eq!(body["error"]["code"], "invalid_request");
     }
 
-    // 无币种缺省仍为 USD（与既有行为兼容）
+    // 无币种缺省为 CNY（与前端/README 一致）
     let (status, default_currency_model) = create_model(
         &app,
         &token,
@@ -1598,10 +1686,145 @@ async fn req045_prices_alias_filter_and_currency_whitelist() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(default_price["currency"], "USD");
+    assert_eq!(default_price["currency"], "CNY");
 
     // 价格明细被禁用币种 DB CHECK 拒绝之外的审计/数量保持稳定
     assert_eq!(count(&pool, "SELECT count(*) FROM model_prices").await, 3);
+
+    drop_isolated_database(&maintenance, pool, &db_name).await;
+}
+
+#[tokio::test]
+async fn req045_member_created_key_cannot_be_assigned_and_exposes_creator_role() {
+    let Some(_maintenance) = maintenance_url() else {
+        eprintln!("skipping REQ-045 key assignment test: MF_TEST_DATABASE_URL not set");
+        return;
+    };
+    let (pool, app, maintenance, db_name) = setup().await;
+    let tenant_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO tenants (name, slug) VALUES ('REQ045 keys', 'req045-keys') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("tenant");
+    let (owner_token, _owner_id) =
+        issue_portal_token_for_role(&pool, tenant_id, "owner-key@example.local", "owner").await;
+    let (member_token, member_id) =
+        issue_portal_token_for_role(&pool, tenant_id, "member-key@example.local", "member").await;
+
+    // 成员创建 Key → pending，owner 审批通过。
+    let (status, member_key) = send_json(
+        &app,
+        Method::POST,
+        "/api/portal/v1/keys",
+        &member_token,
+        Some(json!({"name": "member-key"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{member_key}");
+    let member_key_id = member_key["id"].as_str().expect("member key id").to_owned();
+    assert_eq!(member_key["approval_status"], "pending");
+    let (status, approved) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/portal/v1/keys/{member_key_id}/approve"),
+        &owner_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{approved}");
+    assert_eq!(approved["approval_status"], "approved");
+    assert_eq!(approved["created_by_role"], "member");
+
+    // owner 创建 Key（可直接分配）。
+    let (status, owner_key) = send_json(
+        &app,
+        Method::POST,
+        "/api/portal/v1/keys",
+        &owner_token,
+        Some(json!({"name": "owner-key", "assigned_user_id": member_id})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{owner_key}");
+    let owner_key_id = owner_key["id"].as_str().expect("owner key id").to_owned();
+    assert_eq!(owner_key["assigned_user_id"], member_id.to_string());
+
+    // 列表/详情返回 created_by_role。
+    let (status, listed) =
+        send_json(&app, Method::GET, "/api/portal/v1/keys", &owner_token, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let items = listed["items"].as_array().expect("items");
+    let member_row = items
+        .iter()
+        .find(|item| item["name"] == "member-key")
+        .expect("member key row");
+    assert_eq!(member_row["created_by_role"], "member");
+    let owner_row = items
+        .iter()
+        .find(|item| item["name"] == "owner-key")
+        .expect("owner key row");
+    assert_eq!(owner_row["created_by_role"], "owner");
+    assert_eq!(owner_row["assigned_user_id"], member_id.to_string());
+    let (status, detail) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/portal/v1/keys/{member_key_id}"),
+        &owner_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["key"]["created_by_role"], "member");
+
+    // 成员创建的 Key：owner PATCH assigned_user_id（分配或取消分配）→ 403 key_assign_forbidden。
+    for assigned in [json!(member_id), Value::Null] {
+        let (status, body) = send_json(
+            &app,
+            Method::PATCH,
+            &format!("/api/portal/v1/keys/{member_key_id}"),
+            &owner_token,
+            Some(json!({"assigned_user_id": assigned})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["error"]["code"], "key_assign_forbidden");
+        assert_eq!(body["error"]["message"], "成员创建的 Key 不支持分配");
+    }
+
+    // owner 创建的 Key：分配、取消分配均 200。
+    let (status, assigned) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/portal/v1/keys/{owner_key_id}"),
+        &owner_token,
+        Some(json!({"assigned_user_id": member_id})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{assigned}");
+    assert_eq!(assigned["assigned_user_id"], member_id.to_string());
+    assert_eq!(assigned["created_by_role"], "owner");
+    let (status, unassigned) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/portal/v1/keys/{owner_key_id}"),
+        &owner_token,
+        Some(json!({"assigned_user_id": null})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{unassigned}");
+    assert_eq!(unassigned["assigned_user_id"], Value::Null);
+
+    // 创建时成员不可分配保持 400，owner 可分配保持 201。
+    let (status, body) = send_json(
+        &app,
+        Method::POST,
+        "/api/portal/v1/keys",
+        &member_token,
+        Some(json!({"name": "member-assign", "assigned_user_id": member_id})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], "invalid_request");
 
     drop_isolated_database(&maintenance, pool, &db_name).await;
 }

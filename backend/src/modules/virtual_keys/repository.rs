@@ -17,6 +17,7 @@ pub struct KeySummary {
     pub tpm_limit: Option<i64>,
     pub created_by: Uuid,
     pub created_by_name: String,
+    pub created_by_role: String,
     pub assigned_user_id: Option<Uuid>,
     pub assigned_user_name: Option<String>,
     pub last_used_at: Option<DateTime<Utc>>,
@@ -46,6 +47,7 @@ pub struct KeyCreatedRow {
 pub struct KeyState {
     pub id: Uuid,
     pub created_by: Uuid,
+    pub created_by_role: String,
     pub assigned_user_id: Option<Uuid>,
     pub name: String,
     pub key_prefix: String,
@@ -60,15 +62,19 @@ pub struct KeyState {
 const SUMMARY_SELECT: &str = "SELECT k.id, k.name, k.key_prefix, k.status, k.approval_status, \
             k.reviewed_by, k.reviewed_at, k.allowed_models, \
             k.rpm_limit, k.tpm_limit, \
-            k.created_by, creator.display_name AS created_by_name, k.assigned_user_id, \
+            k.created_by, creator.display_name AS created_by_name, creator.role AS created_by_role, \
+            k.assigned_user_id, \
             assignee.display_name AS assigned_user_name, k.last_used_at, \
             k.created_at, k.updated_at \
      FROM virtual_keys k \
      JOIN users creator ON creator.id = k.created_by \
      LEFT JOIN users assignee ON assignee.id = k.assigned_user_id";
 
-const KEY_STATE_COLUMNS: &str = "id, created_by, assigned_user_id, name, key_prefix, status, \
-    approval_status, allowed_models, rpm_limit, tpm_limit, disabled_at";
+const KEY_STATE_SELECT: &str = "SELECT k.id, k.created_by, creator.role AS created_by_role, \
+            k.assigned_user_id, k.name, k.key_prefix, k.status, k.approval_status, \
+            k.allowed_models, k.rpm_limit, k.tpm_limit, k.disabled_at \
+     FROM virtual_keys k \
+     JOIN users creator ON creator.id = k.created_by";
 
 pub async fn lock_tenant(
     connection: &mut PgConnection,
@@ -171,8 +177,8 @@ pub async fn find_key_for_update(
     key_id: Uuid,
 ) -> Result<Option<KeyState>, sqlx::Error> {
     let query = format!(
-        "SELECT {KEY_STATE_COLUMNS} FROM virtual_keys \
-         WHERE id = $1 AND tenant_id = $2 FOR UPDATE"
+        "{KEY_STATE_SELECT} \
+         WHERE k.id = $1 AND k.tenant_id = $2 FOR UPDATE OF k"
     );
     sqlx::query_as::<_, KeyState>(&query)
         .bind(key_id)

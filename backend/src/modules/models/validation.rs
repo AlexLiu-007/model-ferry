@@ -24,19 +24,17 @@ pub fn deletion_allowed(target_count: i64, price_count: i64) -> bool {
     target_count == 0 && price_count == 0
 }
 
-/// 模态数组校验：非空、白名单 text/image/audio/video、去重且保持原有顺序。
+/// 模态数组校验：非空、白名单 text/image/audio/video、不允许重复且保持原有顺序。
 pub fn normalize_modalities(values: &[String]) -> Option<Vec<String>> {
     if values.is_empty() {
         return None;
     }
     let mut normalized: Vec<String> = Vec::with_capacity(values.len());
     for value in values {
-        if !ALLOWED_MODALITIES.contains(&value.as_str()) {
+        if !ALLOWED_MODALITIES.contains(&value.as_str()) || normalized.contains(value) {
             return None;
         }
-        if !normalized.iter().any(|existing| existing == value) {
-            normalized.push(value.clone());
-        }
+        normalized.push(value.clone());
     }
     Some(normalized)
 }
@@ -87,17 +85,20 @@ mod tests {
             Some(vec!["text".to_owned()])
         );
         assert_eq!(
-            normalize_modalities(&[
-                "image".to_owned(),
-                "text".to_owned(),
-                "image".to_owned(),
-                "video".to_owned(),
-            ]),
+            normalize_modalities(&["image".to_owned(), "text".to_owned(), "video".to_owned(),]),
             Some(vec![
                 "image".to_owned(),
                 "text".to_owned(),
                 "video".to_owned()
             ])
+        );
+        assert_eq!(
+            normalize_modalities(&["image".to_owned(), "text".to_owned(), "image".to_owned(),]),
+            None
+        );
+        assert_eq!(
+            normalize_modalities(&["video".to_owned(), "video".to_owned()]),
+            None
         );
         assert_eq!(normalize_modalities(&[]), None);
         assert_eq!(normalize_modalities(&["pdf".to_owned()]), None);

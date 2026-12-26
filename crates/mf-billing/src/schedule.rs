@@ -364,16 +364,8 @@ fn compile_rule(value: &Value) -> Result<CompiledRule, PriceError> {
     })
 }
 
-fn when_is_empty(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => true,
-        Some(Value::Object(map)) => map.is_empty(),
-        _ => false,
-    }
-}
-
 /// 编译 schedule：`{timezone?, holiday_calendar?, rules?:[{key?, when?, multiplier_bp, applies_to?}]}`。
-/// rules 非空时最后一条 when 必须为空（默认规则）。
+/// 不要求兜底规则；未命中任何规则时按基础倍率 1×（`ScheduleMatch::neutral`）。
 pub fn compile_schedule(value: &Value) -> Result<CompiledSchedule, PriceError> {
     if value.is_null() {
         return Ok(CompiledSchedule::default());
@@ -428,13 +420,7 @@ pub fn compile_schedule(value: &Value) -> Result<CompiledSchedule, PriceError> {
     match object.get("rules") {
         None | Some(Value::Null) => {}
         Some(Value::Array(values)) => {
-            for (index, rule) in values.iter().enumerate() {
-                let when = rule.get("when");
-                if index + 1 == values.len() && !when_is_empty(when) {
-                    return Err(PriceError::InvalidBook(
-                        "last schedule rule must be default (when: {})".to_owned(),
-                    ));
-                }
+            for rule in values {
                 rules.push(compile_rule(rule)?);
             }
         }

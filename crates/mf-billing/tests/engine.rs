@@ -475,6 +475,49 @@ fn schedule_timezone_days_cross_night_holidays_and_applies_to() {
 }
 
 #[test]
+fn schedule_without_fallback_uses_base_multiplier() {
+    let mappings = BTreeMap::from([("text_input".to_owned(), json!("usage.prompt_tokens"))]);
+    let priced = item("text_input", "token", "input", 1_000_000, 1_000_000);
+    let schedule = json!({
+        "timezone": "Asia/Shanghai",
+        "rules": [
+            {"key": "peak-am", "when": {"days": "mon-fri", "time": ["09:00-12:00"]}, "multiplier_bp": 20000},
+            {"key": "peak-pm", "when": {"days": "mon-fri", "time": ["14:00-18:00"]}, "multiplier_bp": 20000}
+        ]
+    });
+    let compiled = book(
+        "CNY",
+        json!({"levels": []}),
+        schedule,
+        vec![priced],
+        mappings,
+    );
+    let doc = UsageDoc::new(json!({"prompt_tokens": 1000}));
+    let run = |ts: &str| {
+        price(&PriceInput {
+            doc: &doc,
+            book: &compiled,
+            fx: &FxSnapshot::empty(),
+            group_bp: 10_000,
+            requested_at: at(ts),
+            holidays: &HolidaySet::default(),
+        })
+        .unwrap()
+    };
+    let peak = run("2026-01-05T10:00:00+08:00");
+    assert_eq!(peak.schedule_rule_key.as_deref(), Some("peak-am"));
+    assert_eq!(peak.lines[0].time_multiplier_bp, 20_000);
+    assert_eq!(peak.lines[0].amount_pricing_micro, 2000);
+    // 非高峰/周末未命中任何规则 → 基础倍率 1×。
+    for ts in ["2026-01-05T13:00:00+08:00", "2026-01-03T10:00:00+08:00"] {
+        let base = run(ts);
+        assert_eq!(base.schedule_rule_key, None);
+        assert_eq!(base.lines[0].time_multiplier_bp, 10_000);
+        assert_eq!(base.lines[0].amount_pricing_micro, 1000);
+    }
+}
+
+#[test]
 fn schedule_applies_to_sale_or_cost() {
     let mappings = BTreeMap::from([("text_input".to_owned(), json!("usage.prompt_tokens"))]);
     let mut priced = item("text_input", "token", "input", 1_000_000, 1_000_000);
@@ -738,11 +781,11 @@ fn price_book_compile_validation_errors() {
             build(
                 "USD",
                 json!({"levels": []}),
-                json!({"rules": [{"when": {"days": "mon"}, "multiplier_bp": 1}]}),
+                json!({"rules": [{"when": {"days": "mon"}, "multiplier_bp": 1000001}]}),
                 vec![base_item.clone()],
                 mappings.clone(),
             ),
-            "schedule last rule not default",
+            "schedule multiplier above max",
         ),
         (
             build(

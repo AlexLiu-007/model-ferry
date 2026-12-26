@@ -80,6 +80,14 @@ impl ApiError {
         Self::new(StatusCode::FORBIDDEN, "forbidden", "forbidden")
     }
 
+    pub fn key_assign_forbidden() -> Self {
+        Self::new(
+            StatusCode::FORBIDDEN,
+            "key_assign_forbidden",
+            "成员创建的 Key 不支持分配",
+        )
+    }
+
     pub fn conflict() -> Self {
         Self::new(StatusCode::CONFLICT, "conflict", "conflict")
     }
