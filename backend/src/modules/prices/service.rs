@@ -1,5 +1,6 @@
 use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
 use crate::modules::common::{is_foreign_key_violation, is_unique_violation, DomainError};
+use crate::modules::model_versions::repository as version_repository;
 use crate::modules::prices::dto::{
     CreateModelPriceRequest, ListModelPricesQuery, ModelPriceItemInput, ModelPriceListResponse,
     UpdateModelPriceRequest,
@@ -168,6 +169,14 @@ impl PricesService {
         {
             return Err(DomainError::InvalidRequest);
         }
+        let version_id = version_repository::resolve_version_id(
+            &mut transaction,
+            request.alias_id,
+            request.version_id,
+        )
+        .await
+        .map_err(DomainError::internal)?
+        .ok_or(DomainError::NotFound)?;
         ensure_items_exist(&mut transaction, &items).await?;
         if repository::price_exists_for_version(&mut transaction, version_id)
             .await

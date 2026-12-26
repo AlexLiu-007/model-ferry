@@ -5,13 +5,26 @@ pub const DEFAULT_MAX_CONTEXT_TOKENS: i32 = 1_000_000;
 pub const DEFAULT_MAX_OUTPUT_TOKENS: i32 = 128_000;
 pub const ALLOWED_MODALITIES: [&str; 4] = ["text", "image", "audio", "video"];
 
-pub fn name_is_valid(name: &str) -> bool {
-    let trimmed = name.trim();
-    let length = trimmed.chars().count();
-    (1..=MAX_NAME_CHARS).contains(&length)
-        && trimmed.chars().all(|value| {
-            value.is_ascii_alphanumeric() || matches!(value, '.' | '_' | ':' | '/' | '-')
-        })
+/// 模型别名规范化与校验：trim → lowercase，必须匹配 `^[a-z0-9][a-z0-9._/-]{0,63}$`。
+pub fn normalize_name(name: &str) -> Option<String> {
+    let normalized = name.trim().to_ascii_lowercase();
+    let length = normalized.chars().count();
+    if !(1..=MAX_NAME_CHARS).contains(&length) {
+        return None;
+    }
+    let mut chars = normalized.chars();
+    let first = chars.next()?;
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+        return None;
+    }
+    if !chars.all(|value| {
+        value.is_ascii_lowercase()
+            || value.is_ascii_digit()
+            || matches!(value, '.' | '_' | '/' | '-')
+    }) {
+        return None;
+    }
+    Some(normalized)
 }
 
 pub fn description_is_valid(description: &str) -> bool {

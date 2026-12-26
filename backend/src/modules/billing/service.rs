@@ -161,7 +161,18 @@ impl BillingService {
             .await
             .map_err(BillingPreviewError::internal)?
             .ok_or(BillingPreviewError::AliasNotFound)?;
-        let price_row = repository::find_price_for_alias(&self.pool, request.alias_id)
+        let version_row = match request.version_id {
+            Some(version_id) => {
+                repository::find_version_by_id(&self.pool, request.alias_id, version_id)
+                    .await
+                    .map_err(BillingPreviewError::internal)?
+            }
+            None => repository::find_active_version(&self.pool, request.alias_id)
+                .await
+                .map_err(BillingPreviewError::internal)?,
+        }
+        .ok_or(BillingPreviewError::VersionNotFound)?;
+        let price_row = repository::find_price_for_version(&self.pool, version_row.id)
             .await
             .map_err(BillingPreviewError::internal)?
             .ok_or(BillingPreviewError::PriceBookNotFound)?;

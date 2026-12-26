@@ -1,5 +1,6 @@
 use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
 use crate::modules::common::{is_foreign_key_violation, is_unique_violation, DomainError};
+use crate::modules::model_versions::repository as version_repository;
 use crate::modules::protocols::DEFAULT_PROTOCOL;
 use crate::modules::route_targets::dto::{
     CreateRouteTargetRequest, ListRouteTargetsQuery, RouteTargetGlobalListResponse,
