@@ -247,7 +247,24 @@ impl PricesService {
                 ensure_items_exist(&mut transaction, &validated).await?;
                 Some(validated)
             }
-            None => None,
+            None => {
+                if request.tier_scheme.is_some() {
+                    let existing_items =
+                        repository::list_items_for_prices(&mut transaction, &[price_id])
+                            .await
+                            .map_err(DomainError::internal)?;
+                    if !existing_items.iter().all(|(_, item)| {
+                        validation::existing_item_maps_valid(
+                            &item.prices,
+                            &item.cost_prices,
+                            &levels,
+                        )
+                    }) {
+                        return Err(DomainError::InvalidRequest);
+                    }
+                }
+                None
+            }
         };
         repository::update_model_price(
             &mut transaction,

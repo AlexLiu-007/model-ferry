@@ -56,7 +56,8 @@ pub struct ApplyTemplateRequest {
     pub provider_id: Option<Uuid>,
     #[serde(default)]
     pub alias_id: Option<Uuid>,
-    pub provider_code: String,
+    #[serde(default)]
+    pub provider_code: Option<String>,
 }
 
 #[derive(Serialize)]

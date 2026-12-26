@@ -398,6 +398,11 @@ fn price_map_is_valid(value: &Value, levels: &[String]) -> bool {
     }
 }
 
+/// 现有价格明细在新 `tier_scheme` 下的价格键校验（PATCH 仅改档位未提供 items 时使用）。
+pub fn existing_item_maps_valid(prices: &Value, cost_prices: &Value, levels: &[String]) -> bool {
+    price_map_is_valid(prices, levels) && price_map_is_valid(cost_prices, levels)
+}
+
 fn cost_prices_normalized(value: Option<&Value>, levels: &[String]) -> Option<Value> {
     match value {
         None => Some(json!({"default": 0})),

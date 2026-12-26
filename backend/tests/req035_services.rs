@@ -357,7 +357,7 @@ async fn req035_services_crud_validation_audit_and_units() {
             ApplyTemplateRequest {
                 provider_id: Some(provider_id),
                 alias_id: None,
-                provider_code: "openai".into(),
+                provider_code: Some("openai".into()),
             },
             "req-um-6",
             ip(),
@@ -371,7 +371,7 @@ async fn req035_services_crud_validation_audit_and_units() {
             ApplyTemplateRequest {
                 provider_id: Some(provider_id),
                 alias_id: None,
-                provider_code: "kimi".into(),
+                provider_code: Some("kimi".into()),
             },
             "req-um-7",
             ip(),
@@ -380,6 +380,91 @@ async fn req035_services_crud_validation_audit_and_units() {
         .expect("apply alias template");
     assert_eq!(applied_again.provider_code, "moonshot");
     assert_eq!(applied_again.applied, 4);
+
+    // BUG-038：provider 作用域省略 provider_code 时按 provider.code 解析内置模板，且幂等
+    let applied_omitted = mappings
+        .apply_template(
+            admin_id,
+            ApplyTemplateRequest {
+                provider_id: Some(provider_id),
+                alias_id: None,
+                provider_code: None,
+            },
+            "req-um-6b",
+            ip(),
+        )
+        .await
+        .expect("apply template without provider_code");
+    assert_eq!(applied_omitted.provider_code, "openai");
+    assert_eq!(applied_omitted.applied, 8);
+    let applied_omitted_again = mappings
+        .apply_template(
+            admin_id,
+            ApplyTemplateRequest {
+                provider_id: Some(provider_id),
+                alias_id: None,
+                provider_code: None,
+            },
+            "req-um-6c",
+            ip(),
+        )
+        .await
+        .expect("re-apply template without provider_code");
+    assert_eq!(applied_omitted_again.provider_code, "openai");
+    assert_eq!(applied_omitted_again.applied, 8);
+    // 未知 provider / 无内置模板的 provider -> 400
+    assert!(matches!(
+        mappings
+            .apply_template(
+                admin_id,
+                ApplyTemplateRequest {
+                    provider_id: Some(Uuid::new_v4()),
+                    alias_id: None,
+                    provider_code: None,
+                },
+                "req-um-6d",
+                ip(),
+            )
+            .await,
+        Err(DomainError::InvalidRequest)
+    ));
+    let custom_provider_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO providers (code, name) VALUES ('custom_vendor', 'Custom') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("custom provider");
+    assert!(matches!(
+        mappings
+            .apply_template(
+                admin_id,
+                ApplyTemplateRequest {
+                    provider_id: Some(custom_provider_id),
+                    alias_id: None,
+                    provider_code: None,
+                },
+                "req-um-6e",
+                ip(),
+            )
+            .await,
+        Err(DomainError::InvalidRequest)
+    ));
+    // alias 作用域仍要求 provider_code
+    assert!(matches!(
+        mappings
+            .apply_template(
+                admin_id,
+                ApplyTemplateRequest {
+                    provider_id: None,
+                    alias_id: Some(alias_id),
+                    provider_code: None,
+                },
+                "req-um-6f",
+                ip(),
+            )
+            .await,
+        Err(DomainError::InvalidRequest)
+    ));
     let provider_list = mappings
         .list(
             ListUsageMappingsQuery {
@@ -423,7 +508,7 @@ async fn req035_services_crud_validation_audit_and_units() {
         Err(DomainError::NotFound)
     ));
     assert!(audit_count(&pool, "usage_mapping.upsert").await >= 3);
-    assert_eq!(audit_count(&pool, "usage_mapping.apply_template").await, 2);
+    assert_eq!(audit_count(&pool, "usage_mapping.apply_template").await, 4);
     assert_eq!(audit_count(&pool, "usage_mapping.delete").await, 1);
 
     // ---------- prices ----------
@@ -543,6 +628,54 @@ async fn req035_services_crud_validation_audit_and_units() {
             other => panic!("{label} should be invalid: {other:?}"),
         }
     }
+    // BUG-037：PATCH 仅改 tier_scheme 移除 levels 时，现有 prices 仅含 base/long -> 400 且原数据不变
+    let orphan_tier: UpdateModelPriceRequest =
+        serde_json::from_value(json!({"tier_scheme": {"levels": []}})).expect("orphan tier patch");
+    assert!(matches!(
+        prices
+            .update(admin_id, created_price.id, orphan_tier, "req-pr-2a", ip())
+            .await,
+        Err(DomainError::InvalidRequest)
+    ));
+    let unchanged = prices
+        .find(created_price.id)
+        .await
+        .expect("unchanged price");
+    assert_eq!(unchanged.tier_scheme["levels"].as_array().unwrap().len(), 2);
+    assert_eq!(unchanged.items.len(), 2);
+    let unchanged_input = unchanged
+        .items
+        .iter()
+        .find(|item| item.item_code == "text_input")
+        .expect("text_input unchanged");
+    assert_eq!(
+        unchanged_input.prices,
+        json!({"base": 1000000, "long": 2000000})
+    );
+    // 同事务带新 items（default 价）时允许移除 levels
+    let tier_with_items: UpdateModelPriceRequest = serde_json::from_value(json!({
+        "tier_scheme": {"levels": []},
+        "items": [{"item_code": "text_input", "prices": {"default": 100}, "cost_prices": {"default": 0}}]
+    }))
+    .expect("tier + items patch");
+    let replaced = prices
+        .update(
+            admin_id,
+            created_price.id,
+            tier_with_items,
+            "req-pr-2b",
+            ip(),
+        )
+        .await
+        .expect("replace tier with matching items");
+    assert!(replaced.tier_scheme["levels"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert_eq!(replaced.items.len(), 1);
+    assert_eq!(replaced.items[0].item_code, "text_input");
+    assert_eq!(replaced.items[0].prices, json!({"default": 100}));
+
     let patch: UpdateModelPriceRequest = serde_json::from_value(json!({
         "items": [{"item_code": "request", "per_units": 1, "prices": {"default": 200}, "cost_prices": {"default": 0}}],
         "schedule": {}
@@ -564,7 +697,7 @@ async fn req035_services_crud_validation_audit_and_units() {
     assert_eq!(kept.currency, "CNY");
     assert_eq!(kept.items.len(), 1);
     assert_eq!(audit_count(&pool, "model_price_created").await, 1);
-    assert_eq!(audit_count(&pool, "model_price_updated").await, 2);
+    assert_eq!(audit_count(&pool, "model_price_updated").await, 3);
 
     // 被价格明细引用的计量项不能删除（request 仍在当前价格明细中）
     let referenced = billing

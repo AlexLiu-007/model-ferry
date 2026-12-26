@@ -92,6 +92,16 @@ pub async fn provider_exists(connection: &mut PgConnection, id: Uuid) -> Result<
         .await
 }
 
+pub async fn provider_code(
+    connection: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT code FROM providers WHERE id = $1")
+        .bind(id)
+        .fetch_optional(connection)
+        .await
+}
+
 pub async fn alias_exists(connection: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM model_aliases WHERE id = $1)")
         .bind(id)

@@ -302,26 +302,45 @@ impl UsageMappingsService {
         if request.provider_id.is_some() == request.alias_id.is_some() {
             return Err(DomainError::InvalidRequest);
         }
-        let Some(template) = templates::find_template(&request.provider_code) else {
-            return Err(DomainError::InvalidRequest);
-        };
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
-        if let Some(provider_id) = request.provider_id {
+        let template = if let Some(provider_id) = request.provider_id {
             if !repository::provider_exists(&mut transaction, provider_id)
                 .await
                 .map_err(DomainError::internal)?
             {
                 return Err(DomainError::InvalidRequest);
             }
-        }
-        if let Some(alias_id) = request.alias_id {
+            let provider_code = match request
+                .provider_code
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                Some(code) => code.to_owned(),
+                None => repository::provider_code(&mut transaction, provider_id)
+                    .await
+                    .map_err(DomainError::internal)?
+                    .ok_or(DomainError::InvalidRequest)?,
+            };
+            templates::find_template(&provider_code).ok_or(DomainError::InvalidRequest)?
+        } else {
+            let Some(alias_id) = request.alias_id else {
+                return Err(DomainError::InvalidRequest);
+            };
             if !repository::alias_exists(&mut transaction, alias_id)
                 .await
                 .map_err(DomainError::internal)?
             {
                 return Err(DomainError::InvalidRequest);
             }
-        }
+            let provider_code = request
+                .provider_code
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .ok_or(DomainError::InvalidRequest)?;
+            templates::find_template(provider_code).ok_or(DomainError::InvalidRequest)?
+        };
         let mut applied = 0usize;
         for template_item in &template.items {
             repository::upsert_mapping(
