@@ -332,7 +332,7 @@ async fn req042_migration_fresh_upgrade_backfill_indexes_and_constraints() {
     };
     let sql_0034 = migration_0034_sql();
 
-    // 迁移目录版本连续 1..34。
+    // 迁移目录版本连续 1..35（0035 为 REQ-046 顺延，未改旧文件）。
     let mut versions: Vec<u32> = std::fs::read_dir(migrations_dir())
         .expect("read migrations")
         .filter_map(Result::ok)
@@ -345,7 +345,7 @@ async fn req042_migration_fresh_upgrade_backfill_indexes_and_constraints() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=34).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=35).collect::<Vec<u32>>());
 
     // ---------- 场景 A：1..33 既有数据 → 0034 回填 + 约束 + 幂等 ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "upgrade").await;
@@ -868,7 +868,11 @@ async fn req042_alias_normalization_immutability_and_version_api() {
     assert_eq!(created["max_context_tokens"], 1_000_000);
     assert_eq!(created["max_output_tokens"], 128_000);
     assert_eq!(created["thinking_enabled"], true);
-    assert_eq!(created["reasoning_effort"], "high");
+    assert_eq!(
+        created["reasoning_efforts"],
+        json!(["low", "medium", "high", "xhigh", "max"])
+    );
+    assert!(created.get("reasoning_effort").is_none());
     // 显式 null 与未传同样落到默认能力上限。
     let (status, null_bounds) = create_model(
         &app,
@@ -886,8 +890,11 @@ async fn req042_alias_normalization_immutability_and_version_api() {
     assert_eq!(null_bounds["max_context_tokens"], 1_000_000);
     assert_eq!(null_bounds["max_output_tokens"], 128_000);
     assert_eq!(null_bounds["thinking_enabled"], true);
-    assert_eq!(null_bounds["reasoning_effort"], "high");
-    // 思考模式完整配置：关闭 + xhigh。
+    assert_eq!(
+        null_bounds["reasoning_efforts"],
+        json!(["low", "medium", "high", "xhigh", "max"])
+    );
+    // 思考模式完整配置：关闭 + 推理强度子集。
     let (status, thinking_full) = create_model(
         &app,
         &token,
@@ -895,15 +902,15 @@ async fn req042_alias_normalization_immutability_and_version_api() {
         json!({
             "name": "Thinking-Full",
             "thinking_enabled": false,
-            "reasoning_effort": "xhigh"
+            "reasoning_efforts": ["low", "xhigh"]
         }),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{thinking_full}");
     assert_eq!(thinking_full["name"], "thinking-full");
     assert_eq!(thinking_full["thinking_enabled"], false);
-    assert_eq!(thinking_full["reasoning_effort"], "xhigh");
-    // 非法推理强度创建 → 400 invalid_request。
+    assert_eq!(thinking_full["reasoning_efforts"], json!(["low", "xhigh"]));
+    // 非法推理强度创建（未知值/空数组/重复值/旧单值字段）→ 400 invalid_request。
     for (index, effort) in ["minimal", "ultra", "HIGH", " high", ""].iter().enumerate() {
         let (status, body) = create_model(
             &app,
@@ -911,11 +918,27 @@ async fn req042_alias_normalization_immutability_and_version_api() {
             &provider_id,
             json!({
                 "name": format!("bad-effort-{index}"),
-                "reasoning_effort": effort
+                "reasoning_efforts": [effort]
             }),
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "effort={effort:?}");
+        assert_eq!(body["error"]["code"], "invalid_request");
+    }
+    for (index, payload) in [
+        json!({"reasoning_efforts": []}),
+        json!({"reasoning_efforts": ["low", "low"]}),
+        json!({"reasoning_effort": "high"}),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut request = json!({"name": format!("bad-efforts-shape-{index}")});
+        for (key, value) in payload.as_object().expect("payload object") {
+            request[key] = value.clone();
+        }
+        let (status, body) = create_model(&app, &token, &provider_id, request).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{payload}");
         assert_eq!(body["error"]["code"], "invalid_request");
     }
     let alias_id = created["id"].as_str().expect("alias id").to_owned();
@@ -987,7 +1010,11 @@ async fn req042_alias_normalization_immutability_and_version_api() {
     assert_eq!(patched["name"], "deepseek-flash");
     assert_eq!(patched["description"], "已更新描述");
     assert_eq!(patched["thinking_enabled"], true);
-    assert_eq!(patched["reasoning_effort"], "high");
+    assert_eq!(
+        patched["reasoning_efforts"],
+        json!(["low", "medium", "high", "xhigh", "max"])
+    );
+    assert!(patched.get("reasoning_effort").is_none());
 
     // 思考模式 PATCH 部分更新：仅改开关不改强度，再仅改强度不改开关。
     let (status, thinking_off) = send_json(
@@ -1000,28 +1027,40 @@ async fn req042_alias_normalization_immutability_and_version_api() {
     .await;
     assert_eq!(status, StatusCode::OK, "{thinking_off}");
     assert_eq!(thinking_off["thinking_enabled"], false);
-    assert_eq!(thinking_off["reasoning_effort"], "high");
+    assert_eq!(
+        thinking_off["reasoning_efforts"],
+        json!(["low", "medium", "high", "xhigh", "max"])
+    );
     let (status, effort_medium) = send_json(
         &app,
         Method::PATCH,
         &format!("/api/admin/v1/models/{alias_id}"),
         &token,
-        Some(json!({"reasoning_effort": "medium"})),
+        Some(json!({"reasoning_efforts": ["low", "medium"]})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{effort_medium}");
     assert_eq!(effort_medium["thinking_enabled"], false);
-    assert_eq!(effort_medium["reasoning_effort"], "medium");
-    let (status, body) = send_json(
-        &app,
-        Method::PATCH,
-        &format!("/api/admin/v1/models/{alias_id}"),
-        &token,
-        Some(json!({"reasoning_effort": "ultra"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["error"]["code"], "invalid_request");
+    assert_eq!(effort_medium["reasoning_efforts"], json!(["low", "medium"]));
+    assert!(effort_medium.get("reasoning_effort").is_none());
+    for payload in [
+        json!({"reasoning_efforts": ["ultra"]}),
+        json!({"reasoning_efforts": []}),
+        json!({"reasoning_efforts": ["low", "low"]}),
+        json!({"reasoning_efforts": null}),
+        json!({"reasoning_effort": "high"}),
+    ] {
+        let (status, body) = send_json(
+            &app,
+            Method::PATCH,
+            &format!("/api/admin/v1/models/{alias_id}"),
+            &token,
+            Some(payload.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{payload}");
+        assert_eq!(body["error"]["code"], "invalid_request");
+    }
 
     // 初始版本列表。
     let (status, versions) = send_json(
@@ -1487,7 +1526,8 @@ async fn req042_alias_normalization_immutability_and_version_api() {
     assert_eq!(detail["target_count"], 1);
     assert_eq!(detail["is_listed"], true);
     assert_eq!(detail["thinking_enabled"], false);
-    assert_eq!(detail["reasoning_effort"], "medium");
+    assert_eq!(detail["reasoning_efforts"], json!(["low", "medium"]));
+    assert!(detail.get("reasoning_effort").is_none());
     let (status, list) = send_json(
         &app,
         Method::GET,
@@ -1502,7 +1542,11 @@ async fn req042_alias_normalization_immutability_and_version_api() {
     assert_eq!(list["items"][0]["target_count"], 1);
     assert_eq!(list["items"][0]["is_listed"], true);
     assert_eq!(list["items"][0]["thinking_enabled"], false);
-    assert_eq!(list["items"][0]["reasoning_effort"], "medium");
+    assert_eq!(
+        list["items"][0]["reasoning_efforts"],
+        json!(["low", "medium"])
+    );
+    assert!(list["items"][0].get("reasoning_effort").is_none());
 
     // 历史版本价格仍可查询且标记非生效。
     let (status, prices) = send_json(
@@ -2354,7 +2398,11 @@ async fn req042_route_targets_prices_preview_and_portal_by_version() {
         .find(|item| item["name"] == "version-model")
         .expect("portal version-model");
     assert_eq!(portal_model["thinking_enabled"], true);
-    assert_eq!(portal_model["reasoning_effort"], "high");
+    assert_eq!(
+        portal_model["reasoning_efforts"],
+        json!(["low", "medium", "high", "xhigh", "max"])
+    );
+    assert!(portal_model.get("reasoning_effort").is_none());
     // other-route-model 在 v1 建路由 → 可见；再建无路由 v2 并激活 → 隐藏；给 v2 建路由 → 重新可见。
     let (status, other_t1) = send_json(
         &app,

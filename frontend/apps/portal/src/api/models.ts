@@ -16,7 +16,7 @@ export interface PortalModel {
   max_context_tokens?: number | null;
   max_output_tokens?: number | null;
   thinking_enabled: boolean;
-  reasoning_effort: ReasoningEffort;
+  reasoning_efforts: ReasoningEffort[];
 }
 
 export interface PortalModelListResponse {

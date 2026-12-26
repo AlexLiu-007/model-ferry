@@ -467,7 +467,7 @@ async fn fresh_migrations_seed_protocol_templates_and_match_builtins() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 34);
+    assert_eq!(latest_version, 35);
 
     let rows: Vec<(String, String, Value)> = sqlx::query_as(
         "SELECT protocol_code, item_code, config FROM usage_mappings \

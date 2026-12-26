@@ -9,6 +9,7 @@ import {
 import type { ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 import type { GroupSummary } from '../api/groups';
+import type { ReasoningEffort } from '../api/models';
 import type { ModelPriceSummary } from '../api/prices';
 import type { SettingsResponse } from '../api/settings';
 import type { TenantRecord } from '../api/tenants';
@@ -118,7 +119,13 @@ const alias = {
   max_context_tokens: null,
   max_output_tokens: null,
   thinking_enabled: true,
-  reasoning_effort: 'high' as const,
+  reasoning_efforts: [
+    'low',
+    'medium',
+    'high',
+    'xhigh',
+    'max'
+  ] as ReasoningEffort[],
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };

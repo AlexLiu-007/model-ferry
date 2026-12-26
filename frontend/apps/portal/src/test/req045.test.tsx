@@ -45,7 +45,22 @@ const listedModel: PortalModel = {
   max_context_tokens: 128000,
   max_output_tokens: 8192,
   thinking_enabled: true,
-  reasoning_effort: 'high'
+  reasoning_efforts: ['high', 'low', 'max']
+};
+
+const disabledModel: PortalModel = {
+  id: 'alias-2',
+  name: 'qwen-max',
+  owned_by: 'Alibaba',
+  description: '关闭思考模式的模型',
+  input_modalities: ['text'],
+  output_modalities: ['text'],
+  supports_structured_output: false,
+  supports_tools: false,
+  max_context_tokens: 32768,
+  max_output_tokens: 4096,
+  thinking_enabled: false,
+  reasoning_efforts: ['medium', 'max']
 };
 
 const meAndWallet = async (url: string): Promise<Response | null> => {
@@ -129,7 +144,7 @@ it('模型广场展示已上架模型及能力信息，成员菜单含模型广�
         return base;
       }
       if (url === '/api/portal/v1/models') {
-        return jsonResponse({ items: [listedModel] });
+        return jsonResponse({ items: [listedModel, disabledModel] });
       }
       throw new Error(`unexpected fetch ${url}`);
     })
@@ -143,14 +158,17 @@ it('模型广场展示已上架模型及能力信息，成员菜单含模型广�
   expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
   expect(screen.getByText('归属方：OpenAI')).toBeInTheDocument();
   expect(screen.getByText('通用多模态模型')).toBeInTheDocument();
-  expect(screen.getByText('输入模态')).toBeInTheDocument();
-  expect(screen.getByText('输出模态')).toBeInTheDocument();
+  expect(screen.getAllByText('输入模态')).toHaveLength(2);
+  expect(screen.getAllByText('输出模态')).toHaveLength(2);
   expect(screen.getAllByText('文本').length).toBeGreaterThanOrEqual(2);
   expect(screen.getByText('图片')).toBeInTheDocument();
   expect(screen.getByText('结构化输出：支持')).toBeInTheDocument();
   expect(screen.getByText('工具：支持')).toBeInTheDocument();
   expect(screen.getByText('思考模式：开启')).toBeInTheDocument();
-  expect(screen.getByText('推理强度：high')).toBeInTheDocument();
+  expect(screen.getByText('推理强度：low/high/max')).toBeInTheDocument();
+  expect(await screen.findByText('qwen-max')).toBeInTheDocument();
+  expect(screen.getByText('思考模式：关闭')).toBeInTheDocument();
+  expect(screen.getByText('推理强度：medium/max')).toBeInTheDocument();
   expect(screen.getByText('最大上下文：128k · 最大输出：8.2k')).toBeInTheDocument();
   const menuLabels = screen
     .getAllByRole('menuitem')

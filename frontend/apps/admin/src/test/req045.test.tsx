@@ -95,7 +95,13 @@ const defaultCapabilities = {
   max_context_tokens: null,
   max_output_tokens: null,
   thinking_enabled: false,
-  reasoning_effort: 'high' as const
+  reasoning_efforts: [
+    'low',
+    'medium',
+    'high',
+    'xhigh',
+    'max'
+  ] as ModelAliasSummary['reasoning_efforts']
 };
 
 const aliasListed: ModelAliasSummary = {
@@ -118,7 +124,7 @@ const aliasListed: ModelAliasSummary = {
   max_context_tokens: 128000,
   max_output_tokens: 8192,
   thinking_enabled: true,
-  reasoning_effort: 'high',
+  reasoning_efforts: ['low', 'high', 'max'],
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -283,7 +289,7 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
   expect(within(listedRow).getByText('图片')).toBeInTheDocument();
   expect(within(listedRow).getByText('工具')).toBeInTheDocument();
   expect(within(listedRow).getByText('结构化输出')).toBeInTheDocument();
-  expect(within(listedRow).getByText('思考:开·high')).toBeInTheDocument();
+  expect(within(listedRow).getByText('思考:开·low/high/max')).toBeInTheDocument();
   expect(within(unlistedRow).getByText('思考:关')).toBeInTheDocument();
   expect(
     within(listedRow).getByText('上下文 128k · 输出 8.2k')
@@ -409,7 +415,11 @@ it('模型能力表单回显、校验并提交默认与完整能力字段', asyn
   expect(dialog.getByRole('switch', { name: '支持结构化输出' })).toBeChecked();
   expect(dialog.getByRole('switch', { name: '支持工具' })).toBeChecked();
   expect(dialog.getByRole('switch', { name: '思考模式' })).toBeChecked();
+  expect(dialog.getByTitle('low')).toBeInTheDocument();
   expect(dialog.getByTitle('high')).toBeInTheDocument();
+  expect(dialog.getByTitle('max')).toBeInTheDocument();
+  expect(dialog.queryByTitle('medium')).not.toBeInTheDocument();
+  expect(dialog.queryByTitle('xhigh')).not.toBeInTheDocument();
   expect(dialog.getByLabelText('最大上下文 tokens')).toHaveValue('128000');
   expect(dialog.getByLabelText('最大输出 tokens')).toHaveValue('8192');
 
@@ -435,7 +445,7 @@ it('模型能力表单回显、校验并提交默认与完整能力字段', asyn
     max_context_tokens: 128000,
     max_output_tokens: 4096,
     thinking_enabled: true,
-    reasoning_effort: 'high'
+    reasoning_efforts: ['low', 'high', 'max']
   });
   expect(patchBodies[0]).not.toHaveProperty('name');
   await waitFor(() =>
@@ -453,7 +463,11 @@ it('模型能力表单回显、校验并提交默认与完整能力字段', asyn
   ).not.toBeChecked();
   expect(dialog.getByRole('switch', { name: '支持工具' })).not.toBeChecked();
   expect(dialog.getByRole('switch', { name: '思考模式' })).toBeChecked();
+  expect(dialog.getByTitle('low')).toBeInTheDocument();
+  expect(dialog.getByTitle('medium')).toBeInTheDocument();
   expect(dialog.getByTitle('high')).toBeInTheDocument();
+  expect(dialog.getByTitle('xhigh')).toBeInTheDocument();
+  expect(dialog.getByTitle('max')).toBeInTheDocument();
   expect(dialog.getByLabelText('最大上下文 tokens')).toHaveValue('1000000');
   expect(dialog.getByLabelText('最大输出 tokens')).toHaveValue('128000');
   fireEvent.change(dialog.getByLabelText('模型别名'), {
@@ -474,7 +488,7 @@ it('模型能力表单回显、校验并提交默认与完整能力字段', asyn
     max_context_tokens: 1000000,
     max_output_tokens: 128000,
     thinking_enabled: true,
-    reasoning_effort: 'high'
+    reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max']
   });
 }, 60000);
 

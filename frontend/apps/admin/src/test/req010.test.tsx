@@ -55,7 +55,7 @@ const defaultCapabilities: Pick<
   | 'max_context_tokens'
   | 'max_output_tokens'
   | 'thinking_enabled'
-  | 'reasoning_effort'
+  | 'reasoning_efforts'
 > = {
   input_modalities: ['text'],
   output_modalities: ['text'],
@@ -64,7 +64,7 @@ const defaultCapabilities: Pick<
   max_context_tokens: null,
   max_output_tokens: null,
   thinking_enabled: true,
-  reasoning_effort: 'high'
+  reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max']
 };
 
 const aliasGpt: ModelAliasSummary = {

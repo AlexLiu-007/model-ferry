@@ -4,7 +4,8 @@ import { PageContainer } from '@model-ferry/shared-ui';
 import {
   listPortalModels,
   type PortalModel,
-  type PortalModelModality
+  type PortalModelModality,
+  type ReasoningEffort
 } from '../api/models';
 import { describeApiError } from '../app/feedback';
 
@@ -14,6 +15,24 @@ const MODALITY_LABELS: Record<PortalModelModality, string> = {
   audio: '音频',
   video: '视频'
 };
+
+const REASONING_EFFORT_ORDER: ReasoningEffort[] = [
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max'
+];
+
+function formatReasoningEfforts(
+  efforts: readonly ReasoningEffort[] | undefined
+): string {
+  const selected = new Set(efforts ?? []);
+  const ordered = REASONING_EFFORT_ORDER.filter((effort) =>
+    selected.has(effort)
+  );
+  return ordered.length > 0 ? ordered.join('/') : '—';
+}
 
 function formatTokenCount(value: number | null | undefined): string {
   if (value === null || value === undefined) {
@@ -113,7 +132,9 @@ export function ModelPlazaPage() {
                     <Tag color={model.thinking_enabled === false ? 'default' : 'cyan'}>
                       思考模式：{model.thinking_enabled === false ? '关闭' : '开启'}
                     </Tag>
-                    <Tag>推理强度：{model.reasoning_effort ?? 'high'}</Tag>
+                    <Tag>
+                      推理强度：{formatReasoningEfforts(model.reasoning_efforts)}
+                    </Tag>
                   </Space>
                   <Typography.Text>
                     最大上下文：
