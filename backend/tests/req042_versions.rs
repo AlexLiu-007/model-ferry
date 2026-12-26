@@ -1633,15 +1633,6 @@ async fn req042_alias_normalization_immutability_and_version_api() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    let response = send(
-        &app,
-        Method::DELETE,
-        &format!("/api/admin/v1/models/{alias_id}/versions/{v2_id}"),
-        Some(&token),
-        None,
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
 
     let (status, versions) = send_json(
         &app,
@@ -1734,7 +1725,7 @@ async fn req042_route_targets_prices_preview_and_portal_by_version() {
         .expect("other v1")
         .to_owned();
 
-    // 无 active 版本的模型（直接插入模拟历史/异常数据）路由默认查询 404。
+    // 零版本模型（直接插入模拟历史/异常数据）：路由默认查询 404；未指定版本创建价格 → 409 model_version_required。
     let no_version_alias: Uuid =
         sqlx::query_scalar("INSERT INTO model_aliases (name) VALUES ('no-version') RETURNING id")
             .fetch_one(&pool)
@@ -1749,7 +1740,7 @@ async fn req042_route_targets_prices_preview_and_portal_by_version() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = send_json(
+    let (status, no_version_price) = send_json(
         &app,
         Method::POST,
         "/api/admin/v1/models/prices",
@@ -1757,7 +1748,8 @@ async fn req042_route_targets_prices_preview_and_portal_by_version() {
         Some(json!({"alias_id": no_version_alias, "items": [{"item_code": "text_input", "prices": {"default": 1}}]})),
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(status, StatusCode::CONFLICT, "{no_version_price}");
+    assert_eq!(no_version_price["error"]["code"], "model_version_required");
 
     // v2 不复制路由/价格（显式 null）。
     let (status, v2) = send_json(

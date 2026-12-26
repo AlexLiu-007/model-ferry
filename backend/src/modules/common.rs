@@ -17,6 +17,8 @@ pub enum DomainError {
     ModelAliasNameImmutable,
     #[error("conflict")]
     Conflict,
+    #[error("model version required")]
+    ModelVersionRequired,
     #[error("provider not found")]
     ProviderNotFound,
     #[error("resource not found")]
@@ -44,6 +46,7 @@ impl DomainError {
             ),
             Self::ModelAliasNameImmutable => ApiError::model_alias_name_immutable(),
             Self::Conflict => ApiError::conflict(),
+            Self::ModelVersionRequired => ApiError::model_version_required(),
             Self::ProviderNotFound => ApiError::provider_not_found(),
             Self::NotFound => ApiError::not_found(),
             Self::Internal(_) => ApiError::internal_error(),

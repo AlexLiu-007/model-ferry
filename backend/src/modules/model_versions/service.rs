@@ -63,6 +63,10 @@ impl ModelVersionsService {
         {
             return Err(DomainError::Conflict);
         }
+        let is_first_version = repository::count_versions(&mut transaction, alias_id)
+            .await
+            .map_err(DomainError::internal)?
+            == 0;
         let copy_source_version_id = match request.copy_from_version_id {
             None => repository::active_version_id(&mut transaction, alias_id)
                 .await
@@ -92,6 +96,12 @@ impl ModelVersionsService {
             Err(error) if is_unique_violation(&error) => return Err(DomainError::Conflict),
             Err(error) => return Err(DomainError::internal(error)),
         };
+        let auto_activated = is_first_version;
+        if auto_activated {
+            repository::mark_active(&mut transaction, alias_id, version_id, actor_id)
+                .await
+                .map_err(DomainError::internal)?;
+        }
         if let Some(source_id) = copy_source_version_id {
             repository::copy_route_targets(&mut transaction, alias_id, source_id, version_id)
                 .await
@@ -118,6 +128,7 @@ impl ModelVersionsService {
                 "copy_from_version_id": copy_source_version_id,
                 "route_count": created.route_count,
                 "price_summary": &created.price_summary,
+                "auto_activated": auto_activated,
             }),
             request_id: Some(request_id),
             ip_address: client_ip,
@@ -282,5 +293,106 @@ impl ModelVersionsService {
             .map_err(DomainError::internal)?;
         transaction.commit().await.map_err(DomainError::internal)?;
         Ok(updated)
+    }
+
+    pub async fn delete(
+        &self,
+        actor_id: Uuid,
+        alias_id: Uuid,
+        version_id: Uuid,
+        request_id: &str,
+        client_ip: Option<IpAddr>,
+    ) -> Result<(), DomainError> {
+        let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
+        if !repository::lock_alias(&mut transaction, alias_id)
+            .await
+            .map_err(DomainError::internal)?
+        {
+            return Err(DomainError::NotFound);
+        }
+        let target = repository::lock_version(&mut transaction, alias_id, version_id)
+            .await
+            .map_err(DomainError::internal)?
+            .ok_or(DomainError::NotFound)?;
+        let was_active = target.status == "active";
+        let deleted_route_count =
+            repository::delete_route_targets_for_version(&mut transaction, version_id)
+                .await
+                .map_err(DomainError::internal)?;
+        let deleted_price_count =
+            repository::delete_price_for_version(&mut transaction, version_id)
+                .await
+                .map_err(DomainError::internal)?;
+        if !repository::delete_version(&mut transaction, alias_id, version_id)
+            .await
+            .map_err(DomainError::internal)?
+        {
+            return Err(DomainError::NotFound);
+        }
+        let mut auto_activated: Option<ModelVersionSummary> = None;
+        let mut auto_activated_version_id: Option<Uuid> = None;
+        if was_active {
+            if let Some(next) = repository::latest_remaining_version(&mut transaction, alias_id)
+                .await
+                .map_err(DomainError::internal)?
+            {
+                repository::mark_active(&mut transaction, alias_id, next.id, actor_id)
+                    .await
+                    .map_err(DomainError::internal)?;
+                let activated =
+                    repository::find_version_summary(&mut transaction, alias_id, next.id)
+                        .await
+                        .map_err(DomainError::internal)?
+                        .ok_or(DomainError::NotFound)?;
+                auto_activated_version_id = Some(activated.id);
+                auto_activated = Some(activated);
+            }
+        }
+        let audit = AuditEntry {
+            actor_type: "admin",
+            actor_id: Some(actor_id),
+            action: "model_version.delete",
+            target_type: "model_version",
+            target_id: Some(target.id.to_string()),
+            detail: json!({
+                "alias_id": alias_id,
+                "version_id": target.id,
+                "version": &target.version,
+                "was_active": was_active,
+                "deleted_route_count": deleted_route_count,
+                "deleted_price_count": deleted_price_count,
+                "auto_activated_version_id": auto_activated_version_id,
+            }),
+            request_id: Some(request_id),
+            ip_address: client_ip,
+        };
+        insert_audit_on(&mut transaction, &audit)
+            .await
+            .map_err(DomainError::internal)?;
+        if let Some(activated) = &auto_activated {
+            let activate_audit = AuditEntry {
+                actor_type: "admin",
+                actor_id: Some(actor_id),
+                action: "model_version.activate",
+                target_type: "model_version",
+                target_id: Some(activated.id.to_string()),
+                detail: json!({
+                    "alias_id": alias_id,
+                    "version_id": activated.id,
+                    "version": &activated.version,
+                    "previous_active_version_id": target.id,
+                    "activated_at": activated.activated_at,
+                    "auto_activated": true,
+                    "trigger": "model_version.delete",
+                }),
+                request_id: Some(request_id),
+                ip_address: client_ip,
+            };
+            insert_audit_on(&mut transaction, &activate_audit)
+                .await
+                .map_err(DomainError::internal)?;
+        }
+        transaction.commit().await.map_err(DomainError::internal)?;
+        Ok(())
     }
 }

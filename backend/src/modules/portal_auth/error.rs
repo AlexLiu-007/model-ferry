@@ -55,7 +55,7 @@ impl From<DomainError> for PortalError {
             | DomainError::ModelAliasNameImmutable
             | DomainError::ScheduleNotFound
             | DomainError::InvalidCurrency => Self::InvalidRequest,
-            DomainError::Conflict => Self::Conflict,
+            DomainError::Conflict | DomainError::ModelVersionRequired => Self::Conflict,
             DomainError::ProviderNotFound => Self::InvalidRequest,
             DomainError::NotFound => Self::NotFound,
             DomainError::Internal(source) => Self::Internal(source),
