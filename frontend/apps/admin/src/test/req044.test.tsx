@@ -101,6 +101,8 @@ const alias: ModelAliasSummary = {
   supports_tools: false,
   max_context_tokens: null,
   max_output_tokens: null,
+  thinking_enabled: true,
+  reasoning_effort: 'high',
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -234,7 +236,6 @@ it('系统设置含时段规则 Tab：列表、DeepSeek 预设新建、编辑与
   const tabs = await screen.findAllByRole('tab');
   expect(tabs.map((tab) => tab.textContent)).toEqual([
     '基础设置',
-    '计费项',
     '供应商',
     '汇率与计费',
     '时段规则',

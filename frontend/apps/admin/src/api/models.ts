@@ -4,6 +4,8 @@ export type ModelAliasStatus = 'active' | 'disabled';
 
 export type ModelModality = 'text' | 'image' | 'audio' | 'video';
 
+export type ReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
 export interface ModelCapabilityFields {
   input_modalities: ModelModality[];
   output_modalities: ModelModality[];
@@ -11,6 +13,8 @@ export interface ModelCapabilityFields {
   supports_tools: boolean;
   max_context_tokens: number | null;
   max_output_tokens: number | null;
+  thinking_enabled: boolean;
+  reasoning_effort: ReasoningEffort;
 }
 
 export interface ModelAliasSummary extends ModelCapabilityFields {

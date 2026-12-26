@@ -91,6 +91,8 @@ const alias = {
   supports_tools: false,
   max_context_tokens: null,
   max_output_tokens: null,
+  thinking_enabled: true,
+  reasoning_effort: 'high' as const,
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -247,7 +249,9 @@ it('模型别名表单使用供应商下拉并提交 provider_id，编辑回显�
     supports_structured_output: false,
     supports_tools: false,
     max_context_tokens: 1000000,
-    max_output_tokens: 128000
+    max_output_tokens: 128000,
+    thinking_enabled: true,
+    reasoning_effort: 'high'
   });
   expect(createBodies[0]).not.toHaveProperty('owned_by');
   await waitFor(() =>
@@ -278,7 +282,9 @@ it('模型别名表单使用供应商下拉并提交 provider_id，编辑回显�
     supports_structured_output: false,
     supports_tools: false,
     max_context_tokens: 1000000,
-    max_output_tokens: 128000
+    max_output_tokens: 128000,
+    thinking_enabled: true,
+    reasoning_effort: 'high'
   });
   expect(patchBodies[0]).not.toHaveProperty('owned_by');
   expect(patchBodies[0]).not.toHaveProperty('name');
@@ -613,7 +619,7 @@ it('模型页用量字段映射 Tab 文案与说明 Alert 可见', async () => {
   ).toBeInTheDocument();
 }, 60000);
 
-it('系统设置 Tabs 顺序含计费项与供应商，渠道页无供应商 Tab', async () => {
+it('系统设置 Tabs 无计费项且含供应商，渠道页无供应商 Tab', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -642,12 +648,21 @@ it('系统设置 Tabs 顺序含计费项与供应商，渠道页无供应商 Tab
   const tabs = await screen.findAllByRole('tab');
   expect(tabs.map((tab) => tab.textContent)).toEqual([
     '基础设置',
-    '计费项',
     '供应商',
     '汇率与计费',
     '时段规则',
     '配置版本'
   ]);
+  const settingsSidebar = screen.getByRole('menu');
+  expect(
+    within(settingsSidebar).getByText('租户与财务')
+  ).toBeInTheDocument();
+  expect(
+    within(settingsSidebar).getByText('用量计费')
+  ).toBeInTheDocument();
+  expect(
+    within(settingsSidebar).getByRole('menuitem', { name: /计费项/ })
+  ).toBeInTheDocument();
   settingsView.unmount();
 
   renderAdmin('/channels');
@@ -657,6 +672,6 @@ it('系统设置 Tabs 顺序含计费项与供应商，渠道页无供应商 Tab
   expect(screen.queryByRole('tab')).not.toBeInTheDocument();
   const sidebar = screen.getByRole('menu');
   expect(
-    within(sidebar).queryByRole('menuitem', { name: /计费项/ })
-  ).not.toBeInTheDocument();
+    within(sidebar).getByRole('menuitem', { name: /计费项/ })
+  ).toBeInTheDocument();
 }, 60000);

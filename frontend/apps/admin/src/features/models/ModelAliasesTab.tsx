@@ -50,6 +50,8 @@ function CapabilitySummary({ record }: { record: ModelAliasSummary }) {
   const hasOutput =
     record.max_output_tokens !== null &&
     record.max_output_tokens !== undefined;
+  const thinkingEnabled = record.thinking_enabled ?? true;
+  const reasoningEffort = record.reasoning_effort ?? 'high';
   return (
     <Space direction="vertical" size={2}>
       <Space size={[4, 4]} wrap>
@@ -70,6 +72,11 @@ function CapabilitySummary({ record }: { record: ModelAliasSummary }) {
         {record.supports_structured_output && (
           <Tag color="gold">结构化输出</Tag>
         )}
+        <Tag color={thinkingEnabled ? 'blue' : 'default'}>
+          {thinkingEnabled
+            ? `思考:开·${reasoningEffort}`
+            : '思考:关'}
+        </Tag>
         {!record.supports_tools && !record.supports_structured_output && (
           <Typography.Text type="secondary">无扩展能力</Typography.Text>
         )}
@@ -123,7 +130,9 @@ export function ModelAliasesTab() {
         supports_structured_output: values.supports_structured_output,
         supports_tools: values.supports_tools,
         max_context_tokens: values.max_context_tokens,
-        max_output_tokens: values.max_output_tokens
+        max_output_tokens: values.max_output_tokens,
+        thinking_enabled: values.thinking_enabled,
+        reasoning_effort: values.reasoning_effort
       };
       return record
         ? updateModelAlias(record.id, input)

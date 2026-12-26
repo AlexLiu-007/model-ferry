@@ -271,7 +271,7 @@ export function RouteTargetsPage() {
   return (
     <PageContainer
       title="路由目标"
-      subtitle="配置模型在各渠道的上游路由；存在路由目标即视为已上架，租户可见"
+      subtitle="配置模型在各渠道的上游路由；生效版本存在路由目标即视为已上架，租户可见"
     >
       <div className="admin-users-toolbar">
         <Select

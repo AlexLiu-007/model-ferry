@@ -117,16 +117,19 @@ export function PriceConfigDrawer({
 
   const saveMutation = useMutation({
     mutationFn: (values: PriceFormValues) => {
-      const body = {
-        version_id: effectiveVersionId,
+      const fields = {
         currency: values.currency,
         tier_scheme: values.tier_scheme,
         schedule_id: values.schedule_id,
         items: values.items
       };
       return selectedPrice
-        ? updatePrice(selectedPrice.id, body)
-        : createPrice({ alias_id: values.alias_id, ...body });
+        ? updatePrice(selectedPrice.id, fields)
+        : createPrice({
+            alias_id: values.alias_id,
+            version_id: effectiveVersionId,
+            ...fields
+          });
     }
   });
 

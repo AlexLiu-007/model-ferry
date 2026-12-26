@@ -17,13 +17,15 @@ import { listProviders } from '../../api/providers';
 import type {
   ModelAliasStatus,
   ModelAliasSummary,
-  ModelModality
+  ModelModality,
+  ReasoningEffort
 } from '../../api/models';
 import {
   DEFAULT_CAPABILITIES,
   MAX_TOKEN_LIMIT,
   MODALITY_OPTIONS,
   MODEL_ALIAS_NAME_PATTERN,
+  REASONING_EFFORT_OPTIONS,
   STATUS_OPTIONS
 } from './constants';
 
@@ -38,6 +40,8 @@ export interface ModelAliasFormValues {
   supports_tools: boolean;
   max_context_tokens: number | null;
   max_output_tokens: number | null;
+  thinking_enabled: boolean;
+  reasoning_effort: ReasoningEffort;
 }
 
 interface ModelAliasFormModalProps {
@@ -89,7 +93,11 @@ export function ModelAliasFormModal({
       max_context_tokens:
         record?.max_context_tokens ?? DEFAULT_CAPABILITIES.max_context_tokens,
       max_output_tokens:
-        record?.max_output_tokens ?? DEFAULT_CAPABILITIES.max_output_tokens
+        record?.max_output_tokens ?? DEFAULT_CAPABILITIES.max_output_tokens,
+      thinking_enabled:
+        record?.thinking_enabled ?? DEFAULT_CAPABILITIES.thinking_enabled,
+      reasoning_effort:
+        record?.reasoning_effort ?? DEFAULT_CAPABILITIES.reasoning_effort
     });
   }, [form, open, record]);
 
@@ -128,7 +136,11 @@ export function ModelAliasFormModal({
             record?.max_context_tokens ??
             DEFAULT_CAPABILITIES.max_context_tokens,
           max_output_tokens:
-            record?.max_output_tokens ?? DEFAULT_CAPABILITIES.max_output_tokens
+            record?.max_output_tokens ?? DEFAULT_CAPABILITIES.max_output_tokens,
+          thinking_enabled:
+            record?.thinking_enabled ?? DEFAULT_CAPABILITIES.thinking_enabled,
+          reasoning_effort:
+            record?.reasoning_effort ?? DEFAULT_CAPABILITIES.reasoning_effort
         }}
         onFinish={(values) => {
           void onSubmit({
@@ -141,7 +153,9 @@ export function ModelAliasFormModal({
             ),
             supports_tools: Boolean(values.supports_tools),
             max_context_tokens: values.max_context_tokens ?? null,
-            max_output_tokens: values.max_output_tokens ?? null
+            max_output_tokens: values.max_output_tokens ?? null,
+            thinking_enabled: values.thinking_enabled ?? true,
+            reasoning_effort: values.reasoning_effort ?? 'high'
           });
         }}
       >
@@ -364,6 +378,52 @@ export function ModelAliasFormModal({
             </Form.Item>
           </Col>
         </Row>
+        <Divider orientation="left" plain>
+          思考模式
+        </Divider>
+        <Form.Item
+          noStyle
+          shouldUpdate={(prev, current) =>
+            prev.thinking_enabled !== current.thinking_enabled
+          }
+        >
+          {({ getFieldValue }) => {
+            const thinkingEnabled =
+              (getFieldValue('thinking_enabled') as boolean | undefined) ??
+              true;
+            return (
+              <Row gutter={16}>
+                <Col span={12}>
+                  <Form.Item
+                    label="思考模式"
+                    name="thinking_enabled"
+                    valuePropName="checked"
+                    extra={
+                      thinkingEnabled
+                        ? '开启后按推理强度控制思考深度'
+                        : '关闭后不启用推理'
+                    }
+                  >
+                    <Switch aria-label="思考模式" />
+                  </Form.Item>
+                </Col>
+                <Col span={12}>
+                  <Form.Item
+                    label="推理强度"
+                    name="reasoning_effort"
+                    extra="请求 effort 映射：minimal→low、low→low、medium→high、high→high、xhigh→high、max→max、ultra→max；请求未传 effort 时使用此配置"
+                  >
+                    <Select
+                      aria-label="推理强度"
+                      disabled={!thinkingEnabled}
+                      options={REASONING_EFFORT_OPTIONS}
+                    />
+                  </Form.Item>
+                </Col>
+              </Row>
+            );
+          }}
+        </Form.Item>
         <Form.Item
           label="描述"
           name="description"

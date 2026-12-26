@@ -14,11 +14,11 @@ import type { SettingsResponse } from '../api/settings';
 import type { TenantRecord } from '../api/tenants';
 import { AppProviders, createAppQueryClient } from '../app/providers';
 import { AuthContext } from '../auth/AuthContext';
+import { BillingItemsTab } from '../features/billing/BillingItemsTab';
 import { PriceForm } from '../features/models/PriceForm';
 import { TenantFormModal } from '../features/tenants/TenantFormModal';
 import { UsageMappingsTab } from '../features/models/UsageMappingsTab';
 import { FxSettingsTab } from '../features/settings/FxSettingsTab';
-import { SettingsPage } from '../features/settings/SettingsPage';
 import { formatMicroCny, parseYuanToMicroCny } from '../utils/money';
 
 configure({ asyncUtilTimeout: 8000 });
@@ -117,6 +117,8 @@ const alias = {
   supports_tools: false,
   max_context_tokens: null,
   max_output_tokens: null,
+  thinking_enabled: true,
+  reasoning_effort: 'high' as const,
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -513,7 +515,7 @@ it('档位编辑器区分条件档位与默认档并提交 tier_scheme 与各档
   });
 }, 60000);
 
-it('计量项 Tab 支持新增校验、启停与删除', async () => {
+it('计费项页面支持新增校验、启停与删除', async () => {
   const postBodies: unknown[] = [];
   const patchBodies: unknown[] = [];
   const deleteUrls: string[] = [];
@@ -566,11 +568,7 @@ it('计量项 Tab 支持新增校验、启停与删除', async () => {
     })
   );
 
-  renderWithProviders(<SettingsPage />, adminUser);
-  expect(
-    await screen.findByRole('heading', { name: '系统设置' })
-  ).toBeInTheDocument();
-  fireEvent.click(await screen.findByRole('tab', { name: '计费项' }));
+  renderWithProviders(<BillingItemsTab />, adminUser);
   expect(await screen.findByText('text_input')).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: '新建计量项' }));

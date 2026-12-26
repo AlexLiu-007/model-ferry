@@ -1,7 +1,8 @@
 import type { GroupStatus } from '../../api/groups';
 import type {
   ModelAliasStatus,
-  ModelModality
+  ModelModality,
+  ReasoningEffort
 } from '../../api/models';
 import type { RouteTargetTransform } from '../../api/route-targets';
 
@@ -49,13 +50,26 @@ export const MODALITY_OPTIONS: {
 
 export const MAX_TOKEN_LIMIT = 10_000_000;
 
+export const REASONING_EFFORT_OPTIONS: {
+  label: ReasoningEffort;
+  value: ReasoningEffort;
+}[] = [
+  { label: 'low', value: 'low' },
+  { label: 'medium', value: 'medium' },
+  { label: 'high', value: 'high' },
+  { label: 'xhigh', value: 'xhigh' },
+  { label: 'max', value: 'max' }
+];
+
 export const DEFAULT_CAPABILITIES = {
   input_modalities: ['text'] as ModelModality[],
   output_modalities: ['text'] as ModelModality[],
   supports_structured_output: false,
   supports_tools: false,
   max_context_tokens: 1_000_000 as number | null,
-  max_output_tokens: 128_000 as number | null
+  max_output_tokens: 128_000 as number | null,
+  thinking_enabled: true,
+  reasoning_effort: 'high' as ReasoningEffort
 };
 
 export const formatTokenCount = (

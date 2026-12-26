@@ -43,6 +43,8 @@ const alias: ModelAliasSummary = {
   supports_tools: false,
   max_context_tokens: null,
   max_output_tokens: null,
+  thinking_enabled: true,
+  reasoning_effort: 'high',
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -444,7 +446,7 @@ it('/models 的 Tabs 移除计费项并保留其余配置页签', async () => {
   ).not.toBeInTheDocument();
 }, 60000);
 
-it('/settings 含计费项 Tab 且 /billing-items 路由不存在', async () => {
+it('/settings 无计费项 Tab 且 /billing-items 为独立页面', async () => {
   window.localStorage.setItem('mf_admin_token', 'token-req036');
   const adminUser = {
     id: 'admin-1',
@@ -520,13 +522,19 @@ it('/settings 含计费项 Tab 且 /billing-items 路由不存在', async () => 
   expect(
     await screen.findByRole('heading', { name: '系统设置' })
   ).toBeInTheDocument();
-  expect(screen.getByRole('tab', { name: '计费项' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('tab', { name: '计费项' }));
-  expect(await screen.findByText('text_input')).toBeInTheDocument();
+  const tabs = await screen.findAllByRole('tab');
+  expect(tabs.map((tab) => tab.textContent)).toEqual([
+    '基础设置',
+    '供应商',
+    '汇率与计费',
+    '时段规则',
+    '配置版本'
+  ]);
+  expect(screen.queryByRole('tab', { name: '计费项' })).not.toBeInTheDocument();
   const sidebar = screen.getByRole('menu');
   expect(
-    within(sidebar).queryByRole('menuitem', { name: /计费项/ })
-  ).not.toBeInTheDocument();
+    within(sidebar).getByRole('menuitem', { name: /计费项/ })
+  ).toBeInTheDocument();
   settingsView.unmount();
 
   render(
@@ -539,5 +547,8 @@ it('/settings 含计费项 Tab 且 /billing-items 路由不存在', async () => 
       </AppProviders>
     </MemoryRouter>
   );
-  expect(await screen.findByText('404')).toBeInTheDocument();
+  expect(
+    await screen.findByRole('heading', { name: '计费项' })
+  ).toBeInTheDocument();
+  expect(await screen.findByText('text_input')).toBeInTheDocument();
 }, 60000);

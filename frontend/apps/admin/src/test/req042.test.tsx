@@ -99,6 +99,8 @@ const baseAlias = {
   supports_tools: true,
   max_context_tokens: null,
   max_output_tokens: null,
+  thinking_enabled: true,
+  reasoning_effort: 'high' as const,
   active_version_id: 'ver-1',
   active_version: 'v1',
   version_count: 2,
@@ -208,6 +210,9 @@ const channel: ChannelSummary = {
 };
 
 it('模型列表展示当前版本，版本管理抽屉支持列表、新建复制、切换生效与编辑描述', async () => {
+  const errorSpy = vi
+    .spyOn(console, 'error')
+    .mockImplementation(() => undefined);
   let versions: ModelVersionSummary[] = [versionV1, versionV2];
   const createBodies: unknown[] = [];
   const activateUrls: string[] = [];
@@ -322,6 +327,15 @@ it('模型列表展示当前版本，版本管理抽屉支持列表、新建复�
   expect(drawer.getByText('无价格')).toBeInTheDocument();
   expect(drawer.getByText('生效')).toBeInTheDocument();
   expect(drawer.getByText('停用')).toBeInTheDocument();
+  expect(drawer.getByText('创建时间')).toBeInTheDocument();
+  expect(drawer.getByText('激活时间')).toBeInTheDocument();
+  const initialV2Row = drawer.getByText('v2').closest('tr');
+  if (!initialV2Row) {
+    throw new Error('v2 initial row missing');
+  }
+  expect(
+    within(initialV2Row).getByText('2026-12-26 09:00:00')
+  ).toBeInTheDocument();
 
   fireEvent.click(drawer.getByRole('button', { name: '新建版本' }));
   let modal = await findModal();
@@ -412,6 +426,8 @@ it('模型列表展示当前版本，版本管理抽屉支持列表、新建复�
   expect(
     await drawer.findByText('更新后的描述')
   ).toBeInTheDocument();
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
 }, 60000);
 
 it('价格配置抽屉支持版本切换、非生效提示、历史版本价格编辑与按版本试算', async () => {
@@ -553,7 +569,6 @@ it('价格配置抽屉支持版本切换、非生效提示、历史版本价格�
   fireEvent.click(drawer.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
   await waitFor(() => expect(patchBodies).toHaveLength(1));
   expect(patchBodies[0]).toMatchObject({
-    version_id: 'ver-2',
     currency: 'CNY',
     items: [
       {
@@ -562,6 +577,7 @@ it('价格配置抽屉支持版本切换、非生效提示、历史版本价格�
       }
     ]
   });
+  expect(patchBodies[0]).not.toHaveProperty('version_id');
 
   const previewButton = drawer.getByRole('button', { name: '价格试算' });
   await waitFor(() => expect(previewButton).not.toBeDisabled());
@@ -689,6 +705,9 @@ it('路由目标列表展示版本列与版本筛选，新建路由目标默认�
   expect(
     await screen.findByRole('heading', { name: '路由目标' })
   ).toBeInTheDocument();
+  expect(
+    await screen.findByText('配置模型在各渠道的上游路由；生效版本存在路由目标即视为已上架，租户可见')
+  ).toBeInTheDocument();
   expect(await screen.findByText('gpt-4o-v1')).toBeInTheDocument();
   expect(screen.getByText('gpt-4o-v2')).toBeInTheDocument();
   expect(screen.getAllByText('生效').length).toBeGreaterThanOrEqual(1);
@@ -771,6 +790,10 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
           id: 'alias-created',
           name: String(body.name),
           description: String(body.description ?? ''),
+          thinking_enabled: body.thinking_enabled !== false,
+          reasoning_effort:
+            (body.reasoning_effort as ModelAliasSummary['reasoning_effort']) ??
+            'high',
           active_version_id: 'ver-created-1',
           active_version: 'v1',
           version_count: 1
@@ -835,6 +858,21 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
       dialog.getByText('能力用于列表摘要与门户模型广场展示。')
     ) & Node.DOCUMENT_POSITION_FOLLOWING
   ).toBeTruthy();
+  expect(
+    dialog.getByText('思考模式', { selector: 'label' })
+  ).toBeInTheDocument();
+  const thinkingSwitch = dialog.getByRole('switch', { name: '思考模式' });
+  expect(thinkingSwitch).toBeChecked();
+  expect(dialog.getByTitle('high')).toBeInTheDocument();
+  expect(dialog.getByText(/minimal→low/)).toBeInTheDocument();
+  fireEvent.click(thinkingSwitch);
+  expect(
+    dialog.getByRole('combobox', { name: '推理强度' })
+  ).toBeDisabled();
+  expect(dialog.getByText('关闭后不启用推理')).toBeInTheDocument();
+  fireEvent.click(thinkingSwitch);
+  await chooseOption('推理强度', 'xhigh');
+  expect(dialog.getByTitle('xhigh')).toBeInTheDocument();
 
   fireEvent.change(dialog.getByLabelText('模型别名'), {
     target: { value: 'DeepSeek-Flash' }
@@ -844,7 +882,9 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
   await waitFor(() => expect(createBodies).toHaveLength(1));
   expect(createBodies[0]).toMatchObject({
     name: 'deepseek-flash',
-    provider_id: 'provider-1'
+    provider_id: 'provider-1',
+    thinking_enabled: true,
+    reasoning_effort: 'xhigh'
   });
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -863,6 +903,13 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
   expect(dialog.getByText('创建后不可修改')).toBeInTheDocument();
   expect(dialog.getByLabelText('最大上下文 tokens')).toHaveValue('1000000');
   expect(dialog.getByLabelText('最大输出 tokens')).toHaveValue('128000');
+  expect(dialog.getByRole('switch', { name: '思考模式' })).toBeChecked();
+  expect(dialog.getByTitle('high')).toBeInTheDocument();
+  fireEvent.click(dialog.getByRole('switch', { name: '思考模式' }));
+  expect(
+    dialog.getByRole('combobox', { name: '推理强度' })
+  ).toBeDisabled();
+  expect(dialog.getByText('关闭后不启用推理')).toBeInTheDocument();
   fireEvent.change(dialog.getByLabelText('模型描述'), {
     target: { value: '更新描述' }
   });
@@ -872,7 +919,77 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
     provider_id: 'provider-1',
     description: '更新描述',
     max_context_tokens: 1000000,
-    max_output_tokens: 128000
+    max_output_tokens: 128000,
+    thinking_enabled: false,
+    reasoning_effort: 'high'
   });
   expect(patchBodies[0]).not.toHaveProperty('name');
+}, 60000);
+
+it('菜单分组调整为租户与财务与用量计费，计费项独立页可用且系统设置无计费项 Tab', async () => {
+  const billingItem = {
+    id: 'bi-1',
+    code: 'text_input',
+    name: '文本输入',
+    unit: 'token',
+    category: 'input',
+    description: '',
+    status: 'active',
+    created_at: '2026-12-25T01:00:00Z',
+    updated_at: '2026-12-25T01:00:00Z'
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/admin/v1/auth/me') {
+        return jsonResponse(adminUser);
+      }
+      if (url.startsWith('/api/admin/v1/billing-items?')) {
+        return jsonResponse({
+          items: [billingItem],
+          total: 1,
+          page: 1,
+          page_size: 20
+        });
+      }
+      if (url === '/api/admin/v1/settings') {
+        return jsonResponse({ items: [] });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    })
+  );
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  const billingView = renderAdmin('/billing-items');
+  expect(
+    await screen.findByRole('heading', { name: '计费项' })
+  ).toBeInTheDocument();
+  expect(await screen.findByText('text_input')).toBeInTheDocument();
+  const sidebar = screen.getByRole('menu');
+  expect(within(sidebar).getByText('租户与财务')).toBeInTheDocument();
+  expect(within(sidebar).queryByText('租户与计费')).not.toBeInTheDocument();
+  expect(within(sidebar).getByText('用量计费')).toBeInTheDocument();
+  expect(within(sidebar).queryByText('用量分析')).not.toBeInTheDocument();
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /用量日志/ })
+  ).toBeInTheDocument();
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /计费项/ })
+  ).toBeInTheDocument();
+  billingView.unmount();
+
+  renderAdmin('/settings');
+  expect(
+    await screen.findByRole('heading', { name: '系统设置' })
+  ).toBeInTheDocument();
+  const tabs = await screen.findAllByRole('tab');
+  expect(tabs.map((tab) => tab.textContent)).toEqual([
+    '基础设置',
+    '供应商',
+    '汇率与计费',
+    '时段规则',
+    '配置版本'
+  ]);
+  expect(screen.queryByRole('tab', { name: '计费项' })).not.toBeInTheDocument();
 }, 60000);

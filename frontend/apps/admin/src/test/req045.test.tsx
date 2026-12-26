@@ -93,7 +93,9 @@ const defaultCapabilities = {
   supports_structured_output: false,
   supports_tools: false,
   max_context_tokens: null,
-  max_output_tokens: null
+  max_output_tokens: null,
+  thinking_enabled: false,
+  reasoning_effort: 'high' as const
 };
 
 const aliasListed: ModelAliasSummary = {
@@ -115,6 +117,8 @@ const aliasListed: ModelAliasSummary = {
   supports_tools: true,
   max_context_tokens: 128000,
   max_output_tokens: 8192,
+  thinking_enabled: true,
+  reasoning_effort: 'high',
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -245,8 +249,20 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
     within(sidebar).queryByRole('menuitem', { name: '模型与路由' })
   ).not.toBeInTheDocument();
   expect(
-    within(sidebar).queryByRole('menuitem', { name: /计费项/ })
+    within(sidebar).getByText('租户与财务')
+  ).toBeInTheDocument();
+  expect(
+    within(sidebar).queryByText('租户与计费')
   ).not.toBeInTheDocument();
+  expect(
+    within(sidebar).getByText('用量计费')
+  ).toBeInTheDocument();
+  expect(
+    within(sidebar).queryByText('用量分析')
+  ).not.toBeInTheDocument();
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /计费项/ })
+  ).toBeInTheDocument();
 
   const tabs = await screen.findAllByRole('tab');
   expect(tabs.map((tab) => tab.textContent)).toEqual([
@@ -267,6 +283,8 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
   expect(within(listedRow).getByText('图片')).toBeInTheDocument();
   expect(within(listedRow).getByText('工具')).toBeInTheDocument();
   expect(within(listedRow).getByText('结构化输出')).toBeInTheDocument();
+  expect(within(listedRow).getByText('思考:开·high')).toBeInTheDocument();
+  expect(within(unlistedRow).getByText('思考:关')).toBeInTheDocument();
   expect(
     within(listedRow).getByText('上下文 128k · 输出 8.2k')
   ).toBeInTheDocument();
@@ -388,10 +406,10 @@ it('模型能力表单回显、校验并提交默认与完整能力字段', asyn
       dialog.getByText('能力用于列表摘要与门户模型广场展示。')
     ) & Node.DOCUMENT_POSITION_FOLLOWING
   ).toBeTruthy();
-  expect(
-    dialog.getByRole('switch', { name: '支持结构化输出' })
-  ).toBeChecked();
+  expect(dialog.getByRole('switch', { name: '支持结构化输出' })).toBeChecked();
   expect(dialog.getByRole('switch', { name: '支持工具' })).toBeChecked();
+  expect(dialog.getByRole('switch', { name: '思考模式' })).toBeChecked();
+  expect(dialog.getByTitle('high')).toBeInTheDocument();
   expect(dialog.getByLabelText('最大上下文 tokens')).toHaveValue('128000');
   expect(dialog.getByLabelText('最大输出 tokens')).toHaveValue('8192');
 
@@ -415,7 +433,9 @@ it('模型能力表单回显、校验并提交默认与完整能力字段', asyn
     supports_structured_output: true,
     supports_tools: true,
     max_context_tokens: 128000,
-    max_output_tokens: 4096
+    max_output_tokens: 4096,
+    thinking_enabled: true,
+    reasoning_effort: 'high'
   });
   expect(patchBodies[0]).not.toHaveProperty('name');
   await waitFor(() =>
@@ -432,6 +452,8 @@ it('模型能力表单回显、校验并提交默认与完整能力字段', asyn
     dialog.getByRole('switch', { name: '支持结构化输出' })
   ).not.toBeChecked();
   expect(dialog.getByRole('switch', { name: '支持工具' })).not.toBeChecked();
+  expect(dialog.getByRole('switch', { name: '思考模式' })).toBeChecked();
+  expect(dialog.getByTitle('high')).toBeInTheDocument();
   expect(dialog.getByLabelText('最大上下文 tokens')).toHaveValue('1000000');
   expect(dialog.getByLabelText('最大输出 tokens')).toHaveValue('128000');
   fireEvent.change(dialog.getByLabelText('模型别名'), {
@@ -450,7 +472,9 @@ it('模型能力表单回显、校验并提交默认与完整能力字段', asyn
     supports_structured_output: false,
     supports_tools: false,
     max_context_tokens: 1000000,
-    max_output_tokens: 128000
+    max_output_tokens: 128000,
+    thinking_enabled: true,
+    reasoning_effort: 'high'
   });
 }, 60000);
 
@@ -729,7 +753,7 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
     await screen.findByRole('heading', { name: '路由目标' })
   ).toBeInTheDocument();
   expect(
-    await screen.findByText('配置模型在各渠道的上游路由；存在路由目标即视为已上架，租户可见')
+    await screen.findByText('配置模型在各渠道的上游路由；生效版本存在路由目标即视为已上架，租户可见')
   ).toBeInTheDocument();
   expect(await screen.findByText('openai-main（api.openai.com）')).toBeInTheDocument();
   expect(screen.getByText('gpt-4o-2024-08-06')).toBeInTheDocument();
@@ -926,8 +950,10 @@ it('计费项映射抽屉展示 20 协议并支持新增、校验、编辑、删
   );
   window.localStorage.setItem('mf_admin_token', 'admin-token');
 
-  renderAdmin('/settings');
-  fireEvent.click(await screen.findByRole('tab', { name: '计费项' }));
+  renderAdmin('/billing-items');
+  expect(
+    await screen.findByRole('heading', { name: '计费项' })
+  ).toBeInTheDocument();
   const billingRow = (await screen.findByText('text_input')).closest('tr');
   if (!billingRow) {
     throw new Error('billing row missing');
@@ -1196,8 +1222,10 @@ it('普通管理员打开计费项映射抽屉只读，无新增/编辑/删除�
   );
   window.localStorage.setItem('mf_admin_token', 'admin-token');
 
-  renderAdmin('/settings');
-  fireEvent.click(await screen.findByRole('tab', { name: '计费项' }));
+  renderAdmin('/billing-items');
+  expect(
+    await screen.findByRole('heading', { name: '计费项' })
+  ).toBeInTheDocument();
   const billingRow = (await screen.findByText('text_input')).closest('tr');
   if (!billingRow) {
     throw new Error('billing row missing');

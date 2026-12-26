@@ -8,6 +8,7 @@ import {
   NodeIndexOutlined,
   SafetyCertificateOutlined,
   SettingOutlined,
+  TagsOutlined,
   TeamOutlined,
   UserOutlined,
   WalletOutlined
@@ -38,9 +39,9 @@ export interface NavigationGroup {
 
 const GROUP_LABELS: Record<NavigationGroupKey, string> = {
   workspace: '工作台',
-  tenant_billing: '租户与计费',
+  tenant_billing: '租户与财务',
   gateway: '渠道与模型',
-  analytics: '用量分析',
+  analytics: '用量计费',
   system: '系统'
 };
 
@@ -129,6 +130,13 @@ export const NAV_GROUPS: NavigationGroup[] = [
         path: '/usage-logs',
         group: 'analytics',
         icon: <FileSearchOutlined aria-hidden="true" />
+      },
+      {
+        key: '/billing-items',
+        label: '计费项',
+        path: '/billing-items',
+        group: 'analytics',
+        icon: <TagsOutlined aria-hidden="true" />
       }
     ]
   },
@@ -193,6 +201,7 @@ export const PLACEHOLDER_NAV_ITEMS = NAV_ITEMS.filter(
     item.path !== '/models' &&
     item.path !== '/route-targets' &&
     item.path !== '/usage-logs' &&
+    item.path !== '/billing-items' &&
     item.path !== '/audit-logs' &&
     item.path !== '/settings'
 );

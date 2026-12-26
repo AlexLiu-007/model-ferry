@@ -64,12 +64,6 @@ export function VersionManagerDrawer({
     }
   }, [alias]);
 
-  useEffect(() => {
-    if (editing) {
-      editForm.setFieldsValue({ description: editing.description ?? '' });
-    }
-  }, [editForm, editing]);
-
   const versionsQuery = useQuery({
     queryKey: ['model-versions', aliasId],
     queryFn: () => listModelVersions(aliasId),
@@ -197,6 +191,13 @@ export function VersionManagerDrawer({
       render: (_, record) => formatVersionPriceSummary(record.price_summary)
     },
     {
+      title: '创建时间',
+      dataIndex: 'created_at',
+      key: 'created_at',
+      render: (value: string) =>
+        dayjs(value).format('YYYY-MM-DD HH:mm:ss')
+    },
+    {
       title: '激活时间',
       dataIndex: 'activated_at',
       key: 'activated_at',
@@ -253,14 +254,7 @@ export function VersionManagerDrawer({
         extra={
           <Button
             type="primary"
-            onClick={() => {
-              createForm.setFieldsValue({
-                version: '',
-                description: '',
-                copy: true
-              });
-              setCreateOpen(true);
-            }}
+            onClick={() => setCreateOpen(true)}
           >
             新建版本
           </Button>
@@ -354,6 +348,7 @@ export function VersionManagerDrawer({
           layout="vertical"
           preserve={false}
           requiredMark={false}
+          initialValues={{ description: editing?.description ?? '' }}
           onFinish={(values) => void handleEditDescription(values)}
         >
           <Form.Item

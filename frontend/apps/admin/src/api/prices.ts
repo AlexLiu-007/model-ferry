@@ -84,7 +84,6 @@ export interface CreateModelPriceInput {
 }
 
 export interface UpdateModelPriceInput {
-  version_id?: string;
   currency?: string;
   tier_scheme?: PriceTierScheme;
   schedule_id?: string | null;
