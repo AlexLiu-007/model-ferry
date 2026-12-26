@@ -1748,7 +1748,8 @@ async fn req042_route_targets_prices_preview_and_portal_by_version() {
         Some(json!({"alias_id": no_version_alias, "items": [{"item_code": "text_input", "prices": {"default": 1}}]})),
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(status, StatusCode::CONFLICT, "{no_version_price}");
+    assert_eq!(no_version_price["error"]["code"], "model_version_required");
 
     // v2 不复制路由/价格（显式 null）。
     let (status, v2) = send_json(

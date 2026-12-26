@@ -16,7 +16,10 @@ use uuid::Uuid;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/{id}/versions", get(list).post(create))
-        .route("/{id}/versions/{version_id}", patch(update))
+        .route(
+            "/{id}/versions/{version_id}",
+            patch(update).delete(delete_version),
+        )
         .route("/{id}/versions/{version_id}/activate", post(activate))
 }
 
