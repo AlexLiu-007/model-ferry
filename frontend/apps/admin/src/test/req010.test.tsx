@@ -110,18 +110,20 @@ const price: ModelPriceSummary = {
   alias_id: 'alias-1',
   alias_name: 'gpt-4o',
   currency: 'USD',
-  sale_input_per_million: 2500000,
-  sale_output_per_million: 10000000,
-  sale_cached_input_per_million: 0,
-  sale_cache_write_per_million: 0,
-  sale_reasoning_per_million: 0,
-  cost_input_per_million: 0,
-  cost_output_per_million: 0,
-  cost_cached_input_per_million: 0,
-  cost_cache_write_per_million: 0,
-  cost_reasoning_per_million: 0,
-  per_request: 0,
-  tiers: [],
+  tier_scheme: { levels: [] },
+  schedule: {},
+  items: [
+    {
+      id: 'item-1',
+      item_code: 'text_input',
+      per_units: 1000000,
+      prices: { default: 2500000 },
+      cost_prices: { default: 0 },
+      cost_mode: 'computed',
+      cost_mapping: {},
+      status: 'active'
+    }
+  ],
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -178,12 +180,32 @@ const handleFetch = async (
       page_size: 100
     });
   }
-  if (url.startsWith('/api/admin/v1/prices?')) {
+  if (url.startsWith('/api/admin/v1/models/prices?')) {
     return jsonResponse({
       items: [price],
       total: 1,
       page: 1,
       page_size: 20
+    });
+  }
+  if (url.startsWith('/api/admin/v1/billing-items?')) {
+    return jsonResponse({
+      items: [
+        {
+          id: 'bi-1',
+          code: 'text_input',
+          name: '文本输入',
+          unit: 'token',
+          category: 'input',
+          description: '',
+          status: 'active',
+          created_at: '2026-12-25T01:00:00Z',
+          updated_at: '2026-12-25T01:00:00Z'
+        }
+      ],
+      total: 1,
+      page: 1,
+      page_size: 100
     });
   }
   if (url.startsWith('/api/admin/v1/groups?')) {
@@ -246,15 +268,17 @@ it('价格表单拦截负值并展示微单位辅助文案', async () => {
   expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('tab', { name: '价格' }));
-  const priceRow = (await screen.findByText('2500000')).closest('tr');
+  const priceRow = (await screen.findByText('USD')).closest('tr');
   if (!priceRow) {
     throw new Error('price row missing');
   }
 
   fireEvent.click(within(priceRow).getByRole('button', { name: '编辑' }));
-  const saleInput = await screen.findByLabelText('售价输入');
+  const saleInput = await screen.findByLabelText('售价 default 1');
   expect(
-    screen.getByText('1000000 = 1 单位/百万 token')
+    screen.getByText(
+      '价格统一以定价币种 micro 整数输入（1 单位 = 1,000,000 micro，按 per_units 计价）'
+    )
   ).toBeInTheDocument();
   fireEvent.change(saleInput, { target: { value: '-5' } });
   fireEvent.click(
@@ -262,7 +286,7 @@ it('价格表单拦截负值并展示微单位辅助文案', async () => {
   );
   expect(
     await screen.findByText(
-      '金额需为 0 到 1000000000000 之间的整数（微单位）'
+      '第 1 行售价：金额需为 0 到 1000000000000000 之间的整数（micro）'
     )
   ).toBeInTheDocument();
 }, 60000);

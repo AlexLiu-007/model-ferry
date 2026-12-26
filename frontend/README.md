@@ -41,7 +41,7 @@ frontend/
 │   │       ├── features/            业务功能模块（dashboard 概览/用量 KPI、用量日志与账单报表、租户、用户、钱包与调账、充值审核、渠道与供应商/密钥池、模型与路由/价格/分组、管理员账号、审计日志、系统设置与配置版本、共享修改密码）
 │   │       ├── layouts/             AdminLayout
 │   │       ├── pages/               登录、仪表盘、占位页、404
-│   │       ├── utils/               金额元/分严格转换工具（money.ts）
+│   │       ├── utils/               金额 micro-CNY 严格转换工具（money.ts：1 元 = 1,000,000 micro）
 │   │       └── test/                Vitest setup 与组件测试
 │   └── portal/                      租户门户应用（端口 5174，token key `mf_portal_token`）
 │       ├── .env.example             Vite 环境变量模板
@@ -55,7 +55,7 @@ frontend/
 │           ├── components/          路由守卫与加载态
 │           ├── layouts/             PortalLayout
 │           ├── pages/               登录、注册（租户/成员邀请）、个人中心、用量与账单、成员管理、充值、404
-│           ├── utils/               金额元/分严格转换工具（money.ts）
+│           ├── utils/               金额 micro-CNY 严格转换工具（money.ts：1 元 = 1,000,000 micro）
 │           └── test/                Vitest setup 与组件测试
 └── packages/
     ├── shared-http/                 通用 fetch 封装与 ApiError
@@ -152,10 +152,10 @@ npm run dev:portal
 | `/recharges` | 需要登录（任意 active 管理员） | 充值审核：状态/租户/关键字筛选与分页列表（金额格式化为 `1,234.56` 元、状态 Tag），详情抽屉展示订单与凭证并可下载凭证；待审核订单可通过（确认弹窗，提交 JSON 对象）或驳回（备注 1~500 字必填） |
 | `/admin-users` | 需要登录且 `role=super_admin`；普通 `admin` 显示 403「仅超级管理员可访问」且不请求账号列表 | 管理员账号管理（列表、搜索、分页、新增、编辑、启停、重置密码） |
 | `/channels` | 需要登录（任意 active 管理员） | 渠道管理：Tabs 切换「渠道」与「供应商」；渠道 Tab 支持供应商/状态/关键字筛选、分页列表（名称、供应商、Base URL、权重、状态、密钥数）、新建/编辑（供应商下拉、名称、Base URL（提示填写到 `/v1` 结束的上游地址，校验仅要求 http(s)://）、权重 0~1000、状态、备注与仅创建时可选「首个密钥」）与删除确认（有密钥返回 409 并提示），行内密钥入口在密钥数为 0 时显示「配置密钥」否则「密钥池」，并提供「连通性测试」占位提示；认证配置改为行内「认证配置」操作打开的独立弹窗（不受 auth_type=none 限制，未配置时默认 Bearer + `Authorization` + `Bearer `，保存 PATCH `auth_config` 并刷新，重新打开回显已保存值；字段仅认证类型 none/bearer/api_key_header、Header 名、值前缀与额外 Header，无 Query）；供应商 Tab 支持状态/关键字筛选、分页列表（标识、名称、状态、渠道数）与新建/编辑/删除确认（被渠道引用返回 409 并提示），新建/编辑含「认证模板预设」（OpenAI/Anthropic/Azure OpenAI/Gemini/通义/自定义；Anthropic 预填 `x-api-key` 与 `anthropic-version`，Bearer 预填 `Authorization`）与默认认证配置。密钥池抽屉展示标签、`••••`+末 4 位、权重、启停开关与过期时间，支持新建密钥（密钥为密码输入框，仅创建/轮换时提交，保存后不回显）与编辑（密钥留空不轮换），列表与详情永不显示明文或密文 |
-| `/models` | 需要登录（任意 active 管理员） | 模型与路由：Tabs 切换「模型别名」「价格」「分组」；模型别名 Tab 支持关键字/状态筛选与分页列表（名称、归属方、状态、路由目标数、更新时间），新建/编辑（名称校验、`owned_by`、描述、状态）与删除确认（存在路由目标或价格返回 409 并提示），行内「路由目标」抽屉展示渠道名/供应商/上游模型/优先级/权重/变换/能力覆盖，支持新建（渠道下拉来自 `/channels`，优先/权重 0~1000、变换 passthrough/canonical、能力覆盖 ≤20 项）、编辑、删除；价格 Tab 支持关键字筛选与分页列表（别名、币种、售价输入/输出、每请求固定费），新建/编辑弹窗（别名下拉、币种、售价与成本共 10 个微单位字段、每请求固定费，辅助文案 `1000000 = 1 单位/百万 token`）与删除确认；分组 Tab 支持关键字/状态筛选与分页列表（名称、倍率如 `1.2×`/`0.8×`、状态），新建/编辑弹窗（名称、倍率 0.0001~10.0 且最多 4 位小数，换算为 `multiplier_bp` 万分比整数）与删除确认 |
+| `/models` | 需要登录（任意 active 管理员） | 模型与路由：Tabs 顺序「模型别名」「路由目标」「价格」「计费项」「用量映射」「分组」。模型别名 Tab 支持关键字/状态筛选、分页、新建/编辑/删除与行内路由目标抽屉；路由目标 Tab 可先选模型别名再维护路由目标（渠道、上游模型、优先级、权重、变换、能力覆盖）；价格 Tab 列表展示模型别名/币种/档位数/计量项数/更新时间，新建/编辑弹窗支持币种、档位 levels（key + 多条件行：内置维度 context/pixels/resolution/service_tier 条件，末档为无条件默认档，保留 `tier_scheme.dimensions`）、时段 rules（时区/节假日日历/星期/时间窗支持字符串或逗号分隔数组且往返保留原形式/节假日模式/倍率 bp/适用范围，最后一条须为默认规则）与动态计量项行（item_code 来自 active 计量项、per_units、各档位售价/成本 micro 整数输入、cost_mode 与 mapped 成本映射 JSON），保存提交新结构并保留搜索/分页/删除；计费项 Tab 维护计量项目录（code/name/unit/category/status/描述，新增校验 code 小写 snake_case、编辑、启停、删除确认）；用量映射 Tab 支持供应商/模型别名作用域切换与选择、列表（item_code/config 摘要/状态）、新增/编辑（item_code 下拉 + 简写路径或 JSON 校验）、删除与「应用内置模板」（选择协议模板 + 目标作用域）；分组 Tab 维护倍率分组；租户表单增加「分组」下拉（可空=默认 1.0×） |
 | `/usage-logs` | 需要登录（任意 active 管理员） | 用量日志：Tabs「请求日志」「账单报表」。请求日志支持关键字/模型/状态/租户/日期范围筛选与分页列表（请求 ID、Key、租户、模型、状态、Token、成本、耗时、创建时间），行点击或「详情」打开抽屉展示请求全字段、价格快照/原始用量与上游尝试（attempt_index/渠道/上游模型/状态/错误分类/HTTP/Token/成本/首包/耗时，空态「暂无上游尝试」）；账单报表支持按 Key/租户/模型/渠道切换维度、租户/日期范围筛选与分页，空态「暂无账单数据」 |
 | `/audit-logs` | 需要登录（任意 active 管理员，只读） | 审计日志：动作/对象类型/操作者类型/日期范围筛选与分页列表（时间、操作者 `actor_name` 或 `actor_type`、动作、对象 `target_type:target_id`、IP），行点击打开详情抽屉展示 detail JSON、请求 ID、IP 与创建时间，空态「暂无审计记录」 |
-| `/settings` | 需要登录；保存仅 `role=super_admin`，普通 `admin` 隐藏保存按钮并禁用表单 | 系统设置：Tabs「基础设置」「配置版本」。基础设置提供平台名称（≤64 字符）与门户注册/成员邀请开关，保存后刷新设置与顶栏平台名；配置版本展示最新 revision 卡片与版本分页列表（版本/配置表/操作/摘要/时间，可按配置表筛选），并固定展示「网关节点未接入（Phase 3）」说明 |
+| `/settings` | 需要登录；保存仅 `role=super_admin`，普通 `admin` 隐藏保存按钮并禁用表单 | 系统设置：Tabs「基础设置」「汇率与计费」「配置版本」。基础设置提供平台名称（≤64 字符）与门户注册/成员邀请开关；汇率与计费 Tab 仅 super_admin 可编辑（普通管理员只读禁用、无保存/新增按钮），维护 `fx_markup`（默认 bp + 分币种覆盖行）、`fx_provider_url`、`fx_refresh_seconds`、`fx_stale_seconds`、`fx_manual_rates`（币种→汇率行）与节假日日历（新增日期/名称、删除），保存调用 `PATCH /settings` 并校验 bp/币种/URL/刷新过期阈值/正数汇率，节假日走 `/holidays` API；配置版本展示最新 revision 卡片与版本分页列表（版本/配置表/操作/摘要/时间，可按配置表筛选），并固定展示「网关节点未接入（Phase 3）」说明 |
 | `*` | 需要登录 | 404 页面 |
 
 侧边栏按「工作台（仪表盘）」「租户与计费（租户管理、用户管理、钱包、充值审核）」「渠道与模型（渠道管理、模型与路由）」「用量分析（用量日志）」「系统（管理员账号、审计日志、系统设置）」分组，当前路由为浅蓝 pill 高亮；折叠后显示图标与 `title`，展开态显示 Model Ferry / 模渡横版 Logo。顶栏展示平台名（读取 `/settings` 的 `platform_name`，失败回退「模渡」），并提供面包屑、仅过滤当前角色可见页面的导航搜索（无结果空态）、通知空态「暂无通知」与用户菜单；普通管理员搜索不到「管理员账号」。
@@ -179,11 +179,15 @@ npm run dev:portal
 - `GET/POST /api/admin/v1/channels/{id}/keys` 与 `PATCH/DELETE /api/admin/v1/channels/{id}/keys/{key_id}`：渠道密钥池分页列表（支持 `status`，仅返回 `secret_last4`，响应永不含明文或密文）、新建（`label` 同渠道唯一、`secret` 8~512 仅提交一次）、编辑（`secret` 提供则轮换、`expires_at` 显式 `null` 清空）与删除。
 - `GET/POST /api/admin/v1/models` 与 `GET/PATCH/DELETE /api/admin/v1/models/{id}`：模型别名分页列表（支持 `keyword`/`status`，含 `target_count`）、新建/编辑（`name` 1~128 且仅字母/数字/`. _ : / -`，小写唯一 409；`owned_by` ≤64、`description` ≤500、`status` active/disabled）与删除（存在路由目标或价格返回 409）。
 - `GET/POST /api/admin/v1/models/{id}/targets` 与 `PATCH/DELETE /api/admin/v1/models/{id}/targets/{target_id}`：路由目标列表（含 `channel_name`/`provider_code`/`channel_status`）、新建/编辑（`channel_id`、`upstream_model` 1~128、`priority` 0~1000 默认 100 且**升序 = 高优先**、`weight` 0~1000 默认 1、`transform` passthrough/canonical、`capabilities` ≤20 项去重；同别名+渠道+小写上游模型 409）与删除。
-- `GET/POST /api/admin/v1/prices` 与 `GET/PATCH/DELETE /api/admin/v1/prices/{id}`：模型价格分页列表（支持 `keyword`，含 `alias_name`）、新建（按 `alias_id` 唯一，别名不存在 400；同别名重复 409）/编辑/删除；字段为 `currency`（3 位大写，默认 USD）、`sale_*` 与 `cost_*` 各 5 个整数微货币单位/百万 token 字段（`sale_input/output/cached_input/cache_write/reasoning_per_million`、`cost_*` 同）、`per_request`（微货币单位/次）与 `tiers`，取值范围 0~1000000000000；前端辅助文案 `1000000 = 1 单位/百万 token`。
+- `GET/POST /api/admin/v1/models/prices` 与 `GET/PATCH/DELETE /api/admin/v1/models/prices/{id}`（兼容旧 `/api/admin/v1/prices`）：模型价格新结构，响应 `{id,alias_id,alias_name,currency,tier_scheme,schedule,items:[{id,item_code,per_units,prices,cost_prices,cost_mode,cost_mapping,status}],created_at,updated_at}`；创建按 `alias_id` 唯一（重复 409）、`items` 必填非空，PATCH 提供 `items` 时全量替换；`currency` 3 位大写（默认 USD），`tier_scheme` 为 `{levels:[{key,when}]}`（末档无条件默认），`schedule` 为 `{timezone?,holiday_calendar?,rules:[{key?,when:{days?,time?,holiday?},multiplier_bp,applies_to?}]}`（末条默认规则），`prices`/`cost_prices` 为按档位 key 或 `default` 的 micro 整数（0~1e15），`per_units` 1~1e9；前端统一以「定价币种 micro / per_units」整数输入并展示辅助文案。
 - `GET/POST /api/admin/v1/groups` 与 `GET/PATCH/DELETE /api/admin/v1/groups/{id}`：分组分页列表（支持 `keyword`/`status`）、新建/编辑（`name` 1~64 小写唯一 409；`multiplier_bp` 万分比整数 1~100000，10000 = 1.0×；前端输入 0.0001~10.0 且最多 4 位小数并换算为 `multiplier_bp`，如 `0.8` → 8000）与删除。
 - `GET /api/admin/v1/usage/requests?keyword&tenant_id&model&status&key_prefix&from&to&page&page_size`、`GET /api/admin/v1/usage/requests/{request_id}`：用量请求分页列表与详情（含 `attempts[]`，按 `attempt_index` 升序）；`GET /api/admin/v1/usage/overview?from&to` 返回 KPI totals 与 `days[]`；`GET /api/admin/v1/usage/report?from&to&tenant_id&group_by&page&page_size` 返回按 Key/租户/模型/渠道聚合的报表。token/cost 字段均为整数（`cost_micro`/`upstream_cost_micro`/`profit_micro` 为微货币单位），前端仅展示时换算；日期范围以 RFC3339 UTC 传递，overview 默认近 7 天、report 默认近 30 天、requests 不限，分页 `page_size` 10/20/50/100。
 - `GET /api/admin/v1/audit-logs?action&target_type&target_id&actor_type&actor_id&from&to&page&page_size`：审计分页列表（含 `actor_name` 联查，时间倒序，分页 1~100）。
-- `GET /api/admin/v1/settings`、`PATCH /api/admin/v1/settings`：读取白名单设置项（`platform_name`、`portal_registration_enabled`、`portal_invite_enabled`，未落库返回默认值）；PATCH 请求体 `{values}` 仅提交需修改键，未知键/类型错/平台名 1~64 字符返回 400，仅 `super_admin` 可写。
+- `GET/POST /api/admin/v1/billing-items` 与 `GET/PATCH/DELETE /api/admin/v1/billing-items/{id}`：计量项目录分页列表（`keyword`/`status`）、新建（`code` 小写 snake_case 唯一、`name`、`unit`、`category`、`description`）、编辑（`code` 不可改，可改 `status`）与删除（被映射或价格引用返回 409）。
+- `GET/POST /api/admin/v1/usage-mappings`、`PATCH/DELETE /api/admin/v1/usage-mappings/{id}`、`GET /api/admin/v1/usage-mappings/templates`、`POST /api/admin/v1/usage-mappings/apply-template`：按 `provider_id`/`alias_id`（二选一）过滤列表；新增/更新支持 `config` 简写路径字符串或对象（`sources`/`constant`/`clamp_min` 等，前端做 JSON 语法校验）；模板列表与按 `provider_code` + 目标作用域幂等应用。
+- `GET /api/admin/v1/holidays?year&page&page_size`、`POST /api/admin/v1/holidays`、`DELETE /api/admin/v1/holidays/{date}`：节假日日历列表/新增/删除；`GET /api/admin/v1/fx/rates` 只读查询当前与历史汇率（空态空数组）。
+- `GET /api/admin/v1/settings`、`PATCH /api/admin/v1/settings`：读取白名单设置项（`platform_name`、`portal_registration_enabled`、`portal_invite_enabled` 及 `fx_markup`、`fx_provider_url`、`fx_refresh_seconds`、`fx_stale_seconds`、`fx_manual_rates`，未落库返回默认值）；PATCH 请求体 `{values}` 仅提交需修改键，未知键/类型错/平台名 1~64 字符/非法 fx 值返回 400，仅 `super_admin` 可写。
+- `GET/PATCH/DELETE /api/admin/v1/tenants`（及详情）：租户 DTO 含 `group_id`/`group_name`（`group_id` 可空=默认 1.0×，校验分组存在且 active）；PATCH 支持 `group_id`（显式 `null` 清空分组），钱包与充值/调账金额统一 micro-CNY（1 元 = 1,000,000 micro，调账 `±1..=1e15`）。
 - `GET /api/admin/v1/config/revisions?table_name&from&to&page&page_size`、`GET /api/admin/v1/config/revisions/latest`：配置版本分页列表（`table_name` 白名单校验）与最新 revision（无记录返回 `revision=0` 的空对象）。
 
 任意已携带 token 的请求返回 401 时，共享 HTTP 客户端触发统一的会话清理。错误提示展示后端 `error.message`，并在副标题中给出错误码与 `request_id`。网络异常归一化为 `network_error`。
@@ -200,12 +204,12 @@ npm run dev:portal
 | `/` | 需要登录 | 个人中心：公司信息未维护时只显示管理员信息（owner）/用户信息（member）（角色/显示名/邮箱），顶栏不显示占位租户名；维护后展示公司信息（公司名/标识/联系人邮箱/联系电话/状态）与管理员信息；所有已登录页面顶栏展示当前钱包余额（owner 与 member 均可见），个人中心增加「钱包余额」卡片（当前余额与更新时间）；owner 显示「编辑公司信息」与「成员管理」入口，member 只读 |
 | `/members` | 需要登录且 `role=owner`；member 显示无权限提示且不请求数据 | 租户成员列表（分页/搜索，展示禁用原因标签；普通成员行提供「移除」操作，经 Popconfirm 确认后调用 `DELETE /api/portal/v1/tenant/members/{id}`，owner 行不显示移除）；「邀请成员」弹窗（生成链接、展示过期时间、`Space.Compact` 复制输入框）；邀请记录（pending/accepted/revoked/expired）与撤销（仅 pending/expired） |
 | `/keys` | 需要登录（owner/member 均可见，后端按角色过滤） | 租户 API Key 管理：列表（名称、等宽前缀、状态 Tag、审批 Tag（待审批/已通过/已拒绝）、模型范围、速率限制、创建者、分配对象、最近使用、创建时间；模型范围空数组显示「无法访问任何模型」，否则以 Tag 展示所选模型名；速率限制在 `rpm_limit`/`tpm_limit` 均为空时显示「不限额」，否则显示 `RPM x · TPM y`，缺项显示「不限」；名称/前缀/创建者/分配对象/速率限制/时间等文本单元格单行省略并以 title 提示全文）、状态筛选/关键字搜索/分页；「创建 Key」弹窗（名称；「可访问模型」多选下拉，选项来自 `GET /api/portal/v1/models`，支持搜索/清空并提示「不选择任何模型时，该 Key 将无法访问任何模型」，提交 `allowed_models`（空选择提交空数组=不可访问任何模型）；owner 另有可清空的「分配给成员（可选）」下拉，选项含 owner 自己，以及「RPM 限额（次/分钟，可选）」「TPM 限额（Token/分钟，可选）」输入（正整数，上限分别为 1,000,000 与 1,000,000,000，留空不提交）；提交成功后同一弹窗切换为一次性密钥视图：明文 + 复制按钮 + 「仅显示一次」警告，关闭后 state 清空、不写 localStorage、列表只显示前缀；member 创建返回 `approval_status='pending'` 时额外显示「已提交租户管理员审批，审批通过后方可使用」，owner 创建不显示）；审批列：仅 owner 对 `approval_status='pending'` 行在 Tag 旁显示紧凑「通过」「拒绝」（拒绝带 Popconfirm「确认拒绝该 Key？」，请求中 loading 防重复，成功后刷新列表并提示），member 永不显示审批按钮；操作列按权限：owner 全部操作（启用/停用、编辑、分配/取消分配、删除），member 仅自己创建的 Key 可启用/停用、编辑、删除，分配给自己的 Key 显示只读提示且无操作按钮；分配弹窗仅提交 PATCH `{assigned_user_id}`（清空选择即取消分配）；「编辑 Key」弹窗回显名称与已选模型（「可访问模型」提示同创建弹窗），owner 额外显示并回显「RPM 限额（次/分钟，可选）」「TPM 限额（Token/分钟，可选）」输入（校验后保存 PATCH `{name, allowed_models, rpm_limit, tpm_limit}`，清空输入提交 `null`），member 编辑时仅提交 `{name, allowed_models}`；编辑/分配弹窗与删除确认均带 loading，成功后刷新列表 |
-| `/recharge` | 需要登录且 `role=owner`；member 导航不显示「充值」，直达显示无权限提示且不请求数据 | 充值申请表单（金额元文本严格解析为整数分、流水号 1~128 字、备注 ≤500 字、凭证上传 ≤3 个且单个 ≤2 MiB、支持 PNG/JPEG/WEBP/PDF，提交前读为 base64）；订单列表（状态筛选、分页、待审核/已通过/已驳回 Tag）与详情抽屉（字段与凭证下载）；owner 可见本租户全部订单 |
+| `/recharge` | 需要登录且 `role=owner`；member 导航不显示「充值」，直达显示无权限提示且不请求数据 | 充值申请表单（金额元文本严格解析为 micro-CNY（最小单位 0.01 元）、流水号 1~128 字、备注 ≤500 字、凭证上传 ≤3 个且单个 ≤2 MiB、支持 PNG/JPEG/WEBP/PDF，提交前读为 base64）；订单列表（状态筛选、分页、待审核/已通过/已驳回 Tag）与详情抽屉（字段与凭证下载）；owner 可见本租户全部订单 |
 | `/usage` | 需要登录（owner/member 均可见，后端按 Key 可见性收敛） | 用量与账单：近 7 天 KPI（请求数/总 Token/成本/成功率/平均首包，空数据为 0 并显示「暂无用量数据」）；Tabs「请求日志」「账单（按 Key）」。请求日志支持关键字/模型/状态/日期范围筛选、分页列表与详情抽屉（请求字段 + 上游尝试，空态「暂无上游尝试」）；账单支持按 Key/模型切换维度、日期范围筛选与分页，空态「暂无账单数据」；member 只渲染后端返回的可见 Key 数据，前端不额外隐藏 |
 
-portal 接口（`/api/portal/v1`）：`GET /auth/credential-challenge?purpose=tenant_register|member_register|portal_login`、`POST /auth/email-verification/send`、`POST /auth/register/tenant`、`GET /auth/registration-info?token=`、`POST /auth/register/member`、`POST /auth/login`、`GET /auth/me`、`POST /auth/logout`、`PUT /tenant/profile`、`GET /wallet`、`GET /tenant/members`、`DELETE /tenant/members/{id}`、`GET/POST /tenant/member-invites`、`DELETE /tenant/member-invites/{id}`、`GET/POST /recharge-orders`、`GET /recharge-orders/{id}`、`GET /recharge-orders/{id}/attachments/{attachment_id}`、`GET /models`、`GET/POST /keys`、`GET/PATCH/DELETE /keys/{id}`、`POST /keys/{id}/approve`、`POST /keys/{id}/reject`、`GET /usage/requests`、`GET /usage/requests/{request_id}`、`GET /usage/overview`、`GET /usage/report`。充值订单金额与钱包余额一律以整数分传输与保存，前端仅在展示/输入时按 `formatCents` / `parseYuanToCents`（严格字符串解析，禁止 `parseFloat*100`）转换为元；凭证限制为每单 ≤3 个、单个解码后 ≤2 MiB、MIME 仅 `image/png|jpeg|webp|application/pdf`。错误体沿用统一 `{error:{code,message,request_id}}`，公开端点限流超限返回 429 `too_many_requests`。
+portal 接口（`/api/portal/v1`）：`GET /auth/credential-challenge?purpose=tenant_register|member_register|portal_login`、`POST /auth/email-verification/send`、`POST /auth/register/tenant`、`GET /auth/registration-info?token=`、`POST /auth/register/member`、`POST /auth/login`、`GET /auth/me`、`POST /auth/logout`、`PUT /tenant/profile`、`GET /wallet`、`GET /tenant/members`、`DELETE /tenant/members/{id}`、`GET/POST /tenant/member-invites`、`DELETE /tenant/member-invites/{id}`、`GET/POST /recharge-orders`、`GET /recharge-orders/{id}`、`GET /recharge-orders/{id}/attachments/{attachment_id}`、`GET /models`、`GET/POST /keys`、`GET/PATCH/DELETE /keys/{id}`、`POST /keys/{id}/approve`、`POST /keys/{id}/reject`、`GET /usage/requests`、`GET /usage/requests/{request_id}`、`GET /usage/overview`、`GET /usage/report`。充值订单金额与钱包余额一律以 micro-CNY 整数传输与保存（1 元 = 1,000,000 micro），前端仅在展示/输入时按 `formatMicroCny` / `parseYuanToMicroCny`（严格字符串解析、最多两位小数、上限 1e15，禁止 `parseFloat*100`）转换为元；凭证限制为每单 ≤3 个、单个解码后 ≤2 MiB、MIME 仅 `image/png|jpeg|webp|application/pdf`。错误体沿用统一 `{error:{code,message,request_id}}`，公开端点限流超限返回 429 `too_many_requests`。
 
-余额展示（REQ-023）：`GET /wallet` 返回本租户 `{balance,currency,updated_at}`（`balance` 为整数分）。顶栏与个人中心「钱包余额」卡片共享 `['portal-wallet']` 查询缓存（同页只请求一次）；CNY 显示 `¥{formatCents(balance)}`，非 CNY 显示 `{currency} {formatCents(balance)}`；更新时间格式化为 `YYYY-MM-DD HH:mm:ss`；加载或接口失败静默显示 `—`，不弹全局错误，owner 与 member 均可见。
+余额展示（REQ-023/REQ-035）：`GET /wallet` 返回本租户 `{balance,currency,updated_at}`（`balance` 为 micro-CNY 整数，1 元 = 1,000,000 micro）。顶栏与个人中心「钱包余额」卡片共享 `['portal-wallet']` 查询缓存（同页只请求一次）；CNY 显示 `¥{formatMicroCny(balance)}`，非 CNY 显示 `{currency} {formatMicroCny(balance)}`；充值/调账金额输入最多两位小数并换算为 micro（上限 1e15，说明文案「最小单位 0.01 元」）；更新时间格式化为 `YYYY-MM-DD HH:mm:ss`；加载或接口失败静默显示 `—`，不弹全局错误，owner 与 member 均可见。
 
 API Key 相关：`POST /keys` 请求体 `{name, assigned_user_id?, allowed_models?, rpm_limit?, tpm_limit?}`（member 传 `assigned_user_id`、`rpm_limit` 或 `tpm_limit` 返回 400；`allowed_models` 缺省/空数组表示不可访问任何模型（deny-all），非空表示仅可访问所列模型，元素按规范名去重并校验 active 模型别名；`rpm_limit` ≤ 1,000,000、`tpm_limit` ≤ 1,000,000,000，均为可选正整数，缺省表示不限额），响应中的 `key` 明文仅此一次返回，前端只在创建成功弹窗内持有该值，关闭即丢弃；列表/详情只含 `key_prefix`。`GET /keys?status&page&page_size&keyword` 返回 `{items,total,page,page_size}`；owner 见本租户全部，member 见「自己创建 + 分配给自己的」；列表/详情/创建/更新/审批响应均含 `allowed_models: string[]`、`rpm_limit: number|null`、`tpm_limit: number|null`、`approval_status: 'pending'|'approved'|'rejected'`、`reviewed_by: string|null`、`reviewed_at: string|null`。`PATCH /keys/{id}` 接受 `{name?, status?, assigned_user_id?: uuid|null, allowed_models?: string[], rpm_limit?: number|null, tpm_limit?: number|null}`（显式 `null` 表示取消分配/清空限额，缺省不变，限额仅 owner 可传；`allowed_models` 提供则整体替换、空数组清空为不可访问任何模型（非空为仅可访问所列模型）；member 传限额或修改非自己创建的 Key 返回 403）。门户 owner 可在创建或编辑弹窗设置/清空 RPM/TPM 限额，分配弹窗仅更新 `assigned_user_id`。`DELETE /keys/{id}` owner 可删任意本租户 Key，member 仅可删自己创建的。`GET /models` 返回当前 active 模型别名 `{items:[{id,name,owned_by,description}]}`，供门户「可访问模型」多选使用。前端权限矩阵：owner = 全部操作；member 自己创建 = 启用/停用、编辑、删除；member 仅被分配 = 只读提示。
 
@@ -255,7 +259,7 @@ npm run preview:admin
 
 - `npm run typecheck`：严格的 TypeScript 检查，包含测试与 Vite 配置。
 - `npm run lint`：ESLint flat config，开启 typescript-eslint、react-hooks、`no-console`（禁止 `console.log`）、`no-debugger` 与未使用变量检查。
-- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 37 条测试：
+- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 44 条测试（含 REQ-035 7 条）：
   1. 登录失败展示后端 message、错误码与 request_id，按钮恢复；随后成功写入 token 并进入仪表盘；
   2. 未登录守卫重定向 `/login`，已有 token 通过 `/auth/me` 恢复用户并离开登录页；
   3. 登出请求携带 Bearer，清理 token、用户与 React Query 缓存后回到登录页；
@@ -267,7 +271,7 @@ npm run preview:admin
   9. WebCrypto 信封以 `challenge_id` 为 AAD 且篡改后无法解密；
   10. WebCrypto 不可用时拒绝登录且不发送请求；
   11. 管理员创建与重置密码只提交加密信封，登录/改密请求体不含明文密码；
-  12. 金额最小单位格式化为元；
+  12. 金额最小单位格式化为元（REQ-035 起为 micro-CNY：1 元 = 1,000,000 micro，展示两位小数/千分位）；
   13. 账本抽屉只读展示流水与分页；
   14. 钱包页只读展示余额且无余额修改入口；
   15. REQ-017 管理端收敛：租户页无新建入口且可查看只读成员，用户页无新建/编辑/删除、展示角色与注册时间，启停仅 PATCH `{status}`；
@@ -293,12 +297,13 @@ npm run preview:admin
   35. REQ-027 渠道新增/编辑弹窗无认证配置区与重置按钮，Base URL `/v1` 提示保留，新建不提交 `auth_config` 且携带 `initial_secret`，列表不渲染明文且 `key_count=1` 后显示「密钥池」；
   36. REQ-027 渠道列表「认证配置」：未配置默认 Bearer/`Authorization`/`Bearer `，保存 PATCH `auth_config` 并刷新，重新打开回显，可切回 Bearer 并删除额外 Header；
   37. REQ-027 渠道认证配置弹窗无 Query 选项，额外 Header 重名校验拦截。
-- `npm run test:portal`：Vitest + jsdom + Testing Library 共 31 条测试：
+  38. REQ-035 计费配置面：micro-CNY 工具边界、价格新结构弹窗（档位/时段/动态计量项与校验）、dimensions/多条件档位/数组时段往返、计量项 CRUD/启停/删除、用量映射校验与内置模板（含模板弹窗取消重开作用域同步与 alias 提交）、汇率与计费设置（校验/保存/节假日增删/普通管理员只读）、租户分组下拉提交。
+- `npm run test:portal`：Vitest + jsdom + Testing Library 共 32 条测试（含 REQ-035 1 条）：
   1. 租户注册表单不展示公司信息、校验显示名/邮箱/验证码/密码与确认密码，并仅提交加密凭证信封（含 WebCrypto 往返解密）；
   2. 邀请链接有效时预填只读邮箱，无效时提示并隐藏表单；
   3. owner 可生成邀请链接并复制，member 访问成员管理提示无权限且不请求数据；
-  4. REQ-008 金额工具：`formatCents` 千分位与两位小数、`parseYuanToCents` 严格字符串解析（整数/小数/负数/非法输入）；
-  5. REQ-008 充值表单：金额与流水号校验、超大凭证拒绝（>2 MiB），以及金额 1000.00 提交为 100000 分；
+  4. REQ-008 金额工具：`formatMicroCny` 千分位与两位小数、`parseYuanToMicroCny` 严格字符串解析（1 元=1_000_000 micro、最多两位小数/负数/非法输入/1e15 上限）；
+  5. REQ-008 充值表单：金额与流水号校验、超大凭证拒绝（>2 MiB），以及金额 1000.00 提交为 1_000_000_000 micro（最小单位 0.01 元）；
   6. REQ-019 创建 Key 成功后在同一弹窗展示一次性密钥并可复制，关闭后列表仅显示前缀且明文不进入 DOM/localStorage；
   7. REQ-019 角色操作矩阵：owner 拥有全部操作，member 仅自己创建的 Key 可操作、分配给自己的只读，且 member 创建弹窗无分配下拉、owner 有；
   8. BUG-023：`/keys` 同时挂载分配与编辑弹窗（fallback key 分别为 `assign-none`/`edit-none`）时不产生 duplicate-key console error；
@@ -323,6 +328,7 @@ npm run preview:admin
   27. REQ-032 取消移除不调用 DELETE 且成员保留。
   28. REQ-026 member 创建 Key 后弹窗提示待审批、列表展示待审批且无审批按钮；
   29. REQ-026 owner 对 pending 行通过/拒绝（拒绝需 Popconfirm 确认），调用 approve/reject 并刷新列表；
-  30. REQ-026 owner 创建的 Key 直接已通过且无审批操作与待审批提示。
+  30. REQ-026 owner 创建的 Key 直接已通过且无审批操作与待审批提示；
+  31. REQ-035 门户 micro-CNY 工具最小 0.01 元与安全整数上限边界。
 
 本阶段不包含 Playwright/E2E、i18n 语言切换、主题切换或前端 CI 流水线。portal 开放注册/邀请/登录、充值申请与 admin 充值审核/调账的真实后端联调、浏览器 E2E 由 QA/BA 验收覆盖。

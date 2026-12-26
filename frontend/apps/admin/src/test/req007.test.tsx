@@ -1,10 +1,11 @@
 import { configure, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
-import { formatAmountYuan, type LedgerEntryRecord } from '../api/wallets';
+import { type LedgerEntryRecord } from '../api/wallets';
 import { AppProviders, createAppQueryClient } from '../app/providers';
 import { AppRoutes } from '../app/router';
 import { LedgerDrawer } from '../features/wallets/LedgerDrawer';
+import { formatMicroCny } from '../utils/money';
 
 configure({ asyncUtilTimeout: 5000 });
 
@@ -31,8 +32,8 @@ const ledgerEntry: LedgerEntryRecord = {
   wallet_id: 'wallet-1',
   user_id: null,
   kind: 'topup',
-  amount: 10050,
-  balance_after: 10050,
+  amount: 100_500_000,
+  balance_after: 100_500_000,
   ref_id: 'R-001',
   operator_type: 'admin',
   operator_id: 'ops-1',
@@ -41,13 +42,13 @@ const ledgerEntry: LedgerEntryRecord = {
 };
 
 it('金额最小单位格式化为元并保留两位小数', () => {
-  expect(formatAmountYuan(0)).toBe('0.00');
-  expect(formatAmountYuan(1)).toBe('0.01');
-  expect(formatAmountYuan(100)).toBe('1.00');
-  expect(formatAmountYuan(10050)).toBe('100.50');
-  expect(formatAmountYuan(-30)).toBe('-0.30');
-  expect(formatAmountYuan(-123456)).toBe('-1234.56');
-  expect(formatAmountYuan(Number.NaN)).toBe('--');
+  expect(formatMicroCny(0)).toBe('0.00');
+  expect(formatMicroCny(10_000)).toBe('0.01');
+  expect(formatMicroCny(1_000_000)).toBe('1.00');
+  expect(formatMicroCny(100_500_000)).toBe('100.50');
+  expect(formatMicroCny(-300_000)).toBe('-0.30');
+  expect(formatMicroCny(-1_234_560_000)).toBe('-1,234.56');
+  expect(formatMicroCny(Number.NaN)).toBe('--');
 });
 
 it('账本抽屉只读展示流水与分页', async () => {
@@ -105,7 +106,7 @@ it('钱包页面为真实页面且普通管理员可访问', async () => {
             contact_email: null,
             contact_phone: null,
             remark: '',
-            balance: 10050,
+            balance: 100_500_000,
             created_at: '2026-12-24T01:00:00Z',
             updated_at: '2026-12-24T01:00:00Z'
           }
@@ -122,7 +123,7 @@ it('钱包页面为真实页面且普通管理员可访问', async () => {
             id: 'wallet-1',
             tenant_id: 'tenant-1',
             tenant_name: 'Acme',
-            balance: 10050,
+            balance: 100_500_000,
             frozen: 0,
             credit_limit: 0,
             currency: 'CNY',

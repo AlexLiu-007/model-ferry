@@ -3,6 +3,24 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelPriceItemInput {
+    pub item_code: String,
+    #[serde(default)]
+    pub per_units: Option<i64>,
+    #[serde(default)]
+    pub prices: Option<Value>,
+    #[serde(default)]
+    pub cost_prices: Option<Value>,
+    #[serde(default)]
+    pub cost_mode: Option<String>,
+    #[serde(default)]
+    pub cost_mapping: Option<Value>,
+    #[serde(default)]
+    pub status: Option<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateModelPriceRequest {
@@ -10,29 +28,10 @@ pub struct CreateModelPriceRequest {
     #[serde(default)]
     pub currency: Option<String>,
     #[serde(default)]
-    pub sale_input_per_million: Option<i64>,
+    pub tier_scheme: Option<Value>,
     #[serde(default)]
-    pub sale_output_per_million: Option<i64>,
-    #[serde(default)]
-    pub sale_cached_input_per_million: Option<i64>,
-    #[serde(default)]
-    pub sale_cache_write_per_million: Option<i64>,
-    #[serde(default)]
-    pub sale_reasoning_per_million: Option<i64>,
-    #[serde(default)]
-    pub cost_input_per_million: Option<i64>,
-    #[serde(default)]
-    pub cost_output_per_million: Option<i64>,
-    #[serde(default)]
-    pub cost_cached_input_per_million: Option<i64>,
-    #[serde(default)]
-    pub cost_cache_write_per_million: Option<i64>,
-    #[serde(default)]
-    pub cost_reasoning_per_million: Option<i64>,
-    #[serde(default)]
-    pub per_request: Option<i64>,
-    #[serde(default)]
-    pub tiers: Option<Value>,
+    pub schedule: Option<Value>,
+    pub items: Vec<ModelPriceItemInput>,
 }
 
 #[derive(Deserialize)]
@@ -41,46 +40,19 @@ pub struct UpdateModelPriceRequest {
     #[serde(default)]
     pub currency: Option<String>,
     #[serde(default)]
-    pub sale_input_per_million: Option<i64>,
+    pub tier_scheme: Option<Value>,
     #[serde(default)]
-    pub sale_output_per_million: Option<i64>,
+    pub schedule: Option<Value>,
     #[serde(default)]
-    pub sale_cached_input_per_million: Option<i64>,
-    #[serde(default)]
-    pub sale_cache_write_per_million: Option<i64>,
-    #[serde(default)]
-    pub sale_reasoning_per_million: Option<i64>,
-    #[serde(default)]
-    pub cost_input_per_million: Option<i64>,
-    #[serde(default)]
-    pub cost_output_per_million: Option<i64>,
-    #[serde(default)]
-    pub cost_cached_input_per_million: Option<i64>,
-    #[serde(default)]
-    pub cost_cache_write_per_million: Option<i64>,
-    #[serde(default)]
-    pub cost_reasoning_per_million: Option<i64>,
-    #[serde(default)]
-    pub per_request: Option<i64>,
-    #[serde(default)]
-    pub tiers: Option<Value>,
+    pub items: Option<Vec<ModelPriceItemInput>>,
 }
 
 impl UpdateModelPriceRequest {
     pub fn has_fields(&self) -> bool {
         self.currency.is_some()
-            || self.sale_input_per_million.is_some()
-            || self.sale_output_per_million.is_some()
-            || self.sale_cached_input_per_million.is_some()
-            || self.sale_cache_write_per_million.is_some()
-            || self.sale_reasoning_per_million.is_some()
-            || self.cost_input_per_million.is_some()
-            || self.cost_output_per_million.is_some()
-            || self.cost_cached_input_per_million.is_some()
-            || self.cost_cache_write_per_million.is_some()
-            || self.cost_reasoning_per_million.is_some()
-            || self.per_request.is_some()
-            || self.tiers.is_some()
+            || self.tier_scheme.is_some()
+            || self.schedule.is_some()
+            || self.items.is_some()
     }
 }
 

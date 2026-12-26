@@ -1,5 +1,5 @@
 import dayjs from 'dayjs';
-import { formatCents } from '../utils/money';
+import { formatMicroCny } from '../utils/money';
 import { httpClient } from './http';
 
 export interface WalletSummary {
@@ -18,7 +18,7 @@ export const getWallet = ({
   httpClient.request<WalletSummary>(WALLET_PATH, { signal });
 
 export const formatWalletBalance = (wallet: WalletSummary): string => {
-  const amount = formatCents(wallet.balance);
+  const amount = formatMicroCny(wallet.balance);
   return wallet.currency === 'CNY'
     ? `¥${amount}`
     : `${wallet.currency} ${amount}`;

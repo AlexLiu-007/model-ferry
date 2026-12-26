@@ -1,22 +1,55 @@
 import { httpClient } from './http';
 
+export type PriceItemCostMode = 'computed' | 'mapped';
+export type PriceItemStatus = 'active' | 'disabled';
+export type PriceRuleAppliesTo = 'sale' | 'cost' | 'both';
+
+export interface PriceTierLevel {
+  key: string;
+  when: Record<string, unknown>;
+}
+
+export interface PriceTierScheme {
+  dimensions?: Record<string, unknown>;
+  levels: PriceTierLevel[];
+}
+
+export interface PriceScheduleRule {
+  key?: string;
+  when: {
+    days?: unknown;
+    time?: unknown;
+    holiday?: string;
+  };
+  multiplier_bp: number;
+  applies_to?: PriceRuleAppliesTo;
+}
+
+export interface PriceSchedule {
+  timezone?: string;
+  holiday_calendar?: string;
+  rules?: PriceScheduleRule[];
+}
+
+export interface ModelPriceItem {
+  id?: string;
+  item_code: string;
+  per_units: number;
+  prices: Record<string, number>;
+  cost_prices: Record<string, number>;
+  cost_mode: PriceItemCostMode;
+  cost_mapping: Record<string, unknown>;
+  status?: PriceItemStatus;
+}
+
 export interface ModelPriceSummary {
   id: string;
   alias_id: string;
   alias_name: string;
   currency: string;
-  sale_input_per_million: number;
-  sale_output_per_million: number;
-  sale_cached_input_per_million: number;
-  sale_cache_write_per_million: number;
-  sale_reasoning_per_million: number;
-  cost_input_per_million: number;
-  cost_output_per_million: number;
-  cost_cached_input_per_million: number;
-  cost_cache_write_per_million: number;
-  cost_reasoning_per_million: number;
-  per_request: number;
-  tiers: unknown[];
+  tier_scheme: PriceTierScheme;
+  schedule: PriceSchedule;
+  items: ModelPriceItem[];
   created_at: string;
   updated_at: string;
 }
@@ -37,37 +70,19 @@ export interface ModelPriceListParams {
 export interface CreateModelPriceInput {
   alias_id: string;
   currency?: string;
-  sale_input_per_million?: number;
-  sale_output_per_million?: number;
-  sale_cached_input_per_million?: number;
-  sale_cache_write_per_million?: number;
-  sale_reasoning_per_million?: number;
-  cost_input_per_million?: number;
-  cost_output_per_million?: number;
-  cost_cached_input_per_million?: number;
-  cost_cache_write_per_million?: number;
-  cost_reasoning_per_million?: number;
-  per_request?: number;
-  tiers?: unknown;
+  tier_scheme?: PriceTierScheme;
+  schedule?: PriceSchedule;
+  items: ModelPriceItem[];
 }
 
 export interface UpdateModelPriceInput {
   currency?: string;
-  sale_input_per_million?: number;
-  sale_output_per_million?: number;
-  sale_cached_input_per_million?: number;
-  sale_cache_write_per_million?: number;
-  sale_reasoning_per_million?: number;
-  cost_input_per_million?: number;
-  cost_output_per_million?: number;
-  cost_cached_input_per_million?: number;
-  cost_cache_write_per_million?: number;
-  cost_reasoning_per_million?: number;
-  per_request?: number;
-  tiers?: unknown;
+  tier_scheme?: PriceTierScheme;
+  schedule?: PriceSchedule;
+  items?: ModelPriceItem[];
 }
 
-export const PRICES_PATH = '/api/admin/v1/prices';
+export const PRICES_PATH = '/api/admin/v1/models/prices';
 
 const pricePath = (id: string): string =>
   `${PRICES_PATH}/${encodeURIComponent(id)}`;

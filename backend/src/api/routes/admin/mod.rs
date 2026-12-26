@@ -12,9 +12,12 @@ use axum::Router;
 use std::future::Future;
 use uuid::Uuid;
 
+pub mod billing_items;
 pub mod channels;
 pub mod config_revisions;
+pub mod fx;
 pub mod groups;
+pub mod holidays;
 pub mod keys;
 pub mod models;
 pub mod prices;
@@ -24,6 +27,7 @@ pub mod route_targets;
 pub mod settings;
 pub mod tenants;
 pub mod usage;
+pub mod usage_mappings;
 pub mod users;
 pub mod wallets;
 
@@ -59,9 +63,13 @@ pub fn router() -> Router<AppState> {
         .nest("/audit-logs", audit::router())
         .nest("/auth", auth::router())
         .nest("/admin-users", admin_users::router())
+        .nest("/billing-items", billing_items::router())
         .nest("/channels", channels::router())
+        .nest("/fx", fx::router())
         .nest("/groups", groups::router())
+        .nest("/holidays", holidays::router())
         .nest("/models", models::router().merge(route_targets::router()))
+        .nest("/models/prices", prices::router())
         .nest("/prices", prices::router())
         .nest("/providers", providers::router())
         .nest("/recharge-orders", recharge::router())
@@ -73,6 +81,7 @@ pub fn router() -> Router<AppState> {
         )
         .nest("/config", config_revisions::router())
         .nest("/settings", settings::router())
+        .nest("/usage-mappings", usage_mappings::router())
         .nest("/usage", usage::router())
         .nest("/users", users::router())
         .nest("/wallets", wallets::router())

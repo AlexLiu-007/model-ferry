@@ -3,7 +3,7 @@ import { App, Form, Input, Modal, Typography } from 'antd';
 import { adjustWallet } from '../../api/recharge';
 import type { WalletRecord } from '../../api/wallets';
 import { showApiError } from '../../app/feedback';
-import { formatCents, parseYuanToCents } from '../../utils/money';
+import { formatMicroCny, parseYuanToMicroCny } from '../../utils/money';
 
 const { Text } = Typography;
 
@@ -30,13 +30,13 @@ export function AdjustWalletModal({
 
   const mutation = useMutation({
     mutationFn: async (values: AdjustFormValues) => {
-      const cents = parseYuanToCents(values.amountText);
-      if (cents === null || cents === 0 || !wallet) {
+      const micro = parseYuanToMicroCny(values.amountText);
+      if (micro === null || micro === 0 || !wallet) {
         throw new Error('调账参数无效');
       }
       const key = values.idempotencyKey?.trim();
       return adjustWallet(wallet.tenant_id, {
-        amount: cents,
+        amount: micro,
         reason: values.reason.trim(),
         ...(key ? { idempotency_key: key } : {})
       });
@@ -53,7 +53,7 @@ export function AdjustWalletModal({
       const result = await mutation.mutateAsync(values);
       notification.success({
         message: '调账成功',
-        description: `当前余额 ${formatCents(result.wallet.balance)} 元`
+        description: `当前余额 ${formatMicroCny(result.wallet.balance)} 元`
       });
       await queryClient.invalidateQueries({ queryKey: ['wallets'] });
       if (wallet) {
@@ -68,13 +68,13 @@ export function AdjustWalletModal({
   };
 
   const validateAmount = (_: unknown, value: string | undefined) => {
-    const cents = parseYuanToCents(value ?? '');
-    if (cents === null) {
+    const micro = parseYuanToMicroCny(value ?? '');
+    if (micro === null) {
       return Promise.reject(
         new Error('请输入合法金额，最多两位小数，可带负号')
       );
     }
-    if (cents === 0) {
+    if (micro === 0) {
       return Promise.reject(new Error('调账金额不能为 0'));
     }
     return Promise.resolve();
@@ -115,14 +115,14 @@ export function AdjustWalletModal({
       >
         {wallet && (
           <Text type="secondary">
-            当前余额：{formatCents(wallet.balance)} 元
+            当前余额：{formatMicroCny(wallet.balance)} 元
           </Text>
         )}
         <Form.Item
           label="调账金额（元）"
           name="amountText"
           rules={[{ required: true, validator: validateAmount }]}
-          extra="正数增加余额，负数扣减余额，最多两位小数"
+          extra="正数增加余额，负数扣减余额，最多两位小数，最小单位 0.01 元"
         >
           <Input
             placeholder="例如 100.00 或 -50.00"

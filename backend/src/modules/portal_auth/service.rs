@@ -201,6 +201,7 @@ impl PortalAuthService {
             contact_email,
             contact_phone,
             "",
+            None,
         )
         .await
         .map_err(PortalError::from)?;

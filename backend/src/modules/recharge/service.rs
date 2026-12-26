@@ -517,6 +517,8 @@ impl RechargeService {
                 kind: entry.kind,
                 amount: entry.amount,
                 balance_after: entry.balance_after,
+                frozen_delta: entry.frozen_delta,
+                frozen_after: entry.frozen_after,
                 idempotency_key: entry.idempotency_key,
             },
         })

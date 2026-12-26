@@ -27,9 +27,14 @@ export const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 
 export const MODEL_NAME_PATTERN = /^[A-Za-z0-9._:/-]+$/;
 
-export const PRICE_UNIT_HELPER = '1000000 = 1 单位/百万 token';
+export const PRICE_UNIT_HELPER =
+  '价格统一以定价币种 micro 整数输入（1 单位 = 1,000,000 micro，按 per_units 计价）';
 
-export const MAX_PRICE_VALUE = 1_000_000_000_000;
+export const MAX_PRICE_VALUE = 1_000_000_000_000_000;
+
+export const MAX_PER_UNITS = 1_000_000_000;
+
+export const MAX_MARKUP_BP = 100_000;
 
 export const MULTIPLIER_MIN = 0.0001;
 

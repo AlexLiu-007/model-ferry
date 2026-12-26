@@ -49,7 +49,7 @@ const tenant = {
   contact_email: null,
   contact_phone: null,
   remark: '',
-  balance: 100000,
+  balance: 1_000_000_000,
   created_at: '2026-12-24T01:00:00Z',
   updated_at: '2026-12-24T01:00:00Z'
 };
@@ -58,7 +58,7 @@ const order = {
   id: 'order-1',
   tenant_id: 'tenant-1',
   tenant_name: 'Acme',
-  amount: 100000,
+  amount: 1_000_000_000,
   currency: 'CNY',
   transfer_ref: 'TR-001',
   remark: '对公转账',
@@ -102,7 +102,7 @@ it('充值审核通过发送 JSON 对象，驳回备注必填', async () => {
       approveBodies.push(String(init?.body));
       return jsonResponse({
         order: { ...order, status: 'approved', reviewed_at: '2026-12-24T02:00:00Z' },
-        wallet: { balance: 100000, version: 1 }
+        wallet: { balance: 1_000_000_000, version: 1 }
       });
     }
     if (url === '/api/admin/v1/recharge-orders/order-1/reject' && method === 'POST') {
@@ -180,7 +180,7 @@ it('调账弹窗校验金额非零与原因必填并提交负向金额', async (
             id: 'wallet-1',
             tenant_id: 'tenant-1',
             tenant_name: 'Acme',
-            balance: 100000,
+            balance: 1_000_000_000,
             frozen: 0,
             credit_limit: 0,
             currency: 'CNY',
@@ -200,12 +200,12 @@ it('调账弹窗校验金额非零与原因必填并提交负向金额', async (
     ) {
       adjustBodies.push(JSON.parse(String(init?.body)));
       return jsonResponse({
-        wallet: { balance: 98766, version: 2 },
+        wallet: { balance: 987_660_000, version: 2 },
         ledger: {
           id: 'ledger-1',
           kind: 'adjust',
-          amount: -1234,
-          balance_after: 98766,
+          amount: -12_340_000,
+          balance_after: 987_660_000,
           idempotency_key: 'adjust-abc'
         }
       });
@@ -246,7 +246,7 @@ it('调账弹窗校验金额非零与原因必填并提交负向金额', async (
   await user.clear(screen.getByLabelText('幂等键'));
   fireEvent.click(screen.getByRole('button', { name: '确认调账' }));
   await waitFor(() => expect(adjustBodies).toHaveLength(1));
-  expect(adjustBodies[0]).toEqual({ amount: -1234, reason: '冲正' });
+  expect(adjustBodies[0]).toEqual({ amount: -12_340_000, reason: '冲正' });
   expect(
     await screen.findByText('当前余额 987.66 元')
   ).toBeInTheDocument();
