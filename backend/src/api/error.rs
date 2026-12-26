@@ -100,6 +100,14 @@ impl ApiError {
         Self::new(StatusCode::CONFLICT, "conflict", "conflict")
     }
 
+    pub fn model_version_required() -> Self {
+        Self::new(
+            StatusCode::CONFLICT,
+            "model_version_required",
+            "该模型暂无版本，请先在版本管理中创建版本",
+        )
+    }
+
     pub fn provider_not_found() -> Self {
         Self::new(
             StatusCode::BAD_REQUEST,

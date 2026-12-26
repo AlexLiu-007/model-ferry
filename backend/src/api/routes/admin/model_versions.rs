@@ -122,3 +122,29 @@ async fn update(
         Err(error) => error.into_response(&request_id.0),
     }
 }
+
+async fn delete_version(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    Extension(client_ip): Extension<ClientIp>,
+    admin: AdminAuth,
+    path: Result<Path<(Uuid, Uuid)>, PathRejection>,
+) -> Response {
+    let Ok(Path((alias_id, version_id))) = path else {
+        return DomainError::InvalidRequest.into_response(&request_id.0);
+    };
+    let service = ModelVersionsService::new(&state);
+    match service
+        .delete(
+            admin.0.user.id,
+            alias_id,
+            version_id,
+            &request_id.0,
+            client_ip.0,
+        )
+        .await
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
+}

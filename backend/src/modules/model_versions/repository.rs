@@ -166,6 +166,31 @@ pub async fn active_version_id(
         .await
 }
 
+pub async fn count_versions(
+    connection: &mut PgConnection,
+    alias_id: Uuid,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT count(*) FROM model_versions WHERE alias_id = $1")
+        .bind(alias_id)
+        .fetch_one(connection)
+        .await
+}
+
+/// 剩余版本中 `created_at` 最新的一条（同时间按 id 降序）用于删除生效版本后的自动切换。
+pub async fn latest_remaining_version(
+    connection: &mut PgConnection,
+    alias_id: Uuid,
+) -> Result<Option<VersionRow>, sqlx::Error> {
+    sqlx::query_as::<_, VersionRow>(
+        "SELECT id, alias_id, version, description, status, activated_at \
+         FROM model_versions WHERE alias_id = $1 \
+         ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .bind(alias_id)
+    .fetch_optional(connection)
+    .await
+}
+
 /// 解析目标版本：显式指定时校验属于该别名；缺省取该别名的 active 版本（无 active 返回 None）。
 pub async fn resolve_version_id(
     connection: &mut PgConnection,
@@ -373,4 +398,47 @@ pub async fn delete_versions_for_alias(
         .execute(connection)
         .await?;
     Ok(())
+}
+
+pub async fn delete_route_targets_for_version(
+    connection: &mut PgConnection,
+    version_id: Uuid,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query("DELETE FROM route_targets WHERE version_id = $1")
+        .bind(version_id)
+        .execute(connection)
+        .await?;
+    Ok(result.rows_affected())
+}
+
+/// 先删除该版本价格下的明细行，再删除价格行（model_price_items 外键亦为 ON DELETE CASCADE）。
+pub async fn delete_price_for_version(
+    connection: &mut PgConnection,
+    version_id: Uuid,
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        "DELETE FROM model_price_items \
+         WHERE price_id IN (SELECT id FROM model_prices WHERE version_id = $1)",
+    )
+    .bind(version_id)
+    .execute(&mut *connection)
+    .await?;
+    let result = sqlx::query("DELETE FROM model_prices WHERE version_id = $1")
+        .bind(version_id)
+        .execute(connection)
+        .await?;
+    Ok(result.rows_affected())
+}
+
+pub async fn delete_version(
+    connection: &mut PgConnection,
+    alias_id: Uuid,
+    version_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("DELETE FROM model_versions WHERE alias_id = $1 AND id = $2")
+        .bind(alias_id)
+        .bind(version_id)
+        .execute(connection)
+        .await?;
+    Ok(result.rows_affected() == 1)
 }

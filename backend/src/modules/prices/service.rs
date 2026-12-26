@@ -169,14 +169,18 @@ impl PricesService {
         {
             return Err(DomainError::InvalidRequest);
         }
-        let version_id = version_repository::resolve_version_id(
+        let version_id = match version_repository::resolve_version_id(
             &mut transaction,
             request.alias_id,
             request.version_id,
         )
         .await
         .map_err(DomainError::internal)?
-        .ok_or(DomainError::NotFound)?;
+        {
+            Some(version_id) => version_id,
+            None if request.version_id.is_some() => return Err(DomainError::NotFound),
+            None => return Err(DomainError::ModelVersionRequired),
+        };
         ensure_items_exist(&mut transaction, &items).await?;
         if repository::price_exists_for_version(&mut transaction, version_id)
             .await
