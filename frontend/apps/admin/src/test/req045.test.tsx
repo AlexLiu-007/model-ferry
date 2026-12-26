@@ -271,11 +271,7 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
   ).toBeInTheDocument();
 
   const tabs = await screen.findAllByRole('tab');
-  expect(tabs.map((tab) => tab.textContent)).toEqual([
-    '模型别名',
-    '用量映射',
-    '分组'
-  ]);
+  expect(tabs.map((tab) => tab.textContent)).toEqual(['模型别名', '分组']);
   expect(screen.queryByRole('tab', { name: '路由目标' })).not.toBeInTheDocument();
   expect(screen.queryByRole('tab', { name: '价格' })).not.toBeInTheDocument();
 
@@ -864,7 +860,7 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
   expect(modelsListFetches).toBeGreaterThan(1);
 }, 60000);
 
-it('计费项映射抽屉展示 20 协议并支持新增、校验、编辑、删除', async () => {
+it('计费项映射抽屉展示 7 个标准协议并支持新增、校验、编辑、删除', async () => {
   const postBodies: unknown[] = [];
   const patchBodies: unknown[] = [];
   const deleteUrls: string[] = [];
@@ -981,9 +977,33 @@ it('计费项映射抽屉展示 20 协议并支持新增、校验、编辑、删
   expect(drawer).not.toBeNull();
   const drawerView = within(drawer);
   await drawerView.findByText('usage.prompt_tokens');
-  expect(drawerView.getAllByText('未映射').length).toBeGreaterThanOrEqual(18);
+  expect(drawerView.getAllByText('未映射').length).toBe(6);
   const protocolRows = drawer.querySelectorAll('.ant-table-tbody tr.ant-table-row');
-  expect(protocolRows.length).toBe(20);
+  expect(protocolRows.length).toBe(7);
+  expect(
+    Array.from(protocolRows).map((row) => row.querySelector('span')?.textContent)
+  ).toEqual([
+    'OpenAI Chat',
+    'OpenAI Responses',
+    'Anthropic Messages',
+    'Gemini generateContent',
+    'AWS Bedrock Converse',
+    'OpenAI Images',
+    'OpenAI Audio'
+  ]);
+  for (const vendorLabel of [
+    'DeepSeek Chat',
+    'Kimi Chat',
+    'Qwen DashScope',
+    '火山方舟 Chat',
+    '智谱 GLM',
+    'MiniMax Chat',
+    'OpenRouter',
+    'xAI Grok',
+    'OpenAI Realtime'
+  ]) {
+    expect(screen.queryByText(vendorLabel)).not.toBeInTheDocument();
+  }
 
   const responsesRow = screen.getByText('OpenAI Responses').closest('tr');
   if (!responsesRow) {

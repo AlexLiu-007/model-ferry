@@ -29,9 +29,11 @@ import {
 } from '../../api/usageMappings';
 import { describeApiError, showApiError } from '../../app/feedback';
 import { useAuth } from '../../auth/useAuth';
-import { PROTOCOL_OPTIONS, protocolLabel } from '../../utils/protocols';
+import {
+  STANDARD_MAPPING_PROTOCOL_OPTIONS,
+  protocolLabel
+} from '../../utils/protocols';
 import { STATUS_LABELS, STATUS_OPTIONS } from '../models/constants';
-import { parseMappingConfigText } from '../models/UsageMappingFormModal';
 
 interface BillingItemMappingDrawerProps {
   item: BillingItemSummary | null;
@@ -56,6 +58,38 @@ function formatConfigText(config: unknown): string {
   return JSON.stringify(config ?? {}, null, 2);
 }
 
+function parseMappingConfigText(
+  text: string
+): { ok: true; value: unknown } | { ok: false; message: string } {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return { ok: false, message: '请输入映射配置' };
+  }
+  if (trimmed.startsWith('{') || trimmed.startsWith('"')) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (typeof parsed === 'string') {
+        return parsed.trim()
+          ? { ok: true, value: parsed.trim() }
+          : { ok: false, message: '简写路径不能为空' };
+      }
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return { ok: true, value: parsed };
+      }
+      return { ok: false, message: '映射配置需为 JSON 对象或路径字符串' };
+    } catch {
+      return { ok: false, message: '映射配置 JSON 格式不正确' };
+    }
+  }
+  if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(trimmed)) {
+    return {
+      ok: false,
+      message: '简写路径格式不正确（如 usage.generated_images）'
+    };
+  }
+  return { ok: true, value: trimmed };
+}
+
 function summarizeConfig(config: unknown): string {
   const text =
     typeof config === 'string' ? config : JSON.stringify(config ?? {});
@@ -67,7 +101,6 @@ function ProtocolMappingFormModal({
   record,
   itemCode,
   protocols,
-  usedProtocolCodes,
   submitting,
   onCancel,
   onSubmit
@@ -76,7 +109,6 @@ function ProtocolMappingFormModal({
   record: UsageMappingSummary | null;
   itemCode: string;
   protocols: ProtocolRow[];
-  usedProtocolCodes: Set<string>;
   submitting: boolean;
   onCancel: () => void;
   onSubmit: (values: MappingFormValues, config: unknown) => Promise<void>;
@@ -95,17 +127,10 @@ function ProtocolMappingFormModal({
     });
   }, [form, open, record]);
 
-  const protocolOptions = protocols
-    .filter(
-      (protocol) =>
-        record === null ||
-        protocol.code === record.protocol_code ||
-        !usedProtocolCodes.has(protocol.code)
-    )
-    .map((protocol) => ({
-      label: `${protocol.label}（${protocol.code}）`,
-      value: protocol.code
-    }));
+  const protocolOptions = protocols.map((protocol) => ({
+    label: `${protocol.label}（${protocol.code}）`,
+    value: protocol.code
+  }));
 
   return (
     <Modal
@@ -209,11 +234,6 @@ export function BillingItemMappingDrawer({
   const mappings = listQuery.data?.items ?? [];
   const protocolMappings = mappings.filter((mapping) => mapping.alias_id === null);
   const aliasMappings = mappings.filter((mapping) => mapping.alias_id !== null);
-  const usedProtocolCodes = new Set(
-    protocolMappings
-      .map((mapping) => mapping.protocol_code)
-      .filter((code): code is string => Boolean(code))
-  );
 
   const templateByCode = new Map(
     (templatesQuery.data?.protocols ?? []).map((template) => [
@@ -221,21 +241,15 @@ export function BillingItemMappingDrawer({
       template
     ])
   );
-  const protocols: ProtocolRow[] = PROTOCOL_OPTIONS.map((option) => {
-    const template = templateByCode.get(option.value);
-    return {
-      code: option.value,
-      label: template?.label ?? option.label
-    };
-  });
-  for (const template of templatesQuery.data?.protocols ?? []) {
-    if (!protocols.some((protocol) => protocol.code === template.protocol_code)) {
-      protocols.push({
-        code: template.protocol_code,
-        label: template.label ?? protocolLabel(template.protocol_code)
-      });
+  const protocols: ProtocolRow[] = STANDARD_MAPPING_PROTOCOL_OPTIONS.map(
+    (option) => {
+      const template = templateByCode.get(option.value);
+      return {
+        code: option.value,
+        label: template?.label ?? option.label
+      };
     }
-  }
+  );
 
   const saveMutation = useMutation({
     mutationFn: ({
@@ -511,7 +525,6 @@ export function BillingItemMappingDrawer({
         record={editing}
         itemCode={itemCode}
         protocols={protocols}
-        usedProtocolCodes={usedProtocolCodes}
         submitting={saveMutation.isPending}
         onCancel={() => {
           setFormOpen(false);
