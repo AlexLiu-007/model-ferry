@@ -14,7 +14,6 @@ import {
 import { useState } from 'react';
 import { listBillingItems } from '../../api/billingItems';
 import { listModelAliases } from '../../api/models';
-import { listProviders } from '../../api/providers';
 import {
   applyUsageMappingTemplate,
   deleteUsageMapping,
@@ -26,6 +25,7 @@ import {
   type UsageMappingSummary
 } from '../../api/usageMappings';
 import { describeApiError, showApiError } from '../../app/feedback';
+import { PROTOCOL_OPTIONS } from '../../utils/protocols';
 import {
   ApplyTemplateModal,
   type ApplyTemplateFormValues
@@ -36,7 +36,7 @@ import {
 } from './UsageMappingFormModal';
 import { PAGE_SIZE_OPTIONS, STATUS_LABELS } from './constants';
 
-type MappingScope = 'provider' | 'alias';
+type MappingScope = 'protocol' | 'alias';
 
 const describeConfig = (config: unknown): string => {
   if (typeof config === 'string') {
@@ -49,7 +49,7 @@ const describeConfig = (config: unknown): string => {
 export function UsageMappingsTab() {
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
-  const [scope, setScope] = useState<MappingScope>('provider');
+  const [scope, setScope] = useState<MappingScope>('protocol');
   const [scopeId, setScopeId] = useState<string | undefined>(undefined);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -57,10 +57,6 @@ export function UsageMappingsTab() {
   const [editing, setEditing] = useState<UsageMappingSummary | null>(null);
   const [templateOpen, setTemplateOpen] = useState(false);
 
-  const providersQuery = useQuery({
-    queryKey: ['providers', 'options'],
-    queryFn: () => listProviders({ page: 1, pageSize: 100 })
-  });
   const aliasesQuery = useQuery({
     queryKey: ['model-aliases', 'options'],
     queryFn: () => listModelAliases({ page: 1, pageSize: 100 })
@@ -74,13 +70,15 @@ export function UsageMappingsTab() {
     queryFn: getUsageMappingTemplates
   });
 
+  const templates = templatesQuery.data?.protocols ?? [];
+
   const listQuery = useQuery({
     queryKey: ['usage-mappings', scope, scopeId, page, pageSize],
     queryFn: () =>
       listUsageMappings({
         page,
         pageSize,
-        providerId: scope === 'provider' ? scopeId : undefined,
+        protocolCode: scope === 'protocol' ? scopeId : undefined,
         aliasId: scope === 'alias' ? scopeId : undefined
       }),
     enabled: Boolean(scopeId)
@@ -103,8 +101,8 @@ export function UsageMappingsTab() {
         });
       }
       return upsertUsageMapping({
-        ...(scope === 'provider'
-          ? { provider_id: scopeId }
+        ...(scope === 'protocol'
+          ? { protocol_code: scopeId }
           : { alias_id: scopeId }),
         item_code: values.item_code,
         config,
@@ -120,10 +118,10 @@ export function UsageMappingsTab() {
   const applyMutation = useMutation({
     mutationFn: (values: ApplyTemplateFormValues) =>
       applyUsageMappingTemplate({
-        provider_code: values.provider_code,
-        ...(values.scope === 'provider'
-          ? { provider_id: values.scope_id }
-          : { alias_id: values.scope_id })
+        protocol_code: values.protocol_code,
+        ...(values.scope === 'alias' && values.scope_id
+          ? { alias_id: values.scope_id }
+          : {})
       })
   });
 
@@ -168,11 +166,12 @@ export function UsageMappingsTab() {
       const count = result.applied ?? result.count ?? 0;
       notification.success({ message: `已应用内置模板（${count} 条映射）` });
       setTemplateOpen(false);
-      if (values.scope === scope) {
+      if (values.scope === 'alias' && values.scope_id) {
+        setScope('alias');
         setScopeId(values.scope_id);
       } else {
-        setScope(values.scope);
-        setScopeId(values.scope_id);
+        setScope('protocol');
+        setScopeId(values.protocol_code);
       }
       setPage(1);
       await invalidate();
@@ -237,14 +236,10 @@ export function UsageMappingsTab() {
     }
   ];
 
-  const providers = providersQuery.data?.items ?? [];
   const aliases = aliasesQuery.data?.items ?? [];
   const scopeOptions =
-    scope === 'provider'
-      ? providers.map((provider) => ({
-          label: `${provider.name}（${provider.code}）`,
-          value: provider.id
-        }))
+    scope === 'protocol'
+      ? PROTOCOL_OPTIONS
       : aliases.map((alias) => ({
           label: alias.name,
           value: alias.id
@@ -260,7 +255,7 @@ export function UsageMappingsTab() {
         type="info"
         showIcon
         message="什么是用量字段映射？"
-        description="上游模型返回的 usage 字段各家不同。这里配置「平台计费项 ← 上游 usage / 请求 / 响应字段」的对应关系：网关（及价格试算）按此从上游原始 usage JSON 取数量 × 单价计费。例：OpenAI 文本输入 = prompt_tokens − prompt_tokens_details.cached_tokens；Seedream 输出图片数 = usage.generated_images。未配置/字段缺失的计费项按 0 处理并标记 mapping_miss。"
+        description="上游模型返回的 usage 字段各家不同（且因协议而异）。这里配置「平台计费项 ← 上游 usage / 请求 / 响应字段」的对应关系：协议模板定义某协议（如 openai_chat、anthropic_messages）通用的 usage 字段映射，供该协议下全部模型复用；模型别名覆盖仅用于单个模型的特殊字段差异，解析优先级为模型别名覆盖 > 协议模板。网关（及价格试算）按上游协议选模板，从上游原始 usage JSON 取数量 × 单价计费。例：OpenAI Chat 文本输入 = prompt_tokens − prompt_tokens_details.cached_tokens；Seedream 输出图片数 = usage.generated_images。未配置/字段缺失的计费项按 0 处理并标记 mapping_miss。"
         style={{ marginBottom: 12 }}
       />
       <div className="admin-users-toolbar">
@@ -274,8 +269,8 @@ export function UsageMappingsTab() {
             setPage(1);
           }}
           options={[
-            { label: '供应商', value: 'provider' },
-            { label: '模型别名', value: 'alias' }
+            { label: '协议模板', value: 'protocol' },
+            { label: '模型别名覆盖', value: 'alias' }
           ]}
         />
         <Select
@@ -283,7 +278,9 @@ export function UsageMappingsTab() {
           showSearch
           optionFilterProp="label"
           value={scopeId}
-          placeholder={scope === 'provider' ? '选择供应商' : '选择模型别名'}
+          placeholder={
+            scope === 'protocol' ? '选择协议模板' : '选择模型别名'
+          }
           aria-label="映射作用域对象"
           style={{ width: 260 }}
           options={scopeOptions}
@@ -303,7 +300,7 @@ export function UsageMappingsTab() {
           新增字段映射
         </Button>
         <Button
-          disabled={templatesQuery.data?.templates.length === 0}
+          disabled={templates.length === 0}
           onClick={() => setTemplateOpen(true)}
         >
           应用内置模板
@@ -324,7 +321,7 @@ export function UsageMappingsTab() {
         dataSource={scopeId ? listQuery.data?.items ?? [] : []}
         loading={Boolean(scopeId) && listQuery.isFetching}
         locale={{
-          emptyText: scopeId ? '暂无用量字段映射' : '请选择供应商或模型别名'
+          emptyText: scopeId ? '暂无用量字段映射' : '请选择协议或模型别名'
         }}
         pagination={{
           current: page,
@@ -356,8 +353,7 @@ export function UsageMappingsTab() {
       />
       <ApplyTemplateModal
         open={templateOpen}
-        templates={templatesQuery.data?.templates ?? []}
-        providers={providers}
+        templates={templates}
         aliases={aliases}
         submitting={applyMutation.isPending}
         onCancel={() => setTemplateOpen(false)}

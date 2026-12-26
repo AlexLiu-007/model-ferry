@@ -48,17 +48,11 @@ async fn list(
     let Some(page_size) = parse_i64(query.page_size.as_deref(), 20) else {
         return invalid();
     };
-    let Ok(provider_id) = parse_optional_uuid(query.provider_id.as_deref()) else {
-        return invalid();
-    };
     let Ok(alias_id) = parse_optional_uuid(query.alias_id.as_deref()) else {
         return invalid();
     };
     let service = UsageMappingsService::new(&state);
-    match service
-        .list(query, provider_id, alias_id, page, page_size)
-        .await
-    {
+    match service.list(query, alias_id, page, page_size).await {
         Ok(response) => Json(response).into_response(),
         Err(error) => error.into_response(&request_id.0),
     }

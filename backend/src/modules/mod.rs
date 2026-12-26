@@ -20,6 +20,7 @@ pub mod mail;
 pub mod models;
 pub mod portal_auth;
 pub mod prices;
+pub mod protocols;
 pub mod providers;
 pub mod recharge;
 pub mod route_targets;

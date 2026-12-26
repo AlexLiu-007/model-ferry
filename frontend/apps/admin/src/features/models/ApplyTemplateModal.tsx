@@ -1,31 +1,27 @@
 import { Form, Modal, Radio, Select } from 'antd';
 import { useEffect } from 'react';
 import type { ModelAliasSummary } from '../../api/models';
-import type { ProviderSummary } from '../../api/providers';
 import type { UsageMappingTemplate } from '../../api/usageMappings';
+import { protocolLabel } from '../../utils/protocols';
 
 export interface ApplyTemplateFormValues {
-  provider_code: string;
-  scope: 'provider' | 'alias';
-  scope_id: string;
+  protocol_code: string;
+  scope: 'protocol' | 'alias';
+  scope_id?: string;
 }
 
 interface ApplyTemplateModalProps {
   open: boolean;
   templates: UsageMappingTemplate[];
-  providers: ProviderSummary[];
   aliases: ModelAliasSummary[];
   submitting: boolean;
   onCancel: () => void;
-  onSubmit: (
-    values: ApplyTemplateFormValues
-  ) => Promise<void>;
+  onSubmit: (values: ApplyTemplateFormValues) => Promise<void>;
 }
 
 export function ApplyTemplateModal({
   open,
   templates,
-  providers,
   aliases,
   submitting,
   onCancel,
@@ -33,15 +29,15 @@ export function ApplyTemplateModal({
 }: ApplyTemplateModalProps) {
   const [form] = Form.useForm<ApplyTemplateFormValues>();
   const watchedScope = Form.useWatch('scope', form);
-  const scope: 'provider' | 'alias' =
-    watchedScope === 'alias' ? 'alias' : 'provider';
+  const scope: 'protocol' | 'alias' =
+    watchedScope === 'alias' ? 'alias' : 'protocol';
 
   useEffect(() => {
     if (!open) {
       return;
     }
     form.resetFields();
-    form.setFieldsValue({ scope: 'provider' });
+    form.setFieldsValue({ scope: 'protocol' });
   }, [form, open]);
 
   return (
@@ -60,26 +56,24 @@ export function ApplyTemplateModal({
         layout="vertical"
         preserve={false}
         requiredMark={false}
-        initialValues={{ scope: 'provider' }}
+        initialValues={{ scope: 'protocol' }}
         onFinish={(values) => {
           void onSubmit(values);
         }}
       >
         <Form.Item
-          label="供应商协议模板"
-          name="provider_code"
-          rules={[{ required: true, message: '请选择模板协议' }]}
+          label="协议模板"
+          name="protocol_code"
+          rules={[{ required: true, message: '请选择协议模板' }]}
         >
           <Select
             showSearch
             optionFilterProp="label"
             aria-label="模板协议"
-            placeholder="选择内置模板"
+            placeholder="选择内置协议模板"
             options={templates.map((template) => ({
-              label: template.provider_name
-                ? `${template.provider_code}（${template.provider_name}，${template.items.length} 项）`
-                : `${template.provider_code}（${template.items.length} 项）`,
-              value: template.provider_code
+              label: `${template.label ?? protocolLabel(template.protocol_code)}（${template.protocol_code}，${template.items.length} 项）`,
+              value: template.protocol_code
             }))}
           />
         </Form.Item>
@@ -88,34 +82,29 @@ export function ApplyTemplateModal({
             aria-label="模板作用域"
             onChange={() => form.setFieldValue('scope_id', undefined)}
             options={[
-              { label: '供应商', value: 'provider' },
-              { label: '模型别名', value: 'alias' }
+              { label: '协议模板', value: 'protocol' },
+              { label: '模型别名覆盖', value: 'alias' }
             ]}
           />
         </Form.Item>
-        <Form.Item
-          label={scope === 'provider' ? '目标供应商' : '目标模型别名'}
-          name="scope_id"
-          rules={[{ required: true, message: '请选择目标作用域对象' }]}
-        >
-          <Select
-            showSearch
-            optionFilterProp="label"
-            aria-label="模板目标对象"
-            placeholder={scope === 'provider' ? '选择供应商' : '选择模型别名'}
-            options={
-              scope === 'provider'
-                ? providers.map((provider) => ({
-                    label: `${provider.name}（${provider.code}）`,
-                    value: provider.id
-                  }))
-                : aliases.map((alias) => ({
-                    label: alias.name,
-                    value: alias.id
-                  }))
-            }
-          />
-        </Form.Item>
+        {scope === 'alias' && (
+          <Form.Item
+            label="目标模型别名"
+            name="scope_id"
+            rules={[{ required: true, message: '请选择目标模型别名' }]}
+          >
+            <Select
+              showSearch
+              optionFilterProp="label"
+              aria-label="模板目标对象"
+              placeholder="选择模型别名"
+              options={aliases.map((alias) => ({
+                label: alias.name,
+                value: alias.id
+              }))}
+            />
+          </Form.Item>
+        )}
       </Form>
     </Modal>
   );

@@ -130,9 +130,9 @@ it('portal 用量页展示 KPI、请求行与按 Key 账单空态', async () => 
 
   renderPortal('/usage');
   expect(
-    await screen.findByRole('heading', { name: '用量与账单' })
+    await screen.findByRole('heading', { name: '仪表盘' })
   ).toBeInTheDocument();
-  expect(screen.getAllByText('用量与账单').length).toBeGreaterThanOrEqual(2);
+  expect(screen.getAllByText('仪表盘').length).toBeGreaterThanOrEqual(2);
   expect(await screen.findByText('12')).toBeInTheDocument();
   expect(screen.getByText('3,456')).toBeInTheDocument();
   expect(screen.getByText('1.5')).toBeInTheDocument();

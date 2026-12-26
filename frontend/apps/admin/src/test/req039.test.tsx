@@ -318,6 +318,7 @@ it('渠道表单无供应商选择，默认 Bearer 认证配置并随创建提�
   expect(createBodies[0]).toEqual({
     name: 'new-channel',
     base_url: 'https://new.example.com/v1',
+    protocol_base_urls: {},
     weight: 1,
     status: 'active',
     remark: '',
@@ -470,7 +471,12 @@ it('路由目标渠道下拉列出全部 active 渠道且不显示供应商', as
   expect(
     screen.queryByTitle('channel-disabled（disabled.example.com）')
   ).not.toBeInTheDocument();
-  expect(screen.queryByTitle(/openai|anthropic/i)).not.toBeInTheDocument();
+  const providerOptions = Array.from(
+    document.querySelectorAll('.ant-select-item-option')
+  ).filter((element) =>
+    /openai|anthropic/i.test(element.getAttribute('title') ?? '')
+  );
+  expect(providerOptions).toHaveLength(0);
   fireEvent.click(screen.getByTitle('channel-b（b.example.com）'));
   fireEvent.click(screen.getByRole('button', { name: /^创\s*建$/ }));
 
@@ -481,7 +487,8 @@ it('路由目标渠道下拉列出全部 active 渠道且不显示供应商', as
     priority: 100,
     weight: 1,
     transform: 'passthrough',
-    capabilities: []
+    capabilities: [],
+    protocols: ['openai_chat']
   });
 }, 60000);
 

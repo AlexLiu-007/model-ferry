@@ -30,7 +30,7 @@ export function UsagePage() {
 
   return (
     <PageContainer
-      title="用量与账单"
+      title="仪表盘"
       subtitle="查看当前可见的请求明细与按 Key 汇总的账单"
     >
       <Card className="portal-card portal-usage-card" title="近 7 天用量">

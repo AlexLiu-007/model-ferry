@@ -22,6 +22,7 @@ import {
   type RouteTargetTransform
 } from '../../api/route-targets';
 import { describeApiError, showApiError } from '../../app/feedback';
+import { protocolLabel } from '../../utils/protocols';
 import {
   RouteTargetFormModal,
   type RouteTargetFormValues
@@ -69,7 +70,8 @@ export function RouteTargetsDrawer({
         priority: values.priority,
         weight: values.weight,
         transform: values.transform,
-        capabilities: (values.capabilities ?? []).map((item) => item.trim())
+        capabilities: (values.capabilities ?? []).map((item) => item.trim()),
+        protocols: values.protocols
       };
       return record
         ? updateRouteTarget(aliasId, record.id, input)
@@ -121,6 +123,23 @@ export function RouteTargetsDrawer({
 
   const columns: TableProps<RouteTargetSummary>['columns'] = [
     { title: '渠道', dataIndex: 'channel_name', key: 'channel_name' },
+    {
+      title: '协议',
+      dataIndex: 'protocols',
+      key: 'protocols',
+      render: (value: string[] | undefined) =>
+        !value || value.length === 0 ? (
+          '—'
+        ) : (
+          <Space size={[4, 4]} wrap>
+            {value.map((code) => (
+              <Tag key={code} title={code}>
+                {protocolLabel(code)}
+              </Tag>
+            ))}
+          </Space>
+        )
+    },
     {
       title: '供应商',
       dataIndex: 'provider_code',

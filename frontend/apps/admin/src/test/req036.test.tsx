@@ -10,7 +10,6 @@ import { expect, it, vi } from 'vitest';
 import type { BillingPreviewResponse } from '../api/billing';
 import type { ModelAliasSummary } from '../api/models';
 import type { ModelPriceSummary } from '../api/prices';
-import type { ProviderSummary } from '../api/providers';
 import { MemoryRouter } from 'react-router-dom';
 import { AppProviders, createAppQueryClient } from '../app/providers';
 import { AppRoutes } from '../app/router';
@@ -77,17 +76,8 @@ const price: ModelPriceSummary = {
   updated_at: '2026-12-25T01:00:00Z'
 };
 
-const provider: ProviderSummary = {
-  id: 'provider-1',
-  code: 'openai',
-  name: 'OpenAI',
-  status: 'active',
-  remark: '',
-  created_at: '2026-12-25T01:00:00Z',
-  updated_at: '2026-12-25T01:00:00Z'
-};
-
 const previewResponse: BillingPreviewResponse = {
+  protocol: 'anthropic_messages',
   charge: {
     alias_id: 'alias-1',
     pricing_currency: 'USD',
@@ -186,14 +176,6 @@ const stubApi = (options: {
       if (url.startsWith('/api/admin/v1/billing-items?')) {
         return jsonResponse({ items: [], total: 0, page: 1, page_size: 100 });
       }
-      if (url.startsWith('/api/admin/v1/providers?')) {
-        return jsonResponse({
-          items: [provider],
-          total: 1,
-          page: 1,
-          page_size: 100
-        });
-      }
       if (url === '/api/admin/v1/billing/preview' && method === 'POST') {
         const body = JSON.parse(String(init?.body));
         options.previewRequests.push(body);
@@ -243,7 +225,7 @@ it('价格 Tab 试算抽屉提交 usage 并展示明细、合计、汇率与档�
   fireEvent.change(within(dialog).getByLabelText('response JSON'), {
     target: { value: '{"width": 512}' }
   });
-  await chooseOption('试算供应商', 'OpenAI（openai）');
+  await chooseOption('试算协议', 'Anthropic Messages');
   fireEvent.change(within(dialog).getByLabelText('requested_at'), {
     target: { value: '2026-12-26T10:00:00+08:00' }
   });
@@ -266,10 +248,14 @@ it('价格 Tab 试算抽屉提交 usage 并展示明细、合计、汇率与档�
     usage: { prompt_tokens: 1000, completion_tokens: 500 },
     request: { stream: false },
     response: { width: 512 },
-    provider_id: 'provider-1',
+    protocol: 'anthropic_messages',
     requested_at: '2026-12-26T10:00:00+08:00',
     fx_override: { currency: 'USD', market_rate: 7.1, markup_bp: 200 }
   });
+  expect(previewRequests[0]).not.toHaveProperty('provider_id');
+  expect(
+    within(dialog).getByText('Anthropic Messages（anthropic_messages）')
+  ).toBeInTheDocument();
 
   const lineRow = (await within(dialog).findByText('text_input')).closest('tr');
   if (!lineRow) {

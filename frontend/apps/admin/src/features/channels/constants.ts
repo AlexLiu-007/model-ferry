@@ -23,6 +23,33 @@ export const AUTH_TYPE_OPTIONS: { label: string; value: AuthType }[] = [
   { label: 'API Key Header', value: 'api_key_header' }
 ];
 
+export interface ProtocolBaseUrlRow {
+  protocol_code?: string;
+  base_url?: string;
+}
+
+export const protocolBaseUrlsToRows = (
+  map?: Record<string, string> | null
+): ProtocolBaseUrlRow[] =>
+  Object.entries(map ?? {}).map(([protocol_code, base_url]) => ({
+    protocol_code,
+    base_url
+  }));
+
+export const rowsToProtocolBaseUrls = (
+  rows?: ProtocolBaseUrlRow[]
+): Record<string, string> => {
+  const result: Record<string, string> = {};
+  for (const row of rows ?? []) {
+    const code = String(row?.protocol_code ?? '').trim();
+    const url = String(row?.base_url ?? '').trim();
+    if (code && url) {
+      result[code] = url;
+    }
+  }
+  return result;
+};
+
 export interface AuthConfigFormValues {
   auth_type: AuthType;
   auth_header_name?: string | null;

@@ -23,7 +23,7 @@ pub struct BillingPreviewRequest {
     #[serde(default)]
     pub response: Option<Value>,
     #[serde(default)]
-    pub provider_id: Option<Uuid>,
+    pub protocol: Option<String>,
     #[serde(default)]
     pub requested_at: Option<DateTime<FixedOffset>>,
     #[serde(default)]
@@ -34,6 +34,7 @@ pub struct BillingPreviewRequest {
 
 #[derive(Debug, Serialize)]
 pub struct BillingPreviewResponse {
+    pub protocol: String,
     pub charge: Charge,
     pub level_key: String,
     pub schedule_rule_key: Option<String>,

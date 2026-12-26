@@ -19,6 +19,7 @@ export interface ChannelSummary {
   id: string;
   name: string;
   base_url: string;
+  protocol_base_urls: Record<string, string>;
   weight: number;
   status: ChannelStatus;
   remark: string;
@@ -45,6 +46,7 @@ export interface ChannelListParams {
 export interface CreateChannelInput {
   name: string;
   base_url: string;
+  protocol_base_urls?: Record<string, string>;
   weight?: number;
   status?: ChannelStatus;
   remark?: string;
@@ -55,6 +57,7 @@ export interface CreateChannelInput {
 export interface UpdateChannelInput {
   name?: string;
   base_url?: string;
+  protocol_base_urls?: Record<string, string>;
   weight?: number;
   status?: ChannelStatus;
   remark?: string;

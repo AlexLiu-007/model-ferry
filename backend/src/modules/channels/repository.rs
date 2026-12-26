@@ -11,6 +11,7 @@ pub struct ChannelSummary {
     pub id: Uuid,
     pub name: String,
     pub base_url: String,
+    pub protocol_base_urls: Value,
     pub weight: i32,
     pub status: String,
     pub remark: String,
@@ -25,6 +26,7 @@ struct ChannelRow {
     id: Uuid,
     name: String,
     base_url: String,
+    protocol_base_urls: Value,
     weight: i32,
     status: String,
     remark: String,
@@ -43,6 +45,7 @@ impl ChannelRow {
             id: self.id,
             name: self.name,
             base_url: self.base_url,
+            protocol_base_urls: self.protocol_base_urls,
             weight: self.weight,
             status: self.status,
             remark: self.remark,
@@ -62,6 +65,7 @@ impl ChannelRow {
 pub struct NewChannel<'a> {
     pub name: &'a str,
     pub base_url: &'a str,
+    pub protocol_base_urls: &'a Value,
     pub weight: i32,
     pub status: &'a str,
     pub remark: &'a str,
@@ -71,13 +75,15 @@ pub struct NewChannel<'a> {
 pub struct ChannelUpdate<'a> {
     pub name: Option<&'a str>,
     pub base_url: Option<&'a str>,
+    pub protocol_base_urls: Option<&'a Value>,
     pub weight: Option<i32>,
     pub status: Option<&'a str>,
     pub remark: Option<&'a str>,
     pub auth: Option<&'a AuthConfig>,
 }
 
-const SUMMARY_COLUMNS: &str = "c.id, c.name, c.base_url, c.weight, c.status, c.remark, \
+const SUMMARY_COLUMNS: &str =
+    "c.id, c.name, c.base_url, c.protocol_base_urls, c.weight, c.status, c.remark, \
      (SELECT count(*) FROM channel_keys k WHERE k.channel_id = c.id) AS key_count, \
      c.created_at, c.updated_at, \
      c.auth_type, c.auth_header_name, c.auth_value_prefix, c.extra_headers";
@@ -165,12 +171,13 @@ pub async fn insert_channel(
 ) -> Result<Uuid, sqlx::Error> {
     sqlx::query_scalar(
         "INSERT INTO channels \
-         (name, base_url, weight, status, remark, auth_type, auth_header_name, \
+         (name, base_url, protocol_base_urls, weight, status, remark, auth_type, auth_header_name, \
           auth_value_prefix, extra_headers) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
     )
     .bind(channel.name)
     .bind(channel.base_url)
+    .bind(Json(channel.protocol_base_urls))
     .bind(channel.weight)
     .bind(channel.status)
     .bind(channel.remark)
@@ -193,6 +200,7 @@ pub async fn update_channel(
         "UPDATE channels SET \
             name = COALESCE($2, name), \
             base_url = COALESCE($3, base_url), \
+            protocol_base_urls = CASE WHEN $12 THEN $13 ELSE protocol_base_urls END, \
             weight = COALESCE($4, weight), \
             status = COALESCE($5, status), \
             remark = COALESCE($6, remark), \
@@ -214,6 +222,8 @@ pub async fn update_channel(
     .bind(auth::non_empty(&auth.auth_header_name))
     .bind(auth::non_empty(&auth.auth_value_prefix))
     .bind(Json(&auth.extra_headers))
+    .bind(update.protocol_base_urls.is_some())
+    .bind(update.protocol_base_urls.map(Json))
     .execute(connection)
     .await?;
     Ok(())

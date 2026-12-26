@@ -511,15 +511,6 @@ it('计量项 Tab 支持新增校验、启停与删除', async () => {
 it('用量字段映射 Tab 支持说明、配置校验、新增与应用内置模板', async () => {
   const postBodies: unknown[] = [];
   const applyBodies: unknown[] = [];
-  const provider = {
-    id: 'provider-1',
-    code: 'openai',
-    name: 'OpenAI',
-    status: 'active',
-    remark: '',
-    created_at: '2026-12-25T01:00:00Z',
-    updated_at: '2026-12-25T01:00:00Z'
-  };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -527,9 +518,6 @@ it('用量字段映射 Tab 支持说明、配置校验、新增与应用内置�
       const method = init?.method ?? 'GET';
       if (url.startsWith('/api/admin/v1/models?')) {
         return jsonResponse({ items: [alias], total: 1, page: 1, page_size: 100 });
-      }
-      if (url.startsWith('/api/admin/v1/providers?')) {
-        return jsonResponse({ items: [provider], total: 1, page: 1, page_size: 100 });
       }
       if (url.startsWith('/api/admin/v1/billing-items?')) {
         return jsonResponse({
@@ -541,10 +529,10 @@ it('用量字段映射 Tab 支持说明、配置校验、新增与应用内置�
       }
       if (url === '/api/admin/v1/usage-mappings/templates') {
         return jsonResponse({
-          templates: [
+          protocols: [
             {
-              provider_code: 'openai',
-              provider_name: 'OpenAI',
+              protocol_code: 'openai_chat',
+              label: 'OpenAI Chat',
               items: [
                 { item_code: 'text_input', config: 'usage.prompt_tokens' }
               ]
@@ -557,9 +545,7 @@ it('用量字段映射 Tab 支持说明、配置校验、新增与应用内置�
           items: [
             {
               id: 'map-1',
-              provider_id: 'provider-1',
-              provider_code: 'openai',
-              provider_name: 'OpenAI',
+              protocol_code: 'openai_chat',
               alias_id: null,
               alias_name: null,
               item_code: 'text_input',
@@ -578,7 +564,7 @@ it('用量字段映射 Tab 支持说明、配置校验、新增与应用内置�
         return jsonResponse(
           {
             id: 'map-2',
-            provider_id: 'provider-1',
+            protocol_code: 'openai_chat',
             alias_id: null,
             item_code: 'text_input',
             config: 'usage.generated_images',
@@ -601,7 +587,7 @@ it('用量字段映射 Tab 支持说明、配置校验、新增与应用内置�
 
   renderWithProviders(<UsageMappingsTab />);
   expect(
-    await screen.findByText('请选择供应商或模型别名')
+    await screen.findByText('请选择协议或模型别名')
   ).toBeInTheDocument();
   expect(
     screen.getByText('什么是用量字段映射？')
@@ -610,7 +596,10 @@ it('用量字段映射 Tab 支持说明、配置校验、新增与应用内置�
     screen.getByText(/未配置\/字段缺失的计费项按 0 处理并标记 mapping_miss/)
   ).toBeInTheDocument();
 
-  await chooseOption('映射作用域对象', 'OpenAI（openai）');
+  expect(
+    screen.getByRole('radio', { name: '协议模板' })
+  ).toBeChecked();
+  await chooseOption('映射作用域对象', 'OpenAI Chat');
   expect(await screen.findByText('usage.prompt_tokens')).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: '新增字段映射' }));
@@ -633,11 +622,12 @@ it('用量字段映射 Tab 支持说明、配置校验、新增与应用内置�
   fireEvent.click(screen.getByRole('button', { name: /^创\s*建$/ }));
   await waitFor(() => expect(postBodies).toHaveLength(1));
   expect(postBodies[0]).toEqual({
-    provider_id: 'provider-1',
+    protocol_code: 'openai_chat',
     item_code: 'text_input',
     config: 'usage.generated_images',
     status: 'active'
   });
+  expect(postBodies[0]).not.toHaveProperty('provider_id');
 
   await waitFor(() =>
     expect(
@@ -646,13 +636,11 @@ it('用量字段映射 Tab 支持说明、配置校验、新增与应用内置�
   );
   fireEvent.click(screen.getByRole('button', { name: '应用内置模板' }));
   await screen.findByRole('dialog');
-  await chooseOption('模板协议', 'openai（OpenAI，1 项）');
-  await chooseOption('模板目标对象', 'OpenAI（openai）');
+  await chooseOption('模板协议', 'OpenAI Chat（openai_chat，1 项）');
   fireEvent.click(screen.getByRole('button', { name: '应用模板' }));
   await waitFor(() => expect(applyBodies).toHaveLength(1));
   expect(applyBodies[0]).toEqual({
-    provider_code: 'openai',
-    provider_id: 'provider-1'
+    protocol_code: 'openai_chat'
   });
 
   await waitFor(() =>
@@ -661,9 +649,13 @@ it('用量字段映射 Tab 支持说明、配置校验、新增与应用内置�
   fireEvent.click(screen.getByRole('button', { name: '应用内置模板' }));
   let templateDialog = within(await screen.findByRole('dialog'));
   await waitFor(() =>
-    expect(templateDialog.getByRole('radio', { name: '供应商' })).toBeChecked()
+    expect(
+      templateDialog.getByRole('radio', { name: '协议模板' })
+    ).toBeChecked()
   );
-  fireEvent.click(templateDialog.getByRole('radio', { name: '模型别名' }));
+  fireEvent.click(
+    templateDialog.getByRole('radio', { name: '模型别名覆盖' })
+  );
   expect(await templateDialog.findByText('目标模型别名')).toBeInTheDocument();
   fireEvent.click(templateDialog.getByRole('button', { name: /^取\s*消$/ }));
   await waitFor(() =>
@@ -673,25 +665,26 @@ it('用量字段映射 Tab 支持说明、配置校验、新增与应用内置�
   fireEvent.click(screen.getByRole('button', { name: '应用内置模板' }));
   templateDialog = within(await screen.findByRole('dialog'));
   await waitFor(() =>
-    expect(templateDialog.getByRole('radio', { name: '供应商' })).toBeChecked()
+    expect(
+      templateDialog.getByRole('radio', { name: '协议模板' })
+    ).toBeChecked()
   );
   expect(
-    templateDialog.getByRole('radio', { name: '模型别名' })
+    templateDialog.getByRole('radio', { name: '模型别名覆盖' })
   ).not.toBeChecked();
-  expect(templateDialog.getByText('目标供应商')).toBeInTheDocument();
   expect(templateDialog.queryByText('目标模型别名')).not.toBeInTheDocument();
-  expect(templateDialog.getByText('选择供应商')).toBeInTheDocument();
-  expect(templateDialog.queryByText('选择模型别名')).not.toBeInTheDocument();
 
-  fireEvent.click(templateDialog.getByRole('radio', { name: '模型别名' }));
+  fireEvent.click(
+    templateDialog.getByRole('radio', { name: '模型别名覆盖' })
+  );
   expect(await templateDialog.findByText('目标模型别名')).toBeInTheDocument();
   expect(templateDialog.getByText('选择模型别名')).toBeInTheDocument();
-  await chooseOption('模板协议', 'openai（OpenAI，1 项）');
+  await chooseOption('模板协议', 'OpenAI Chat（openai_chat，1 项）');
   await chooseOption('模板目标对象', 'gpt-4o');
   fireEvent.click(templateDialog.getByRole('button', { name: '应用模板' }));
   await waitFor(() => expect(applyBodies).toHaveLength(2));
   expect(applyBodies[1]).toEqual({
-    provider_code: 'openai',
+    protocol_code: 'openai_chat',
     alias_id: 'alias-1'
   });
   expect(applyBodies[1]).not.toHaveProperty('provider_id');
@@ -757,6 +750,15 @@ it('汇率与计费 Tab 校验 fx 设置、保存并增删节假日，普通管�
   expect(screen.getByLabelText('汇率源 URL')).toHaveValue(
     'https://fx.example.com/rates.json'
   );
+  expect(screen.getByLabelText('汇率源 URL')).toHaveAttribute(
+    'placeholder',
+    'https://open.er-api.com/v6/latest/USD'
+  );
+  expect(
+    screen.getByText(
+      /默认 https:\/\/open\.er-api\.com\/v6\/latest\/USD.*留空表示未配置/
+    )
+  ).toBeInTheDocument();
   expect(screen.getByLabelText('手动汇率币种 1')).toHaveValue('USD');
   expect(screen.getByLabelText('手动汇率值 1')).toHaveValue('7.1');
 

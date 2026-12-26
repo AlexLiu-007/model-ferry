@@ -71,11 +71,15 @@ export function PortalLayout() {
   };
 
   const menuItems = [
-    { key: '/', icon: <UserOutlined aria-hidden="true" />, label: '个人中心' },
     {
       key: '/usage',
       icon: <BarChartOutlined aria-hidden="true" />,
-      label: '用量与账单'
+      label: '仪表盘'
+    },
+    {
+      key: '/keys',
+      icon: <KeyOutlined aria-hidden="true" />,
+      label: 'API Key'
     },
     ...(user.role === 'owner'
       ? [
@@ -86,11 +90,6 @@ export function PortalLayout() {
           }
         ]
       : []),
-    {
-      key: '/keys',
-      icon: <KeyOutlined aria-hidden="true" />,
-      label: 'API Key'
-    },
     ...(user.role === 'owner'
       ? [
           {
@@ -99,7 +98,8 @@ export function PortalLayout() {
             label: '成员管理'
           }
         ]
-      : [])
+      : []),
+    { key: '/', icon: <UserOutlined aria-hidden="true" />, label: '个人中心' }
   ];
 
   return (

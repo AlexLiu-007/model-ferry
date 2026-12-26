@@ -1,5 +1,6 @@
 use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
 use crate::modules::common::{is_foreign_key_violation, is_unique_violation, DomainError};
+use crate::modules::protocols::DEFAULT_PROTOCOL;
 use crate::modules::route_targets::dto::{
     CreateRouteTargetRequest, RouteTargetListResponse, UpdateRouteTargetRequest,
 };
@@ -73,6 +74,12 @@ impl RouteTargetsService {
         let capabilities =
             validation::normalize_capabilities(request.capabilities.as_deref().unwrap_or(&[]))
                 .ok_or(DomainError::InvalidRequest)?;
+        let protocols = match request.protocols.as_deref() {
+            Some(values) => {
+                validation::normalize_protocols(values).ok_or(DomainError::InvalidRequest)?
+            }
+            None => vec![DEFAULT_PROTOCOL.to_owned()],
+        };
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
         if !repository::alias_exists(&mut transaction, alias_id)
             .await
@@ -105,6 +112,7 @@ impl RouteTargetsService {
                 weight: weight as i32,
                 transform: &transform,
                 capabilities: &capabilities,
+                protocols: &protocols,
             },
         )
         .await
@@ -133,6 +141,7 @@ impl RouteTargetsService {
                 "priority": created.priority,
                 "weight": created.weight,
                 "transform": &created.transform,
+                "protocols": &created.protocols,
             }),
             request_id: Some(request_id),
             ip_address: client_ip,
@@ -187,6 +196,12 @@ impl RouteTargetsService {
             ),
             None => None,
         };
+        let protocols = match request.protocols.as_deref() {
+            Some(values) => {
+                Some(validation::normalize_protocols(values).ok_or(DomainError::InvalidRequest)?)
+            }
+            None => None,
+        };
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
         if !repository::lock_route_target(&mut transaction, alias_id, target_id)
             .await
@@ -230,6 +245,7 @@ impl RouteTargetsService {
                 weight: request.weight.map(|value| value as i32),
                 transform: request.transform.as_deref(),
                 capabilities: capabilities.as_deref(),
+                protocols: protocols.as_deref(),
             },
         )
         .await
@@ -264,6 +280,9 @@ impl RouteTargetsService {
         if capabilities.is_some() {
             changed_fields.push("capabilities");
         }
+        if protocols.is_some() {
+            changed_fields.push("protocols");
+        }
         let audit = AuditEntry {
             actor_type: "admin",
             actor_id: Some(actor_id),
@@ -277,6 +296,7 @@ impl RouteTargetsService {
                 "priority": updated.priority,
                 "weight": updated.weight,
                 "transform": &updated.transform,
+                "protocols": &updated.protocols,
                 "changed_fields": changed_fields,
             }),
             request_id: Some(request_id),
@@ -321,6 +341,7 @@ impl RouteTargetsService {
                 "alias_id": current.alias_id,
                 "channel_id": current.channel_id,
                 "upstream_model": &current.upstream_model,
+                "protocols": &current.protocols,
             }),
             request_id: Some(request_id),
             ip_address: client_ip,

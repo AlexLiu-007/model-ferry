@@ -175,12 +175,6 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
     .fetch_one(&pool)
     .await
     .expect("provider1");
-    let provider2: Uuid = sqlx::query_scalar(
-        "INSERT INTO providers (code, name) VALUES ('other', 'Other') RETURNING id",
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("provider2");
     let channel: Uuid = sqlx::query_scalar(
         "INSERT INTO channels (name, base_url) \
          VALUES ('main', 'https://api.example.test') RETURNING id",
@@ -246,17 +240,16 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
     .await
     .expect("price items");
 
-    // provider 默认映射 + alias 覆盖（text_output 覆盖 provider 的错误路径）
+    // 协议模板（迁移 0031 已种子 openai_chat 的 text_input/text_output）补充 request 项 + alias 覆盖
     sqlx::query(
-        "INSERT INTO usage_mappings (provider_id, item_code, config) VALUES \
-         ($1, 'text_input', '\"usage.prompt_tokens\"'::jsonb), \
-         ($1, 'text_output', '\"usage.wrong_output\"'::jsonb), \
-         ($1, 'request', '{\"constant\": 1}'::jsonb)",
+        "INSERT INTO usage_mappings (protocol_code, item_code, config) VALUES \
+         ('openai_chat', 'request', '{\"constant\": 1}'::jsonb) \
+         ON CONFLICT (protocol_code, item_code) WHERE protocol_code IS NOT NULL \
+         DO UPDATE SET config = EXCLUDED.config",
     )
-    .bind(provider1)
     .execute(&pool)
     .await
-    .expect("provider mappings");
+    .expect("protocol request mapping");
     sqlx::query(
         "INSERT INTO usage_mappings (alias_id, item_code, config) \
          VALUES ($1, 'text_output', '\"usage.completion_tokens\"'::jsonb)",
@@ -265,15 +258,6 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
     .execute(&pool)
     .await
     .expect("alias mapping");
-    // provider2 仅有 text_input 映射，用于验证 body.provider_id 覆盖与 request 缺失
-    sqlx::query(
-        "INSERT INTO usage_mappings (provider_id, item_code, config) \
-         VALUES ($1, 'text_input', '\"usage.prompt_tokens\"'::jsonb)",
-    )
-    .bind(provider2)
-    .execute(&pool)
-    .await
-    .expect("provider2 mapping");
 
     // 汇率：DB 行 markup_bp 999 被 settings 覆盖（by_currency USD=250）
     let fetched_at: DateTime<Utc> = "2026-12-26T02:00:00Z".parse().expect("fetched_at");
@@ -360,7 +344,69 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
     .await
     .expect("bad book item");
 
-    // ---------- 成功试算（任意 admin，无 provider_id：由模型别名绑定供应商推断 openai） ----------
+    // 同一 alias 多协议路由：首条路由 protocol=anthropic_messages，次条=openai_chat。
+    let alias_multi: Uuid = sqlx::query_scalar(
+        "INSERT INTO model_aliases (name, provider_id, owned_by) \
+         VALUES ('multi-proto', $1, 'OpenAI') RETURNING id",
+    )
+    .bind(provider1)
+    .fetch_one(&pool)
+    .await
+    .expect("alias_multi");
+    sqlx::query(
+        "INSERT INTO route_targets (alias_id, channel_id, upstream_model, priority, protocols) VALUES \
+         ($1, $2, 'claude-3-sonnet', 10, ARRAY['anthropic_messages']::text[]), \
+         ($1, $2, 'gpt-4o-proxy', 20, ARRAY['openai_chat']::text[])",
+    )
+    .bind(alias_multi)
+    .bind(channel)
+    .execute(&pool)
+    .await
+    .expect("multi protocol targets");
+    let multi_price: Uuid = sqlx::query_scalar(
+        "INSERT INTO model_prices (alias_id, currency) VALUES ($1, 'USD') RETURNING id",
+    )
+    .bind(alias_multi)
+    .fetch_one(&pool)
+    .await
+    .expect("multi price");
+    sqlx::query(
+        "INSERT INTO model_price_items (price_id, item_code, per_units, prices, cost_prices) VALUES \
+         ($1, 'text_input', 1000000, '{\"default\": 1000000}'::jsonb, '{\"default\": 0}'::jsonb), \
+         ($1, 'text_output', 1000000, '{\"default\": 1000000}'::jsonb, '{\"default\": 0}'::jsonb)",
+    )
+    .bind(multi_price)
+    .execute(&pool)
+    .await
+    .expect("multi price items");
+
+    // 无路由目标的 alias：默认协议 openai_chat。
+    let alias_no_route: Uuid = sqlx::query_scalar(
+        "INSERT INTO model_aliases (name, provider_id, owned_by) \
+         VALUES ('no-route', $1, 'OpenAI') RETURNING id",
+    )
+    .bind(provider1)
+    .fetch_one(&pool)
+    .await
+    .expect("alias_no_route");
+    let no_route_price: Uuid = sqlx::query_scalar(
+        "INSERT INTO model_prices (alias_id, currency) VALUES ($1, 'USD') RETURNING id",
+    )
+    .bind(alias_no_route)
+    .fetch_one(&pool)
+    .await
+    .expect("no route price");
+    sqlx::query(
+        "INSERT INTO model_price_items (price_id, item_code, per_units, prices, cost_prices) VALUES \
+         ($1, 'text_input', 1000000, '{\"default\": 1000000}'::jsonb, '{\"default\": 0}'::jsonb), \
+         ($1, 'text_output', 1000000, '{\"default\": 1000000}'::jsonb, '{\"default\": 0}'::jsonb)",
+    )
+    .bind(no_route_price)
+    .execute(&pool)
+    .await
+    .expect("no route price items");
+
+    // ---------- 成功试算（任意 admin；默认取 alias 首条路由协议，无路由回退 openai_chat） ----------
     let before = (
         count(&pool, "usage_requests").await,
         count(&pool, "audit_logs").await,
@@ -369,13 +415,28 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
     );
     let body = json!({
         "alias_id": alias,
-        "usage": {"prompt_tokens": 500, "completion_tokens": 200},
+        "usage": {
+            "prompt_tokens": 500,
+            "completion_tokens": 200,
+            "prompt_tokens_details": {
+                "text_tokens": 500,
+                "cached_tokens": 0,
+                "image_tokens": 0,
+                "audio_tokens": 0
+            },
+            "completion_tokens_details": {
+                "text_tokens": 200,
+                "reasoning_tokens": 0,
+                "audio_tokens": 0
+            }
+        },
         "requested_at": "2026-01-05T10:00:00+08:00",
         "group_id": group_id
     });
     let response = post_preview(&app, Some(&admin_token), &body).await;
     assert_eq!(response.status(), StatusCode::OK);
     let payload = body_json(response).await;
+    assert_eq!(payload["protocol"], "openai_chat");
     assert_eq!(payload["level_key"], "base");
     assert_eq!(payload["schedule_rule_key"], "offpeak");
     assert_eq!(payload["mapping_misses"], json!([]));
@@ -520,23 +581,135 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
         "preview must match direct mf-billing"
     );
 
-    // provider_id 覆盖推断：provider2 无映射 → request 行 0 + mapping_miss
-    let body_provider2 = json!({
-        "alias_id": alias,
-        "usage": {"prompt_tokens": 500, "completion_tokens": 200},
-        "requested_at": "2026-01-05T10:00:00+08:00",
-        "group_id": group_id,
-        "provider_id": provider2
+    // 同一 alias 多协议路由：不传 protocol 取首条路由协议（anthropic_messages）。
+    let multi_usage = json!({
+        "input_tokens": 1000,
+        "output_tokens": 500,
+        "output_tokens_details": {"thinking_tokens": 0},
+        "prompt_tokens": 800,
+        "completion_tokens": 300,
+        "prompt_tokens_details": {
+            "text_tokens": 800,
+            "cached_tokens": 0,
+            "image_tokens": 0,
+            "audio_tokens": 0
+        },
+        "completion_tokens_details": {
+            "text_tokens": 300,
+            "reasoning_tokens": 0,
+            "audio_tokens": 0
+        }
     });
-    let response = post_preview(&app, Some(&super_token), &body_provider2).await;
+    let response = post_preview(
+        &app,
+        Some(&super_token),
+        &json!({"alias_id": alias_multi, "usage": multi_usage}),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let payload = body_json(response).await;
-    assert_eq!(payload["mapping_misses"], json!(["request"]));
-    assert_eq!(payload["charge"]["charge_cny_micro"], 8006);
-    let missing_request = find_line(&payload["charge"], "request");
-    assert_eq!(missing_request["mapping_miss"], true);
-    assert_eq!(missing_request["qty_micro"], 0);
-    assert_eq!(missing_request["amount_pricing_micro"], 0);
+    assert_eq!(payload["protocol"], "anthropic_messages");
+    assert_eq!(payload["mapping_misses"], json!([]));
+    assert_eq!(
+        find_line(&payload["charge"], "text_input")["qty_micro"],
+        1_000_000_000i64
+    );
+    assert_eq!(
+        find_line(&payload["charge"], "text_output")["qty_micro"],
+        500_000_000i64
+    );
+
+    // 显式指定 protocol=openai_chat 改用对应协议模板。
+    let response = post_preview(
+        &app,
+        Some(&super_token),
+        &json!({
+            "alias_id": alias_multi,
+            "protocol": "openai_chat",
+            "usage": multi_usage
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let payload = body_json(response).await;
+    assert_eq!(payload["protocol"], "openai_chat");
+    assert_eq!(payload["mapping_misses"], json!([]));
+    assert_eq!(
+        find_line(&payload["charge"], "text_input")["qty_micro"],
+        800_000_000i64
+    );
+    assert_eq!(
+        find_line(&payload["charge"], "text_output")["qty_micro"],
+        300_000_000i64
+    );
+
+    // alias 覆盖优先于协议模板（默认协议与显式协议均生效）。
+    sqlx::query(
+        "INSERT INTO usage_mappings (alias_id, item_code, config) \
+         VALUES ($1, 'text_output', '{\"constant\": 7}'::jsonb)",
+    )
+    .bind(alias_multi)
+    .execute(&pool)
+    .await
+    .expect("alias multi override");
+    let before = (
+        count(&pool, "usage_requests").await,
+        count(&pool, "audit_logs").await,
+        count(&pool, "config_revisions").await,
+        count(&pool, "fx_rates").await,
+    );
+    let response = post_preview(
+        &app,
+        Some(&super_token),
+        &json!({
+            "alias_id": alias_multi,
+            "protocol": "openai_chat",
+            "usage": multi_usage
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let payload = body_json(response).await;
+    assert_eq!(payload["protocol"], "openai_chat");
+    assert_eq!(
+        find_line(&payload["charge"], "text_output")["qty_micro"],
+        7_000_000i64
+    );
+    let response = post_preview(
+        &app,
+        Some(&super_token),
+        &json!({"alias_id": alias_multi, "usage": multi_usage}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let payload = body_json(response).await;
+    assert_eq!(payload["protocol"], "anthropic_messages");
+    assert_eq!(
+        find_line(&payload["charge"], "text_output")["qty_micro"],
+        7_000_000i64
+    );
+
+    // 无路由目标默认 openai_chat。
+    let response = post_preview(
+        &app,
+        Some(&super_token),
+        &json!({
+            "alias_id": alias_no_route,
+            "usage": {"prompt_tokens": 400, "completion_tokens": 100}
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let payload = body_json(response).await;
+    assert_eq!(payload["protocol"], "openai_chat");
+    assert_eq!(
+        find_line(&payload["charge"], "text_input")["qty_micro"],
+        400_000_000i64
+    );
+    assert_eq!(
+        find_line(&payload["charge"], "text_output")["qty_micro"],
+        100_000_000i64
+    );
 
     // fx_override 覆盖 DB 汇率与设置加价
     let body_override = json!({
@@ -548,6 +721,7 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
     let response = post_preview(&app, Some(&admin_token), &body_override).await;
     assert_eq!(response.status(), StatusCode::OK);
     let payload = body_json(response).await;
+    assert_eq!(payload["protocol"], "openai_chat");
     assert_eq!(payload["schedule_rule_key"], "offpeak");
     assert_eq!(payload["charge"]["fx"]["market_rate"], "7.0000000000");
     assert_eq!(payload["charge"]["fx"]["effective_rate"], "7.0700000000");
@@ -662,6 +836,32 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
         &app,
         Some(&admin_token),
         &json!({"alias_id": alias, "usage": {}, "extra": true}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body_json(response).await["error"]["code"],
+        "invalid_request"
+    );
+
+    // provider_id 参数已移除，传入即 400。
+    let response = post_preview(
+        &app,
+        Some(&admin_token),
+        &json!({"alias_id": alias, "usage": {}, "provider_id": provider1}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body_json(response).await["error"]["code"],
+        "invalid_request"
+    );
+
+    // 非法 protocol。
+    let response = post_preview(
+        &app,
+        Some(&admin_token),
+        &json!({"alias_id": alias, "usage": {}, "protocol": "unknown_protocol"}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);

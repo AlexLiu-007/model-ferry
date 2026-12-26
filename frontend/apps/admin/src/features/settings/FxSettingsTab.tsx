@@ -23,6 +23,7 @@ import {
   type HolidayRecord
 } from '../../api/holidays';
 import {
+  DEFAULT_FX_PROVIDER_URL,
   FX_MANUAL_RATES_KEY,
   FX_MARKUP_KEY,
   FX_PROVIDER_URL_KEY,
@@ -426,13 +427,16 @@ export function FxSettingsTab() {
         </Card>
 
         <Card size="small" title="汇率源与刷新" style={{ marginBottom: 16 }}>
-          <Form.Item label="汇率源 URL" extra="http(s) URL，留空表示未配置">
+          <Form.Item
+            label="汇率源 URL"
+            extra={`默认 ${DEFAULT_FX_PROVIDER_URL}（免费 USD 基准 rates JSON）；http(s) URL，留空表示未配置`}
+          >
             <Input
               value={providerUrl}
               maxLength={255}
               disabled={!isSuperAdmin}
               onChange={(event) => setProviderUrl(event.target.value)}
-              placeholder="https://example.com/fx.json"
+              placeholder={DEFAULT_FX_PROVIDER_URL}
               aria-label="汇率源 URL"
             />
           </Form.Item>

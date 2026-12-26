@@ -46,7 +46,7 @@ const meResponse = (user: typeof owner | typeof member): Response =>
     tenant: { id: 'tenant-1', name: 'Acme', slug: 'acme', status: 'active' }
   });
 
-it('成员导航不显示充值，仅保留个人中心/用量与账单/API Key', async () => {
+it('成员导航不显示充值，仅保留仪表盘/API Key/个人中心', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -68,7 +68,7 @@ it('成员导航不显示充值，仅保留个人中心/用量与账单/API Key'
 
   renderPortal('/');
   expect(await screen.findByRole('menuitem', { name: '个人中心' })).toBeInTheDocument();
-  expect(screen.getByRole('menuitem', { name: '用量与账单' })).toBeInTheDocument();
+  expect(screen.getByRole('menuitem', { name: '仪表盘' })).toBeInTheDocument();
   expect(screen.getByRole('menuitem', { name: 'API Key' })).toBeInTheDocument();
   expect(screen.queryByRole('menuitem', { name: '充值' })).not.toBeInTheDocument();
   expect(screen.queryByRole('menuitem', { name: '成员管理' })).not.toBeInTheDocument();

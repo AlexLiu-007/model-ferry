@@ -4,6 +4,7 @@ import type {
   RouteTargetSummary,
   RouteTargetTransform
 } from '../../api/route-targets';
+import { DEFAULT_PROTOCOL, PROTOCOL_OPTIONS } from '../../utils/protocols';
 import { MODEL_NAME_PATTERN, TRANSFORM_OPTIONS } from './constants';
 
 export interface RouteTargetFormValues {
@@ -13,6 +14,7 @@ export interface RouteTargetFormValues {
   weight: number;
   transform: RouteTargetTransform;
   capabilities?: string[];
+  protocols: string[];
 }
 
 interface RouteTargetFormModalProps {
@@ -87,7 +89,8 @@ export function RouteTargetFormModal({
           priority: record?.priority ?? 100,
           weight: record?.weight ?? 1,
           transform: record?.transform ?? 'passthrough',
-          capabilities: record?.capabilities ?? []
+          capabilities: record?.capabilities ?? [],
+          protocols: record?.protocols ?? [DEFAULT_PROTOCOL]
         }}
         onFinish={(values) => {
           void onSubmit(values);
@@ -104,6 +107,28 @@ export function RouteTargetFormModal({
             options={channelOptions}
             aria-label="路由渠道"
             placeholder="选择渠道"
+          />
+        </Form.Item>
+        <Form.Item
+          label="上游协议"
+          name="protocols"
+          extra="可多选，保持选择顺序；默认 OpenAI Chat（openai_chat）"
+          rules={[
+            {
+              validator: (_, value: string[] | undefined) =>
+                (value ?? []).length > 0
+                  ? Promise.resolve()
+                  : Promise.reject(new Error('请至少选择一个上游协议'))
+            }
+          ]}
+        >
+          <Select
+            mode="multiple"
+            showSearch
+            optionFilterProp="label"
+            options={PROTOCOL_OPTIONS}
+            aria-label="上游协议"
+            placeholder="选择上游协议"
           />
         </Form.Item>
         <Form.Item
