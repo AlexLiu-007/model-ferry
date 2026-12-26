@@ -145,7 +145,7 @@ async fn req035_services_crud_validation_audit_and_units() {
         )
         .await
         .expect("list billing items");
-    assert_eq!(seeded.total, 18);
+    assert_eq!(seeded.total, 19);
 
     let created = billing
         .create(
@@ -259,7 +259,7 @@ async fn req035_services_crud_validation_audit_and_units() {
     // ---------- usage_mappings ----------
     let mappings = UsageMappingsService::new(&state);
     let templates = mappings.templates();
-    assert_eq!(templates.protocols.len(), 20);
+    assert_eq!(templates.protocols.len(), 7);
     let openai_template = templates
         .protocols
         .iter()
@@ -319,7 +319,7 @@ async fn req035_services_crud_validation_audit_and_units() {
             UpsertUsageMappingRequest {
                 protocol_code: Some("openai_chat".into()),
                 alias_id: None,
-                item_code: "request".into(),
+                item_code: "video_output_tokens".into(),
                 config: json!({"constant": 1}),
                 status: None,
             },
@@ -502,8 +502,8 @@ async fn req035_services_crud_validation_audit_and_units() {
         )
         .await
         .expect("apply alias template");
-    assert_eq!(applied_alias.applied, 4);
-    assert_eq!(applied_alias.protocol_code, "deepseek_chat");
+    assert_eq!(applied_alias.applied, 8);
+    assert_eq!(applied_alias.protocol_code, "openai_chat");
     let applied_alias_again = mappings
         .apply_template(
             admin_id,
@@ -516,7 +516,7 @@ async fn req035_services_crud_validation_audit_and_units() {
         )
         .await
         .expect("re-apply alias template");
-    assert_eq!(applied_alias_again.applied, 4);
+    assert_eq!(applied_alias_again.applied, 8);
 
     // 未知协议 / 缺少协议 / 未知 alias → 400。
     assert!(matches!(
@@ -598,7 +598,7 @@ async fn req035_services_crud_validation_audit_and_units() {
         )
         .await
         .expect("list alias mappings");
-    assert_eq!(alias_list.total, 4);
+    assert_eq!(alias_list.total, 8);
     assert!(alias_list
         .items
         .iter()

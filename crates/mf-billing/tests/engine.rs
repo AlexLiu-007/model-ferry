@@ -171,6 +171,39 @@ fn mapping_compile_and_eval_shapes() {
     }))
     .unwrap();
     assert_eq!(eval_micro(&empty_match, &doc).unwrap(), (0, false));
+
+    // REQ-048 optional：可选减项缺失按 0 计且不标记 mapping_miss；主正项缺失仍标记。
+    let optional_subtract = compile_mapping(&json!({
+        "sources": [
+            {"paths": ["usage.prompt_tokens"], "sign": 1},
+            {"paths": ["usage.details.absent"], "sign": -1, "optional": true}
+        ]
+    }))
+    .unwrap();
+    assert_eq!(
+        eval_micro(&optional_subtract, &doc).unwrap(),
+        (1_000_000_000, false)
+    );
+    let optional_mapping = compile_mapping(&json!({
+        "sources": [{"paths": ["usage.absent"]}],
+        "optional": true
+    }))
+    .unwrap();
+    assert_eq!(eval_micro(&optional_mapping, &doc).unwrap(), (0, false));
+    let optional_array = compile_mapping(&json!({
+        "sources": [{"array": {"path": "usage.absent", "value_field": "tokens", "agg": "sum"}}],
+        "optional": true
+    }))
+    .unwrap();
+    assert_eq!(eval_micro(&optional_array, &doc).unwrap(), (0, false));
+    let primary_missing = compile_mapping(&json!({
+        "sources": [
+            {"paths": ["usage.not_present"], "sign": 1},
+            {"paths": ["usage.details.absent"], "sign": -1, "optional": true}
+        ]
+    }))
+    .unwrap();
+    assert_eq!(eval_micro(&primary_missing, &doc).unwrap(), (0, true));
 }
 
 #[test]
@@ -189,6 +222,8 @@ fn mapping_compile_rejects_invalid_configs() {
         json!({"constant": 1, "clamp_min": -1}),
         json!({"sources": [{"paths": ["usage.a"]}], "extra": true}),
         json!({"array": {"path": "usage.items", "agg": "avg"}}),
+        json!({"sources": [{"paths": ["usage.a"], "optional": "yes"}]}),
+        json!({"sources": [{"paths": ["usage.a"]}], "optional": 1}),
     ] {
         assert!(
             compile_mapping(&invalid).is_err(),

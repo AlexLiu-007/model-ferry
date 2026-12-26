@@ -19,7 +19,6 @@ import { AppProviders, createAppQueryClient } from '../app/providers';
 import { AuthContext } from '../auth/AuthContext';
 import { ChannelsTab } from '../features/channels/ChannelsTab';
 import { BillingPreviewDrawer } from '../features/models/BillingPreviewDrawer';
-import { UsageMappingsTab } from '../features/models/UsageMappingsTab';
 import { RouteTargetsPage } from '../features/route-targets/RouteTargetsPage';
 import { BasicSettingsTab } from '../features/settings/BasicSettingsTab';
 import { FxSettingsTab } from '../features/settings/FxSettingsTab';
@@ -139,18 +138,6 @@ const target: RouteTargetSummary = {
   transform: 'passthrough',
   capabilities: [],
   protocols: ['openai_chat', 'ark_images'],
-  created_at: '2026-12-25T01:00:00Z',
-  updated_at: '2026-12-25T01:00:00Z'
-};
-
-const billingItem = {
-  id: 'bi-1',
-  code: 'text_input',
-  name: '文本输入',
-  unit: 'token' as const,
-  category: 'input' as const,
-  description: '',
-  status: 'active' as const,
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -382,153 +369,6 @@ it('渠道表单支持各协议 Base URL 动态行、提交与编辑回显', asy
   );
   expect(editDialog.getByTitle('Anthropic Messages')).toBeInTheDocument();
   expect(editDialog.queryByText('认证配置')).not.toBeInTheDocument();
-}, 60000);
-
-it('用量字段映射支持协议模板/模型别名覆盖作用域与按协议应用模板', async () => {
-  const listUrls: string[] = [];
-  const postBodies: unknown[] = [];
-  const applyBodies: unknown[] = [];
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method ?? 'GET';
-      if (url.startsWith('/api/admin/v1/models?')) {
-        return jsonResponse({
-          items: [alias],
-          total: 1,
-          page: 1,
-          page_size: 100
-        });
-      }
-      if (url.startsWith('/api/admin/v1/billing-items?')) {
-        return jsonResponse({
-          items: [billingItem],
-          total: 1,
-          page: 1,
-          page_size: 100
-        });
-      }
-      if (url === '/api/admin/v1/usage-mappings/templates') {
-        return jsonResponse({
-          protocols: [
-            {
-              protocol_code: 'openai_chat',
-              label: 'OpenAI Chat',
-              items: [
-                { item_code: 'text_input', config: 'usage.prompt_tokens' }
-              ]
-            }
-          ]
-        });
-      }
-      if (url.startsWith('/api/admin/v1/usage-mappings?') && method === 'GET') {
-        listUrls.push(url);
-        return jsonResponse({
-          items: [
-            {
-              id: 'map-1',
-              protocol_code: 'openai_chat',
-              alias_id: null,
-              item_code: 'text_input',
-              config: 'usage.prompt_tokens',
-              status: 'active',
-              updated_at: '2026-12-25T01:00:00Z'
-            }
-          ],
-          total: 1,
-          page: 1,
-          page_size: 20
-        });
-      }
-      if (url === '/api/admin/v1/usage-mappings' && method === 'POST') {
-        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-        postBodies.push(body);
-        return jsonResponse(
-          {
-            id: 'map-2',
-            protocol_code: body.protocol_code ?? null,
-            alias_id: body.alias_id ?? null,
-            item_code: body.item_code,
-            config: body.config,
-            status: body.status,
-            updated_at: '2026-12-25T01:00:00Z'
-          },
-          201
-        );
-      }
-      if (
-        url === '/api/admin/v1/usage-mappings/apply-template' &&
-        method === 'POST'
-      ) {
-        applyBodies.push(JSON.parse(String(init?.body)));
-        return jsonResponse({ applied: 1 });
-      }
-      throw new Error(`unexpected fetch ${method} ${url}`);
-    })
-  );
-
-  renderWithProviders(<UsageMappingsTab />);
-  expect(
-    await screen.findByText('请选择协议或模型别名')
-  ).toBeInTheDocument();
-  expect(screen.getByRole('radio', { name: '协议模板' })).toBeChecked();
-
-  await chooseOption('映射作用域对象', 'OpenAI Chat');
-  expect(await screen.findByText('usage.prompt_tokens')).toBeInTheDocument();
-  expect(listUrls[listUrls.length - 1]).toContain('protocol_code=openai_chat');
-
-  fireEvent.click(screen.getByRole('button', { name: '新增字段映射' }));
-  await screen.findByRole('dialog');
-  await chooseOption('映射计量项', 'text_input（文本输入）');
-  fireEvent.change(screen.getByLabelText('映射配置'), {
-    target: { value: 'usage.generated_images' }
-  });
-  fireEvent.click(screen.getByRole('button', { name: /^创\s*建$/ }));
-  await waitFor(() => expect(postBodies).toHaveLength(1));
-  expect(postBodies[0]).toEqual({
-    protocol_code: 'openai_chat',
-    item_code: 'text_input',
-    config: 'usage.generated_images',
-    status: 'active'
-  });
-  await waitFor(() =>
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  );
-
-  fireEvent.click(screen.getByRole('button', { name: '应用内置模板' }));
-  const templateDialog = within(await screen.findByRole('dialog'));
-  expect(
-    templateDialog.getByRole('radio', { name: '协议模板' })
-  ).toBeChecked();
-  await chooseOption('模板协议', 'OpenAI Chat（openai_chat，1 项）');
-  fireEvent.click(templateDialog.getByRole('button', { name: '应用模板' }));
-  await waitFor(() => expect(applyBodies).toHaveLength(1));
-  expect(applyBodies[0]).toEqual({ protocol_code: 'openai_chat' });
-  await waitFor(() =>
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  );
-
-  fireEvent.click(screen.getByRole('radio', { name: '模型别名覆盖' }));
-  await chooseOption('映射作用域对象', 'gpt-4o');
-  await waitFor(() =>
-    expect(listUrls[listUrls.length - 1]).toContain('alias_id=alias-1')
-  );
-
-  fireEvent.click(screen.getByRole('button', { name: '应用内置模板' }));
-  const aliasDialog = within(await screen.findByRole('dialog'));
-  fireEvent.click(
-    aliasDialog.getByRole('radio', { name: '模型别名覆盖' })
-  );
-  await chooseOption('模板协议', 'OpenAI Chat（openai_chat，1 项）');
-  await chooseOption('模板目标对象', 'gpt-4o');
-  fireEvent.click(aliasDialog.getByRole('button', { name: '应用模板' }));
-  await waitFor(() => expect(applyBodies).toHaveLength(2));
-  expect(applyBodies[1]).toEqual({
-    protocol_code: 'openai_chat',
-    alias_id: 'alias-1'
-  });
-  expect(applyBodies[1]).not.toHaveProperty('provider_id');
 }, 60000);
 
 it('计费试算可选协议并提交 protocol、结果展示响应协议', async () => {

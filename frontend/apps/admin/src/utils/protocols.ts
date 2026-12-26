@@ -23,6 +23,16 @@ export const PROTOCOL_OPTIONS: { label: string; value: string }[] = [
   { label: 'xAI Grok', value: 'xai_chat' }
 ];
 
+export const STANDARD_MAPPING_PROTOCOL_OPTIONS: { label: string; value: string }[] = [
+  { label: 'OpenAI Chat', value: 'openai_chat' },
+  { label: 'OpenAI Responses', value: 'openai_responses' },
+  { label: 'Anthropic Messages', value: 'anthropic_messages' },
+  { label: 'Gemini generateContent', value: 'gemini_generate_content' },
+  { label: 'AWS Bedrock Converse', value: 'bedrock_converse' },
+  { label: 'OpenAI Images', value: 'openai_images' },
+  { label: 'OpenAI Audio', value: 'openai_audio' }
+];
+
 export const PROTOCOL_LABELS: Record<string, string> = Object.fromEntries(
   PROTOCOL_OPTIONS.map((option) => [option.value, option.label])
 );

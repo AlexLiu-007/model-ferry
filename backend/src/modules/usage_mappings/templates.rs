@@ -1,4 +1,4 @@
-use crate::modules::protocols::protocol_label;
+use crate::modules::protocols::{mapping_protocol_code, protocol_label};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -48,6 +48,29 @@ fn modality_array(path: &str, modality: &str) -> Value {
     })
 }
 
+fn constant_request() -> Value {
+    json!({ "constant": 1 })
+}
+
+fn optional_source(sign: i64, source_paths: &[&str]) -> Value {
+    json!({ "paths": paths(source_paths), "sign": sign, "optional": true })
+}
+
+fn optional_array_source(sign: i64, array: Value) -> Value {
+    json!({ "sign": sign, "array": array, "optional": true })
+}
+
+fn with_optional(mut config: Value) -> Value {
+    if let Some(object) = config.as_object_mut() {
+        object.insert("optional".to_owned(), Value::Bool(true));
+    }
+    config
+}
+
+fn optional_path(source_path: &str) -> Value {
+    with_optional(linear(vec![source(1, &[source_path])]))
+}
+
 fn template(protocol_code: &'static str, items: Vec<TemplateItem>) -> ProtocolTemplate {
     ProtocolTemplate {
         protocol_code,
@@ -64,53 +87,41 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                 item(
                     "text_input",
                     linear(vec![
-                        source(
-                            1,
-                            &[
-                                "usage.prompt_tokens_details.text_tokens",
-                                "usage.prompt_tokens",
-                            ],
-                        ),
-                        source(-1, &["usage.prompt_tokens_details.cached_tokens"]),
-                        source(-1, &["usage.prompt_tokens_details.image_tokens"]),
-                        source(-1, &["usage.prompt_tokens_details.audio_tokens"]),
+                        source(1, &["usage.prompt_tokens"]),
+                        optional_source(-1, &["usage.prompt_tokens_details.cached_tokens"]),
+                        optional_source(-1, &["usage.prompt_tokens_details.image_tokens"]),
+                        optional_source(-1, &["usage.prompt_tokens_details.audio_tokens"]),
                     ]),
                 ),
                 item(
                     "text_output",
                     linear(vec![
-                        source(
-                            1,
-                            &[
-                                "usage.completion_tokens_details.text_tokens",
-                                "usage.completion_tokens",
-                            ],
-                        ),
-                        source(-1, &["usage.completion_tokens_details.reasoning_tokens"]),
-                        source(-1, &["usage.completion_tokens_details.audio_tokens"]),
+                        source(1, &["usage.completion_tokens"]),
+                        optional_source(-1, &["usage.completion_tokens_details.reasoning_tokens"]),
+                        optional_source(-1, &["usage.completion_tokens_details.audio_tokens"]),
                     ]),
                 ),
                 item(
                     "image_input_tokens",
-                    path("usage.prompt_tokens_details.image_tokens"),
+                    optional_path("usage.prompt_tokens_details.image_tokens"),
                 ),
                 item(
                     "audio_input_tokens",
-                    path("usage.prompt_tokens_details.audio_tokens"),
+                    optional_path("usage.prompt_tokens_details.audio_tokens"),
                 ),
                 item(
                     "cache_read",
-                    path("usage.prompt_tokens_details.cached_tokens"),
+                    optional_path("usage.prompt_tokens_details.cached_tokens"),
                 ),
-                item("cache_write_m", path("usage.cache_write_tokens")),
                 item(
                     "reasoning_output",
-                    path("usage.completion_tokens_details.reasoning_tokens"),
+                    optional_path("usage.completion_tokens_details.reasoning_tokens"),
                 ),
                 item(
                     "audio_output_tokens",
-                    path("usage.completion_tokens_details.audio_tokens"),
+                    optional_path("usage.completion_tokens_details.audio_tokens"),
                 ),
+                item("request", constant_request()),
             ],
         ),
         template(
@@ -120,112 +131,29 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                     "text_input",
                     linear(vec![
                         source(1, &["usage.input_tokens"]),
-                        source(-1, &["usage.input_tokens_details.cached_tokens"]),
-                        source(-1, &["usage.cache_write_tokens"]),
+                        optional_source(-1, &["usage.input_tokens_details.cached_tokens"]),
                     ]),
                 ),
                 item(
                     "cache_read",
-                    path("usage.input_tokens_details.cached_tokens"),
-                ),
-                item(
-                    "cache_write_m",
-                    linear(vec![source(
-                        1,
-                        &[
-                            "usage.cache_write_tokens_details.ttl_30m_tokens",
-                            "usage.cache_write_tokens",
-                        ],
-                    )]),
-                ),
-                item(
-                    "cache_write_h",
-                    path("usage.cache_write_tokens_details.ttl_12h_tokens"),
+                    optional_path("usage.input_tokens_details.cached_tokens"),
                 ),
                 item(
                     "text_output",
                     linear(vec![
                         source(1, &["usage.output_tokens"]),
-                        source(-1, &["usage.output_tokens_details.reasoning_tokens"]),
+                        optional_source(-1, &["usage.output_tokens_details.reasoning_tokens"]),
                     ]),
                 ),
                 item(
                     "reasoning_output",
-                    path("usage.output_tokens_details.reasoning_tokens"),
-                ),
-            ],
-        ),
-        template(
-            "openai_realtime",
-            vec![
-                item(
-                    "text_input",
-                    linear(vec![
-                        source(1, &["usage.input_token_details.text_tokens"]),
-                        source(
-                            -1,
-                            &["usage.input_token_details.cached_tokens_details.text"],
-                        ),
-                    ]),
+                    optional_path("usage.output_tokens_details.reasoning_tokens"),
                 ),
                 item(
-                    "audio_input_tokens",
-                    linear(vec![
-                        source(1, &["usage.input_token_details.audio_tokens"]),
-                        source(
-                            -1,
-                            &["usage.input_token_details.cached_tokens_details.audio"],
-                        ),
-                    ]),
+                    "web_search",
+                    optional_path("usage.server_tool_use.web_search_requests"),
                 ),
-                item(
-                    "image_input_tokens",
-                    linear(vec![
-                        source(1, &["usage.input_token_details.image_tokens"]),
-                        source(
-                            -1,
-                            &["usage.input_token_details.cached_tokens_details.image"],
-                        ),
-                    ]),
-                ),
-                item(
-                    "cache_read",
-                    path("usage.input_token_details.cached_tokens"),
-                ),
-                item(
-                    "text_output",
-                    path("usage.output_token_details.text_tokens"),
-                ),
-                item(
-                    "audio_output_tokens",
-                    path("usage.output_token_details.audio_tokens"),
-                ),
-            ],
-        ),
-        template(
-            "openai_images",
-            vec![
-                item("text_input", path("usage.input_tokens_details.text_tokens")),
-                item(
-                    "image_input_tokens",
-                    path("usage.input_tokens_details.image_tokens"),
-                ),
-                item("image_output_tokens", path("usage.output_tokens")),
-            ],
-        ),
-        template(
-            "openai_audio",
-            vec![
-                item(
-                    "text_input",
-                    linear(vec![source(1, &["usage.input_token_details.text_tokens"])]),
-                ),
-                item(
-                    "audio_input_tokens",
-                    path("usage.input_token_details.audio_tokens"),
-                ),
-                item("audio_input_seconds", path("usage.seconds")),
-                item("text_output", path("usage.output_tokens")),
+                item("request", constant_request()),
             ],
         ),
         template(
@@ -236,32 +164,33 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                     "text_output",
                     linear(vec![
                         source(1, &["usage.output_tokens"]),
-                        source(-1, &["usage.output_tokens_details.thinking_tokens"]),
+                        optional_source(-1, &["usage.output_tokens_details.thinking_tokens"]),
                     ]),
                 ),
                 item(
                     "reasoning_output",
-                    path("usage.output_tokens_details.thinking_tokens"),
+                    optional_path("usage.output_tokens_details.thinking_tokens"),
                 ),
-                item("cache_read", path("usage.cache_read_input_tokens")),
+                item("cache_read", optional_path("usage.cache_read_input_tokens")),
                 item(
                     "cache_write_m",
-                    linear(vec![source(
+                    with_optional(linear(vec![source(
                         1,
                         &[
                             "usage.cache_creation.ephemeral_5m_input_tokens",
                             "usage.cache_creation_input_tokens",
                         ],
-                    )]),
+                    )])),
                 ),
                 item(
                     "cache_write_h",
-                    path("usage.cache_creation.ephemeral_1h_input_tokens"),
+                    optional_path("usage.cache_creation.ephemeral_1h_input_tokens"),
                 ),
                 item(
                     "web_search",
-                    path("usage.server_tool_use.web_search_requests"),
+                    optional_path("usage.server_tool_use.web_search_requests"),
                 ),
+                item("request", constant_request()),
             ],
         ),
         template(
@@ -270,53 +199,110 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                 item(
                     "text_input",
                     linear(vec![
-                        array_source(1, modality_array("usage.promptTokensDetails", "TEXT")),
-                        array_source(-1, modality_array("usage.cacheTokensDetails", "TEXT")),
+                        source(1, &["usage.promptTokenCount"]),
+                        optional_source(-1, &["usage.cachedContentTokenCount"]),
+                        optional_array_source(
+                            -1,
+                            modality_array("usage.promptTokensDetails", "IMAGE"),
+                        ),
+                        optional_array_source(
+                            1,
+                            modality_array("usage.cacheTokensDetails", "IMAGE"),
+                        ),
+                        optional_array_source(
+                            -1,
+                            modality_array("usage.promptTokensDetails", "AUDIO"),
+                        ),
+                        optional_array_source(
+                            1,
+                            modality_array("usage.cacheTokensDetails", "AUDIO"),
+                        ),
+                        optional_array_source(
+                            -1,
+                            modality_array("usage.promptTokensDetails", "VIDEO"),
+                        ),
+                        optional_array_source(
+                            1,
+                            modality_array("usage.cacheTokensDetails", "VIDEO"),
+                        ),
                     ]),
                 ),
                 item(
                     "image_input_tokens",
-                    linear(vec![
+                    with_optional(linear(vec![
                         array_source(1, modality_array("usage.promptTokensDetails", "IMAGE")),
-                        array_source(-1, modality_array("usage.cacheTokensDetails", "IMAGE")),
-                    ]),
+                        optional_array_source(
+                            -1,
+                            modality_array("usage.cacheTokensDetails", "IMAGE"),
+                        ),
+                    ])),
                 ),
                 item(
                     "audio_input_tokens",
-                    linear(vec![
+                    with_optional(linear(vec![
                         array_source(1, modality_array("usage.promptTokensDetails", "AUDIO")),
-                        array_source(-1, modality_array("usage.cacheTokensDetails", "AUDIO")),
-                    ]),
+                        optional_array_source(
+                            -1,
+                            modality_array("usage.cacheTokensDetails", "AUDIO"),
+                        ),
+                    ])),
                 ),
                 item(
                     "video_input_tokens",
-                    linear(vec![
+                    with_optional(linear(vec![
                         array_source(1, modality_array("usage.promptTokensDetails", "VIDEO")),
-                        array_source(-1, modality_array("usage.cacheTokensDetails", "VIDEO")),
+                        optional_array_source(
+                            -1,
+                            modality_array("usage.cacheTokensDetails", "VIDEO"),
+                        ),
+                    ])),
+                ),
+                item("cache_read", optional_path("usage.cachedContentTokenCount")),
+                item(
+                    "text_output",
+                    linear(vec![
+                        source(1, &["usage.candidatesTokenCount"]),
+                        optional_source(-1, &["usage.thoughtsTokenCount"]),
+                        optional_array_source(
+                            -1,
+                            modality_array("usage.candidatesTokensDetails", "IMAGE"),
+                        ),
+                        optional_array_source(
+                            -1,
+                            modality_array("usage.candidatesTokensDetails", "AUDIO"),
+                        ),
+                        optional_array_source(
+                            -1,
+                            modality_array("usage.candidatesTokensDetails", "VIDEO"),
+                        ),
                     ]),
                 ),
                 item(
-                    "cache_read",
-                    linear(vec![array_source(
-                        1,
-                        json!({"path": "usage.cacheTokensDetails", "value_field": "tokenCount", "agg": "sum"}),
-                    )]),
-                ),
-                item(
-                    "text_output",
-                    linear(vec![array_source(
-                        1,
-                        modality_array("usage.candidatesTokensDetails", "TEXT"),
-                    )]),
-                ),
-                item(
                     "image_output_tokens",
-                    linear(vec![array_source(
+                    with_optional(linear(vec![array_source(
                         1,
                         modality_array("usage.candidatesTokensDetails", "IMAGE"),
-                    )]),
+                    )])),
                 ),
-                item("reasoning_output", path("usage.thoughtsTokenCount")),
+                item(
+                    "audio_output_tokens",
+                    with_optional(linear(vec![array_source(
+                        1,
+                        modality_array("usage.candidatesTokensDetails", "AUDIO"),
+                    )])),
+                ),
+                item(
+                    "video_output_tokens",
+                    with_optional(linear(vec![array_source(
+                        1,
+                        modality_array("usage.candidatesTokensDetails", "VIDEO"),
+                    )])),
+                ),
+                item(
+                    "reasoning_output",
+                    optional_path("usage.thoughtsTokenCount"),
+                ),
+                item("request", constant_request()),
             ],
         ),
         template(
@@ -326,304 +312,110 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                     "text_input",
                     linear(vec![
                         source(1, &["usage.inputTokens"]),
-                        source(-1, &["usage.cacheReadInputTokens"]),
-                        array_source(
-                            -1,
-                            json!({"path": "usage.cacheDetails", "value_field": "inputTokens", "agg": "sum"}),
-                        ),
+                        optional_source(-1, &["usage.cacheReadInputTokens"]),
+                        optional_source(-1, &["usage.cacheWriteInputTokens"]),
                     ]),
                 ),
                 item("text_output", path("usage.outputTokens")),
-                item("cache_read", path("usage.cacheReadInputTokens")),
+                item("cache_read", optional_path("usage.cacheReadInputTokens")),
                 item(
                     "cache_write_m",
-                    linear(vec![array_source(
+                    with_optional(linear(vec![array_source(
                         1,
                         json!({"path": "usage.cacheDetails", "where": {"ttl": "5m"}, "value_field": "inputTokens", "agg": "sum"}),
-                    )]),
+                    )])),
                 ),
                 item(
                     "cache_write_h",
-                    linear(vec![array_source(
+                    with_optional(linear(vec![array_source(
                         1,
                         json!({"path": "usage.cacheDetails", "where": {"ttl": "1h"}, "value_field": "inputTokens", "agg": "sum"}),
-                    )]),
+                    )])),
                 ),
+                item("request", constant_request()),
             ],
         ),
         template(
-            "deepseek_chat",
-            vec![
-                item(
-                    "cache_read",
-                    linear(vec![source(
-                        1,
-                        &[
-                            "usage.prompt_cache_hit_tokens",
-                            "usage.prompt_tokens_details.cached_tokens",
-                        ],
-                    )]),
-                ),
-                item(
-                    "text_input",
-                    linear(vec![
-                        source(1, &["usage.prompt_tokens"]),
-                        source(
-                            -1,
-                            &[
-                                "usage.prompt_cache_hit_tokens",
-                                "usage.prompt_tokens_details.cached_tokens",
-                            ],
-                        ),
-                    ]),
-                ),
-                item("text_output", path("usage.completion_tokens")),
-                item(
-                    "reasoning_output",
-                    path("usage.completion_tokens_details.reasoning_tokens"),
-                ),
-            ],
-        ),
-        template(
-            "moonshot_chat",
+            "openai_images",
             vec![
                 item(
                     "text_input",
                     linear(vec![
-                        source(1, &["usage.prompt_tokens", "usage.input_tokens"]),
-                        source(-1, &["usage.prompt_tokens_details.cached_tokens"]),
-                        source(-1, &["usage.prompt_tokens_details.cache_write_tokens"]),
+                        source(1, &["usage.input_tokens"]),
+                        optional_source(-1, &["usage.input_tokens_details.image_tokens"]),
                     ]),
                 ),
-                item(
-                    "cache_read",
-                    path("usage.prompt_tokens_details.cached_tokens"),
-                ),
-                item(
-                    "cache_write_m",
-                    path("usage.prompt_tokens_details.cache_write_tokens"),
-                ),
-                item("text_output", path("usage.completion_tokens")),
-            ],
-        ),
-        template(
-            "moonshot_messages",
-            vec![
-                item("text_input", path("usage.input_tokens")),
-                item(
-                    "text_output",
-                    linear(vec![
-                        source(1, &["usage.output_tokens"]),
-                        source(-1, &["usage.output_tokens_details.thinking_tokens"]),
-                    ]),
-                ),
-                item(
-                    "reasoning_output",
-                    path("usage.output_tokens_details.thinking_tokens"),
-                ),
-                item("cache_read", path("usage.cache_read_input_tokens")),
-                item(
-                    "cache_write_m",
-                    linear(vec![source(
-                        1,
-                        &[
-                            "usage.cache_creation.ephemeral_5m_input_tokens",
-                            "usage.cache_creation_input_tokens",
-                        ],
-                    )]),
-                ),
-                item(
-                    "cache_write_h",
-                    path("usage.cache_creation.ephemeral_1h_input_tokens"),
-                ),
-            ],
-        ),
-        template(
-            "dashscope_chat",
-            vec![
-                item("text_input", path("usage.input_tokens_details.text_tokens")),
                 item(
                     "image_input_tokens",
-                    path("usage.input_tokens_details.image_tokens"),
+                    optional_path("usage.input_tokens_details.image_tokens"),
                 ),
+                item("image_output_tokens", optional_path("usage.output_tokens")),
                 item(
-                    "video_input_tokens",
-                    path("usage.input_tokens_details.video_tokens"),
+                    "image_output_count",
+                    with_optional(linear(vec![array_source(
+                        1,
+                        json!({"path": "response.data", "agg": "count"}),
+                    )])),
                 ),
-                item(
-                    "cache_read",
-                    path("usage.prompt_tokens_details.cached_tokens"),
-                ),
-                item(
-                    "text_output",
-                    path("usage.output_tokens_details.text_tokens"),
-                ),
-                item(
-                    "reasoning_output",
-                    path("usage.output_tokens_details.reasoning_tokens"),
-                ),
+                item("request", constant_request()),
             ],
         ),
         template(
-            "ark_chat",
+            "openai_audio",
             vec![
                 item(
                     "text_input",
-                    linear(vec![
-                        source(1, &["usage.prompt_tokens"]),
-                        source(-1, &["usage.prompt_tokens_details.cached_tokens"]),
-                    ]),
+                    json!({
+                        "sources": [
+                            {"paths": ["usage.input_token_details.text_tokens"], "sign": 1, "optional": true},
+                            {"paths": ["usage.input_token_details.text_tokens", "usage.input_tokens"], "sign": 1},
+                            {"paths": ["usage.input_token_details.text_tokens", "usage.input_token_details.audio_tokens"], "sign": -1, "optional": true}
+                        ],
+                        "clamp_min": 0
+                    }),
                 ),
                 item(
-                    "cache_read",
-                    path("usage.prompt_tokens_details.cached_tokens"),
+                    "audio_input_tokens",
+                    optional_path("usage.input_token_details.audio_tokens"),
                 ),
-                item("text_output", path("usage.completion_tokens")),
-                item(
-                    "reasoning_output",
-                    path("usage.completion_tokens_details.reasoning_tokens"),
-                ),
-                item("image_output_count", path("usage.generated_images")),
-                item("image_input_count", path("usage.input_images")),
-            ],
-        ),
-        template(
-            "ark_images",
-            vec![
-                item("image_output_count", path("usage.generated_images")),
-                item("image_input_count", path("usage.input_images")),
-            ],
-        ),
-        template(
-            "ark_video",
-            vec![
-                item(
-                    "video_output_seconds",
-                    linear(vec![source(1, &["response.duration", "request.duration"])]),
-                ),
-                item("video_input_seconds", path("request.video_duration")),
-            ],
-        ),
-        template(
-            "zhipu_chat",
-            vec![
-                item(
-                    "text_input",
-                    linear(vec![
-                        source(1, &["usage.prompt_tokens"]),
-                        source(-1, &["usage.prompt_tokens_details.cached_tokens"]),
-                    ]),
-                ),
-                item(
-                    "cache_read",
-                    path("usage.prompt_tokens_details.cached_tokens"),
-                ),
-                item("text_output", path("usage.completion_tokens")),
-                item(
-                    "reasoning_output",
-                    path("usage.completion_tokens_details.reasoning_tokens"),
-                ),
-            ],
-        ),
-        template(
-            "minimax_chat",
-            vec![
-                item(
-                    "text_input",
-                    linear(vec![
-                        source(1, &["usage.prompt_tokens", "usage.input_tokens"]),
-                        source(-1, &["usage.prompt_tokens_details.cached_tokens"]),
-                    ]),
-                ),
-                item(
-                    "cache_read",
-                    path("usage.prompt_tokens_details.cached_tokens"),
-                ),
-                item("text_output", path("usage.completion_tokens")),
-            ],
-        ),
-        template(
-            "minimax_messages",
-            vec![
-                item("text_input", path("usage.input_tokens")),
-                item("cache_read", path("usage.cache_read_input_tokens")),
-                item("cache_write_m", path("usage.cache_creation_input_tokens")),
+                item("audio_input_seconds", optional_path("usage.seconds")),
                 item("text_output", path("usage.output_tokens")),
-            ],
-        ),
-        template(
-            "openrouter_chat",
-            vec![
                 item(
-                    "text_input",
-                    linear(vec![
-                        source(1, &["usage.prompt_tokens"]),
-                        source(-1, &["usage.prompt_tokens_details.cached_tokens"]),
-                    ]),
+                    "audio_output_tokens",
+                    optional_path("usage.output_token_details.audio_tokens"),
                 ),
-                item("text_output", path("usage.completion_tokens")),
-                item(
-                    "cache_read",
-                    path("usage.prompt_tokens_details.cached_tokens"),
-                ),
-                item(
-                    "reasoning_output",
-                    path("usage.completion_tokens_details.reasoning_tokens"),
-                ),
-            ],
-        ),
-        template(
-            "xai_chat",
-            vec![
-                item(
-                    "text_input",
-                    linear(vec![
-                        source(
-                            1,
-                            &[
-                                "usage.prompt_tokens_details.text_tokens",
-                                "usage.prompt_tokens",
-                            ],
-                        ),
-                        source(-1, &["usage.prompt_tokens_details.cached_tokens"]),
-                    ]),
-                ),
-                item(
-                    "cache_read",
-                    path("usage.prompt_tokens_details.cached_tokens"),
-                ),
-                item("text_output", path("usage.completion_tokens")),
-                item(
-                    "reasoning_output",
-                    path("usage.completion_tokens_details.reasoning_tokens"),
-                ),
+                item("request", constant_request()),
             ],
         ),
     ]
 }
 
+/// 按协议查找内置模板：厂商协议通过 `mapping_protocol_code` 回退到 7 个标准协议模板。
 pub fn find_template(protocol_code: &str) -> Option<ProtocolTemplate> {
+    let standard_code = mapping_protocol_code(protocol_code)?;
     builtin_templates()
         .into_iter()
-        .find(|template| template.protocol_code == protocol_code)
+        .find(|template| template.protocol_code == standard_code)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::protocols::{protocol_is_valid, PROTOCOL_CODES};
+    use crate::modules::protocols::{
+        standard_mapping_protocol_is_valid, STANDARD_MAPPING_PROTOCOLS,
+    };
     use crate::modules::usage_mappings::validation::config_is_valid;
     use std::collections::HashSet;
 
     #[test]
-    fn every_protocol_has_template_with_valid_configs() {
+    fn builtin_templates_only_cover_seven_standard_protocols_with_valid_configs() {
         let templates = builtin_templates();
-        assert_eq!(templates.len(), PROTOCOL_CODES.len());
+        assert_eq!(templates.len(), STANDARD_MAPPING_PROTOCOLS.len());
         let mut seen_protocols = HashSet::new();
         for template in &templates {
             assert!(
-                protocol_is_valid(template.protocol_code),
-                "unknown protocol {}",
+                standard_mapping_protocol_is_valid(template.protocol_code),
+                "non-standard protocol {}",
                 template.protocol_code
             );
             assert!(
@@ -648,11 +440,138 @@ mod tests {
                     template.protocol_code
                 );
             }
+            assert!(
+                seen_items.contains("request"),
+                "missing request item in {}",
+                template.protocol_code
+            );
         }
-        for code in PROTOCOL_CODES {
+        for code in STANDARD_MAPPING_PROTOCOLS {
             assert!(seen_protocols.contains(code), "missing template {code}");
-            assert!(find_template(code).is_some());
+            let found = find_template(code).expect("standard template");
+            assert_eq!(found.protocol_code, code);
+        }
+    }
+
+    #[test]
+    fn vendor_protocols_resolve_to_standard_templates() {
+        for (vendor, standard) in [
+            ("deepseek_chat", "openai_chat"),
+            ("moonshot_chat", "openai_chat"),
+            ("dashscope_chat", "openai_chat"),
+            ("ark_chat", "openai_chat"),
+            ("zhipu_chat", "openai_chat"),
+            ("minimax_chat", "openai_chat"),
+            ("openrouter_chat", "openai_chat"),
+            ("xai_chat", "openai_chat"),
+            ("openai_realtime", "openai_responses"),
+            ("moonshot_messages", "anthropic_messages"),
+            ("minimax_messages", "anthropic_messages"),
+            ("ark_images", "openai_images"),
+            ("ark_video", "gemini_generate_content"),
+        ] {
+            let template = find_template(vendor).unwrap_or_else(|| panic!("missing {vendor}"));
+            assert_eq!(template.protocol_code, standard, "{vendor}");
         }
         assert!(find_template("unknown").is_none());
+        assert!(find_template("").is_none());
+    }
+
+    #[test]
+    fn template_matrices_include_expected_items() {
+        let codes = |protocol: &str| -> HashSet<&'static str> {
+            find_template(protocol)
+                .expect("template")
+                .items
+                .into_iter()
+                .map(|item| item.item_code)
+                .collect()
+        };
+        assert_eq!(
+            codes("openai_chat"),
+            HashSet::from([
+                "text_input",
+                "text_output",
+                "image_input_tokens",
+                "audio_input_tokens",
+                "cache_read",
+                "reasoning_output",
+                "audio_output_tokens",
+                "request",
+            ])
+        );
+        assert!(!codes("openai_chat").contains("cache_write_m"));
+        assert_eq!(
+            codes("openai_responses"),
+            HashSet::from([
+                "text_input",
+                "cache_read",
+                "text_output",
+                "reasoning_output",
+                "web_search",
+                "request",
+            ])
+        );
+        assert_eq!(
+            codes("anthropic_messages"),
+            HashSet::from([
+                "text_input",
+                "text_output",
+                "reasoning_output",
+                "cache_read",
+                "cache_write_m",
+                "cache_write_h",
+                "web_search",
+                "request",
+            ])
+        );
+        assert_eq!(
+            codes("gemini_generate_content"),
+            HashSet::from([
+                "text_input",
+                "image_input_tokens",
+                "audio_input_tokens",
+                "video_input_tokens",
+                "cache_read",
+                "text_output",
+                "image_output_tokens",
+                "audio_output_tokens",
+                "video_output_tokens",
+                "reasoning_output",
+                "request",
+            ])
+        );
+        assert_eq!(
+            codes("bedrock_converse"),
+            HashSet::from([
+                "text_input",
+                "text_output",
+                "cache_read",
+                "cache_write_m",
+                "cache_write_h",
+                "request",
+            ])
+        );
+        assert_eq!(
+            codes("openai_images"),
+            HashSet::from([
+                "text_input",
+                "image_input_tokens",
+                "image_output_tokens",
+                "image_output_count",
+                "request",
+            ])
+        );
+        assert_eq!(
+            codes("openai_audio"),
+            HashSet::from([
+                "text_input",
+                "audio_input_tokens",
+                "audio_input_seconds",
+                "text_output",
+                "audio_output_tokens",
+                "request",
+            ])
+        );
     }
 }

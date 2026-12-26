@@ -1,6 +1,8 @@
 use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
 use crate::modules::common::DomainError;
-use crate::modules::protocols::protocol_is_valid;
+use crate::modules::protocols::{
+    mapping_protocol_code, protocol_is_valid, standard_mapping_protocol_is_valid,
+};
 use crate::modules::usage_mappings::dto::{
     ApplyTemplateRequest, ApplyTemplateResponse, ListUsageMappingsQuery, TemplatesResponse,
     UpdateUsageMappingRequest, UpsertUsageMappingRequest, UsageMappingListResponse,
@@ -19,6 +21,12 @@ const DEFAULT_STATUS: &str = "active";
 fn normalize_protocol_code(raw: &str) -> Option<&str> {
     let trimmed = raw.trim();
     (!trimmed.is_empty() && protocol_is_valid(trimmed)).then_some(trimmed)
+}
+
+/// 协议模板仅允许 7 个官方标准协议（REQ-048）；厂商协议走 `mapping_protocol_code` 回退。
+fn normalize_standard_protocol_code(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    (!trimmed.is_empty() && standard_mapping_protocol_is_valid(trimmed)).then_some(trimmed)
 }
 
 pub struct UsageMappingsService {
@@ -104,7 +112,7 @@ impl UsageMappingsService {
     ) -> Result<(UsageMappingSummary, bool), DomainError> {
         let protocol_code = match request.protocol_code.as_deref() {
             Some(raw) => Some(
-                normalize_protocol_code(raw)
+                normalize_standard_protocol_code(raw)
                     .ok_or(DomainError::InvalidRequest)?
                     .to_owned(),
             ),
@@ -318,8 +326,11 @@ impl UsageMappingsService {
             Some(raw) => normalize_protocol_code(raw).ok_or(DomainError::InvalidRequest)?,
             None => return Err(DomainError::InvalidRequest),
         };
+        // 厂商协议通过回退表解析到 7 标准协议模板；协议模板作用域统一写入标准协议。
         let template =
             templates::find_template(protocol_code).ok_or(DomainError::InvalidRequest)?;
+        let mapped_protocol =
+            mapping_protocol_code(protocol_code).ok_or(DomainError::InvalidRequest)?;
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
         if let Some(alias_id) = request.alias_id {
             if !repository::alias_exists(&mut transaction, alias_id)
@@ -329,7 +340,7 @@ impl UsageMappingsService {
                 return Err(DomainError::InvalidRequest);
             }
         }
-        let scope_protocol = request.alias_id.is_none().then_some(protocol_code);
+        let scope_protocol = request.alias_id.is_none().then_some(mapped_protocol);
         let mut applied = 0usize;
         for template_item in &template.items {
             repository::upsert_mapping(
@@ -353,6 +364,7 @@ impl UsageMappingsService {
             target_id: request.alias_id.map(|id| id.to_string()),
             detail: json!({
                 "protocol_code": template.protocol_code,
+                "requested_protocol": protocol_code,
                 "alias_id": request.alias_id,
                 "applied": applied,
             }),

@@ -1,14 +1,23 @@
 use serde_json::{Map, Value};
 
-const ALLOWED_TOP_KEYS: [&str; 6] = [
+const ALLOWED_TOP_KEYS: [&str; 7] = [
     "sources",
     "array",
     "scale_num",
     "scale_den",
     "clamp_min",
     "constant",
+    "optional",
 ];
-const ALLOWED_SOURCE_KEYS: [&str; 6] = ["path", "paths", "sign", "scale_num", "scale_den", "array"];
+const ALLOWED_SOURCE_KEYS: [&str; 7] = [
+    "path",
+    "paths",
+    "sign",
+    "scale_num",
+    "scale_den",
+    "array",
+    "optional",
+];
 const ALLOWED_ARRAY_KEYS: [&str; 4] = ["path", "where", "value_field", "agg"];
 const ALLOWED_AGGS: [&str; 4] = ["sum", "first", "last", "count"];
 
@@ -129,6 +138,11 @@ fn source_is_valid(value: &Value) -> bool {
             return false;
         }
     }
+    if let Some(optional) = object.get("optional") {
+        if !optional.is_boolean() {
+            return false;
+        }
+    }
     true
 }
 
@@ -186,6 +200,11 @@ pub fn config_is_valid(config: &Value) -> bool {
             }
             if let Some(clamp) = object.get("clamp_min") {
                 if !is_non_negative_int(clamp) {
+                    return false;
+                }
+            }
+            if let Some(optional) = object.get("optional") {
+                if !optional.is_boolean() {
                     return false;
                 }
             }
@@ -263,6 +282,17 @@ mod tests {
         assert!(config_is_valid(&json!({
             "sources": [{"array": {"path": "usage.cacheTokensDetails", "agg": "sum"}}]
         })));
+        assert!(config_is_valid(&json!({
+            "sources": [
+                {"paths": ["usage.prompt_tokens"], "sign": 1},
+                {"paths": ["usage.prompt_tokens_details.cached_tokens"], "sign": -1, "optional": true}
+            ],
+            "optional": false
+        })));
+        assert!(config_is_valid(&json!({
+            "sources": [{"paths": ["usage.cached"], "optional": true}],
+            "optional": true
+        })));
     }
 
     #[test]
@@ -287,6 +317,12 @@ mod tests {
         assert!(!config_is_valid(&json!({"constant": 1, "clamp_min": -1})));
         assert!(!config_is_valid(
             &json!({"sources": [{"paths": ["usage.a"]}], "extra": true})
+        ));
+        assert!(!config_is_valid(
+            &json!({"sources": [{"paths": ["usage.a"], "optional": "yes"}]})
+        ));
+        assert!(!config_is_valid(
+            &json!({"sources": [{"paths": ["usage.a"]}], "optional": 1})
         ));
     }
 

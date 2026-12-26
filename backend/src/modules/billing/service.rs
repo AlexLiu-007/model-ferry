@@ -1,7 +1,7 @@
 use crate::modules::billing::dto::{BillingPreviewRequest, BillingPreviewResponse, FxOverride};
 use crate::modules::billing::error::BillingPreviewError;
 use crate::modules::billing::repository;
-use crate::modules::protocols::{protocol_is_valid, DEFAULT_PROTOCOL};
+use crate::modules::protocols::{mapping_protocol_code, protocol_is_valid, DEFAULT_PROTOCOL};
 use crate::state::AppState;
 use chrono::Utc;
 use mf_billing::{
@@ -210,8 +210,11 @@ impl BillingService {
                 .map_err(BillingPreviewError::internal)?
                 .unwrap_or_else(|| DEFAULT_PROTOCOL.to_owned()),
         };
+        let mapping_protocol = mapping_protocol_code(&protocol)
+            .map(str::to_owned)
+            .unwrap_or_else(|| protocol.clone());
         let mapping_rows =
-            repository::list_active_mappings(&self.pool, request.alias_id, &protocol)
+            repository::list_active_mappings(&self.pool, request.alias_id, &mapping_protocol)
                 .await
                 .map_err(BillingPreviewError::internal)?;
         let mut mappings = BTreeMap::new();

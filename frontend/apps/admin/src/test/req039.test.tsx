@@ -576,7 +576,7 @@ it('路由目标渠道下拉列出全部 active 渠道且不显示供应商', as
   });
 }, 60000);
 
-it('模型页用量字段映射 Tab 文案与说明 Alert 可见', async () => {
+it('模型页 Tabs 仅保留模型别名与分组，不再显示用量映射 Tab', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -590,12 +590,6 @@ it('模型页用量字段映射 Tab 文案与说明 Alert 可见', async () => {
       if (url.startsWith('/api/admin/v1/providers?')) {
         return jsonResponse({ items: [], total: 0, page: 1, page_size: 100 });
       }
-      if (url.startsWith('/api/admin/v1/billing-items?')) {
-        return jsonResponse({ items: [], total: 0, page: 1, page_size: 100 });
-      }
-      if (url === '/api/admin/v1/usage-mappings/templates') {
-        return jsonResponse({ templates: [] });
-      }
       throw new Error(`unexpected fetch ${url}`);
     })
   );
@@ -605,18 +599,14 @@ it('模型页用量字段映射 Tab 文案与说明 Alert 可见', async () => {
   expect(
     await screen.findByRole('heading', { name: '模型管理' })
   ).toBeInTheDocument();
+  const tabs = await screen.findAllByRole('tab');
+  expect(tabs.map((tab) => tab.textContent)).toEqual(['模型别名', '分组']);
+  expect(
+    screen.queryByRole('tab', { name: '用量映射' })
+  ).not.toBeInTheDocument();
   expect(
     screen.queryByRole('tab', { name: '用量字段映射' })
   ).not.toBeInTheDocument();
-  fireEvent.click(await screen.findByRole('tab', { name: '用量映射' }));
-  expect(
-    await screen.findByText('什么是用量字段映射？')
-  ).toBeInTheDocument();
-  expect(
-    screen.getByText(
-      /上游模型返回的 usage 字段各家不同.*mapping_miss/
-    )
-  ).toBeInTheDocument();
 }, 60000);
 
 it('系统设置 Tabs 无计费项且含供应商，渠道页无供应商 Tab', async () => {

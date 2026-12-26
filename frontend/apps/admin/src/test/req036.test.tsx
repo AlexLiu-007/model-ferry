@@ -415,7 +415,7 @@ it('试算抽屉前端拦截非法 JSON 且不发送预览请求', async () => {
   expect(previewRequests).toHaveLength(0);
 }, 60000);
 
-it('/models 的 Tabs 移除计费项并保留其余配置页签', async () => {
+it('/models 的 Tabs 移除计费项与用量映射并保留其余配置页签', async () => {
   stubApi({
     previewRequests: [],
     previewHandler: () => jsonResponse(previewResponse)
@@ -434,7 +434,9 @@ it('/models 的 Tabs 移除计费项并保留其余配置页签', async () => {
   expect(
     await screen.findByRole('tab', { name: '模型别名' })
   ).toBeInTheDocument();
-  expect(screen.getByRole('tab', { name: '用量映射' })).toBeInTheDocument();
+  expect(
+    screen.queryByRole('tab', { name: '用量映射' })
+  ).not.toBeInTheDocument();
   expect(
     screen.queryByRole('tab', { name: '用量字段映射' })
   ).not.toBeInTheDocument();
