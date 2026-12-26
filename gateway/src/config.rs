@@ -1,0 +1,223 @@
+//! 网关运行配置（全部来自环境变量）。
+
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+use std::net::IpAddr;
+use std::path::PathBuf;
+use std::time::Duration;
+use thiserror::Error;
+
+pub const DEFAULT_BIND_ADDR: &str = "0.0.0.0:8090";
+pub const DEFAULT_MAX_ATTEMPTS: usize = 3;
+pub const DEFAULT_SNAPSHOT_POLL_SECS: u64 = 10;
+pub const DEFAULT_HEARTBEAT_SECS: u64 = 15;
+pub const DEFAULT_RESERVE_TTL_SECS: u64 = 900;
+/// 热键 TTL 默认覆盖默认上游超时（120s）+ 余量；即使被缩短，ledger 结算/退款仍按传入 R/A 正确执行。
+pub const DEFAULT_HOT_KEY_TTL_SECS: u64 = 300;
+pub const DEFAULT_UPSTREAM_TIMEOUT_SECS: u64 = 120;
+pub const DEFAULT_UPSTREAM_CONNECT_TIMEOUT_SECS: u64 = 5;
+pub const DEFAULT_SPOOL_DIR: &str = "./gateway-spool";
+
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    #[error("missing required environment variable: {0}")]
+    Missing(&'static str),
+    #[error("invalid value for environment variable {name}: {reason}")]
+    Invalid {
+        name: &'static str,
+        reason: &'static str,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct GatewayConfig {
+    pub bind_addr: String,
+    pub database_url: Option<String>,
+    pub redis_url: String,
+    pub channel_secret_key: [u8; 32],
+    pub internal_url: Option<String>,
+    pub internal_token: Option<String>,
+    pub node_id: String,
+    pub max_attempts: usize,
+    pub strict_mode: bool,
+    pub spool_dir: PathBuf,
+    pub snapshot_poll_interval: Duration,
+    pub heartbeat_interval: Duration,
+    pub reserve_ttl_secs: u64,
+    pub hot_key_ttl_secs: u64,
+    pub upstream_timeout: Duration,
+    pub upstream_connect_timeout: Duration,
+}
+
+fn env_opt(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+fn parse_bool(name: &'static str, default: bool) -> Result<bool, ConfigError> {
+    match env_opt(name) {
+        None => Ok(default),
+        Some(raw) => match raw.to_ascii_lowercase().as_str() {
+            "1" | "true" | "yes" | "on" => Ok(true),
+            "0" | "false" | "no" | "off" => Ok(false),
+            _ => Err(ConfigError::Invalid {
+                name,
+                reason: "expected boolean",
+            }),
+        },
+    }
+}
+
+fn parse_u64(name: &'static str, default: u64) -> Result<u64, ConfigError> {
+    match env_opt(name) {
+        None => Ok(default),
+        Some(raw) => raw.parse::<u64>().map_err(|_| ConfigError::Invalid {
+            name,
+            reason: "expected non-negative integer",
+        }),
+    }
+}
+
+/// 解析 `CHANNEL_SECRET_KEY`：支持 base64（32 字节，backend 约定）、64 位 hex 或 32 字符原始串。
+pub fn parse_channel_secret_key(raw: &str) -> Result<[u8; 32], ConfigError> {
+    let raw = raw.trim();
+    if let Ok(bytes) = STANDARD.decode(raw) {
+        if let Ok(key) = <[u8; 32]>::try_from(bytes.as_slice()) {
+            return Ok(key);
+        }
+    }
+    let hex = raw.strip_prefix("0x").unwrap_or(raw);
+    if hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        let mut key = [0u8; 32];
+        for (index, chunk) in hex.as_bytes().chunks(2).enumerate() {
+            let text = std::str::from_utf8(chunk).map_err(|_| ConfigError::Invalid {
+                name: "CHANNEL_SECRET_KEY",
+                reason: "invalid hex",
+            })?;
+            key[index] = u8::from_str_radix(text, 16).map_err(|_| ConfigError::Invalid {
+                name: "CHANNEL_SECRET_KEY",
+                reason: "invalid hex",
+            })?;
+        }
+        return Ok(key);
+    }
+    let bytes = raw.as_bytes();
+    if bytes.len() == 32 {
+        let mut key = [0u8; 32];
+        key.copy_from_slice(bytes);
+        return Ok(key);
+    }
+    Err(ConfigError::Invalid {
+        name: "CHANNEL_SECRET_KEY",
+        reason: "expected base64/hex encoded 32 bytes",
+    })
+}
+
+fn default_node_id() -> String {
+    let hostname = std::env::var("HOSTNAME")
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "gateway".to_owned());
+    format!("{hostname}-{}", std::process::id())
+}
+
+impl GatewayConfig {
+    pub fn from_env() -> Result<Self, ConfigError> {
+        let bind_addr =
+            env_opt("GATEWAY_BIND_ADDR").unwrap_or_else(|| DEFAULT_BIND_ADDR.to_owned());
+        if bind_addr.parse::<std::net::SocketAddr>().is_err()
+            && bind_addr.rsplit_once(':').map(|(host, port)| {
+                port.parse::<u16>().is_ok()
+                    && (host == "localhost" || host.parse::<IpAddr>().is_ok())
+            }) != Some(true)
+        {
+            return Err(ConfigError::Invalid {
+                name: "GATEWAY_BIND_ADDR",
+                reason: "expected host:port",
+            });
+        }
+        let database_url = env_opt("DATABASE_URL");
+        let redis_url =
+            env_opt("REDIS_URL").unwrap_or_else(|| "redis://127.0.0.1:6379/0".to_owned());
+        let channel_secret_raw =
+            env_opt("CHANNEL_SECRET_KEY").ok_or(ConfigError::Missing("CHANNEL_SECRET_KEY"))?;
+        let channel_secret_key = parse_channel_secret_key(&channel_secret_raw)?;
+        let internal_url =
+            env_opt("GATEWAY_INTERNAL_URL").map(|url| url.trim_end_matches('/').to_owned());
+        let internal_token = env_opt("GATEWAY_INTERNAL_TOKEN");
+        let node_id = env_opt("GATEWAY_NODE_ID").unwrap_or_else(default_node_id);
+        let max_attempts = parse_u64("GATEWAY_MAX_ATTEMPTS", DEFAULT_MAX_ATTEMPTS as u64)?;
+        if max_attempts == 0 || max_attempts > 20 {
+            return Err(ConfigError::Invalid {
+                name: "GATEWAY_MAX_ATTEMPTS",
+                reason: "expected 1..=20",
+            });
+        }
+        let strict_mode = parse_bool("GATEWAY_STRICT_MODE", true)?;
+        let spool_dir = env_opt("GATEWAY_SPOOL_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_SPOOL_DIR));
+        let snapshot_poll_interval = Duration::from_secs(parse_u64(
+            "GATEWAY_SNAPSHOT_POLL_SECONDS",
+            DEFAULT_SNAPSHOT_POLL_SECS,
+        )?);
+        let heartbeat_interval = Duration::from_secs(parse_u64(
+            "GATEWAY_HEARTBEAT_SECONDS",
+            DEFAULT_HEARTBEAT_SECS,
+        )?);
+        let reserve_ttl_secs = parse_u64("GATEWAY_RESERVE_TTL_SECONDS", DEFAULT_RESERVE_TTL_SECS)?;
+        let hot_key_ttl_secs = parse_u64("GATEWAY_HOT_KEY_TTL_SECONDS", DEFAULT_HOT_KEY_TTL_SECS)?;
+        let upstream_timeout = Duration::from_secs(parse_u64(
+            "GATEWAY_UPSTREAM_TIMEOUT_SECONDS",
+            DEFAULT_UPSTREAM_TIMEOUT_SECS,
+        )?);
+        let upstream_connect_timeout = Duration::from_secs(parse_u64(
+            "GATEWAY_UPSTREAM_CONNECT_TIMEOUT_SECONDS",
+            DEFAULT_UPSTREAM_CONNECT_TIMEOUT_SECS,
+        )?);
+        Ok(Self {
+            bind_addr,
+            database_url,
+            redis_url,
+            channel_secret_key,
+            internal_url,
+            internal_token,
+            node_id,
+            max_attempts: max_attempts as usize,
+            strict_mode,
+            spool_dir,
+            snapshot_poll_interval,
+            heartbeat_interval,
+            reserve_ttl_secs,
+            hot_key_ttl_secs,
+            upstream_timeout,
+            upstream_connect_timeout,
+        })
+    }
+
+    /// 测试用构造器：给定最小字段，其余取默认。
+    pub fn for_tests(redis_url: String, channel_secret_key: [u8; 32]) -> Self {
+        Self {
+            bind_addr: "127.0.0.1:0".to_owned(),
+            database_url: None,
+            redis_url,
+            channel_secret_key,
+            internal_url: None,
+            internal_token: None,
+            node_id: "test-node".to_owned(),
+            max_attempts: DEFAULT_MAX_ATTEMPTS,
+            strict_mode: true,
+            spool_dir: std::env::temp_dir()
+                .join(format!("mf-gateway-spool-{}", uuid::Uuid::new_v4())),
+            snapshot_poll_interval: Duration::from_secs(DEFAULT_SNAPSHOT_POLL_SECS),
+            heartbeat_interval: Duration::from_secs(DEFAULT_HEARTBEAT_SECS),
+            reserve_ttl_secs: DEFAULT_RESERVE_TTL_SECS,
+            hot_key_ttl_secs: DEFAULT_HOT_KEY_TTL_SECS,
+            upstream_timeout: Duration::from_secs(DEFAULT_UPSTREAM_TIMEOUT_SECS),
+            upstream_connect_timeout: Duration::from_millis(500),
+        }
+    }
+}

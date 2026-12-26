@@ -591,7 +591,7 @@ async fn migration_0036_fresh_upgrade_idempotence_and_alias_preserved() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 36);
+    assert_eq!(latest_version, 37);
     assert_video_output_item(&pool).await;
     assert_eq!(db_protocol_map(&pool).await, builtin_map());
     let alias_rows: i64 =

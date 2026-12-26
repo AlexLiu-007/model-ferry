@@ -10,7 +10,7 @@ backend/README.md  后端目录结构、三个接口面与业务模块约定
 crates/mf-config/  env 配置解析与凭据脱敏
 crates/mf-store/   PostgreSQL 读写分离连接池与迁移执行
 crates/mf-obs/     日志初始化与连接串脱敏
-gateway/           Phase 3 数据面占位 bin
+gateway/           mf-gateway 数据面服务（bin mf-gateway）：OpenAI 兼容入口、鉴权/限流/路由转发、计费/热账本/事件与快照热加载
 ```
 
 ## 本地启动
@@ -24,6 +24,18 @@ cargo run -p mf-admin
 ```
 
 服务默认监听 `0.0.0.0:8080`。`DB_AUTO_MIGRATE` 默认为 `true`，启动时自动执行内嵌迁移（多副本通过 PostgreSQL session advisory lock 串行化）。
+
+### 网关数据面（mf-gateway）
+
+网关数据面 `mf-gateway`（REQ-037，默认监听 `0.0.0.0:8090`）需连接已启动的 `mf-admin` 拉取内部配置快照：
+
+```bash
+cargo run -p gateway --bin mf-gateway
+```
+
+- `GATEWAY_INTERNAL_URL` 指向 `mf-admin` 地址，`GATEWAY_INTERNAL_TOKEN` 必须与 `mf-admin` 的 `GATEWAY_INTERNAL_TOKEN` 一致；`mf-admin` 的 `GET /internal/gateway/v1/snapshot` 与 `POST /internal/gateway/v1/nodes/heartbeat` 使用 `X-Gateway-Token` 鉴权（未配置 token 返回 503，缺失 401、错误 403）。快照支持 `since_revision`/`since_fx_revision` 条件请求（304），网关启动拉取后通过 Redis `mf-cfg:rev` 通知 + 10s 轮询热更新并定期上报节点心跳。
+- 对外提供 OpenAI 兼容 `POST /v1/chat/completions`（流式/非流式）、`GET /v1/models`、`/healthz` `/livez` `/readyz` `/metrics`；虚拟 Key 鉴权/审批/白名单、RPM/TPM 限流、路由 fallback、usage/性能采集、`mf-billing` 定价、Redis 热账本与 `mf-usage:stream` 事件（失败写 spool）。
+- 网关自身环境变量（`GATEWAY_BIND_ADDR`、`DATABASE_URL`、`REDIS_URL`、`CHANNEL_SECRET_KEY` 等）与端点细节见 `gateway/README.md`；内部快照字段与迁移 0037（配置版本触发器覆盖 `virtual_keys`/`tenants`/`users`/`holiday_calendar`）见 `backend/README.md`。
 
 ## 初始超级管理员
 

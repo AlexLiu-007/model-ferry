@@ -1,0 +1,261 @@
+//! 路由选择：alias 路由按 priority 升序、同 priority 权重随机；过滤渠道/密钥可用性。
+
+use crate::crypto::decrypt_secret;
+use crate::error::ApiError;
+use crate::snapshot::{ChannelCfg, ChannelKeyCfg, CompiledAlias, CompiledSnapshot, RouteTarget};
+use chrono::{DateTime, FixedOffset};
+use rand::Rng;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Mutex;
+
+pub const ENTRY_PROTOCOL: &str = "openai_chat";
+/// REQ-037 MVP 仅实现 openai_chat 上游适配器。
+pub const IMPLEMENTED_UPSTREAM_PROTOCOLS: [&str; 1] = [ENTRY_PROTOCOL];
+
+pub struct RouteCandidate<'a> {
+    pub route: &'a RouteTarget,
+    pub channel: &'a ChannelCfg,
+}
+
+/// 同优先级内按权重随机无放回排序；weight <= 0 跳过。
+pub fn weighted_order<T: Copy>(
+    items: &[T],
+    weight_of: impl Fn(T) -> i64,
+    rng: &mut impl Rng,
+) -> Vec<T> {
+    let mut remaining: Vec<(T, i64)> = items
+        .iter()
+        .copied()
+        .filter_map(|item| {
+            let weight = weight_of(item);
+            (weight > 0).then_some((item, weight))
+        })
+        .collect();
+    let mut ordered = Vec::with_capacity(remaining.len());
+    while !remaining.is_empty() {
+        let total: i64 = remaining.iter().map(|(_, weight)| *weight).sum();
+        let mut pick = rng.gen_range(0..total);
+        let mut selected = 0usize;
+        for (index, (_, weight)) in remaining.iter().enumerate() {
+            if pick < *weight {
+                selected = index;
+                break;
+            }
+            pick -= *weight;
+        }
+        let (item, _) = remaining.remove(selected);
+        ordered.push(item);
+    }
+    ordered
+}
+
+pub fn select_channel_key<'a>(
+    channel: &'a ChannelCfg,
+    now: DateTime<FixedOffset>,
+    rng: &mut impl Rng,
+) -> Option<&'a ChannelKeyCfg> {
+    let usable: Vec<&ChannelKeyCfg> = channel
+        .keys
+        .iter()
+        .filter(|key| key.is_usable(now))
+        .collect();
+    weighted_order(&usable, |key| key.weight as i64, rng)
+        .into_iter()
+        .next()
+}
+
+pub fn route_supports_openai_chat(route: &RouteTarget) -> bool {
+    route
+        .effective_protocols()
+        .iter()
+        .any(|protocol| IMPLEMENTED_UPSTREAM_PROTOCOLS.contains(&protocol.as_str()))
+}
+
+/// 构造候选路由列表（已按 priority + 权重随机排序、过滤不可用渠道/密钥）。
+pub fn build_candidates<'a>(
+    snapshot: &'a CompiledSnapshot,
+    alias: &'a CompiledAlias,
+    now: DateTime<FixedOffset>,
+    rng: &mut impl Rng,
+) -> Result<Vec<RouteCandidate<'a>>, ApiError> {
+    if alias.status != "active" || alias.routes.is_empty() {
+        return Err(ApiError::new(
+            axum::http::StatusCode::NOT_FOUND,
+            "model_not_found",
+            "The model does not exist.",
+        ));
+    }
+    let active_routes: Vec<&RouteTarget> = alias
+        .routes
+        .iter()
+        .filter(|route| {
+            route.version_id.is_none()
+                || alias.active_version_id.is_none()
+                || route.version_id == alias.active_version_id
+        })
+        .collect();
+    if active_routes.is_empty() {
+        return Err(ApiError::new(
+            axum::http::StatusCode::NOT_FOUND,
+            "model_not_found",
+            "The model does not exist.",
+        ));
+    }
+    if !active_routes
+        .iter()
+        .any(|route| route_supports_openai_chat(route) && route.weight > 0)
+    {
+        return Err(ApiError::new(
+            axum::http::StatusCode::NOT_IMPLEMENTED,
+            "protocol_not_supported",
+            "No route supports the openai_chat upstream protocol.",
+        ));
+    }
+
+    let mut by_priority: BTreeMap<i32, Vec<&RouteTarget>> = BTreeMap::new();
+    for route in active_routes {
+        if route.weight <= 0 || !route_supports_openai_chat(route) {
+            continue;
+        }
+        let channel_usable = snapshot
+            .channels
+            .get(&route.channel_id)
+            .map(|channel| channel.is_active() && channel.keys.iter().any(|key| key.is_usable(now)))
+            .unwrap_or(false);
+        if !channel_usable {
+            continue;
+        }
+        by_priority.entry(route.priority).or_default().push(route);
+    }
+
+    let mut candidates = Vec::new();
+    for routes in by_priority.values() {
+        let ordered = weighted_order(routes, |route| route.weight as i64, rng);
+        for route in ordered {
+            if let Some(channel) = snapshot.channels.get(&route.channel_id) {
+                candidates.push(RouteCandidate { route, channel });
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return Err(ApiError::unavailable(
+            "no_available_channel",
+            "No available channel for the requested model.",
+        ));
+    }
+    Ok(candidates)
+}
+
+/// 上游密钥内存缓存（按 channel_key id 缓存明文；不落日志）。
+#[derive(Default)]
+pub struct SecretCache {
+    inner: Mutex<HashMap<String, String>>,
+}
+
+impl SecretCache {
+    pub fn decrypt(
+        &self,
+        channel_key: &ChannelKeyCfg,
+        secret_key: &[u8; 32],
+    ) -> Result<String, String> {
+        let cache_key = format!("{}:{}", channel_key.id, channel_key.secret_ciphertext);
+        if let Ok(guard) = self.inner.lock() {
+            if let Some(cached) = guard.get(&cache_key) {
+                return Ok(cached.clone());
+            }
+        }
+        let plaintext = decrypt_secret(secret_key, &channel_key.secret_ciphertext)
+            .map_err(|err| err.to_string())?;
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.insert(cache_key, plaintext.clone());
+        }
+        Ok(plaintext)
+    }
+}
+
+/// 构造上游认证头与额外头（不记录日志）。
+pub fn build_upstream_headers(channel: &ChannelCfg, secret: Option<&str>) -> Vec<(String, String)> {
+    let mut headers = Vec::new();
+    match channel.auth_type.as_str() {
+        "none" => {}
+        "bearer" | "api_key_header" => {
+            if let Some(secret) = secret {
+                let name = if channel.auth_header_name.trim().is_empty() {
+                    "Authorization".to_owned()
+                } else {
+                    channel.auth_header_name.trim().to_owned()
+                };
+                let prefix = if channel.auth_type == "bearer"
+                    && channel.auth_header_name.trim().is_empty()
+                    && channel.auth_value_prefix.is_empty()
+                {
+                    "Bearer ".to_owned()
+                } else {
+                    channel.auth_value_prefix.clone()
+                };
+                headers.push((name, format!("{prefix}{secret}")));
+            }
+        }
+        "query" => {}
+        _ => {
+            if let Some(secret) = secret {
+                headers.push((
+                    channel.auth_header_name.clone(),
+                    format!("{}{}", channel.auth_value_prefix, secret),
+                ));
+            }
+        }
+    }
+    for (name, value) in &channel.extra_headers {
+        headers.push((name.clone(), value.clone()));
+    }
+    headers
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::rngs::StdRng;
+    use rand::SeedableRng;
+
+    #[test]
+    fn weighted_order_respects_priority_groups_and_weights() {
+        let items = vec![("a", 0i64), ("b", 1), ("c", 3)];
+        let mut rng = StdRng::seed_from_u64(42);
+        let ordered = weighted_order(&items, |item| item.1, &mut rng);
+        assert_eq!(ordered.len(), 2, "zero weight skipped");
+        assert!(!ordered.iter().any(|(name, _)| *name == "a"));
+        assert_eq!(
+            ordered
+                .iter()
+                .map(|(n, _)| *n)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn weighted_order_is_biased_by_weight() {
+        let items = vec![("heavy", 9i64), ("light", 1)];
+        let mut rng = StdRng::seed_from_u64(7);
+        let mut heavy_first = 0;
+        for _ in 0..1000 {
+            let ordered = weighted_order(&items, |item| item.1, &mut rng);
+            if ordered[0].0 == "heavy" {
+                heavy_first += 1;
+            }
+        }
+        assert!(
+            heavy_first > 800 && heavy_first < 980,
+            "heavy_first={heavy_first}"
+        );
+    }
+
+    #[test]
+    fn weighted_order_skips_non_positive_weights() {
+        let items = vec![(1, 0i64), (2, -5), (3, 0)];
+        let mut rng = StdRng::seed_from_u64(1);
+        assert!(weighted_order(&items, |item| item.1, &mut rng).is_empty());
+    }
+}
