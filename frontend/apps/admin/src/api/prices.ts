@@ -64,9 +64,10 @@ export interface ModelPriceListResponse {
 }
 
 export interface ModelPriceListParams {
-  page: number;
-  pageSize: number;
+  page?: number;
+  pageSize?: number;
   keyword?: string;
+  aliasId?: string;
 }
 
 export interface CreateModelPriceInput {
@@ -90,16 +91,20 @@ const pricePath = (id: string): string =>
   `${PRICES_PATH}/${encodeURIComponent(id)}`;
 
 export const listPrices = ({
-  page,
-  pageSize,
-  keyword
-}: ModelPriceListParams): Promise<ModelPriceListResponse> => {
+  page = 1,
+  pageSize = 20,
+  keyword,
+  aliasId
+}: ModelPriceListParams = {}): Promise<ModelPriceListResponse> => {
   const query = new URLSearchParams({
     page: String(page),
     page_size: String(pageSize)
   });
   if (keyword) {
     query.set('keyword', keyword);
+  }
+  if (aliasId) {
+    query.set('alias_id', aliasId);
   }
   return httpClient.request<ModelPriceListResponse>(
     `${PRICES_PATH}?${query.toString()}`

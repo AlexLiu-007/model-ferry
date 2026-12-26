@@ -14,6 +14,7 @@ export interface KeySummary {
   reviewed_at: string | null;
   created_by: string;
   created_by_name: string;
+  created_by_role: string;
   assigned_user_id: string | null;
   assigned_user_name: string | null;
   allowed_models: string[];

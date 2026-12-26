@@ -34,7 +34,7 @@ const formatMultiplier = (multiplierBp: number): string => {
     .toFixed(4)
     .replace(/0+$/, '')
     .replace(/\.$/, '');
-  return `${value}×`;
+  return `×${value}`;
 };
 
 export function SchedulesTab() {

@@ -22,7 +22,7 @@ export function PublicOnlyRoute() {
     return <FullPageLoader />;
   }
   if (user) {
-    return <Navigate to="/" replace />;
+    return <Navigate to="/usage" replace />;
   }
   return <Outlet />;
 }

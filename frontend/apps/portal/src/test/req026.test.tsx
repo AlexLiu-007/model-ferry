@@ -64,6 +64,7 @@ const makeKey = (overrides: Partial<KeySummary> = {}): KeySummary => ({
   reviewed_at: null,
   created_by: 'u-owner',
   created_by_name: 'Owner',
+  created_by_role: 'owner',
   assigned_user_id: null,
   assigned_user_name: null,
   allowed_models: [],
@@ -125,7 +126,8 @@ const setupBackend = (
           approval_status:
             currentUser.role === 'owner' ? 'approved' : 'pending',
           created_by: currentUser.id,
-          created_by_name: currentUser.display_name
+          created_by_name: currentUser.display_name,
+          created_by_role: currentUser.role
         });
         keys.push(created);
         return jsonResponse(
@@ -224,14 +226,16 @@ it('owner 可通过或拒绝待审批 Key 并刷新列表', async () => {
         name: 'pending-a',
         approval_status: 'pending',
         created_by: 'u-member',
-        created_by_name: 'Member'
+        created_by_name: 'Member',
+        created_by_role: 'member'
       }),
       makeKey({
         id: 'pending-b',
         name: 'pending-b',
         approval_status: 'pending',
         created_by: 'u-member',
-        created_by_name: 'Member'
+        created_by_name: 'Member',
+        created_by_role: 'member'
       })
     ],
     owner

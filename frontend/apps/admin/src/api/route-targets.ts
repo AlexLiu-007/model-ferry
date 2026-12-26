@@ -25,6 +25,38 @@ export interface RouteTargetListResponse {
   items: RouteTargetSummary[];
 }
 
+export interface RouteTargetListItem {
+  id: string;
+  alias_id: string;
+  alias_name: string;
+  channel_id: string;
+  channel_name: string;
+  channel_base_url: string;
+  upstream_model: string;
+  protocols: string[];
+  transform: RouteTargetTransform;
+  priority: number;
+  weight: number;
+  capabilities: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RouteTargetGlobalListResponse {
+  items: RouteTargetListItem[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface RouteTargetGlobalListParams {
+  aliasId?: string;
+  channelId?: string;
+  keyword?: string;
+  page: number;
+  pageSize: number;
+}
+
 export interface CreateRouteTargetInput {
   channel_id: string;
   upstream_model: string;
@@ -51,10 +83,37 @@ const targetsPath = (aliasId: string): string =>
 const targetPath = (aliasId: string, targetId: string): string =>
   `${targetsPath(aliasId)}/${encodeURIComponent(targetId)}`;
 
+export const ROUTE_TARGETS_GLOBAL_PATH = '/api/admin/v1/route-targets';
+
 export const listRouteTargets = (
   aliasId: string
 ): Promise<RouteTargetListResponse> =>
   httpClient.request<RouteTargetListResponse>(targetsPath(aliasId));
+
+export const listRouteTargetsGlobal = ({
+  aliasId,
+  channelId,
+  keyword,
+  page,
+  pageSize
+}: RouteTargetGlobalListParams): Promise<RouteTargetGlobalListResponse> => {
+  const query = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize)
+  });
+  if (aliasId) {
+    query.set('alias_id', aliasId);
+  }
+  if (channelId) {
+    query.set('channel_id', channelId);
+  }
+  if (keyword) {
+    query.set('keyword', keyword);
+  }
+  return httpClient.request<RouteTargetGlobalListResponse>(
+    `${ROUTE_TARGETS_GLOBAL_PATH}?${query.toString()}`
+  );
+};
 
 export const createRouteTarget = (
   aliasId: string,

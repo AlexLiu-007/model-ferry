@@ -1,10 +1,18 @@
 import { httpClient } from './http';
 
+export type PortalModelModality = 'text' | 'image' | 'audio' | 'video';
+
 export interface PortalModel {
   id: string;
   name: string;
   owned_by: string;
   description: string;
+  input_modalities?: PortalModelModality[];
+  output_modalities?: PortalModelModality[];
+  supports_structured_output?: boolean;
+  supports_tools?: boolean;
+  max_context_tokens?: number | null;
+  max_output_tokens?: number | null;
 }
 
 export interface PortalModelListResponse {

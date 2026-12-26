@@ -9,6 +9,8 @@ pub enum DomainError {
     InvalidRequest,
     #[error("{0}")]
     InvalidRequestMessage(&'static str),
+    #[error("invalid currency")]
+    InvalidCurrency,
     #[error("billing schedule not found")]
     ScheduleNotFound,
     #[error("conflict")]
@@ -32,6 +34,7 @@ impl DomainError {
             Self::InvalidRequestMessage(message) => {
                 ApiError::invalid_request_with_message(*message)
             }
+            Self::InvalidCurrency => ApiError::invalid_currency(),
             Self::ScheduleNotFound => ApiError::new(
                 axum::http::StatusCode::BAD_REQUEST,
                 "schedule_not_found",

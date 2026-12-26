@@ -5,6 +5,7 @@ import {
   DashboardOutlined,
   FileSearchOutlined,
   HistoryOutlined,
+  NodeIndexOutlined,
   SafetyCertificateOutlined,
   SettingOutlined,
   TeamOutlined,
@@ -104,10 +105,17 @@ export const NAV_GROUPS: NavigationGroup[] = [
       },
       {
         key: '/models',
-        label: '模型与路由',
+        label: '模型管理',
         path: '/models',
         group: 'gateway',
         icon: <ApartmentOutlined aria-hidden="true" />
+      },
+      {
+        key: '/route-targets',
+        label: '路由目标',
+        path: '/route-targets',
+        group: 'gateway',
+        icon: <NodeIndexOutlined aria-hidden="true" />
       }
     ]
   },
@@ -183,6 +191,7 @@ export const PLACEHOLDER_NAV_ITEMS = NAV_ITEMS.filter(
     item.path !== '/recharges' &&
     item.path !== '/channels' &&
     item.path !== '/models' &&
+    item.path !== '/route-targets' &&
     item.path !== '/usage-logs' &&
     item.path !== '/audit-logs' &&
     item.path !== '/settings'

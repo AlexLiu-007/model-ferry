@@ -2,7 +2,8 @@ use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
 use crate::modules::common::{is_foreign_key_violation, is_unique_violation, DomainError};
 use crate::modules::protocols::DEFAULT_PROTOCOL;
 use crate::modules::route_targets::dto::{
-    CreateRouteTargetRequest, RouteTargetListResponse, UpdateRouteTargetRequest,
+    CreateRouteTargetRequest, ListRouteTargetsQuery, RouteTargetGlobalListResponse,
+    RouteTargetListResponse, UpdateRouteTargetRequest,
 };
 use crate::modules::route_targets::repository::{
     self, NewRouteTarget, RouteTargetSummary, RouteTargetUpdate,
@@ -41,6 +42,51 @@ impl RouteTargetsService {
             .await
             .map_err(DomainError::internal)?;
         Ok(RouteTargetListResponse { items })
+    }
+
+    pub async fn list_global(
+        &self,
+        query: ListRouteTargetsQuery,
+        alias_id: Option<Uuid>,
+        channel_id: Option<Uuid>,
+        page: i64,
+        page_size: i64,
+    ) -> Result<RouteTargetGlobalListResponse, DomainError> {
+        if page < 1 || !(1..=100).contains(&page_size) {
+            return Err(DomainError::InvalidRequest);
+        }
+        let offset = (page - 1)
+            .checked_mul(page_size)
+            .ok_or(DomainError::InvalidRequest)?;
+        let keyword = query
+            .keyword
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        let mut connection = self.pool.acquire().await.map_err(DomainError::internal)?;
+        let total = repository::count_global_route_targets(
+            &mut connection,
+            alias_id,
+            channel_id,
+            keyword.as_deref(),
+        )
+        .await
+        .map_err(DomainError::internal)?;
+        let items = repository::list_global_route_targets(
+            &mut connection,
+            alias_id,
+            channel_id,
+            keyword.as_deref(),
+            page_size,
+            offset,
+        )
+        .await
+        .map_err(DomainError::internal)?;
+        Ok(RouteTargetGlobalListResponse {
+            items,
+            total,
+            page,
+            page_size,
+        })
     }
 
     pub async fn create(

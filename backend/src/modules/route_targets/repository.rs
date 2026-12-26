@@ -1,3 +1,4 @@
+use crate::modules::common::like_pattern;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::{FromRow, PgConnection};
@@ -17,6 +18,24 @@ pub struct RouteTargetSummary {
     pub transform: String,
     pub capabilities: Vec<String>,
     pub protocols: Vec<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, FromRow, Serialize)]
+pub struct RouteTargetGlobalItem {
+    pub id: Uuid,
+    pub alias_id: Uuid,
+    pub alias_name: String,
+    pub channel_id: Uuid,
+    pub channel_name: String,
+    pub channel_base_url: String,
+    pub upstream_model: String,
+    pub protocols: Vec<String>,
+    pub transform: String,
+    pub priority: i32,
+    pub weight: i32,
+    pub capabilities: Vec<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -63,6 +82,62 @@ pub async fn channel_exists(connection: &mut PgConnection, id: Uuid) -> Result<b
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM channels WHERE id = $1)")
         .bind(id)
         .fetch_one(connection)
+        .await
+}
+
+const GLOBAL_SELECT: &str = "SELECT rt.id, rt.alias_id, a.name AS alias_name, rt.channel_id, \
+     c.name AS channel_name, c.base_url AS channel_base_url, rt.upstream_model, rt.protocols, \
+     rt.transform, rt.priority, rt.weight, rt.capabilities, rt.created_at, rt.updated_at \
+     FROM route_targets rt \
+     JOIN model_aliases a ON a.id = rt.alias_id \
+     JOIN channels c ON c.id = rt.channel_id";
+
+const GLOBAL_WHERE: &str = "WHERE ($1::uuid IS NULL OR rt.alias_id = $1) \
+     AND ($2::uuid IS NULL OR rt.channel_id = $2) \
+     AND ($3::text IS NULL OR a.name ILIKE $3 OR c.name ILIKE $3 OR rt.upstream_model ILIKE $3)";
+
+pub async fn count_global_route_targets(
+    connection: &mut PgConnection,
+    alias_id: Option<Uuid>,
+    channel_id: Option<Uuid>,
+    keyword: Option<&str>,
+) -> Result<i64, sqlx::Error> {
+    let pattern = keyword.map(like_pattern);
+    let query = format!(
+        "SELECT count(*) FROM route_targets rt \
+         JOIN model_aliases a ON a.id = rt.alias_id \
+         JOIN channels c ON c.id = rt.channel_id \
+         {GLOBAL_WHERE}"
+    );
+    sqlx::query_scalar(&query)
+        .bind(alias_id)
+        .bind(channel_id)
+        .bind(pattern)
+        .fetch_one(connection)
+        .await
+}
+
+pub async fn list_global_route_targets(
+    connection: &mut PgConnection,
+    alias_id: Option<Uuid>,
+    channel_id: Option<Uuid>,
+    keyword: Option<&str>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<RouteTargetGlobalItem>, sqlx::Error> {
+    let pattern = keyword.map(like_pattern);
+    let query = format!(
+        "{GLOBAL_SELECT} {GLOBAL_WHERE} \
+         ORDER BY rt.priority ASC, rt.weight DESC, rt.id ASC \
+         LIMIT $4 OFFSET $5"
+    );
+    sqlx::query_as::<_, RouteTargetGlobalItem>(&query)
+        .bind(alias_id)
+        .bind(channel_id)
+        .bind(pattern)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(connection)
         .await
 }
 

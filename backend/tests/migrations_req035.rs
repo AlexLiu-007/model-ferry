@@ -252,7 +252,7 @@ async fn migrations_0027_to_0029_backfill_and_migrator_idempotence() {
     }
     drop_isolated_database(&maintenance_url, pool, &db_name).await;
 
-    // 场景 B：全新库用内嵌迁移器应用 1..29，并重复执行验证版本校验幂等。
+    // 场景 B：全新库用内嵌迁移器应用全部已嵌入迁移（至最新版本），并重复执行验证版本校验幂等。
     let (pool, db_name) = create_isolated_pool(&maintenance_url, "idempotent").await;
     mf_store::run_migrations(&pool)
         .await
@@ -269,6 +269,6 @@ async fn migrations_0027_to_0029_backfill_and_migrator_idempotence() {
         .fetch_one(&pool)
         .await
         .expect("latest migration version");
-    assert_eq!(latest_version, 32);
+    assert_eq!(latest_version, 33);
     drop_isolated_database(&maintenance_url, pool, &db_name).await;
 }

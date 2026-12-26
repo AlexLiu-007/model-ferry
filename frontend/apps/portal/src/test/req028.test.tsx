@@ -66,33 +66,40 @@ const stubFetch = (user: typeof owner | typeof member) => {
   );
 };
 
-it('owner 顶栏直接渲染全部 5 个菜单项且顺序为 仪表盘/API Key/充值/成员管理/个人中心', async () => {
+it('owner 顶栏直接渲染全部 6 个菜单项且顺序为 仪表盘/模型广场/API Key/充值/成员管理/个人中心', async () => {
   stubFetch(owner);
   window.localStorage.setItem('mf_portal_token', 'owner-token');
 
-  renderPortal('/');
+  renderPortal('/profile');
 
   expect(await screen.findByRole('menuitem', { name: '个人中心' })).toBeInTheDocument();
   const labels = screen
     .getAllByRole('menuitem')
     .map((item) => item.textContent?.trim());
-  expect(labels).toEqual(['仪表盘', 'API Key', '充值', '成员管理', '个人中心']);
+  expect(labels).toEqual([
+    '仪表盘',
+    '模型广场',
+    'API Key',
+    '充值',
+    '成员管理',
+    '个人中心'
+  ]);
   expect(
     document.querySelector('.ant-menu-overflow-item-rest')
   ).not.toBeInTheDocument();
 });
 
-it('member 顶栏直接渲染全部 3 个菜单项且顺序为 仪表盘/API Key/个人中心', async () => {
+it('member 顶栏直接渲染全部 4 个菜单项且顺序为 仪表盘/模型广场/API Key/个人中心', async () => {
   stubFetch(member);
   window.localStorage.setItem('mf_portal_token', 'member-token');
 
-  renderPortal('/');
+  renderPortal('/profile');
 
   expect(await screen.findByRole('menuitem', { name: '个人中心' })).toBeInTheDocument();
   const labels = screen
     .getAllByRole('menuitem')
     .map((item) => item.textContent?.trim());
-  expect(labels).toEqual(['仪表盘', 'API Key', '个人中心']);
+  expect(labels).toEqual(['仪表盘', '模型广场', 'API Key', '个人中心']);
   expect(
     document.querySelector('.ant-menu-overflow-item-rest')
   ).not.toBeInTheDocument();

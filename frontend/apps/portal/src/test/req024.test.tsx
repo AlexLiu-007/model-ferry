@@ -69,6 +69,7 @@ const makeKey = (overrides: Partial<KeySummary> = {}): KeySummary => ({
   reviewed_at: null,
   created_by: 'u-owner',
   created_by_name: 'Owner',
+  created_by_role: 'owner',
   assigned_user_id: null,
   assigned_user_name: null,
   allowed_models: [],

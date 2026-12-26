@@ -1,10 +1,11 @@
-import { Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router-dom';
 import { PublicOnlyRoute, RequireAuth } from '../components/RouteGuards';
 import { PortalLayout } from '../layouts/PortalLayout';
 import { ProfilePage } from '../pages/ProfilePage';
 import { KeysPage } from '../pages/KeysPage';
 import { LoginPage } from '../pages/LoginPage';
 import { MembersPage } from '../pages/MembersPage';
+import { ModelPlazaPage } from '../pages/ModelPlazaPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
 import { RechargePage } from '../pages/RechargePage';
 import { RegisterPage } from '../pages/RegisterPage';
@@ -19,8 +20,10 @@ export function AppRoutes() {
       </Route>
       <Route element={<RequireAuth />}>
         <Route element={<PortalLayout />}>
-          <Route index element={<ProfilePage />} />
+          <Route index element={<Navigate to="/usage" replace />} />
+          <Route path="/profile" element={<ProfilePage />} />
           <Route path="/members" element={<MembersPage />} />
+          <Route path="/models" element={<ModelPlazaPage />} />
           <Route path="/keys" element={<KeysPage />} />
           <Route path="/recharge" element={<RechargePage />} />
           <Route path="/usage" element={<UsagePage />} />

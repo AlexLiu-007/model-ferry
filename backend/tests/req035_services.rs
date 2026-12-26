@@ -739,6 +739,7 @@ async fn req035_services_crud_validation_audit_and_units() {
                 page: None,
                 page_size: None,
                 keyword: Some("gpt-4o".into()),
+                alias_id: None,
             },
             1,
             20,
@@ -758,12 +759,23 @@ async fn req035_services_crud_validation_audit_and_units() {
         prices.create(admin_id, duplicate, "req-pr-2", ip()).await,
         Err(DomainError::Conflict)
     ));
+    // 计价币种白名单仅 CNY/USD，其他（含小写/空串）返回 invalid_currency
+    for currency in ["usd", "EUR", "JPY", ""] {
+        let request: CreateModelPriceRequest = serde_json::from_value(json!({
+            "alias_id": alias_id,
+            "currency": currency,
+            "items": [{"item_code": "text_input", "prices": {"default": 1}}]
+        }))
+        .expect("currency validation request");
+        assert!(matches!(
+            prices
+                .create(admin_id, request, "req-pr-bad-currency", ip())
+                .await,
+            Err(DomainError::InvalidCurrency)
+        ));
+    }
     // validation failures
     for (label, payload) in [
-        (
-            "currency",
-            json!({"alias_id": alias_id, "currency": "usd", "items": [{"item_code": "text_input", "prices": {"default": 1}}]}),
-        ),
         (
             "tier_default",
             json!({"alias_id": alias_id, "tier_scheme": {"levels": [{"key": "base", "when": {"context": "<=1"}}]}, "items": [{"item_code": "text_input", "prices": {"default": 1}}]}),
@@ -939,6 +951,22 @@ async fn req035_services_crud_validation_audit_and_units() {
     assert_eq!(updated_price.schedule_id, None);
     assert_eq!(updated_price.schedule_name, None);
     assert_eq!(updated_price.schedule, json!({}));
+    for currency in ["EUR", "JPY", "usd", ""] {
+        let invalid_currency: UpdateModelPriceRequest =
+            serde_json::from_value(json!({"currency": currency})).expect("invalid currency patch");
+        assert!(matches!(
+            prices
+                .update(
+                    admin_id,
+                    created_price.id,
+                    invalid_currency,
+                    "req-pr-bad-currency-patch",
+                    ip()
+                )
+                .await,
+            Err(DomainError::InvalidCurrency)
+        ));
+    }
     let keep_items: UpdateModelPriceRequest =
         serde_json::from_value(json!({"currency": "CNY"})).expect("patch currency");
     let kept = prices

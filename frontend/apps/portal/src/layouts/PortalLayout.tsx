@@ -1,4 +1,5 @@
 import {
+  AppstoreOutlined,
   BarChartOutlined,
   KeyOutlined,
   LogoutOutlined,
@@ -77,6 +78,11 @@ export function PortalLayout() {
       label: '仪表盘'
     },
     {
+      key: '/models',
+      icon: <AppstoreOutlined aria-hidden="true" />,
+      label: '模型广场'
+    },
+    {
       key: '/keys',
       icon: <KeyOutlined aria-hidden="true" />,
       label: 'API Key'
@@ -99,7 +105,7 @@ export function PortalLayout() {
           }
         ]
       : []),
-    { key: '/', icon: <UserOutlined aria-hidden="true" />, label: '个人中心' }
+    { key: '/profile', icon: <UserOutlined aria-hidden="true" />, label: '个人中心' }
   ];
 
   return (

@@ -111,13 +111,16 @@ const ITEM_COLUMNS: &str = "id, price_id, item_code, per_units, prices, cost_pri
 pub async fn count_model_prices(
     connection: &mut PgConnection,
     keyword: Option<&str>,
+    alias_id: Option<Uuid>,
 ) -> Result<i64, sqlx::Error> {
     let pattern = keyword.map(like_pattern);
     sqlx::query_scalar(
         "SELECT count(*) FROM model_prices p JOIN model_aliases a ON a.id = p.alias_id \
-         WHERE ($1::text IS NULL OR a.name ILIKE $1 OR p.currency ILIKE $1)",
+         WHERE ($1::text IS NULL OR a.name ILIKE $1 OR p.currency ILIKE $1) \
+           AND ($2::uuid IS NULL OR p.alias_id = $2)",
     )
     .bind(pattern)
+    .bind(alias_id)
     .fetch_one(connection)
     .await
 }
@@ -125,6 +128,7 @@ pub async fn count_model_prices(
 pub async fn list_model_price_rows(
     connection: &mut PgConnection,
     keyword: Option<&str>,
+    alias_id: Option<Uuid>,
     limit: i64,
     offset: i64,
 ) -> Result<Vec<ModelPriceRow>, sqlx::Error> {
@@ -132,11 +136,13 @@ pub async fn list_model_price_rows(
     let query = format!(
         "{SUMMARY_SELECT} \
          WHERE ($1::text IS NULL OR a.name ILIKE $1 OR p.currency ILIKE $1) \
+           AND ($2::uuid IS NULL OR p.alias_id = $2) \
          ORDER BY p.created_at DESC, p.id DESC \
-         LIMIT $2 OFFSET $3"
+         LIMIT $3 OFFSET $4"
     );
     sqlx::query_as::<_, ModelPriceRow>(&query)
         .bind(pattern)
+        .bind(alias_id)
         .bind(limit)
         .bind(offset)
         .fetch_all(connection)

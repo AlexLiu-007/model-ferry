@@ -25,6 +25,7 @@ import {
   BillingItemFormModal,
   type BillingItemFormValues
 } from './BillingItemFormModal';
+import { BillingItemMappingDrawer } from './BillingItemMappingDrawer';
 import {
   PAGE_SIZE_OPTIONS,
   STATUS_LABELS,
@@ -43,6 +44,9 @@ export function BillingItemsTab() {
   );
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<BillingItemSummary | null>(null);
+  const [mappingItem, setMappingItem] = useState<BillingItemSummary | null>(
+    null
+  );
 
   const listQuery = useQuery({
     queryKey: ['billing-items', page, pageSize, keyword, status],
@@ -167,6 +171,13 @@ export function BillingItemsTab() {
           <Button
             type="link"
             size="small"
+            onClick={() => setMappingItem(record)}
+          >
+            映射
+          </Button>
+          <Button
+            type="link"
+            size="small"
             onClick={() => {
               setEditing(record);
               setFormOpen(true);
@@ -279,6 +290,10 @@ export function BillingItemsTab() {
           setEditing(null);
         }}
         onSubmit={handleSubmit}
+      />
+      <BillingItemMappingDrawer
+        item={mappingItem}
+        onClose={() => setMappingItem(null)}
       />
     </div>
   );

@@ -1,12 +1,15 @@
 use crate::api::middleware::client_ip::ClientIp;
 use crate::api::middleware::request_id::RequestId;
 use crate::api::routes::admin::AdminAuth;
+use crate::api::routes::parse_i64;
 use crate::modules::common::DomainError;
-use crate::modules::route_targets::dto::{CreateRouteTargetRequest, UpdateRouteTargetRequest};
+use crate::modules::route_targets::dto::{
+    CreateRouteTargetRequest, ListRouteTargetsQuery, UpdateRouteTargetRequest,
+};
 use crate::modules::route_targets::service::RouteTargetsService;
 use crate::state::AppState;
-use axum::extract::rejection::{JsonRejection, PathRejection};
-use axum::extract::{Extension, Json, Path, State};
+use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
+use axum::extract::{Extension, Json, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch};
@@ -20,6 +23,49 @@ pub fn router() -> Router<AppState> {
             "/{id}/targets/{target_id}",
             patch(update).delete(delete_target),
         )
+}
+
+pub fn global_router() -> Router<AppState> {
+    Router::new().route("/", get(list_global))
+}
+
+fn parse_optional_uuid(raw: Option<&str>) -> Result<Option<Uuid>, ()> {
+    match raw {
+        None | Some("") => Ok(None),
+        Some(value) => Uuid::parse_str(value).map(Some).map_err(|_| ()),
+    }
+}
+
+async fn list_global(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    _admin: AdminAuth,
+    query: Result<Query<ListRouteTargetsQuery>, QueryRejection>,
+) -> Response {
+    let invalid = || DomainError::InvalidRequest.into_response(&request_id.0);
+    let Ok(Query(query)) = query else {
+        return invalid();
+    };
+    let Some(page) = parse_i64(query.page.as_deref(), 1) else {
+        return invalid();
+    };
+    let Some(page_size) = parse_i64(query.page_size.as_deref(), 20) else {
+        return invalid();
+    };
+    let Ok(alias_id) = parse_optional_uuid(query.alias_id.as_deref()) else {
+        return invalid();
+    };
+    let Ok(channel_id) = parse_optional_uuid(query.channel_id.as_deref()) else {
+        return invalid();
+    };
+    let service = RouteTargetsService::new(&state);
+    match service
+        .list_global(query, alias_id, channel_id, page, page_size)
+        .await
+    {
+        Ok(response) => Json(response).into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
 }
 
 async fn list(

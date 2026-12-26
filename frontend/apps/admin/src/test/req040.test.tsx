@@ -7,6 +7,7 @@ import {
   within
 } from '@testing-library/react';
 import type { ReactNode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import type { BillingPreviewResponse } from '../api/billing';
 import type { ChannelSummary } from '../api/channels';
@@ -18,8 +19,8 @@ import { AppProviders, createAppQueryClient } from '../app/providers';
 import { AuthContext } from '../auth/AuthContext';
 import { ChannelsTab } from '../features/channels/ChannelsTab';
 import { BillingPreviewDrawer } from '../features/models/BillingPreviewDrawer';
-import { RouteTargetsTab } from '../features/models/RouteTargetsTab';
 import { UsageMappingsTab } from '../features/models/UsageMappingsTab';
+import { RouteTargetsPage } from '../features/route-targets/RouteTargetsPage';
 import { BasicSettingsTab } from '../features/settings/BasicSettingsTab';
 import { FxSettingsTab } from '../features/settings/FxSettingsTab';
 
@@ -43,18 +44,22 @@ const superAdmin = {
 
 const renderWithProviders = (ui: ReactNode) =>
   render(
-    <AppProviders queryClient={createAppQueryClient()}>
-      <AuthContext.Provider
-        value={{
-          user: superAdmin,
-          initializing: false,
-          login: async () => undefined,
-          logout: async () => undefined
-        }}
-      >
-        {ui}
-      </AuthContext.Provider>
-    </AppProviders>
+    <MemoryRouter
+      future={{ v7_relativeSplatPath: true, v7_startTransition: true }}
+    >
+      <AppProviders queryClient={createAppQueryClient()}>
+        <AuthContext.Provider
+          value={{
+            user: superAdmin,
+            initializing: false,
+            login: async () => undefined,
+            logout: async () => undefined
+          }}
+        >
+          {ui}
+        </AuthContext.Provider>
+      </AppProviders>
+    </MemoryRouter>
   );
 
 const chooseOption = async (ariaLabel: string, optionTitle: string) => {
@@ -82,6 +87,13 @@ const alias: ModelAliasSummary = {
   description: '',
   status: 'active',
   target_count: 1,
+  is_listed: true,
+  input_modalities: ['text'],
+  output_modalities: ['text'],
+  supports_structured_output: false,
+  supports_tools: false,
+  max_context_tokens: null,
+  max_output_tokens: null,
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -176,6 +188,31 @@ it('路由目标支持上游协议多选（默认 openai_chat）并在列表展�
       if (url === '/api/admin/v1/models/alias-1/targets' && method === 'GET') {
         return jsonResponse({ items: [target] });
       }
+      if (url.startsWith('/api/admin/v1/route-targets?')) {
+        return jsonResponse({
+          items: [
+            {
+              id: 'target-1',
+              alias_id: 'alias-1',
+              alias_name: 'gpt-4o',
+              channel_id: 'channel-a',
+              channel_name: 'channel-a',
+              channel_base_url: 'https://api.deepseek.com',
+              upstream_model: 'deepseek-chat',
+              protocols: ['openai_chat', 'ark_images'],
+              transform: 'passthrough',
+              priority: 100,
+              weight: 1,
+              capabilities: [],
+              created_at: '2026-12-25T01:00:00Z',
+              updated_at: '2026-12-25T01:00:00Z'
+            }
+          ],
+          total: 1,
+          page: 1,
+          page_size: 20
+        });
+      }
       if (url === '/api/admin/v1/models/alias-1/targets' && method === 'POST') {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         createBodies.push(body);
@@ -193,14 +230,14 @@ it('路由目标支持上游协议多选（默认 openai_chat）并在列表展�
     })
   );
 
-  renderWithProviders(<RouteTargetsTab />);
-  await chooseOption('路由目标模型别名', 'gpt-4o（OpenAI）');
+  renderWithProviders(<RouteTargetsPage />);
   expect(await screen.findByText('OpenAI Chat')).toBeInTheDocument();
   expect(screen.getByText('Seedream 图片')).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: '新建路由目标' }));
   const dialog = within(await screen.findByRole('dialog'));
   expect(dialog.getByTitle('OpenAI Chat')).toBeInTheDocument();
+  await chooseOption('模型别名', 'gpt-4o（OpenAI）');
   await chooseOption('上游协议', 'Anthropic Messages');
   await chooseOption('路由渠道', 'channel-a（api.deepseek.com）');
   fireEvent.change(dialog.getByLabelText('上游模型名'), {
@@ -261,6 +298,8 @@ it('渠道表单支持各协议 Base URL 动态行、提交与编辑回显', asy
 
   fireEvent.click(screen.getByRole('button', { name: '新建渠道' }));
   const createDialog = within(await screen.findByRole('dialog'));
+  expect(createDialog.queryByText('认证配置')).not.toBeInTheDocument();
+  expect(createDialog.queryByLabelText('认证类型')).not.toBeInTheDocument();
   fireEvent.change(createDialog.getByLabelText('渠道名称'), {
     target: { value: 'deepseek' }
   });
@@ -284,6 +323,7 @@ it('渠道表单支持各协议 Base URL 动态行、提交与编辑回显', asy
       anthropic_messages: 'https://api.deepseek.com/anthropic'
     }
   });
+  expect(createBodies[0]).not.toHaveProperty('auth_config');
 
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -298,6 +338,7 @@ it('渠道表单支持各协议 Base URL 动态行、提交与编辑回显', asy
     'https://api.deepseek.com/anthropic'
   );
   expect(editDialog.getByTitle('Anthropic Messages')).toBeInTheDocument();
+  expect(editDialog.queryByText('认证配置')).not.toBeInTheDocument();
 }, 60000);
 
 it('用量字段映射支持协议模板/模型别名覆盖作用域与按协议应用模板', async () => {

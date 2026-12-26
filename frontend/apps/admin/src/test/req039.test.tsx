@@ -81,6 +81,13 @@ const alias = {
   description: '',
   status: 'active',
   target_count: 0,
+  is_listed: false,
+  input_modalities: ['text'] as ('text' | 'image' | 'audio' | 'video')[],
+  output_modalities: ['text'] as ('text' | 'image' | 'audio' | 'video')[],
+  supports_structured_output: false,
+  supports_tools: false,
+  max_context_tokens: null,
+  max_output_tokens: null,
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -231,7 +238,13 @@ it('模型别名表单使用供应商下拉并提交 provider_id，编辑回显�
     name: 'claude-3-5',
     provider_id: 'provider-anthropic',
     description: '',
-    status: 'active'
+    status: 'active',
+    input_modalities: ['text'],
+    output_modalities: ['text'],
+    supports_structured_output: false,
+    supports_tools: false,
+    max_context_tokens: null,
+    max_output_tokens: null
   });
   expect(createBodies[0]).not.toHaveProperty('owned_by');
   await waitFor(() =>
@@ -255,12 +268,18 @@ it('模型别名表单使用供应商下拉并提交 provider_id，编辑回显�
     name: 'gpt-4o',
     provider_id: 'provider-openai',
     description: 'updated',
-    status: 'active'
+    status: 'active',
+    input_modalities: ['text'],
+    output_modalities: ['text'],
+    supports_structured_output: false,
+    supports_tools: false,
+    max_context_tokens: null,
+    max_output_tokens: null
   });
   expect(patchBodies[0]).not.toHaveProperty('owned_by');
 }, 60000);
 
-it('渠道表单无供应商选择，默认 Bearer 认证配置并随创建提交', async () => {
+it('渠道表单无供应商与认证配置，创建不提交 auth_config', async () => {
   const createBodies: unknown[] = [];
   vi.stubGlobal(
     'fetch',
@@ -281,8 +300,7 @@ it('渠道表单无供应商选择，默认 Bearer 认证配置并随创建提�
             ...channels[0],
             id: 'channel-created',
             name: body.name,
-            base_url: body.base_url,
-            auth_config: body.auth_config
+            base_url: body.base_url
           },
           201
         );
@@ -301,10 +319,10 @@ it('渠道表单无供应商选择，默认 Bearer 认证配置并随创建提�
   fireEvent.click(await screen.findByRole('button', { name: '新建渠道' }));
   expect(await screen.findByLabelText('渠道名称')).toBeInTheDocument();
   expect(screen.queryByLabelText('渠道供应商')).not.toBeInTheDocument();
-  expect(await screen.findByLabelText('认证 Header 名')).toHaveValue(
-    'Authorization'
-  );
-  expect(screen.getByLabelText('认证值前缀')).toHaveValue('Bearer ');
+  expect(screen.queryByText('认证配置')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('认证类型')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('认证 Header 名')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('认证值前缀')).not.toBeInTheDocument();
 
   fireEvent.change(screen.getByLabelText('渠道名称'), {
     target: { value: 'new-channel' }
@@ -321,15 +339,10 @@ it('渠道表单无供应商选择，默认 Bearer 认证配置并随创建提�
     protocol_base_urls: {},
     weight: 1,
     status: 'active',
-    remark: '',
-    auth_config: {
-      auth_type: 'bearer',
-      auth_header_name: 'Authorization',
-      auth_value_prefix: 'Bearer ',
-      extra_headers: []
-    }
+    remark: ''
   });
   expect(createBodies[0]).not.toHaveProperty('provider_id');
+  expect(createBodies[0]).not.toHaveProperty('auth_config');
 }, 60000);
 
 it('供应商表单无认证配置且提交不含 auth_config', async () => {
@@ -423,6 +436,14 @@ it('路由目标渠道下拉列出全部 active 渠道且不显示供应商', as
       if (url === '/api/admin/v1/models/alias-1/targets' && method === 'GET') {
         return jsonResponse({ items: [] });
       }
+      if (url.startsWith('/api/admin/v1/route-targets?')) {
+        return jsonResponse({
+          items: [],
+          total: 0,
+          page: 1,
+          page_size: 20
+        });
+      }
       if (url === '/api/admin/v1/models/alias-1/targets' && method === 'POST') {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         createBodies.push(body);
@@ -456,10 +477,15 @@ it('路由目标渠道下拉列出全部 active 渠道且不显示供应商', as
     throw new Error('alias row missing');
   }
   fireEvent.click(within(row).getByRole('button', { name: '路由目标' }));
+  expect(
+    await screen.findByRole('heading', { name: '路由目标' })
+  ).toBeInTheDocument();
   expect(await screen.findByText('暂无路由目标')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '新建路由目标' }));
+  const routeDialog = within(await screen.findByRole('dialog'));
+  expect(routeDialog.getByTitle('gpt-4o（OpenAI）')).toBeInTheDocument();
 
-  fireEvent.change(await screen.findByLabelText('上游模型名'), {
+  fireEvent.change(routeDialog.getByLabelText('上游模型名'), {
     target: { value: 'gpt-4o-2024-08-06' }
   });
   fireEvent.mouseDown(screen.getByRole('combobox', { name: '路由渠道' }));
@@ -519,14 +545,12 @@ it('模型页用量字段映射 Tab 文案与说明 Alert 可见', async () => {
 
   renderAdmin('/models');
   expect(
-    await screen.findByRole('heading', { name: '模型与路由' })
+    await screen.findByRole('heading', { name: '模型管理' })
   ).toBeInTheDocument();
   expect(
-    screen.queryByRole('tab', { name: '用量映射' })
+    screen.queryByRole('tab', { name: '用量字段映射' })
   ).not.toBeInTheDocument();
-  fireEvent.click(
-    await screen.findByRole('tab', { name: '用量字段映射' })
-  );
+  fireEvent.click(await screen.findByRole('tab', { name: '用量映射' }));
   expect(
     await screen.findByText('什么是用量字段映射？')
   ).toBeInTheDocument();

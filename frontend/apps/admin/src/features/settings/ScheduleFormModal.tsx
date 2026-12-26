@@ -37,22 +37,21 @@ interface ScheduleFormModalProps {
 
 const DEFAULT_TIMEZONE = 'Asia/Shanghai';
 const PRESET_FILLED_NOTICE = '已填充预设规则，请填写规则名称';
-const HOLIDAY_HINT = '节假日暂不单独处理，周末/其他时段为空闲';
+const PRESET_HINT = '高峰 2 倍，其余时段按基础价（空闲价）1×；节假日暂不单独处理';
 const TIMEZONE_PATTERN = /^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*$/;
 
 const deepSeekRule = (
   key: string,
   days: string,
   time: string,
-  multiplierBp: number
+  multiplier: number
 ): RuleDraft => ({
   key,
   days,
   daysIsArray: false,
   time,
   timeIsArray: time ? true : false,
-  holiday: '',
-  multiplier_bp: multiplierBp,
+  multiplier,
   applies_to: 'both'
 });
 
@@ -68,7 +67,6 @@ export function ScheduleFormModal({
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [timezone, setTimezone] = useState(DEFAULT_TIMEZONE);
-  const [holidayCalendar, setHolidayCalendar] = useState('');
   const [rules, setRules] = useState<RuleDraft[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [presetNotice, setPresetNotice] = useState<string | null>(null);
@@ -80,7 +78,6 @@ export function ScheduleFormModal({
     setName(record?.name ?? '');
     setDescription(record?.description ?? '');
     setTimezone(record?.timezone ?? DEFAULT_TIMEZONE);
-    setHolidayCalendar(record?.holiday_calendar ?? '');
     setRules(parseRuleDrafts(record?.rules));
     setError(null);
     setPresetNotice(null);
@@ -88,20 +85,9 @@ export function ScheduleFormModal({
 
   const applyDeepSeekPreset = () => {
     setTimezone(DEFAULT_TIMEZONE);
-    setHolidayCalendar('');
     setRules([
-      deepSeekRule('peak-am', 'mon-fri', '09:00-12:00', 10000),
-      deepSeekRule('peak-pm', 'mon-fri', '14:00-18:00', 10000),
-      {
-        key: 'off-peak',
-        days: '',
-        daysIsArray: false,
-        time: '',
-        timeIsArray: false,
-        holiday: '',
-        multiplier_bp: 5000,
-        applies_to: 'both'
-      }
+      deepSeekRule('peak-am', 'mon-fri', '09:00-12:00', 2),
+      deepSeekRule('peak-pm', 'mon-fri', '14:00-18:00', 2)
     ]);
     setPresetNotice(name.trim() ? null : PRESET_FILLED_NOTICE);
   };
@@ -125,11 +111,6 @@ export function ScheduleFormModal({
       setError('时区格式不正确（如 Asia/Shanghai）');
       return;
     }
-    const trimmedHoliday = holidayCalendar.trim();
-    if (trimmedHoliday.length > 32) {
-      setError('节假日日历不能超过 32 个字符');
-      return;
-    }
     const builtRules = buildScheduleRules(rules, { requireAtLeastOne: true });
     if (typeof builtRules === 'string') {
       setError(builtRules);
@@ -140,7 +121,7 @@ export function ScheduleFormModal({
       name: trimmedName,
       description: description.trim(),
       timezone: trimmedTimezone,
-      holiday_calendar: trimmedHoliday,
+      holiday_calendar: '',
       rules: builtRules
     });
   };
@@ -218,17 +199,6 @@ export function ScheduleFormModal({
             placeholder={DEFAULT_TIMEZONE}
           />
         </Col>
-        <Col span={12}>
-          <div className="mf-field-label">节假日日历</div>
-          <Input
-            value={holidayCalendar}
-            disabled={disabled}
-            onChange={(event) => setHolidayCalendar(event.target.value)}
-            autoComplete="off"
-            aria-label="时段规则节假日日历"
-            placeholder="可选，默认留空"
-          />
-        </Col>
       </Row>
       <Space
         style={{
@@ -246,7 +216,7 @@ export function ScheduleFormModal({
         >
           DeepSeek 分时预设
         </Button>
-        <Typography.Text type="secondary">{HOLIDAY_HINT}</Typography.Text>
+        <Typography.Text type="secondary">{PRESET_HINT}</Typography.Text>
       </Space>
       <ScheduleRulesEditor
         rules={rules}

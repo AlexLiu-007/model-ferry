@@ -73,8 +73,7 @@ export function ChannelsTab() {
         protocol_base_urls: rowsToProtocolBaseUrls(values.protocol_base_urls),
         weight: values.weight,
         status: values.status,
-        remark: (values.remark ?? '').trim(),
-        auth_config: toAuthConfig(values)
+        remark: (values.remark ?? '').trim()
       };
       if (record) {
         return updateChannel(record.id, input);

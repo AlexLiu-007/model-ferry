@@ -8,20 +8,10 @@ import {
   Form,
   Input,
   InputNumber,
-  Popconfirm,
   Row,
-  Space,
-  Table,
-  Typography,
-  type TableProps
+  Typography
 } from 'antd';
 import { useEffect, useState } from 'react';
-import {
-  createHoliday,
-  deleteHoliday,
-  listHolidays,
-  type HolidayRecord
-} from '../../api/holidays';
 import {
   DEFAULT_FX_PROVIDER_URL,
   FX_MANUAL_RATES_KEY,
@@ -73,18 +63,9 @@ export function FxSettingsTab() {
   const [manualRows, setManualRows] = useState<ManualRateRow[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const [holidayDate, setHolidayDate] = useState('');
-  const [holidayName, setHolidayName] = useState('');
-  const [holidayError, setHolidayError] = useState<string | null>(null);
-
   const settingsQuery = useQuery({
     queryKey: ['settings'],
     queryFn: getSettings
-  });
-
-  const holidaysQuery = useQuery({
-    queryKey: ['holidays', 'list'],
-    queryFn: () => listHolidays({ page: 1, pageSize: 100 })
   });
 
   useEffect(() => {
@@ -143,18 +124,6 @@ export function FxSettingsTab() {
   const saveMutation = useMutation({
     mutationFn: (values: SettingsValues) => patchSettings(values)
   });
-
-  const holidayCreateMutation = useMutation({
-    mutationFn: (input: { date: string; name: string }) => createHoliday(input)
-  });
-
-  const holidayDeleteMutation = useMutation({
-    mutationFn: (date: string) => deleteHoliday(date)
-  });
-
-  const invalidateHolidays = async () => {
-    await queryClient.invalidateQueries({ queryKey: ['holidays'] });
-  };
 
   const handleSave = async () => {
     const byCurrency: Record<string, number> = {};
@@ -254,70 +223,9 @@ export function FxSettingsTab() {
     }
   };
 
-  const handleCreateHoliday = async () => {
-    const date = holidayDate.trim();
-    const name = holidayName.trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      setHolidayError('节假日日期格式需为 YYYY-MM-DD');
-      return;
-    }
-    if (!name) {
-      setHolidayError('请输入节假日名称');
-      return;
-    }
-    setHolidayError(null);
-    try {
-      await holidayCreateMutation.mutateAsync({ date, name });
-      notification.success({ message: '节假日已添加' });
-      setHolidayDate('');
-      setHolidayName('');
-      await invalidateHolidays();
-    } catch (error) {
-      showApiError(notification, error, '添加节假日失败');
-    }
-  };
-
-  const handleDeleteHoliday = async (record: HolidayRecord) => {
-    try {
-      await holidayDeleteMutation.mutateAsync(record.date);
-      notification.success({ message: '节假日已删除' });
-      await invalidateHolidays();
-    } catch (error) {
-      showApiError(notification, error, '删除节假日失败');
-    }
-  };
-
-  const holidayColumns: TableProps<HolidayRecord>['columns'] = [
-    { title: '日期', dataIndex: 'date', key: 'date' },
-    { title: '名称', dataIndex: 'name', key: 'name' },
-    { title: '时区', dataIndex: 'timezone', key: 'timezone' },
-    {
-      title: '操作',
-      key: 'actions',
-      render: (_, record) => (
-        <Popconfirm
-          title={`确认删除节假日 ${record.date}？`}
-          okText="删除"
-          cancelText="取消"
-          okButtonProps={{ danger: true }}
-          disabled={!isSuperAdmin}
-          onConfirm={() => handleDeleteHoliday(record)}
-        >
-          <Button type="link" size="small" danger disabled={!isSuperAdmin}>
-            删除
-          </Button>
-        </Popconfirm>
-      )
-    }
-  ];
-
   const settingsError = settingsQuery.isError
     ? describeApiError(settingsQuery.error, '加载系统设置失败')
     : null;
-  const holidaysError = holidaysQuery.isError
-    ? describeApiError(holidaysQuery.error, '加载节假日列表失败')
-    : null;
-
   return (
     <div className="settings-basic">
       {settingsError && (
@@ -551,66 +459,6 @@ export function FxSettingsTab() {
           </Button>
         )}
 
-        <Card
-          size="small"
-          title="节假日日历"
-          style={{ marginTop: 24 }}
-        >
-          {holidaysError && (
-            <Alert
-              type="error"
-              showIcon
-              message={holidaysError.message}
-              description={holidaysError.description}
-              style={{ marginBottom: 12 }}
-            />
-          )}
-          {holidayError && (
-            <Alert
-              type="error"
-              showIcon
-              message={holidayError}
-              style={{ marginBottom: 12 }}
-            />
-          )}
-          <Space style={{ marginBottom: 12 }} wrap>
-            <Input
-              value={holidayDate}
-              maxLength={10}
-              disabled={!isSuperAdmin}
-              onChange={(event) => setHolidayDate(event.target.value)}
-              placeholder="YYYY-MM-DD"
-              aria-label="节假日日期"
-              style={{ width: 160 }}
-            />
-            <Input
-              value={holidayName}
-              maxLength={64}
-              disabled={!isSuperAdmin}
-              onChange={(event) => setHolidayName(event.target.value)}
-              placeholder="节假日名称"
-              aria-label="节假日名称"
-              style={{ width: 200 }}
-            />
-            <Button
-              type="primary"
-              disabled={!isSuperAdmin}
-              loading={holidayCreateMutation.isPending}
-              onClick={() => void handleCreateHoliday()}
-            >
-              新增节假日
-            </Button>
-          </Space>
-          <Table<HolidayRecord>
-            rowKey="date"
-            size="small"
-            columns={holidayColumns}
-            dataSource={holidaysQuery.data?.items ?? []}
-            loading={holidaysQuery.isFetching}
-            locale={{ emptyText: '暂无节假日' }}
-            pagination={false}
-          />
-        </Card>
       </Form>
     </div>
   );

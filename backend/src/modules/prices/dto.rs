@@ -76,6 +76,7 @@ pub struct ListModelPricesQuery {
     pub page: Option<String>,
     pub page_size: Option<String>,
     pub keyword: Option<String>,
+    pub alias_id: Option<String>,
 }
 
 #[derive(Serialize)]

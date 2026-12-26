@@ -163,6 +163,94 @@ it('租户注册表单校验必填与密码确认，并仅提交加密凭证信�
   ).toEqual({ password: 'Secret#2026' });
 }, 30000);
 
+it('门户登录成功默认进入仪表盘 /usage', async () => {
+  const errorSpy = vi
+    .spyOn(console, 'error')
+    .mockImplementation(() => undefined);
+  const fetchMock = vi.fn<typeof fetch>();
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    if (
+      url.startsWith(
+        '/api/portal/v1/auth/credential-challenge?purpose=portal_login'
+      )
+    ) {
+      return challengeResponse();
+    }
+    if (url === '/api/portal/v1/auth/login' && method === 'POST') {
+      return jsonResponse({
+        token: 'member-token',
+        expires_at: '2026-12-31T00:00:00Z',
+        user: {
+          id: 'u-member',
+          email: 'member@acme.test',
+          display_name: 'Member',
+          role: 'member',
+          tenant_id: 'tenant-1',
+          tenant_name: 'Acme'
+        }
+      });
+    }
+    if (url === '/api/portal/v1/auth/me') {
+      return jsonResponse({
+        user: {
+          id: 'u-member',
+          email: 'member@acme.test',
+          display_name: 'Member',
+          role: 'member',
+          tenant_id: 'tenant-1'
+        },
+        tenant: { id: 'tenant-1', name: 'Acme', slug: 'acme', status: 'active' }
+      });
+    }
+    if (url === '/api/portal/v1/wallet') {
+      return jsonResponse({
+        balance: 0,
+        currency: 'CNY',
+        updated_at: '2026-12-25T06:00:00Z'
+      });
+    }
+    if (url.startsWith('/api/portal/v1/usage/overview')) {
+      return jsonResponse({
+        requests: 0,
+        success_count: 0,
+        error_count: 0,
+        canceled_count: 0,
+        success_rate: 0,
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        total_tokens: 0,
+        cost_micro: 0,
+        upstream_cost_micro: 0,
+        profit_micro: 0,
+        avg_ttft_ms: 0,
+        avg_duration_ms: 0,
+        days: []
+      });
+    }
+    if (url.startsWith('/api/portal/v1/usage/requests?')) {
+      return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+    }
+    if (url.startsWith('/api/portal/v1/usage/report?')) {
+      return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+    }
+    throw new Error(`unexpected fetch ${method} ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  renderPortal('/login');
+  setInput('邮箱', 'member@acme.test');
+  setInput('密码', 'Secret#2026');
+  fireEvent.click(screen.getByRole('button', { name: /登录/ }));
+
+  expect(
+    await screen.findByRole('heading', { name: '仪表盘' })
+  ).toBeInTheDocument();
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 30000);
+
 it('本地调试发送验证码只落库并返回开发验证码', async () => {
   const requests: { url: string; method: string; body?: unknown }[] = [];
   const fetchMock = vi.fn<typeof fetch>();
@@ -248,7 +336,7 @@ it('租户所有者可在个人中心维护公司信息并刷新顶栏租户名'
   vi.stubGlobal('fetch', fetchMock);
   window.localStorage.setItem('mf_portal_token', 'owner-token');
 
-  renderPortal('/');
+  renderPortal('/profile');
   expect(await screen.findByText('管理员信息')).toBeInTheDocument();
   expect(screen.queryByText('t-abcd1234')).not.toBeInTheDocument();
   expect(screen.queryByText('公司信息')).not.toBeInTheDocument();

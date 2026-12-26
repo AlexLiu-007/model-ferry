@@ -524,7 +524,7 @@ async fn req044_migration_fresh_and_upgrade_backfill_idempotence() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 32);
+    assert_eq!(latest_version, 33);
     let seed_count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM billing_schedules WHERE name = 'DeepSeek 分时（工作日高峰）'",
     )
@@ -532,6 +532,20 @@ async fn req044_migration_fresh_and_upgrade_backfill_idempotence() {
     .await
     .expect("fresh seed count");
     assert_eq!(seed_count, 1);
+    // 0033 更新后的种子：仅高峰 2 条 ×2，无 off-peak。
+    let seed_rules: Value = sqlx::query_scalar(
+        "SELECT rules FROM billing_schedules WHERE name = 'DeepSeek 分时（工作日高峰）'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("fresh seed rules");
+    let fresh_rules = seed_rules.as_array().expect("fresh seed rules array");
+    assert_eq!(fresh_rules.len(), 2);
+    assert_eq!(fresh_rules[0]["key"], "peak-am");
+    assert_eq!(fresh_rules[0]["multiplier_bp"], 20000);
+    assert_eq!(fresh_rules[1]["key"], "peak-pm");
+    assert_eq!(fresh_rules[1]["multiplier_bp"], 20000);
+    assert!(fresh_rules.iter().all(|rule| rule["key"] != "off-peak"));
     let schedule_column: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM information_schema.columns \
          WHERE table_schema = 'public' AND table_name = 'model_prices' AND column_name = 'schedule'",
@@ -578,7 +592,16 @@ async fn req044_billing_schedules_crud_permissions_audit_and_references() {
     assert_eq!(seed["timezone"], "Asia/Shanghai");
     assert_eq!(seed["holiday_calendar"], "");
     assert_eq!(seed["used_by_count"], 0);
-    assert_eq!(seed["rules"].as_array().unwrap().len(), 3);
+    assert_eq!(seed["rules"].as_array().unwrap().len(), 2);
+    assert_eq!(seed["rules"][0]["key"], "peak-am");
+    assert_eq!(seed["rules"][0]["multiplier_bp"], 20000);
+    assert_eq!(seed["rules"][1]["key"], "peak-pm");
+    assert_eq!(seed["rules"][1]["multiplier_bp"], 20000);
+    assert!(seed["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|rule| rule["key"] != "off-peak"));
     let seed_id = seed["id"].as_str().expect("seed id").to_owned();
     let names: Vec<&str> = items
         .iter()
@@ -640,11 +663,6 @@ async fn req044_billing_schedules_crud_permissions_audit_and_references() {
             "invalid_schedule",
         ),
         (
-            "missing_catch_all",
-            json!({"name": "规则", "rules": [{"when": {"days": "mon-fri"}, "multiplier_bp": 10000}]}),
-            "invalid_schedule",
-        ),
-        (
             "bad_days",
             json!({"name": "规则", "rules": [{"when": {"days": "mon-funday"}, "multiplier_bp": 10000}, {"when": {}, "multiplier_bp": 10000}]}),
             "invalid_schedule",
@@ -702,6 +720,11 @@ async fn req044_billing_schedules_crud_permissions_audit_and_references() {
     }
 
     // POST 创建成功
+    let revisions_before = count(
+        &pool,
+        "SELECT count(*) FROM config_revisions WHERE table_name = 'billing_schedules'",
+    )
+    .await;
     let create_body = json!({
         "name": "夜间折扣",
         "description": "工作日夜间 8 折",
@@ -761,7 +784,7 @@ async fn req044_billing_schedules_crud_permissions_audit_and_references() {
             "SELECT count(*) FROM config_revisions WHERE table_name = 'billing_schedules'"
         )
         .await,
-        1
+        revisions_before + 1
     );
 
     // PATCH 成功：改名/规则/时区/节假日/描述
@@ -772,7 +795,7 @@ async fn req044_billing_schedules_crud_permissions_audit_and_references() {
         "holiday_calendar": "",
         "rules": [
             {"key": "night", "when": {"time": ["22:00-06:00"]}, "multiplier_bp": 7000},
-            {"key": "default", "when": {}, "multiplier_bp": 10000}
+            {"key": "peak-b", "when": {"days": "mon-fri", "time": ["14:00-18:00"]}, "multiplier_bp": 12000}
         ]
     });
     let response = send(
@@ -789,7 +812,9 @@ async fn req044_billing_schedules_crud_permissions_audit_and_references() {
     assert_eq!(patched["description"], "改后描述");
     assert_eq!(patched["timezone"], "UTC");
     assert_eq!(patched["holiday_calendar"], "");
+    assert_eq!(patched["rules"].as_array().unwrap().len(), 2);
     assert_eq!(patched["rules"][0]["multiplier_bp"], 7000);
+    assert_eq!(patched["rules"][1]["when"]["days"], "mon-fri");
 
     // PATCH 改成已有名称（忽略大小写）409
     let response = send(
@@ -918,6 +943,47 @@ async fn req044_billing_schedules_crud_permissions_audit_and_references() {
             .await
             .expect("still there");
     assert_eq!(still_there, 1);
+
+    // 无兜底规则：仅高峰 2 条（最后一条带条件）与仅 1 条高峰均可创建。
+    let response = send(
+        &app,
+        Method::POST,
+        base,
+        Some(&super_token),
+        Some(&json!({
+            "name": "仅高峰两条",
+            "rules": [
+                {"key": "peak-am", "when": {"days": "mon-fri", "time": ["09:00-12:00"]}, "multiplier_bp": 20000},
+                {"key": "peak-pm", "when": {"days": "mon-fri", "time": ["14:00-18:00"]}, "multiplier_bp": 20000}
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let peak_only = body_json(response).await;
+    assert_eq!(peak_only["rules"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        peak_only["rules"][1]["when"]["time"],
+        json!(["14:00-18:00"])
+    );
+    let response = send(
+        &app,
+        Method::POST,
+        base,
+        Some(&super_token),
+        Some(&json!({
+            "name": "仅高峰一条",
+            "rules": [
+                {"key": "peak-am", "when": {"days": "mon-fri", "time": ["09:00-12:00"]}, "multiplier_bp": 20000}
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(
+        body_json(response).await["rules"].as_array().unwrap().len(),
+        1
+    );
 
     // 未被引用的规则可删除 → 204，并写审计/配置版本
     let response = send(
@@ -1050,7 +1116,7 @@ async fn req044_price_schedule_reference_and_preview_equivalence() {
     assert_eq!(created["schedule_name"], "DeepSeek 分时（工作日高峰）");
     assert_eq!(created["schedule"]["timezone"], "Asia/Shanghai");
     assert_eq!(created["schedule"]["holiday_calendar"], "");
-    assert_eq!(created["schedule"]["rules"].as_array().unwrap().len(), 3);
+    assert_eq!(created["schedule"]["rules"].as_array().unwrap().len(), 2);
 
     // GET 列表 / 详情返回规则名与解析 schedule
     let response = send(
@@ -1290,33 +1356,42 @@ async fn req044_price_schedule_reference_and_preview_equivalence() {
     assert_eq!(peak_am["schedule_rule_key"], "peak-am");
     assert_eq!(
         find_line(&peak_am["charge"], "text_input")["time_multiplier_bp"],
-        10000
+        20000
     );
     assert_eq!(
         find_line(&peak_am["charge"], "text_input")["amount_pricing_micro"],
-        1000
+        2000
     );
     let peak_pm = preview("2026-01-05T15:00:00+08:00").await;
     assert_eq!(peak_pm["schedule_rule_key"], "peak-pm");
     assert_eq!(
         find_line(&peak_pm["charge"], "text_input")["time_multiplier_bp"],
-        10000
+        20000
     );
+    assert_eq!(
+        find_line(&peak_pm["charge"], "text_input")["amount_pricing_micro"],
+        2000
+    );
+    // 非高峰/周末未命中任何规则 → 基础价 1×。
     let off_peak = preview("2026-01-05T13:00:00+08:00").await;
-    assert_eq!(off_peak["schedule_rule_key"], "off-peak");
+    assert_eq!(off_peak["schedule_rule_key"], Value::Null);
     assert_eq!(
         find_line(&off_peak["charge"], "text_input")["time_multiplier_bp"],
-        5000
+        10000
     );
     assert_eq!(
         find_line(&off_peak["charge"], "text_input")["amount_pricing_micro"],
-        500
+        1000
     );
     let weekend = preview("2026-01-03T10:00:00+08:00").await;
-    assert_eq!(weekend["schedule_rule_key"], "off-peak");
+    assert_eq!(weekend["schedule_rule_key"], Value::Null);
+    assert_eq!(
+        find_line(&weekend["charge"], "text_input")["time_multiplier_bp"],
+        10000
+    );
     assert_eq!(
         find_line(&weekend["charge"], "text_input")["amount_pricing_micro"],
-        500
+        1000
     );
 
     // 被引用规则删除 → 409 schedule_in_use（含数量）
@@ -1336,7 +1411,7 @@ async fn req044_price_schedule_reference_and_preview_equivalence() {
         .expect("message")
         .contains('1'));
 
-    // 修改被引用规则立即影响试算（peak-am 上调为 20000bp）
+    // 修改被引用规则立即影响试算（无兜底仅 2 条高峰：peak-am 上调为 30000bp）
     let response = send(
         &app,
         Method::PATCH,
@@ -1344,9 +1419,8 @@ async fn req044_price_schedule_reference_and_preview_equivalence() {
         Some(&super_token),
         Some(&json!({
             "rules": [
-                {"key": "peak-am", "when": {"days": "mon-fri", "time": ["09:00-12:00"]}, "multiplier_bp": 20000},
-                {"key": "peak-pm", "when": {"days": "mon-fri", "time": ["14:00-18:00"]}, "multiplier_bp": 10000},
-                {"key": "off-peak", "when": {}, "multiplier_bp": 5000}
+                {"key": "peak-am", "when": {"days": "mon-fri", "time": ["09:00-12:00"]}, "multiplier_bp": 30000},
+                {"key": "peak-pm", "when": {"days": "mon-fri", "time": ["14:00-18:00"]}, "multiplier_bp": 20000}
             ]
         })),
     )
@@ -1356,11 +1430,17 @@ async fn req044_price_schedule_reference_and_preview_equivalence() {
     assert_eq!(peak_updated["schedule_rule_key"], "peak-am");
     assert_eq!(
         find_line(&peak_updated["charge"], "text_input")["time_multiplier_bp"],
-        20000
+        30000
     );
     assert_eq!(
         find_line(&peak_updated["charge"], "text_input")["amount_pricing_micro"],
-        2000
+        3000
+    );
+    let off_peak_updated = preview("2026-01-05T13:00:00+08:00").await;
+    assert_eq!(off_peak_updated["schedule_rule_key"], Value::Null);
+    assert_eq!(
+        find_line(&off_peak_updated["charge"], "text_input")["amount_pricing_micro"],
+        1000
     );
 
     drop_isolated_database(&maintenance, pool, &db_name).await;

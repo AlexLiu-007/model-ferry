@@ -45,7 +45,7 @@ pub fn description_is_valid(value: &str) -> bool {
     value.chars().count() <= MAX_DESCRIPTION_CHARS
 }
 
-/// 复用价格模块的时段规则校验：rules 为 1~20 条规则数组，最后一条必须为无条件兜底规则。
+/// 复用价格模块的时段规则校验：rules 为 1~20 条规则数组，每条规则合法即可，不要求兜底规则。
 pub fn rules_are_valid(rules: &Value) -> bool {
     crate::modules::prices::validation::schedule_rules_are_valid(rules)
 }
@@ -85,10 +85,21 @@ mod tests {
             {"key": "peak", "when": {"days": "mon-fri", "time": ["09:00-12:00"]}, "multiplier_bp": 10000},
             {"key": "off-peak", "when": {}, "multiplier_bp": 5000}
         ])));
+        // 不要求兜底规则：仅高峰 2 条（最后一条带条件）、仅 1 条高峰、空 when 均合法
+        assert!(rules_are_valid(&json!([
+            {"key": "peak-am", "when": {"days": "mon-fri", "time": ["09:00-12:00"]}, "multiplier_bp": 20000},
+            {"key": "peak-pm", "when": {"days": "mon-fri", "time": ["14:00-18:00"]}, "multiplier_bp": 20000}
+        ])));
+        assert!(rules_are_valid(&json!([
+            {"key": "peak-am", "when": {"days": "mon-fri", "time": ["09:00-12:00"]}, "multiplier_bp": 20000}
+        ])));
+        assert!(rules_are_valid(&json!([
+            {"when": {}, "multiplier_bp": 10000}
+        ])));
         assert!(!rules_are_valid(&json!([])));
         assert!(!rules_are_valid(&json!({})));
         assert!(!rules_are_valid(&json!([
-            {"key": "peak", "when": {"days": "mon-fri"}, "multiplier_bp": 10000}
+            {"key": "peak", "when": {"days": "mon-funday"}, "multiplier_bp": 10000}
         ])));
         assert!(!rules_are_valid(&json!([
             {"key": "peak", "when": {}, "multiplier_bp": 1000001}
