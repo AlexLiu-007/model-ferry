@@ -1,19 +1,6 @@
 import { httpClient } from './http';
 
 export type ProviderStatus = 'active' | 'disabled';
-export type AuthType = 'none' | 'bearer' | 'api_key_header';
-
-export interface AuthNameValue {
-  name: string;
-  value: string;
-}
-
-export interface AuthConfig {
-  auth_type: AuthType;
-  auth_header_name?: string | null;
-  auth_value_prefix?: string | null;
-  extra_headers: AuthNameValue[];
-}
 
 export interface ProviderSummary {
   id: string;
@@ -21,8 +8,6 @@ export interface ProviderSummary {
   name: string;
   status: ProviderStatus;
   remark: string;
-  channel_count: number;
-  auth_config: AuthConfig;
   created_at: string;
   updated_at: string;
 }
@@ -46,14 +31,12 @@ export interface CreateProviderInput {
   name: string;
   status?: ProviderStatus;
   remark?: string;
-  auth_config?: AuthConfig;
 }
 
 export interface UpdateProviderInput {
   name?: string;
   status?: ProviderStatus;
   remark?: string;
-  auth_config?: AuthConfig;
 }
 
 export const PROVIDERS_PATH = '/api/admin/v1/providers';

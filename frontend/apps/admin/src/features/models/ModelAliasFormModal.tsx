@@ -1,10 +1,13 @@
+import { useQuery } from '@tanstack/react-query';
 import { Form, Input, Modal, Select } from 'antd';
+import { useEffect } from 'react';
+import { listProviders } from '../../api/providers';
 import type { ModelAliasStatus, ModelAliasSummary } from '../../api/models';
 import { MODEL_NAME_PATTERN, STATUS_OPTIONS } from './constants';
 
 export interface ModelAliasFormValues {
   name: string;
-  owned_by?: string;
+  provider_id: string;
   description?: string;
   status: ModelAliasStatus;
 }
@@ -27,6 +30,31 @@ export function ModelAliasFormModal({
   const [form] = Form.useForm<ModelAliasFormValues>();
   const isEdit = record !== null;
 
+  const providersQuery = useQuery({
+    queryKey: ['providers', 'options'],
+    queryFn: () => listProviders({ page: 1, pageSize: 100 }),
+    enabled: open
+  });
+
+  const providerOptions = (providersQuery.data?.items ?? []).map(
+    (provider) => ({
+      label: `${provider.name}（${provider.code}）`,
+      value: provider.id
+    })
+  );
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    form.setFieldsValue({
+      name: record?.name ?? '',
+      provider_id: record?.provider_id ?? undefined,
+      description: record?.description ?? '',
+      status: record?.status ?? 'active'
+    });
+  }, [form, open, record]);
+
   return (
     <Modal
       open={open}
@@ -46,7 +74,7 @@ export function ModelAliasFormModal({
         requiredMark={false}
         initialValues={{
           name: record?.name ?? '',
-          owned_by: record?.owned_by ?? '',
+          provider_id: record?.provider_id ?? undefined,
           description: record?.description ?? '',
           status: record?.status ?? 'active'
         }}
@@ -74,15 +102,17 @@ export function ModelAliasFormModal({
           />
         </Form.Item>
         <Form.Item
-          label="归属方（owned_by）"
-          name="owned_by"
-          rules={[{ max: 64, message: '归属方不能超过 64 个字符' }]}
+          label="归属方"
+          name="provider_id"
+          rules={[{ required: true, message: '请选择归属方' }]}
         >
-          <Input
-            maxLength={64}
-            autoComplete="off"
+          <Select
+            showSearch
+            optionFilterProp="label"
+            options={providerOptions}
+            loading={providersQuery.isFetching}
             aria-label="归属方"
-            placeholder="如 openai"
+            placeholder="选择供应商"
           />
         </Form.Item>
         <Form.Item

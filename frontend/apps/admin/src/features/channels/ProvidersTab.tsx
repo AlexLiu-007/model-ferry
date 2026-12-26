@@ -21,7 +21,7 @@ import {
   type ProviderSummary
 } from '../../api/providers';
 import { describeApiError, showApiError } from '../../app/feedback';
-import { PAGE_SIZE_OPTIONS, STATUS_OPTIONS, toAuthConfig } from './constants';
+import { PAGE_SIZE_OPTIONS, STATUS_OPTIONS } from './constants';
 import { ProviderFormModal, type ProviderFormValues } from './ProviderFormModal';
 
 const STATUS_LABELS: Record<ProviderStatus, string> = {
@@ -52,23 +52,19 @@ export function ProvidersTab() {
     }: {
       record: ProviderSummary | null;
       values: ProviderFormValues;
-    }) => {
-      const auth_config = toAuthConfig(values);
-      return record
+    }) =>
+      record
         ? updateProvider(record.id, {
             name: values.name.trim(),
             status: values.status,
-            remark: (values.remark ?? '').trim(),
-            auth_config
+            remark: (values.remark ?? '').trim()
           })
         : createProvider({
             code: values.code.trim(),
             name: values.name.trim(),
             status: values.status,
-            remark: (values.remark ?? '').trim(),
-            auth_config
-          });
-    }
+            remark: (values.remark ?? '').trim()
+          })
   });
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteProvider(id)
@@ -76,7 +72,6 @@ export function ProvidersTab() {
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['providers'] });
-    void queryClient.invalidateQueries({ queryKey: ['channels'] });
   };
 
   const handleSubmit = async (values: ProviderFormValues) => {
@@ -116,7 +111,6 @@ export function ProvidersTab() {
         </Tag>
       )
     },
-    { title: '渠道数', dataIndex: 'channel_count', key: 'channel_count' },
     {
       title: '操作',
       key: 'actions',
@@ -134,7 +128,7 @@ export function ProvidersTab() {
           </Button>
           <Popconfirm
             title="确认删除该供应商？"
-            description="被渠道引用时无法删除"
+            description="被模型别名引用时无法删除"
             okText="删除"
             cancelText="取消"
             okButtonProps={{ danger: true }}

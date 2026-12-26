@@ -14,11 +14,11 @@ import type { SettingsResponse } from '../api/settings';
 import type { TenantRecord } from '../api/tenants';
 import { AppProviders, createAppQueryClient } from '../app/providers';
 import { AuthContext } from '../auth/AuthContext';
-import { BillingItemsPage } from '../features/billing/BillingItemsPage';
 import { PriceFormModal } from '../features/models/PriceFormModal';
 import { TenantFormModal } from '../features/tenants/TenantFormModal';
 import { UsageMappingsTab } from '../features/models/UsageMappingsTab';
 import { FxSettingsTab } from '../features/settings/FxSettingsTab';
+import { SettingsPage } from '../features/settings/SettingsPage';
 import { formatMicroCny, parseYuanToMicroCny } from '../utils/money';
 
 configure({ asyncUtilTimeout: 8000 });
@@ -101,6 +101,8 @@ const superAdmin = { ...adminUser, role: 'super_admin' as const };
 const alias = {
   id: 'alias-1',
   name: 'gpt-4o',
+  provider_id: 'provider-1',
+  provider_name: 'OpenAI',
   owned_by: 'openai',
   description: '',
   status: 'active' as const,
@@ -410,6 +412,9 @@ it('计量项 Tab 支持新增校验、启停与删除', async () => {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? 'GET';
+      if (url === '/api/admin/v1/settings' && method === 'GET') {
+        return jsonResponse({ items: [] });
+      }
       if (url.startsWith('/api/admin/v1/billing-items?')) {
         return jsonResponse({
           items,
@@ -449,10 +454,11 @@ it('计量项 Tab 支持新增校验、启停与删除', async () => {
     })
   );
 
-  renderWithProviders(<BillingItemsPage />);
+  renderWithProviders(<SettingsPage />, adminUser);
   expect(
-    await screen.findByRole('heading', { name: '计费项' })
+    await screen.findByRole('heading', { name: '系统设置' })
   ).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole('tab', { name: '计费项' }));
   expect(await screen.findByText('text_input')).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: '新建计量项' }));
@@ -502,7 +508,7 @@ it('计量项 Tab 支持新增校验、启停与删除', async () => {
   );
 }, 60000);
 
-it('用量映射 Tab 支持配置校验、新增与应用内置模板', async () => {
+it('用量字段映射 Tab 支持说明、配置校验、新增与应用内置模板', async () => {
   const postBodies: unknown[] = [];
   const applyBodies: unknown[] = [];
   const provider = {
@@ -511,13 +517,6 @@ it('用量映射 Tab 支持配置校验、新增与应用内置模板', async ()
     name: 'OpenAI',
     status: 'active',
     remark: '',
-    channel_count: 1,
-    auth_config: {
-      auth_type: 'none',
-      auth_header_name: null,
-      auth_value_prefix: null,
-      extra_headers: []
-    },
     created_at: '2026-12-25T01:00:00Z',
     updated_at: '2026-12-25T01:00:00Z'
   };
@@ -604,12 +603,20 @@ it('用量映射 Tab 支持配置校验、新增与应用内置模板', async ()
   expect(
     await screen.findByText('请选择供应商或模型别名')
   ).toBeInTheDocument();
+  expect(
+    screen.getByText('什么是用量字段映射？')
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/未配置\/字段缺失的计费项按 0 处理并标记 mapping_miss/)
+  ).toBeInTheDocument();
 
   await chooseOption('映射作用域对象', 'OpenAI（openai）');
   expect(await screen.findByText('usage.prompt_tokens')).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole('button', { name: '新增映射' }));
-  await screen.findByRole('dialog');
+  fireEvent.click(screen.getByRole('button', { name: '新增字段映射' }));
+  expect(
+    await screen.findByText('新增用量字段映射')
+  ).toBeInTheDocument();
   await chooseOption('映射计量项', 'text_input（文本输入）');
   fireEvent.change(screen.getByLabelText('映射配置'), {
     target: { value: '{invalid' }
@@ -633,7 +640,9 @@ it('用量映射 Tab 支持配置校验、新增与应用内置模板', async ()
   });
 
   await waitFor(() =>
-    expect(screen.queryByText('新增用量映射')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('新增用量字段映射')
+    ).not.toBeInTheDocument()
   );
   fireEvent.click(screen.getByRole('button', { name: '应用内置模板' }));
   await screen.findByRole('dialog');

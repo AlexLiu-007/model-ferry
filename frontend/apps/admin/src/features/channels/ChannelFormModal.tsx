@@ -1,10 +1,14 @@
 import { Form, Input, InputNumber, Modal, Select } from 'antd';
+import { useEffect } from 'react';
 import type { ChannelStatus, ChannelSummary } from '../../api/channels';
-import type { ProviderSummary } from '../../api/providers';
-import { STATUS_OPTIONS } from './constants';
+import { AuthConfigFields } from './AuthConfigFields';
+import {
+  authConfigToFormValues,
+  STATUS_OPTIONS,
+  type AuthConfigFormValues
+} from './constants';
 
-export interface ChannelFormValues {
-  provider_id: string;
+export interface ChannelFormValues extends AuthConfigFormValues {
   name: string;
   base_url: string;
   weight: number;
@@ -16,7 +20,6 @@ export interface ChannelFormValues {
 interface ChannelFormModalProps {
   open: boolean;
   record: ChannelSummary | null;
-  providers: ProviderSummary[];
   submitting: boolean;
   onCancel: () => void;
   onSubmit: (values: ChannelFormValues) => Promise<void>;
@@ -25,17 +28,27 @@ interface ChannelFormModalProps {
 export function ChannelFormModal({
   open,
   record,
-  providers,
   submitting,
   onCancel,
   onSubmit
 }: ChannelFormModalProps) {
   const [form] = Form.useForm<ChannelFormValues>();
   const isEdit = record !== null;
-  const providerOptions = providers.map((provider) => ({
-    label: `${provider.name}（${provider.code}）`,
-    value: provider.id
-  }));
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    form.setFieldsValue({
+      ...authConfigToFormValues(record?.auth_config),
+      name: record?.name ?? '',
+      base_url: record?.base_url ?? '',
+      weight: record?.weight ?? 1,
+      status: record?.status ?? 'active',
+      remark: record?.remark ?? '',
+      initial_secret: ''
+    });
+  }, [form, open, record]);
 
   return (
     <Modal
@@ -55,7 +68,7 @@ export function ChannelFormModal({
         preserve={false}
         requiredMark={false}
         initialValues={{
-          provider_id: record?.provider_id ?? undefined,
+          ...authConfigToFormValues(record?.auth_config),
           name: record?.name ?? '',
           base_url: record?.base_url ?? '',
           weight: record?.weight ?? 1,
@@ -67,19 +80,6 @@ export function ChannelFormModal({
           void onSubmit(values);
         }}
       >
-        <Form.Item
-          label="供应商"
-          name="provider_id"
-          rules={[{ required: true, message: '请选择供应商' }]}
-        >
-          <Select
-            showSearch
-            optionFilterProp="label"
-            options={providerOptions}
-            aria-label="渠道供应商"
-            placeholder="选择供应商"
-          />
-        </Form.Item>
         <Form.Item
           label="渠道名称"
           name="name"
@@ -145,6 +145,7 @@ export function ChannelFormModal({
         >
           <Input.TextArea maxLength={500} rows={3} aria-label="渠道备注" />
         </Form.Item>
+        <AuthConfigFields sectionTitle="认证配置" />
         {!isEdit && (
           <Form.Item
             label="首个密钥"

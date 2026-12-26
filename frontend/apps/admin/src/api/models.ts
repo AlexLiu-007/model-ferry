@@ -5,6 +5,8 @@ export type ModelAliasStatus = 'active' | 'disabled';
 export interface ModelAliasSummary {
   id: string;
   name: string;
+  provider_id: string | null;
+  provider_name: string | null;
   owned_by: string;
   description: string;
   status: ModelAliasStatus;
@@ -29,14 +31,14 @@ export interface ModelAliasListParams {
 
 export interface CreateModelAliasInput {
   name: string;
-  owned_by?: string;
+  provider_id: string;
   description?: string;
   status?: ModelAliasStatus;
 }
 
 export interface UpdateModelAliasInput {
   name?: string;
-  owned_by?: string;
+  provider_id?: string;
   description?: string;
   status?: ModelAliasStatus;
 }

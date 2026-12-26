@@ -6,7 +6,6 @@ import {
 } from '../components/RouteGuards';
 import { AdminUsersPage } from '../features/admin-users/AdminUsersPage';
 import { AuditLogsPage } from '../features/audit/AuditLogsPage';
-import { BillingItemsPage } from '../features/billing/BillingItemsPage';
 import { ChannelsPage } from '../features/channels/ChannelsPage';
 import { ModelsPage } from '../features/models/ModelsPage';
 import { RechargesPage } from '../features/recharges/RechargesPage';
@@ -45,7 +44,6 @@ export function AppRoutes() {
           <Route path="/recharges" element={<RechargesPage />} />
           <Route path="/channels" element={<ChannelsPage />} />
           <Route path="/models" element={<ModelsPage />} />
-          <Route path="/billing-items" element={<BillingItemsPage />} />
           <Route path="/usage-logs" element={<UsageLogsPage />} />
           <Route path="/audit-logs" element={<AuditLogsPage />} />
           <Route path="/settings" element={<SettingsPage />} />

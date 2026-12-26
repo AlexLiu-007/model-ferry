@@ -34,10 +34,15 @@ export function RouteTargetFormModal({
 }: RouteTargetFormModalProps) {
   const [form] = Form.useForm<RouteTargetFormValues>();
   const isEdit = record !== null;
-  const channelOptions = channels.map((channel) => ({
-    label: `${channel.name}（${channel.provider_code}）`,
-    value: channel.id
-  }));
+  const channelOptions = channels
+    .filter(
+      (channel) =>
+        channel.status === 'active' || channel.id === record?.channel_id
+    )
+    .map((channel) => ({
+      label: channel.name,
+      value: channel.id
+    }));
 
   return (
     <Modal

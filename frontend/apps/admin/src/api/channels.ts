@@ -1,13 +1,22 @@
 import { httpClient } from './http';
-import type { AuthConfig } from './providers';
 
 export type ChannelStatus = 'active' | 'disabled';
+export type AuthType = 'none' | 'bearer' | 'api_key_header';
+
+export interface AuthNameValue {
+  name: string;
+  value: string;
+}
+
+export interface AuthConfig {
+  auth_type: AuthType;
+  auth_header_name?: string | null;
+  auth_value_prefix?: string | null;
+  extra_headers: AuthNameValue[];
+}
 
 export interface ChannelSummary {
   id: string;
-  provider_id: string;
-  provider_code: string;
-  provider_name: string;
   name: string;
   base_url: string;
   weight: number;
@@ -29,13 +38,11 @@ export interface ChannelListResponse {
 export interface ChannelListParams {
   page: number;
   pageSize: number;
-  providerId?: string;
   keyword?: string;
   status?: ChannelStatus;
 }
 
 export interface CreateChannelInput {
-  provider_id: string;
   name: string;
   base_url: string;
   weight?: number;
@@ -46,7 +53,6 @@ export interface CreateChannelInput {
 }
 
 export interface UpdateChannelInput {
-  provider_id?: string;
   name?: string;
   base_url?: string;
   weight?: number;
@@ -113,7 +119,6 @@ const channelKeyPath = (channelId: string, keyId: string): string =>
 export const listChannels = ({
   page,
   pageSize,
-  providerId,
   keyword,
   status
 }: ChannelListParams): Promise<ChannelListResponse> => {
@@ -121,9 +126,6 @@ export const listChannels = ({
     page: String(page),
     page_size: String(pageSize)
   });
-  if (providerId) {
-    query.set('provider_id', providerId);
-  }
   if (keyword) {
     query.set('keyword', keyword);
   }

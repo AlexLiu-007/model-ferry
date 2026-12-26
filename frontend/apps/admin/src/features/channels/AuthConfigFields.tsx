@@ -1,11 +1,6 @@
 import { Button, Divider, Form, Input, Select } from 'antd';
-import type { AuthType } from '../../api/providers';
-import {
-  AUTH_PRESETS,
-  AUTH_PRESET_OPTIONS,
-  AUTH_TYPE_OPTIONS,
-  type AuthConfigFormValues
-} from './constants';
+import type { AuthType } from '../../api/channels';
+import { AUTH_TYPE_OPTIONS, type AuthConfigFormValues } from './constants';
 
 const HTTP_TOKEN_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]*$/;
 const NO_CRLF_PATTERN = /^[^\r\n]*$/;
@@ -38,30 +33,15 @@ const valueRules = (label: string) => [
 ];
 
 interface AuthConfigFieldsProps {
-  showPreset?: boolean;
   sectionTitle?: string;
 }
 
 export function AuthConfigFields({
-  showPreset = false,
   sectionTitle = '认证配置'
 }: AuthConfigFieldsProps) {
   const form = Form.useFormInstance<AuthConfigFormValues>();
   const authType = Form.useWatch('auth_type', form) ?? 'none';
   const needsHeader = authType === 'bearer' || authType === 'api_key_header';
-
-  const applyPreset = (presetValue: string) => {
-    const preset = AUTH_PRESETS.find((item) => item.value === presetValue);
-    if (!preset) {
-      return;
-    }
-    form.setFieldsValue({
-      auth_type: preset.config.auth_type,
-      auth_header_name: preset.config.auth_header_name ?? '',
-      auth_value_prefix: preset.config.auth_value_prefix ?? '',
-      extra_headers: preset.config.extra_headers.map((item) => ({ ...item }))
-    });
-  };
 
   const handleAuthTypeChange = (value: AuthType) => {
     if (value !== 'bearer') {
@@ -142,15 +122,6 @@ export function AuthConfigFields({
       <Divider orientation="left" plain>
         {sectionTitle}
       </Divider>
-      {showPreset && (
-        <Form.Item label="认证模板预设" name="preset" preserve>
-          <Select
-            aria-label="认证模板预设"
-            options={AUTH_PRESET_OPTIONS}
-            onChange={applyPreset}
-          />
-        </Form.Item>
-      )}
       <Form.Item
         preserve
         label="认证类型"

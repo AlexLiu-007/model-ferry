@@ -49,6 +49,8 @@ const adminUser = {
 const aliasGpt: ModelAliasSummary = {
   id: 'alias-1',
   name: 'gpt-4o',
+  provider_id: 'provider-1',
+  provider_name: 'OpenAI',
   owned_by: 'openai',
   description: '',
   status: 'active',
@@ -60,6 +62,8 @@ const aliasGpt: ModelAliasSummary = {
 const aliasQwen: ModelAliasSummary = {
   id: 'alias-2',
   name: 'qwen-max',
+  provider_id: null,
+  provider_name: '',
   owned_by: 'alibaba',
   description: '',
   status: 'active',
@@ -70,9 +74,6 @@ const aliasQwen: ModelAliasSummary = {
 
 const channel: ChannelSummary = {
   id: 'channel-1',
-  provider_id: 'provider-1',
-  provider_code: 'openai',
-  provider_name: 'OpenAI',
   name: 'openai-main',
   base_url: 'https://api.openai.com',
   weight: 5,
@@ -175,6 +176,24 @@ const handleFetch = async (
   if (url.startsWith('/api/admin/v1/channels?')) {
     return jsonResponse({
       items: [channel],
+      total: 1,
+      page: 1,
+      page_size: 100
+    });
+  }
+  if (url.startsWith('/api/admin/v1/providers?')) {
+    return jsonResponse({
+      items: [
+        {
+          id: 'provider-1',
+          code: 'openai',
+          name: 'OpenAI',
+          status: 'active',
+          remark: '',
+          created_at: '2026-12-25T01:00:00Z',
+          updated_at: '2026-12-25T01:00:00Z'
+        }
+      ],
       total: 1,
       page: 1,
       page_size: 100

@@ -10,7 +10,7 @@ export function ModelsPage() {
   return (
     <PageContainer
       title="模型与路由"
-      subtitle="维护对外模型别名、路由目标、结构化价格、用量映射与分组倍率"
+      subtitle="维护对外模型别名、路由目标、结构化价格、用量字段映射与分组倍率"
     >
       <Tabs
         items={[
@@ -27,7 +27,7 @@ export function ModelsPage() {
           { key: 'prices', label: '价格', children: <PricesTab /> },
           {
             key: 'usage-mappings',
-            label: '用量映射',
+            label: '用量字段映射',
             children: <UsageMappingsTab />
           },
           { key: 'groups', label: '分组', children: <GroupsTab /> }

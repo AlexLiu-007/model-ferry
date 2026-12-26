@@ -81,7 +81,7 @@ export function UsageMappingFormModal({
   return (
     <Modal
       open={open}
-      title={isEdit ? '编辑用量映射' : '新增用量映射'}
+      title={isEdit ? '编辑用量字段映射' : '新增用量字段映射'}
       okText={isEdit ? '保存修改' : '创建'}
       cancelText="取消"
       confirmLoading={submitting}
@@ -126,7 +126,7 @@ export function UsageMappingFormModal({
         <Form.Item
           label="映射配置"
           name="configText"
-          extra="支持简写路径（如 usage.generated_images）或完整 JSON 对象"
+          extra='支持两种写法：简写路径（单路径字符串，如 usage.generated_images）或完整 JSON 对象（如 {"sources":[{"paths":["usage.prompt_tokens"],"sign":1}]}）'
           rules={[
             { required: true, message: '请输入映射配置' },
             {
@@ -142,7 +142,7 @@ export function UsageMappingFormModal({
           <Input.TextArea
             rows={8}
             aria-label="映射配置"
-            placeholder='usage.generated_images 或 {"sources":[{"paths":["usage.prompt_tokens"],"sign":1}]}'
+            placeholder='简写：usage.generated_images；完整 JSON：{"sources":[{"paths":["usage.prompt_tokens"],"sign":1}]}'
           />
         </Form.Item>
         <Form.Item label="状态" name="status">
