@@ -1,8 +1,9 @@
 import { httpClient } from './http';
 import { buildQuery } from './query';
 
-export type SettingValue = string | boolean;
-export type SettingType = 'string' | 'boolean';
+export type SettingJson = Record<string, unknown>;
+export type SettingValue = string | boolean | number | SettingJson;
+export type SettingType = 'string' | 'boolean' | 'int' | 'json';
 
 export interface SettingItem {
   key: string;
@@ -19,6 +20,11 @@ export interface SettingsResponse {
 }
 
 export type SettingsValues = Record<string, SettingValue>;
+
+export interface FxMarkupSetting {
+  default_bp: number;
+  by_currency: Record<string, number>;
+}
 
 export interface ConfigRevisionItem {
   id: number;
@@ -62,6 +68,12 @@ export const PORTAL_REGISTRATION_KEY = 'portal_registration_enabled';
 export const PORTAL_INVITE_KEY = 'portal_invite_enabled';
 export const DEFAULT_PLATFORM_NAME = '模渡';
 
+export const FX_MARKUP_KEY = 'fx_markup';
+export const FX_PROVIDER_URL_KEY = 'fx_provider_url';
+export const FX_REFRESH_SECONDS_KEY = 'fx_refresh_seconds';
+export const FX_STALE_SECONDS_KEY = 'fx_stale_seconds';
+export const FX_MANUAL_RATES_KEY = 'fx_manual_rates';
+
 export const CONFIG_TABLE_OPTIONS = [
   { value: 'providers', label: 'providers' },
   { value: 'channels', label: 'channels' },
@@ -69,6 +81,9 @@ export const CONFIG_TABLE_OPTIONS = [
   { value: 'model_aliases', label: 'model_aliases' },
   { value: 'route_targets', label: 'route_targets' },
   { value: 'model_prices', label: 'model_prices' },
+  { value: 'model_price_items', label: 'model_price_items' },
+  { value: 'billing_items', label: 'billing_items' },
+  { value: 'usage_mappings', label: 'usage_mappings' },
   { value: 'groups', label: 'groups' }
 ];
 

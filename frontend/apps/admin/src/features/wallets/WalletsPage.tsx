@@ -13,11 +13,11 @@ import { useMemo, useState } from 'react';
 import { PageContainer } from '@model-ferry/shared-ui';
 import { listTenantsRequest } from '../../api/tenants';
 import {
-  formatAmountYuan,
   listWalletsRequest,
   type WalletRecord
 } from '../../api/wallets';
 import { describeApiError } from '../../app/feedback';
+import { formatMicroCny } from '../../utils/money';
 import { tenantOptionLabel } from '../../utils/tenant';
 import { AdjustWalletModal } from './AdjustWalletModal';
 import { LedgerDrawer } from './LedgerDrawer';
@@ -57,19 +57,19 @@ export function WalletsPage() {
       title: '余额（元）',
       dataIndex: 'balance',
       key: 'balance',
-      render: (value: number) => formatAmountYuan(value)
+      render: (value: number) => formatMicroCny(value)
     },
     {
       title: '冻结（元）',
       dataIndex: 'frozen',
       key: 'frozen',
-      render: (value: number) => formatAmountYuan(value)
+      render: (value: number) => formatMicroCny(value)
     },
     {
       title: '信用额度（元）',
       dataIndex: 'credit_limit',
       key: 'credit_limit',
-      render: (value: number) => formatAmountYuan(value)
+      render: (value: number) => formatMicroCny(value)
     },
     {
       title: '版本',

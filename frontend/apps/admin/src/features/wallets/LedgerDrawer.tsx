@@ -3,12 +3,12 @@ import { Alert, Drawer, Table, Tag, type TableProps } from 'antd';
 import dayjs from 'dayjs';
 import { useState } from 'react';
 import {
-  formatAmountYuan,
   listTenantLedgerRequest,
   type LedgerEntryRecord,
   type LedgerKind
 } from '../../api/wallets';
 import { describeApiError } from '../../app/feedback';
+import { formatMicroCny } from '../../utils/money';
 import {
   LEDGER_KIND_COLORS,
   LEDGER_KIND_LABELS,
@@ -63,14 +63,14 @@ export function LedgerDrawer({
       dataIndex: 'amount',
       key: 'amount',
       width: 110,
-      render: (value: number) => formatAmountYuan(value)
+      render: (value: number) => formatMicroCny(value)
     },
     {
       title: '变动后余额（元）',
       dataIndex: 'balance_after',
       key: 'balance_after',
       width: 140,
-      render: (value: number) => formatAmountYuan(value)
+      render: (value: number) => formatMicroCny(value)
     },
     {
       title: '幂等键',

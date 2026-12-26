@@ -68,7 +68,7 @@ it('owner 与 member 登录后顶栏与个人中心均展示 ¥123.45', async ()
       }
       if (url === '/api/portal/v1/wallet') {
         return jsonResponse({
-          balance: 12345,
+          balance: 123_450_000,
           currency: 'CNY',
           updated_at: '2026-12-25T06:00:00'
         });
@@ -119,7 +119,7 @@ it('零余额显示 ¥0.00 且个人中心展示格式化后的更新时间', as
 
 it('窗口重新聚焦时重新请求钱包并更新顶栏与个人中心余额', async () => {
   const walletRequests: string[] = [];
-  let balance = 12345;
+  let balance = 123_450_000;
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -145,7 +145,7 @@ it('窗口重新聚焦时重新请求钱包并更新顶栏与个人中心余额'
   await waitFor(() => expect(screen.getAllByText('¥123.45')).toHaveLength(2));
   expect(walletRequests).toHaveLength(1);
 
-  balance = 67890;
+  balance = 678_900_000;
   focusManager.setFocused(false);
   focusManager.setFocused(true);
 

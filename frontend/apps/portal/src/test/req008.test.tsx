@@ -10,7 +10,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import { AppProviders, createAppQueryClient } from '../app/providers';
 import { AppRoutes } from '../app/router';
-import { formatCents, parseYuanToCents } from '../utils/money';
+import { formatMicroCny, parseYuanToMicroCny } from '../utils/money';
 
 configure({ asyncUtilTimeout: 8000 });
 
@@ -32,26 +32,27 @@ const renderPortal = (initialEntry: string) =>
     </MemoryRouter>
   );
 
-it('金额字符串与分严格互转并拒绝非法输入', () => {
-  expect(formatCents(0)).toBe('0.00');
-  expect(formatCents(5)).toBe('0.05');
-  expect(formatCents(10050)).toBe('100.50');
-  expect(formatCents(123456)).toBe('1,234.56');
-  expect(formatCents(-30)).toBe('-0.30');
-  expect(formatCents(-123456)).toBe('-1,234.56');
+it('金额字符串与 micro 严格互转并拒绝非法输入', () => {
+  expect(formatMicroCny(0)).toBe('0.00');
+  expect(formatMicroCny(10_000)).toBe('0.01');
+  expect(formatMicroCny(100_500_000)).toBe('100.50');
+  expect(formatMicroCny(1_234_560_000)).toBe('1,234.56');
+  expect(formatMicroCny(-300_000)).toBe('-0.30');
+  expect(formatMicroCny(-1_234_560_000)).toBe('-1,234.56');
 
-  expect(parseYuanToCents('1000.00')).toBe(100000);
-  expect(parseYuanToCents('0.1')).toBe(10);
-  expect(parseYuanToCents('1234.56')).toBe(123456);
-  expect(parseYuanToCents('-20.5')).toBe(-2050);
-  expect(parseYuanToCents(' 0 ')).toBe(0);
-  expect(parseYuanToCents('')).toBeNull();
-  expect(parseYuanToCents('abc')).toBeNull();
-  expect(parseYuanToCents('1.234')).toBeNull();
-  expect(parseYuanToCents('1.2.3')).toBeNull();
-  expect(parseYuanToCents('1e3')).toBeNull();
-  expect(parseYuanToCents('--1')).toBeNull();
-  expect(parseYuanToCents('99999999999999999999')).toBeNull();
+  expect(parseYuanToMicroCny('1000.00')).toBe(1_000_000_000);
+  expect(parseYuanToMicroCny('0.1')).toBe(100_000);
+  expect(parseYuanToMicroCny('1234.56')).toBe(1_234_560_000);
+  expect(parseYuanToMicroCny('-20.5')).toBe(-20_500_000);
+  expect(parseYuanToMicroCny(' 0 ')).toBe(0);
+  expect(parseYuanToMicroCny('')).toBeNull();
+  expect(parseYuanToMicroCny('abc')).toBeNull();
+  expect(parseYuanToMicroCny('1.234')).toBeNull();
+  expect(parseYuanToMicroCny('1.2.3')).toBeNull();
+  expect(parseYuanToMicroCny('1e3')).toBeNull();
+  expect(parseYuanToMicroCny('--1')).toBeNull();
+  expect(parseYuanToMicroCny('99999999999999999999')).toBeNull();
+  expect(parseYuanToMicroCny('1000000000.01')).toBeNull();
 });
 
 it('充值表单校验金额/流水号/附件限制并按分提交', async () => {
@@ -138,7 +139,7 @@ it('充值表单校验金额/流水号/附件限制并按分提交', async () =>
   fireEvent.click(screen.getByRole('button', { name: '提交申请' }));
   await waitFor(() => expect(postBodies).toHaveLength(1));
   expect(postBodies[0]).toEqual({
-    amount: 100000,
+    amount: 1_000_000_000,
     transfer_ref: 'TR-001',
     attachments: []
   });

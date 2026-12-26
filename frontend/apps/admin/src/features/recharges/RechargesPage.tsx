@@ -32,7 +32,7 @@ import { listTenantsRequest } from '../../api/tenants';
 import { describeApiError, showApiError } from '../../app/feedback';
 import { tenantOptionLabel } from '../../utils/tenant';
 import { PAGE_SIZE_OPTIONS } from '../wallets/constants';
-import { formatCents } from '../../utils/money';
+import { formatMicroCny } from '../../utils/money';
 
 const { Text } = Typography;
 
@@ -181,7 +181,7 @@ export function RechargesPage() {
   const handleApprove = (order: AdminRechargeOrder) => {
     modal.confirm({
       title: '确认通过该充值申请？',
-      content: `租户「${order.tenant_name}」充值 ${formatCents(order.amount)} 元，流水号 ${order.transfer_ref}。通过后将立即记入钱包余额。`,
+      content: `租户「${order.tenant_name}」充值 ${formatMicroCny(order.amount)} 元，流水号 ${order.transfer_ref}。通过后将立即记入钱包余额。`,
       okText: '确认通过',
       cancelText: '取消',
       onOk: async () => {
@@ -227,7 +227,7 @@ export function RechargesPage() {
       title: '金额（元）',
       dataIndex: 'amount',
       key: 'amount',
-      render: (value: number) => formatCents(value)
+      render: (value: number) => formatMicroCny(value)
     },
     { title: '流水号', dataIndex: 'transfer_ref', key: 'transfer_ref' },
     {
@@ -391,7 +391,7 @@ export function RechargesPage() {
                 {detail.order.submitted_by_email}
               </Descriptions.Item>
               <Descriptions.Item label="金额（元）">
-                {formatCents(detail.order.amount)}
+                {formatMicroCny(detail.order.amount)}
               </Descriptions.Item>
               <Descriptions.Item label="流水号">
                 {detail.order.transfer_ref}

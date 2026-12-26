@@ -9,7 +9,10 @@ import {
   Table,
   type TableProps
 } from 'antd';
+import dayjs from 'dayjs';
 import { useState } from 'react';
+import { listBillingItems } from '../../api/billingItems';
+import { listModelAliases } from '../../api/models';
 import {
   createPrice,
   deletePrice,
@@ -17,7 +20,6 @@ import {
   updatePrice,
   type ModelPriceSummary
 } from '../../api/prices';
-import { listModelAliases } from '../../api/models';
 import { describeApiError, showApiError } from '../../app/feedback';
 import { PriceFormModal, type PriceFormValues } from './PriceFormModal';
 import { PAGE_SIZE_OPTIONS } from './constants';
@@ -42,6 +44,12 @@ export function PricesTab() {
     queryFn: () => listModelAliases({ page: 1, pageSize: 100 })
   });
 
+  const billingItemsQuery = useQuery({
+    queryKey: ['billing-items', 'active-options'],
+    queryFn: () =>
+      listBillingItems({ page: 1, pageSize: 100, status: 'active' })
+  });
+
   const saveMutation = useMutation({
     mutationFn: ({
       record,
@@ -50,23 +58,15 @@ export function PricesTab() {
       record: ModelPriceSummary | null;
       values: PriceFormValues;
     }) => {
-      const input = {
-        currency: values.currency.trim().toUpperCase(),
-        sale_input_per_million: values.sale_input_per_million,
-        sale_output_per_million: values.sale_output_per_million,
-        sale_cached_input_per_million: values.sale_cached_input_per_million,
-        sale_cache_write_per_million: values.sale_cache_write_per_million,
-        sale_reasoning_per_million: values.sale_reasoning_per_million,
-        cost_input_per_million: values.cost_input_per_million,
-        cost_output_per_million: values.cost_output_per_million,
-        cost_cached_input_per_million: values.cost_cached_input_per_million,
-        cost_cache_write_per_million: values.cost_cache_write_per_million,
-        cost_reasoning_per_million: values.cost_reasoning_per_million,
-        per_request: values.per_request
+      const body = {
+        currency: values.currency,
+        tier_scheme: values.tier_scheme,
+        schedule: values.schedule,
+        items: values.items
       };
       return record
-        ? updatePrice(record.id, input)
-        : createPrice({ alias_id: values.alias_id, ...input });
+        ? updatePrice(record.id, body)
+        : createPrice({ alias_id: values.alias_id, ...body });
     }
   });
 
@@ -107,22 +107,24 @@ export function PricesTab() {
   };
 
   const columns: TableProps<ModelPriceSummary>['columns'] = [
-    { title: '别名', dataIndex: 'alias_name', key: 'alias_name' },
+    { title: '模型别名', dataIndex: 'alias_name', key: 'alias_name' },
     { title: '币种', dataIndex: 'currency', key: 'currency' },
     {
-      title: '售价 · 输入（/百万 token）',
-      dataIndex: 'sale_input_per_million',
-      key: 'sale_input_per_million'
+      title: '档位数',
+      key: 'tier_count',
+      render: (_, record) => record.tier_scheme?.levels?.length ?? 0
     },
     {
-      title: '售价 · 输出（/百万 token）',
-      dataIndex: 'sale_output_per_million',
-      key: 'sale_output_per_million'
+      title: '计量项数',
+      key: 'item_count',
+      render: (_, record) => record.items?.length ?? 0
     },
     {
-      title: '每请求固定费（微单位/次）',
-      dataIndex: 'per_request',
-      key: 'per_request'
+      title: '更新时间',
+      dataIndex: 'updated_at',
+      key: 'updated_at',
+      render: (value: string) =>
+        value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--'
     },
     {
       title: '操作',
@@ -170,7 +172,7 @@ export function PricesTab() {
             setKeyword(value.trim());
             setPage(1);
           }}
-          placeholder="搜索别名或币种"
+          placeholder="搜索模型别名或币种"
           aria-label="搜索模型价格"
           enterButton="搜索"
         />
@@ -220,6 +222,7 @@ export function PricesTab() {
         open={formOpen}
         record={editing}
         models={modelsQuery.data?.items ?? []}
+        billingItems={billingItemsQuery.data?.items ?? []}
         submitting={saveMutation.isPending}
         onCancel={() => {
           setFormOpen(false);

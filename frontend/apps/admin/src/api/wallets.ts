@@ -1,3 +1,4 @@
+import { formatMicroCny } from '../utils/money';
 import { httpClient } from './http';
 
 export interface WalletRecord {
@@ -104,13 +105,5 @@ export const listTenantLedgerRequest = (
   );
 };
 
-export const formatAmountYuan = (amount: number): string => {
-  if (!Number.isFinite(amount)) {
-    return '--';
-  }
-  const negative = amount < 0;
-  const absolute = Math.abs(Math.trunc(amount));
-  const yuan = Math.floor(absolute / 100);
-  const cents = String(absolute % 100).padStart(2, '0');
-  return `${negative ? '-' : ''}${yuan}.${cents}`;
-};
+export const formatAmountYuan = (amount: number): string =>
+  formatMicroCny(amount);

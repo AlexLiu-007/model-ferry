@@ -34,12 +34,12 @@ import {
 } from '../api/recharge';
 import { describeApiError, showApiError } from '../app/feedback';
 import { useAuth } from '../auth/useAuth';
-import { formatCents, parseYuanToCents } from '../utils/money';
+import { formatMicroCny, parseYuanToMicroCny } from '../utils/money';
 
 const { Text } = Typography;
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
-const MAX_ORDER_AMOUNT = 1_000_000_000_000;
+const MAX_ORDER_AMOUNT = 1_000_000_000_000_000;
 const MAX_ATTACHMENTS = 3;
 const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
 const ALLOWED_MIME = ['image/png', 'image/jpeg', 'image/webp', 'application/pdf'];
@@ -150,19 +150,19 @@ function RechargeContent() {
   };
 
   const validateAmount = (_: unknown, value: string | undefined) => {
-    const cents = parseYuanToCents(value ?? '');
-    if (cents === null || cents <= 0) {
+    const micro = parseYuanToMicroCny(value ?? '');
+    if (micro === null || micro <= 0) {
       return Promise.reject(new Error('请输入大于 0 的金额，最多两位小数'));
     }
-    if (cents > MAX_ORDER_AMOUNT) {
+    if (micro > MAX_ORDER_AMOUNT) {
       return Promise.reject(new Error('金额超出上限'));
     }
     return Promise.resolve();
   };
 
   const handleSubmit = async (values: RechargeFormValues) => {
-    const cents = parseYuanToCents(values.amountText);
-    if (cents === null || cents <= 0) {
+    const micro = parseYuanToMicroCny(values.amountText);
+    if (micro === null || micro <= 0) {
       return;
     }
     try {
@@ -179,7 +179,7 @@ function RechargeContent() {
       );
       const remark = values.remark?.trim();
       await createMutation.mutateAsync({
-        amount: cents,
+        amount: micro,
         transfer_ref: values.transferRef.trim(),
         ...(remark ? { remark } : {}),
         attachments
@@ -213,7 +213,7 @@ function RechargeContent() {
       title: '金额（元）',
       dataIndex: 'amount',
       key: 'amount',
-      render: (value: number) => formatCents(value)
+      render: (value: number) => formatMicroCny(value)
     },
     { title: '流水号', dataIndex: 'transfer_ref', key: 'transfer_ref' },
     {
@@ -281,7 +281,7 @@ function RechargeContent() {
             label="金额（元）"
             name="amountText"
             rules={[{ required: true, validator: validateAmount }]}
-            extra="最多两位小数，最小单位为分"
+            extra="最多两位小数，最小单位 0.01 元"
           >
             <Input
               placeholder="例如 1000.00"
@@ -424,7 +424,7 @@ function RechargeContent() {
                 {detail.order.id}
               </Descriptions.Item>
               <Descriptions.Item label="金额（元）">
-                {formatCents(detail.order.amount)}
+                {formatMicroCny(detail.order.amount)}
               </Descriptions.Item>
               <Descriptions.Item label="流水号">
                 {detail.order.transfer_ref}

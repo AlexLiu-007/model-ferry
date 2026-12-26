@@ -1,5 +1,7 @@
-import { Form, Input, Modal } from 'antd';
+import { Form, Input, Modal, Select } from 'antd';
+import type { GroupSummary } from '../../api/groups';
 import type { TenantRecord } from '../../api/tenants';
+import { formatMultiplier } from '../models/constants';
 
 export interface TenantFormValues {
   name: string;
@@ -7,11 +9,13 @@ export interface TenantFormValues {
   contact_email?: string;
   contact_phone?: string;
   remark?: string;
+  group_id?: string | null;
 }
 
 interface TenantFormModalProps {
   open: boolean;
   record: TenantRecord | null;
+  groups: GroupSummary[];
   submitting: boolean;
   onCancel: () => void;
   onSubmit: (values: TenantFormValues) => Promise<void>;
@@ -20,6 +24,7 @@ interface TenantFormModalProps {
 export function TenantFormModal({
   open,
   record,
+  groups,
   submitting,
   onCancel,
   onSubmit
@@ -30,7 +35,8 @@ export function TenantFormModal({
     slug: record?.slug ?? '',
     contact_email: record?.contact_email ?? '',
     contact_phone: record?.contact_phone ?? '',
-    remark: record?.remark ?? ''
+    remark: record?.remark ?? '',
+    group_id: record?.group_id ?? undefined
   };
 
   return (
@@ -92,6 +98,23 @@ export function TenantFormModal({
           rules={[{ max: 32, message: '联系电话不能超过 32 个字符' }]}
         >
           <Input maxLength={32} autoComplete="off" placeholder="可选" />
+        </Form.Item>
+        <Form.Item
+          label="分组"
+          name="group_id"
+          extra="留空表示默认（1.0× 倍率）"
+        >
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            aria-label="租户分组"
+            placeholder="默认（1.0×）"
+            options={groups.map((group) => ({
+              label: `${group.name}（${formatMultiplier(group.multiplier_bp)}）`,
+              value: group.id
+            }))}
+          />
         </Form.Item>
         <Form.Item
           label="备注"
