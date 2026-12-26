@@ -1,0 +1,56 @@
+{
+  "cases": [
+    {
+      "name": "gemini_generate_content",
+      "provider": "gemini",
+      "book": {
+        "items": [
+          {"item_code": "text_input", "unit": "token", "category": "input", "prices": {"default": 1000000}},
+          {"item_code": "image_input_tokens", "unit": "token", "category": "input", "prices": {"default": 2000000}},
+          {"item_code": "audio_input_tokens", "unit": "token", "category": "input", "prices": {"default": 3000000}},
+          {"item_code": "video_input_tokens", "unit": "token", "category": "input", "prices": {"default": 4000000}},
+          {"item_code": "cache_read", "unit": "token", "category": "cache", "prices": {"default": 5000000}},
+          {"item_code": "text_output", "unit": "token", "category": "output", "prices": {"default": 6000000}},
+          {"item_code": "image_output_tokens", "unit": "token", "category": "output", "prices": {"default": 7000000}},
+          {"item_code": "reasoning_output", "unit": "token", "category": "output", "prices": {"default": 8000000}}
+        ]
+      },
+      "usage_doc": {
+        "usage": {
+          "promptTokensDetails": [
+            {"modality": "TEXT", "tokenCount": 1000},
+            {"modality": "IMAGE", "tokenCount": 200},
+            {"modality": "AUDIO", "tokenCount": 100},
+            {"modality": "VIDEO", "tokenCount": 50}
+          ],
+          "cacheTokensDetails": [
+            {"modality": "TEXT", "tokenCount": 100},
+            {"modality": "IMAGE", "tokenCount": 20},
+            {"modality": "AUDIO", "tokenCount": 10},
+            {"modality": "VIDEO", "tokenCount": 5}
+          ],
+          "candidatesTokensDetails": [
+            {"modality": "TEXT", "tokenCount": 300},
+            {"modality": "IMAGE", "tokenCount": 40}
+          ],
+          "thoughtsTokenCount": 150,
+          "toolUsePromptTokensDetails": [{"modality": "TEXT", "tokenCount": 10}]
+        }
+      },
+      "expect": {
+        "mapping_misses": [],
+        "lines": [
+          {"item_code": "text_input", "qty_micro": 900000000, "amount_pricing_micro": 900},
+          {"item_code": "image_input_tokens", "qty_micro": 180000000, "amount_pricing_micro": 360},
+          {"item_code": "audio_input_tokens", "qty_micro": 90000000, "amount_pricing_micro": 270},
+          {"item_code": "video_input_tokens", "qty_micro": 45000000, "amount_pricing_micro": 180},
+          {"item_code": "cache_read", "qty_micro": 135000000, "amount_pricing_micro": 675},
+          {"item_code": "text_output", "qty_micro": 300000000, "amount_pricing_micro": 1800},
+          {"item_code": "image_output_tokens", "qty_micro": 40000000, "amount_pricing_micro": 280},
+          {"item_code": "reasoning_output", "qty_micro": 150000000, "amount_pricing_micro": 1200}
+        ],
+        "total_pricing_micro": 5665
+      }
+    }
+  ]
+}

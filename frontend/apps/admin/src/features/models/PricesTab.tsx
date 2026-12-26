@@ -21,6 +21,7 @@ import {
   type ModelPriceSummary
 } from '../../api/prices';
 import { describeApiError, showApiError } from '../../app/feedback';
+import { BillingPreviewDrawer } from './BillingPreviewDrawer';
 import { PriceFormModal, type PriceFormValues } from './PriceFormModal';
 import { PAGE_SIZE_OPTIONS } from './constants';
 
@@ -33,6 +34,7 @@ export function PricesTab() {
   const [keyword, setKeyword] = useState('');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ModelPriceSummary | null>(null);
+  const [previewing, setPreviewing] = useState<ModelPriceSummary | null>(null);
 
   const listQuery = useQuery({
     queryKey: ['model-prices', page, pageSize, keyword],
@@ -134,6 +136,13 @@ export function PricesTab() {
           <Button
             type="link"
             size="small"
+            onClick={() => setPreviewing(record)}
+          >
+            试算
+          </Button>
+          <Button
+            type="link"
+            size="small"
             onClick={() => {
               setEditing(record);
               setFormOpen(true);
@@ -230,6 +239,12 @@ export function PricesTab() {
         }}
         onSubmit={handleSubmit}
       />
+      {previewing && (
+        <BillingPreviewDrawer
+          record={previewing}
+          onClose={() => setPreviewing(null)}
+        />
+      )}
     </div>
   );
 }

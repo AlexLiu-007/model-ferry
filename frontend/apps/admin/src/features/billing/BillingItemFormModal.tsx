@@ -7,7 +7,7 @@ import {
   type BillingItemSummary,
   type BillingItemUnit
 } from '../../api/billingItems';
-import { STATUS_OPTIONS } from './constants';
+import { STATUS_OPTIONS } from '../models/constants';
 
 export interface BillingItemFormValues {
   code: string;

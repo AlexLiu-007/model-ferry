@@ -1,0 +1,463 @@
+import {
+  configure,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within
+} from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
+import type { BillingPreviewResponse } from '../api/billing';
+import type { ModelAliasSummary } from '../api/models';
+import type { ModelPriceSummary } from '../api/prices';
+import type { ProviderSummary } from '../api/providers';
+import { MemoryRouter } from 'react-router-dom';
+import { AppProviders, createAppQueryClient } from '../app/providers';
+import { AppRoutes } from '../app/router';
+import { PricesTab } from '../features/models/PricesTab';
+import { ModelsPage } from '../features/models/ModelsPage';
+
+configure({ asyncUtilTimeout: 8000 });
+
+const jsonResponse = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', 'x-request-id': 'req-036' }
+  });
+
+const alias: ModelAliasSummary = {
+  id: 'alias-1',
+  name: 'gpt-4o',
+  owned_by: 'openai',
+  description: '',
+  status: 'active',
+  target_count: 1,
+  created_at: '2026-12-25T01:00:00Z',
+  updated_at: '2026-12-25T01:00:00Z'
+};
+
+const price: ModelPriceSummary = {
+  id: 'price-1',
+  alias_id: 'alias-1',
+  alias_name: 'gpt-4o',
+  currency: 'USD',
+  tier_scheme: {
+    levels: [
+      { key: 'base', when: { context: '<=272000' } },
+      { key: 'long', when: {} }
+    ]
+  },
+  schedule: {
+    timezone: 'Asia/Shanghai',
+    rules: [
+      {
+        key: 'peak',
+        when: { days: 'mon-fri', time: '09:00-18:00' },
+        multiplier_bp: 12000,
+        applies_to: 'both'
+      },
+      { when: {}, multiplier_bp: 10000, applies_to: 'both' }
+    ]
+  },
+  items: [
+    {
+      id: 'item-1',
+      item_code: 'text_input',
+      per_units: 1000000,
+      prices: { base: 1500000, long: 3000000 },
+      cost_prices: { base: 1000000, long: 2000000 },
+      cost_mode: 'computed',
+      cost_mapping: {},
+      status: 'active'
+    }
+  ],
+  created_at: '2026-12-25T01:00:00Z',
+  updated_at: '2026-12-25T01:00:00Z'
+};
+
+const provider: ProviderSummary = {
+  id: 'provider-1',
+  code: 'openai',
+  name: 'OpenAI',
+  status: 'active',
+  remark: '',
+  channel_count: 1,
+  auth_config: {
+    auth_type: 'bearer',
+    auth_header_name: 'Authorization',
+    auth_value_prefix: 'Bearer ',
+    extra_headers: []
+  },
+  created_at: '2026-12-25T01:00:00Z',
+  updated_at: '2026-12-25T01:00:00Z'
+};
+
+const previewResponse: BillingPreviewResponse = {
+  charge: {
+    alias_id: 'alias-1',
+    pricing_currency: 'USD',
+    total_pricing_micro: 3000000,
+    fx: {
+      market_rate: '7.0000000000',
+      effective_rate: '7.1400000000',
+      markup_bp: 200,
+      rate_id: 'fx-1',
+      source: 'manual',
+      fetched_at: '2026-12-26T00:00:00Z'
+    },
+    charge_cny_micro: 21420000,
+    cost_cny_micro: 7000000,
+    margin_cny_micro: 14420000,
+    flags: ['estimated'],
+    level_key: 'base',
+    schedule_rule_key: 'peak',
+    lines: [
+      {
+        item_code: 'text_input',
+        qty_micro: 2000000,
+        unit: 'token',
+        level_key: 'base',
+        unit_price_micro: 1500000,
+        per_units: 1000000,
+        amount_pricing_micro: 3000000,
+        cost_amount_pricing_micro: 1000000,
+        time_rule_key: 'peak',
+        time_multiplier_bp: 10000,
+        group_multiplier_bp: 10000,
+        mapping_miss: false,
+        fx_rate_id: 'fx-1',
+        fx_market_rate: '7.0000000000',
+        fx_effective_rate: '7.1400000000',
+        fx_markup_bp: 200,
+        fx_source: 'manual',
+        fx_fetched_at: '2026-12-26T00:00:00Z',
+        amount_market_cny_micro: 21000000,
+        amount_cny_micro: 21420000,
+        fx_cost_cny_micro: 420000,
+        cost_fx_rate: '7.0000000000',
+        cost_amount_cny_micro: 7000000
+      }
+    ]
+  },
+  level_key: 'base',
+  schedule_rule_key: 'peak',
+  mapping_misses: ['text_output 未命中映射 usage.completion_tokens'],
+  warnings: ['未提供 response，部分维度使用默认值']
+};
+
+const chooseOption = async (ariaLabel: string, optionTitle: string) => {
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: ariaLabel }));
+  const options = await screen.findAllByTitle(optionTitle);
+  const optionElements = options.filter((element) =>
+    element.classList.contains('ant-select-item-option')
+  );
+  const visible = optionElements.filter(
+    (element) => !element.closest('.ant-select-dropdown-hidden')
+  );
+  const option =
+    visible[visible.length - 1] ??
+    optionElements[optionElements.length - 1] ??
+    options[0];
+  fireEvent.click(option);
+};
+
+const stubApi = (options: {
+  previewRequests: unknown[];
+  previewHandler: (
+    body: unknown
+  ) => Response | Promise<Response>;
+}) => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.startsWith('/api/admin/v1/models/prices?')) {
+        return jsonResponse({
+          items: [price],
+          total: 1,
+          page: 1,
+          page_size: 20
+        });
+      }
+      if (url.startsWith('/api/admin/v1/models?')) {
+        return jsonResponse({
+          items: [alias],
+          total: 1,
+          page: 1,
+          page_size: 100
+        });
+      }
+      if (url.startsWith('/api/admin/v1/billing-items?')) {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 100 });
+      }
+      if (url.startsWith('/api/admin/v1/providers?')) {
+        return jsonResponse({
+          items: [provider],
+          total: 1,
+          page: 1,
+          page_size: 100
+        });
+      }
+      if (url === '/api/admin/v1/billing/preview' && method === 'POST') {
+        const body = JSON.parse(String(init?.body));
+        options.previewRequests.push(body);
+        return options.previewHandler(body);
+      }
+      throw new Error(`unexpected fetch ${method} ${url}`);
+    })
+  );
+};
+
+const renderPricesTab = () =>
+  render(
+    <AppProviders queryClient={createAppQueryClient()}>
+      <PricesTab />
+    </AppProviders>
+  );
+
+const openPreviewDrawer = async () => {
+  const row = (await screen.findByText('USD')).closest('tr');
+  if (!row) {
+    throw new Error('price row missing');
+  }
+  fireEvent.click(within(row).getByRole('button', { name: '试算' }));
+  return screen.findByRole('dialog');
+};
+
+it('价格 Tab 试算抽屉提交 usage 并展示明细、合计、汇率与档位规则', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const previewRequests: unknown[] = [];
+  stubApi({
+    previewRequests,
+    previewHandler: () => jsonResponse(previewResponse)
+  });
+
+  renderPricesTab();
+  const dialog = await openPreviewDrawer();
+
+  const usageInput = within(dialog).getByLabelText('usage JSON');
+  expect((usageInput as HTMLTextAreaElement).value).toContain('prompt_tokens');
+
+  fireEvent.change(usageInput, {
+    target: { value: '{"prompt_tokens": 1000, "completion_tokens": 500}' }
+  });
+  fireEvent.change(within(dialog).getByLabelText('request JSON'), {
+    target: { value: '{"stream": false}' }
+  });
+  fireEvent.change(within(dialog).getByLabelText('response JSON'), {
+    target: { value: '{"width": 512}' }
+  });
+  await chooseOption('试算供应商', 'OpenAI（openai）');
+  fireEvent.change(within(dialog).getByLabelText('requested_at'), {
+    target: { value: '2026-12-26T10:00:00+08:00' }
+  });
+  fireEvent.click(
+    within(dialog).getByRole('checkbox', {
+      name: '使用 fx_override 覆盖汇率'
+    })
+  );
+  fireEvent.change(within(dialog).getByLabelText('fx_override 市场汇率'), {
+    target: { value: '7.1' }
+  });
+  fireEvent.change(within(dialog).getByLabelText('fx_override 加价 bp'), {
+    target: { value: '200' }
+  });
+
+  fireEvent.click(within(dialog).getByRole('button', { name: /^开始试算$/ }));
+  await waitFor(() => expect(previewRequests).toHaveLength(1));
+  expect(previewRequests[0]).toEqual({
+    alias_id: 'alias-1',
+    usage: { prompt_tokens: 1000, completion_tokens: 500 },
+    request: { stream: false },
+    response: { width: 512 },
+    provider_id: 'provider-1',
+    requested_at: '2026-12-26T10:00:00+08:00',
+    fx_override: { currency: 'USD', market_rate: 7.1, markup_bp: 200 }
+  });
+
+  const lineRow = (await within(dialog).findByText('text_input')).closest('tr');
+  if (!lineRow) {
+    throw new Error('preview line row missing');
+  }
+  expect(within(lineRow).getByText('token')).toBeInTheDocument();
+  expect(within(lineRow).getByText('2')).toBeInTheDocument();
+  expect(within(lineRow).getByText('base')).toBeInTheDocument();
+  expect(
+    within(lineRow).getByText('1500000 / 1000000')
+  ).toBeInTheDocument();
+  expect(within(lineRow).getByText('3.00')).toBeInTheDocument();
+  expect(within(lineRow).getByText('21.00')).toBeInTheDocument();
+  expect(within(lineRow).getByText('21.42')).toBeInTheDocument();
+  expect(within(lineRow).getByText('0.42')).toBeInTheDocument();
+  expect(within(lineRow).getByText('7.00')).toBeInTheDocument();
+  expect(within(lineRow).getByText('否')).toBeInTheDocument();
+
+  expect(within(dialog).getByText('USD 3.00')).toBeInTheDocument();
+  expect(within(dialog).getAllByText('21.00').length).toBeGreaterThanOrEqual(2);
+  expect(within(dialog).getAllByText('21.42').length).toBeGreaterThanOrEqual(2);
+  expect(within(dialog).getAllByText('7.00').length).toBeGreaterThanOrEqual(2);
+  expect(within(dialog).getByText('14.42')).toBeInTheDocument();
+  expect(
+    within(dialog).getByText('市场 7 · 有效 7.14 · 加价 200 bp')
+  ).toBeInTheDocument();
+  expect(within(dialog).getAllByText('base').length).toBeGreaterThanOrEqual(2);
+  expect(within(dialog).getByText('peak')).toBeInTheDocument();
+  expect(within(dialog).getByText('estimated（预估）')).toBeInTheDocument();
+  expect(
+    within(dialog).getByText('text_output 未命中映射 usage.completion_tokens')
+  ).toBeInTheDocument();
+  expect(
+    within(dialog).getByText('未提供 response，部分维度使用默认值')
+  ).toBeInTheDocument();
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 60000);
+
+it('试算错误响应在抽屉内展示后端 message、错误码与请求 ID', async () => {
+  const previewRequests: unknown[] = [];
+  stubApi({
+    previewRequests,
+    previewHandler: () =>
+      jsonResponse(
+        {
+          error: {
+            code: 'fx_missing',
+            message: '缺少 USD 汇率',
+            request_id: 'req-036-err'
+          }
+        },
+        400
+      )
+  });
+
+  renderPricesTab();
+  const dialog = await openPreviewDrawer();
+  fireEvent.click(within(dialog).getByRole('button', { name: /^开始试算$/ }));
+
+  expect(await within(dialog).findByText('缺少 USD 汇率')).toBeInTheDocument();
+  expect(
+    within(dialog).getByText('错误码：fx_missing · 请求 ID：req-036-err')
+  ).toBeInTheDocument();
+  expect(previewRequests).toHaveLength(1);
+}, 60000);
+
+it('试算抽屉前端拦截非法 JSON 且不发送预览请求', async () => {
+  const previewRequests: unknown[] = [];
+  stubApi({
+    previewRequests,
+    previewHandler: () => jsonResponse(previewResponse)
+  });
+
+  renderPricesTab();
+  const dialog = await openPreviewDrawer();
+
+  fireEvent.change(within(dialog).getByLabelText('usage JSON'), {
+    target: { value: '{"prompt_tokens": ' }
+  });
+  fireEvent.click(within(dialog).getByRole('button', { name: /^开始试算$/ }));
+
+  expect(
+    await within(dialog).findByText('usage JSON 格式不正确')
+  ).toBeInTheDocument();
+  expect(previewRequests).toHaveLength(0);
+
+  fireEvent.change(within(dialog).getByLabelText('usage JSON'), {
+    target: { value: '{"prompt_tokens": 1000}' }
+  });
+  fireEvent.change(within(dialog).getByLabelText('request JSON'), {
+    target: { value: '[1, 2]' }
+  });
+  fireEvent.click(within(dialog).getByRole('button', { name: /^开始试算$/ }));
+
+  expect(
+    await within(dialog).findByText('request 需为 JSON 对象')
+  ).toBeInTheDocument();
+  expect(previewRequests).toHaveLength(0);
+}, 60000);
+
+it('/models 的 Tabs 移除计费项并保留其余配置页签', async () => {
+  stubApi({
+    previewRequests: [],
+    previewHandler: () => jsonResponse(previewResponse)
+  });
+
+  render(
+    <AppProviders queryClient={createAppQueryClient()}>
+      <ModelsPage />
+    </AppProviders>
+  );
+
+  expect(
+    await screen.findByRole('tab', { name: '模型别名' })
+  ).toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: '路由目标' })).toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: '价格' })).toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: '用量映射' })).toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: '分组' })).toBeInTheDocument();
+  expect(
+    screen.queryByRole('tab', { name: '计费项' })
+  ).not.toBeInTheDocument();
+}, 60000);
+
+it('/billing-items 独立页面可由侧栏导航进入并维护计费项', async () => {
+  window.localStorage.setItem('mf_admin_token', 'token-req036');
+  const adminUser = {
+    id: 'admin-1',
+    username: 'admin',
+    email: 'admin@example.com',
+    display_name: '平台管理员',
+    role: 'admin',
+    status: 'active',
+    created_at: '2026-12-25T01:00:00Z'
+  };
+  const billingItem = {
+    id: 'bi-1',
+    code: 'text_input',
+    name: '文本输入',
+    unit: 'token',
+    category: 'input',
+    description: '',
+    status: 'active',
+    created_at: '2026-12-25T01:00:00Z',
+    updated_at: '2026-12-25T01:00:00Z'
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/admin/v1/auth/me') {
+        return jsonResponse(adminUser);
+      }
+      if (url.startsWith('/api/admin/v1/billing-items?')) {
+        return jsonResponse({
+          items: [billingItem],
+          total: 1,
+          page: 1,
+          page_size: 20
+        });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    })
+  );
+
+  render(
+    <MemoryRouter
+      initialEntries={['/billing-items']}
+      future={{ v7_relativeSplatPath: true, v7_startTransition: true }}
+    >
+      <AppProviders queryClient={createAppQueryClient()}>
+        <AppRoutes />
+      </AppProviders>
+    </MemoryRouter>
+  );
+
+  expect(
+    await screen.findByRole('heading', { name: '计费项' })
+  ).toBeInTheDocument();
+  expect(await screen.findByText('text_input')).toBeInTheDocument();
+  const sidebar = screen.getByRole('menu');
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /计费项/ })
+  ).toBeInTheDocument();
+}, 60000);

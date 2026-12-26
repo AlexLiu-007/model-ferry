@@ -6,6 +6,7 @@
 pub mod admin_users;
 pub mod audit;
 pub mod auth;
+pub mod billing;
 pub mod billing_items;
 pub mod channel_expiry;
 pub mod channels;

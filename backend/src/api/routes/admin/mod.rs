@@ -12,6 +12,7 @@ use axum::Router;
 use std::future::Future;
 use uuid::Uuid;
 
+pub mod billing;
 pub mod billing_items;
 pub mod channels;
 pub mod config_revisions;
@@ -63,6 +64,7 @@ pub fn router() -> Router<AppState> {
         .nest("/audit-logs", audit::router())
         .nest("/auth", auth::router())
         .nest("/admin-users", admin_users::router())
+        .nest("/billing", billing::router())
         .nest("/billing-items", billing_items::router())
         .nest("/channels", channels::router())
         .nest("/fx", fx::router())

@@ -1,0 +1,190 @@
+{
+  "cases": [
+    {
+      "name": "openai_chat",
+      "provider": "openai",
+      "book": {
+        "items": [
+          {"item_code": "text_input", "unit": "token", "category": "input", "prices": {"default": 1000000}},
+          {"item_code": "image_input_tokens", "unit": "token", "category": "input", "prices": {"default": 2000000}},
+          {"item_code": "audio_input_tokens", "unit": "token", "category": "input", "prices": {"default": 3000000}},
+          {"item_code": "cache_read", "unit": "token", "category": "cache", "prices": {"default": 4000000}},
+          {"item_code": "cache_write_m", "unit": "token", "category": "cache", "prices": {"default": 5000000}},
+          {"item_code": "text_output", "unit": "token", "category": "output", "prices": {"default": 6000000}},
+          {"item_code": "reasoning_output", "unit": "token", "category": "output", "prices": {"default": 7000000}},
+          {"item_code": "audio_output_tokens", "unit": "token", "category": "output", "prices": {"default": 8000000}}
+        ]
+      },
+      "usage_doc": {
+        "usage": {
+          "prompt_tokens": 1000,
+          "completion_tokens": 500,
+          "cache_write_tokens": 10,
+          "prompt_tokens_details": {"text_tokens": 650, "cached_tokens": 200, "image_tokens": 100, "audio_tokens": 50},
+          "completion_tokens_details": {"text_tokens": 350, "reasoning_tokens": 100, "audio_tokens": 50}
+        },
+        "meta": {"request_id": "req-openai-chat", "model": "gpt-4o", "provider_code": "openai"}
+      },
+      "expect": {
+        "pricing_currency": "CNY",
+        "level_key": "default",
+        "mapping_misses": [],
+        "flags_mapping_miss": false,
+        "lines": [
+          {"item_code": "text_input", "qty_micro": 300000000, "amount_pricing_micro": 300, "amount_cny_micro": 300},
+          {"item_code": "image_input_tokens", "qty_micro": 100000000, "amount_pricing_micro": 200},
+          {"item_code": "audio_input_tokens", "qty_micro": 50000000, "amount_pricing_micro": 150},
+          {"item_code": "cache_read", "qty_micro": 200000000, "amount_pricing_micro": 800},
+          {"item_code": "cache_write_m", "qty_micro": 10000000, "amount_pricing_micro": 50},
+          {"item_code": "text_output", "qty_micro": 200000000, "amount_pricing_micro": 1200},
+          {"item_code": "reasoning_output", "qty_micro": 100000000, "amount_pricing_micro": 700},
+          {"item_code": "audio_output_tokens", "qty_micro": 50000000, "amount_pricing_micro": 400}
+        ],
+        "total_pricing_micro": 3800,
+        "charge_cny_micro": 3800,
+        "cost_cny_micro": 0,
+        "margin_cny_micro": 3800
+      }
+    },
+    {
+      "name": "openai_responses",
+      "provider": "openai_responses",
+      "book": {
+        "items": [
+          {"item_code": "text_input", "unit": "token", "category": "input", "prices": {"default": 1000000}},
+          {"item_code": "cache_read", "unit": "token", "category": "cache", "prices": {"default": 2000000}},
+          {"item_code": "cache_write_m", "unit": "token", "category": "cache", "prices": {"default": 3000000}},
+          {"item_code": "cache_write_h", "unit": "token", "category": "cache", "prices": {"default": 4000000}},
+          {"item_code": "text_output", "unit": "token", "category": "output", "prices": {"default": 5000000}},
+          {"item_code": "reasoning_output", "unit": "token", "category": "output", "prices": {"default": 6000000}}
+        ]
+      },
+      "usage_doc": {
+        "usage": {
+          "input_tokens": 1000,
+          "input_tokens_details": {"cached_tokens": 100},
+          "cache_write_tokens": 50,
+          "cache_write_tokens_details": {"ttl_30m_tokens": 30, "ttl_12h_tokens": 20},
+          "output_tokens": 400,
+          "output_tokens_details": {"reasoning_tokens": 150}
+        }
+      },
+      "expect": {
+        "mapping_misses": [],
+        "lines": [
+          {"item_code": "text_input", "qty_micro": 850000000, "amount_pricing_micro": 850},
+          {"item_code": "cache_read", "qty_micro": 100000000, "amount_pricing_micro": 200},
+          {"item_code": "cache_write_m", "qty_micro": 30000000, "amount_pricing_micro": 90},
+          {"item_code": "cache_write_h", "qty_micro": 20000000, "amount_pricing_micro": 80},
+          {"item_code": "text_output", "qty_micro": 250000000, "amount_pricing_micro": 1250},
+          {"item_code": "reasoning_output", "qty_micro": 150000000, "amount_pricing_micro": 900}
+        ],
+        "total_pricing_micro": 3370
+      }
+    },
+    {
+      "name": "openai_realtime",
+      "provider": "openai_realtime",
+      "book": {
+        "items": [
+          {"item_code": "text_input", "unit": "token", "category": "input", "prices": {"default": 1000000}},
+          {"item_code": "audio_input_tokens", "unit": "token", "category": "input", "prices": {"default": 2000000}},
+          {"item_code": "image_input_tokens", "unit": "token", "category": "input", "prices": {"default": 3000000}},
+          {"item_code": "cache_read", "unit": "token", "category": "cache", "prices": {"default": 4000000}},
+          {"item_code": "text_output", "unit": "token", "category": "output", "prices": {"default": 5000000}},
+          {"item_code": "audio_output_tokens", "unit": "token", "category": "output", "prices": {"default": 6000000}}
+        ]
+      },
+      "usage_doc": {
+        "usage": {
+          "type": "response.done",
+          "input_tokens": 1000,
+          "input_token_details": {
+            "text_tokens": 600,
+            "audio_tokens": 300,
+            "image_tokens": 100,
+            "cached_tokens": 50,
+            "cached_tokens_details": {"text": 20, "audio": 10, "image": 5}
+          },
+          "output_tokens": 300,
+          "output_token_details": {"text_tokens": 200, "audio_tokens": 100}
+        }
+      },
+      "expect": {
+        "mapping_misses": [],
+        "lines": [
+          {"item_code": "text_input", "qty_micro": 580000000, "amount_pricing_micro": 580},
+          {"item_code": "audio_input_tokens", "qty_micro": 290000000, "amount_pricing_micro": 580},
+          {"item_code": "image_input_tokens", "qty_micro": 95000000, "amount_pricing_micro": 285},
+          {"item_code": "cache_read", "qty_micro": 50000000, "amount_pricing_micro": 200},
+          {"item_code": "text_output", "qty_micro": 200000000, "amount_pricing_micro": 1000},
+          {"item_code": "audio_output_tokens", "qty_micro": 100000000, "amount_pricing_micro": 600}
+        ],
+        "total_pricing_micro": 3245
+      }
+    },
+    {
+      "name": "openai_images",
+      "provider": "openai_images",
+      "book": {
+        "items": [
+          {"item_code": "text_input", "unit": "token", "category": "input", "prices": {"default": 1000000}},
+          {"item_code": "image_input_tokens", "unit": "token", "category": "input", "prices": {"default": 2000000}},
+          {"item_code": "image_output_tokens", "unit": "token", "category": "output", "prices": {"default": 3000000}}
+        ]
+      },
+      "usage_doc": {
+        "usage": {"input_tokens_details": {"text_tokens": 100, "image_tokens": 200}, "output_tokens": 300}
+      },
+      "expect": {
+        "mapping_misses": [],
+        "lines": [
+          {"item_code": "text_input", "qty_micro": 100000000, "amount_pricing_micro": 100},
+          {"item_code": "image_input_tokens", "qty_micro": 200000000, "amount_pricing_micro": 400},
+          {"item_code": "image_output_tokens", "qty_micro": 300000000, "amount_pricing_micro": 900}
+        ],
+        "total_pricing_micro": 1400
+      }
+    },
+    {
+      "name": "openai_audio_tokens",
+      "provider": "openai_audio_tokens",
+      "book": {
+        "items": [
+          {"item_code": "text_input", "unit": "token", "category": "input", "prices": {"default": 1000000}},
+          {"item_code": "audio_input_tokens", "unit": "token", "category": "input", "prices": {"default": 2000000}},
+          {"item_code": "text_output", "unit": "token", "category": "output", "prices": {"default": 3000000}}
+        ]
+      },
+      "usage_doc": {
+        "usage": {"type": "tokens", "input_token_details": {"audio_tokens": 200, "text_tokens": 100}, "output_tokens": 150}
+      },
+      "expect": {
+        "mapping_misses": [],
+        "lines": [
+          {"item_code": "text_input", "qty_micro": 100000000, "amount_pricing_micro": 100},
+          {"item_code": "audio_input_tokens", "qty_micro": 200000000, "amount_pricing_micro": 400},
+          {"item_code": "text_output", "qty_micro": 150000000, "amount_pricing_micro": 450}
+        ],
+        "total_pricing_micro": 950
+      }
+    },
+    {
+      "name": "openai_audio_duration",
+      "provider": "openai_audio_duration",
+      "book": {
+        "items": [
+          {"item_code": "audio_input_seconds", "unit": "second", "category": "media", "per_units": 1, "prices": {"default": 1000000}}
+        ]
+      },
+      "usage_doc": {"usage": {"type": "duration", "seconds": 12.5}},
+      "expect": {
+        "mapping_misses": [],
+        "lines": [
+          {"item_code": "audio_input_seconds", "qty_micro": 12500000, "amount_pricing_micro": 12500000}
+        ],
+        "total_pricing_micro": 12500000
+      }
+    }
+  ]
+}

@@ -1,0 +1,121 @@
+{
+  "cases": [
+    {
+      "name": "deepseek_peak",
+      "provider": "deepseek",
+      "requested_at": "2026-01-05T10:00:00+08:00",
+      "book": {
+        "schedule": {
+          "timezone": "Asia/Shanghai",
+          "holiday_calendar": "CN",
+          "rules": [
+            {"key": "peak", "when": {"days": "mon-fri", "time": ["09:00-12:00", "14:00-18:00"], "holiday": "exclude"}, "multiplier_bp": 10000},
+            {"key": "offpeak", "when": {}, "multiplier_bp": 5000}
+          ]
+        },
+        "items": [
+          {"item_code": "text_input", "unit": "token", "category": "input", "prices": {"default": 1000000}},
+          {"item_code": "cache_read", "unit": "token", "category": "cache", "prices": {"default": 2000000}},
+          {"item_code": "text_output", "unit": "token", "category": "output", "prices": {"default": 3000000}}
+        ]
+      },
+      "usage_doc": {
+        "usage": {
+          "prompt_tokens": 1000,
+          "prompt_cache_hit_tokens": 200,
+          "prompt_cache_miss_tokens": 800,
+          "completion_tokens": 500
+        }
+      },
+      "expect": {
+        "schedule_rule_key": "peak",
+        "mapping_misses": [],
+        "flags_mapping_miss": false,
+        "lines": [
+          {"item_code": "text_input", "qty_micro": 800000000, "amount_pricing_micro": 800, "time_multiplier_bp": 10000, "mapping_miss": false},
+          {"item_code": "cache_read", "qty_micro": 200000000, "amount_pricing_micro": 400, "time_multiplier_bp": 10000, "mapping_miss": false},
+          {"item_code": "text_output", "qty_micro": 500000000, "amount_pricing_micro": 1500, "time_multiplier_bp": 10000}
+        ],
+        "total_pricing_micro": 2700
+      }
+    },
+    {
+      "name": "deepseek_offpeak",
+      "provider": "deepseek",
+      "requested_at": "2026-01-05T13:00:00+08:00",
+      "book": {
+        "schedule": {
+          "timezone": "Asia/Shanghai",
+          "holiday_calendar": "CN",
+          "rules": [
+            {"key": "peak", "when": {"days": "mon-fri", "time": ["09:00-12:00", "14:00-18:00"], "holiday": "exclude"}, "multiplier_bp": 10000},
+            {"key": "offpeak", "when": {}, "multiplier_bp": 5000}
+          ]
+        },
+        "items": [
+          {"item_code": "text_input", "unit": "token", "category": "input", "prices": {"default": 1000000}},
+          {"item_code": "cache_read", "unit": "token", "category": "cache", "prices": {"default": 2000000}},
+          {"item_code": "text_output", "unit": "token", "category": "output", "prices": {"default": 3000000}}
+        ]
+      },
+      "usage_doc": {
+        "usage": {
+          "prompt_tokens": 1000,
+          "prompt_cache_hit_tokens": 200,
+          "prompt_cache_miss_tokens": 800,
+          "prompt_tokens_details": {"cached_tokens": 200},
+          "completion_tokens": 500
+        }
+      },
+      "expect": {
+        "schedule_rule_key": "offpeak",
+        "mapping_misses": [],
+        "flags_mapping_miss": false,
+        "lines": [
+          {"item_code": "text_input", "qty_micro": 800000000, "amount_pricing_micro": 400, "time_multiplier_bp": 5000},
+          {"item_code": "cache_read", "qty_micro": 200000000, "amount_pricing_micro": 200, "time_multiplier_bp": 5000},
+          {"item_code": "text_output", "qty_micro": 500000000, "amount_pricing_micro": 750, "time_multiplier_bp": 5000}
+        ],
+        "total_pricing_micro": 1350
+      }
+    },
+    {
+      "name": "deepseek_cached_fallback",
+      "provider": "deepseek",
+      "requested_at": "2026-01-05T10:00:00+08:00",
+      "book": {
+        "schedule": {
+          "timezone": "Asia/Shanghai",
+          "holiday_calendar": "CN",
+          "rules": [
+            {"key": "peak", "when": {"days": "mon-fri", "time": "09:00-12:00", "holiday": "exclude"}, "multiplier_bp": 10000},
+            {"key": "offpeak", "when": {}, "multiplier_bp": 5000}
+          ]
+        },
+        "items": [
+          {"item_code": "text_input", "unit": "token", "category": "input", "prices": {"default": 1000000}},
+          {"item_code": "cache_read", "unit": "token", "category": "cache", "prices": {"default": 2000000}},
+          {"item_code": "text_output", "unit": "token", "category": "output", "prices": {"default": 3000000}}
+        ]
+      },
+      "usage_doc": {
+        "usage": {
+          "prompt_tokens": 1000,
+          "prompt_tokens_details": {"cached_tokens": 200},
+          "completion_tokens": 500
+        }
+      },
+      "expect": {
+        "schedule_rule_key": "peak",
+        "mapping_misses": [],
+        "flags_mapping_miss": false,
+        "lines": [
+          {"item_code": "text_input", "qty_micro": 800000000, "amount_pricing_micro": 800, "mapping_miss": false},
+          {"item_code": "cache_read", "qty_micro": 200000000, "amount_pricing_micro": 400, "mapping_miss": false},
+          {"item_code": "text_output", "qty_micro": 500000000, "amount_pricing_micro": 1500, "mapping_miss": false}
+        ],
+        "total_pricing_micro": 2700
+      }
+    }
+  ]
+}

@@ -12,6 +12,7 @@ edition.workspace = true
  dotenvy.workspace = true
  jsonwebtoken.workspace = true
  lettre.workspace = true
+ mf-billing.workspace = true
  mf-config.workspace = true
  mf-obs.workspace = true
  mf-store.workspace = true

@@ -257,6 +257,23 @@ backend/src/modules/<feature>/
 - 汇率查询：`modules/fx` + `api/routes/admin/fx.rs`，`GET /api/admin/v1/fx/rates?page&page_size` 返回 `{current,history,total,page,page_size}`；`current` 为每个币种对最新一条（`DISTINCT ON`），`history` 按 `fetched_at DESC` 分页，空表返回空数组；汇率抓取/写入不在本期。
 - 测试：无数据库单测覆盖计量项/映射 config/模板（全部内置模板通过校验）/价格档位与时段/设置 fx 键/节假日/租户 group_id/充值调账 micro 边界；设 `MF_TEST_DATABASE_URL`（可建库的维护库 URL）时额外运行 `tests/migrations_req035.rs`（0001~0026 + 旧数据 → 0027~0029 回填/约束/触发器断言 + 全量迁移器幂等）与 `tests/req035_services.rs`（各模块 CRUD/校验/审计/fx/分组/充值审核/调账/钱包账本 micro 端到端）；未设置时自动跳过。
 
+## 计费引擎与试算（REQ-036）
+
+- 纯库 `crates/mf-billing`（workspace 成员，依赖仅 `serde`/`serde_json`/`chrono`/`chrono-tz`/`thiserror`，无 IO/时钟/随机/浮点）：
+  - `mapping`：`compile_mapping` 编译简写/完整映射（`sources` first-non-null、`sign`、`scale_num/den`、`array where+agg`、`constant`、`clamp_min`），路径前缀 `usage.`/`request.`/`response.`/`meta.` + 点分字段 + `[n]` 索引；缺失记 `mapping_miss`。
+  - `merge`：`merge_stream_usage` 支持 `last_non_null`（默认，对象递归合并、非空覆盖）与 `sum`（数值累加）。
+  - `dimension`/`tier`/`schedule`：内置维度 `context`（`input`+`cache` 的 token 计量项之和）/`pixels`（response → request → `usage.output_tokens*256`）/`resolution`/`service_tier`，支持 `tier_scheme.dimensions` 覆盖（`path`/`product`/`sum_items`/`fallback`/`items`）；有序 levels first-match（`<=/< />/>=/==/in`，多条件 AND，最后默认档 `{}`，`prices[level] ?? prices["default"]`）；时段规则 first-match（IANA 时区默认 `Asia/Shanghai`、星期 `*|mon-fri|sat-sun|单日|数组`、`HH:MM-HH:MM` 可跨夜、节假日 `exclude/only/ignore`、`multiplier_bp`、`applies_to sale/cost/both` 默认 both），时间基准为 `requested_at`。
+  - `fx`/`price`：逐行有理数（i128）计算、行级 `round_half_up`；售价行乘时段与分组倍率，成本行不乘分组；`effective = market × (1+bp/10000)`，`amount_cny = round(line × effective)`、`amount_market_cny = round(line × market)`、`fx_cost = amount_cny − amount_market_cny`；成本 `cost_amount_cny = round(cost_line × market)`；CNY 定价 rate=1/markup=0/fx_cost=0；缺汇率 `MissingFx`，溢出 `Overflow`；总额恒等于 Σ 明细行。
+  - `Charge`/`ChargeLine` 字段与 ADR-007 §7.1/§8.6 对齐（行级汇率/换汇成本/档位/时段/倍率、`context` 从 `UsageDoc.meta` 复制、`flags`、`mapping_misses`、`warnings`）；费率以十进制字符串序列化（如 `"7.1000000000"`）避免浮点；`Rate` 定点 1e10 对应 `numeric(20,10)`。
+  - `ledger`：`plan_ledger(reserve_micro, charge_micro, outcome, request_id)` 生成 reserve/commit/refund 金额与幂等键 `usage:{id}:reserve|commit|refund`（strict 失败/取消/孤儿仅退款、soft 无预留）。
+  - `snapshot`：`compile_price_book` 从配置结构编译/校验 `CompiledPriceBook`（币种/档位/时段/价格键覆盖/`per_units`/`cost_mapping`/映射路径/禁用项过滤），供 REQ-037 复用。
+  - 测试：`tests/golden.rs` + `tests/fixtures/*.json` 覆盖 OpenAI Chat/Responses/Realtime/Images/Audio、Anthropic、Gemini、Bedrock、DeepSeek 峰谷、Kimi、Qwen、Ark Chat/Seedream 像素档/Wan 分辨率档、Zhipu、MiniMax、OpenRouter cost mapped、xAI、Whisper；`tests/engine.rs` 覆盖映射/维度/档位/时段/FX/分组/边界/账本/合并/序列化往返；`tests/properties.rs` 覆盖确定性、Σ行=总额、fx_cost 不变量、单调、half-up。
+- 管理端试算：`modules/billing` + `api/routes/admin/billing.rs`，`POST /api/admin/v1/billing/preview`（`AdminAuth`，任意管理员；只读不写库不审计）：
+  - 请求 `{alias_id, usage, request?, response?, provider_id?, requested_at?, group_id?, fx_override?:{currency, market_rate, markup_bp?}}`，`usage` 必填对象，`deny_unknown_fields`。
+  - 服务端从 reader 读取 alias、`model_prices`+`model_price_items`+`billing_items`、`usage_mappings`（alias 覆盖 > provider 默认；provider 取 body `provider_id` 或 alias 首条 `route_targets` 渠道 provider）、`fx_rates` 各币种对最新（文本读取避免浮点；`markup_bp` 按 `system_settings.fx_markup` 的 `by_currency ?? default_bp` 覆盖）、`holiday_calendar`、`groups.multiplier_bp`（未给 `group_id` 为 10000）；`fx_override` 覆盖对应币种汇率并可用时跳过 `fx_rates` 缺行。
+  - 返回 `{charge, level_key, schedule_rule_key, mapping_misses, warnings}`；400 错误码：`invalid_request`、`alias_not_found`、`price_book_not_found`、`invalid_price_book`、`invalid_mapping`、`fx_missing`、`group_not_found`、`calculation_overflow`；非法 JSON/未知字段为 `invalid_request`。
+  - 测试：`tests/req036_preview.rs`（隔离库，设置 `MF_TEST_DATABASE_URL` 时运行；未设置跳过）覆盖成功试算（档位/时段/节假日/分组/alias 覆盖/provider 推断/settings 加价/行级汇率与换汇成本）、与直接调用 `mf-billing` 结果一致、`provider_id` 覆盖、`fx_override`、错误码矩阵与无副作用断言。
+
 ## 本地门禁
 
 在仓库根目录执行：
