@@ -382,7 +382,7 @@ async fn migration_0031_upgrade_backfill_templates_and_idempotence() {
         .expect("migrated openai text_input after rerun");
         assert_eq!(migrated_input_after, json!("usage.custom_input"));
 
-        // 20 个协议模板均存在；除被迁移覆盖的协议外与内置模板一致。
+        // 0031 种子全部 20 个协议模板；0036 才收口为 7 标准协议并重置矩阵。
         let protocol_codes: Vec<String> = sqlx::query_scalar(
             "SELECT DISTINCT protocol_code FROM usage_mappings WHERE protocol_code IS NOT NULL ORDER BY protocol_code",
         )
@@ -398,7 +398,6 @@ async fn migration_0031_upgrade_backfill_templates_and_idempotence() {
         .expect("openai template count");
         assert_eq!(openai_count, 9);
 
-        let builtin = template_map(builtin_templates());
         let rows: Vec<(String, String, Value)> = sqlx::query_as(
             "SELECT protocol_code, item_code, config FROM usage_mappings WHERE protocol_code IS NOT NULL",
         )
@@ -409,33 +408,23 @@ async fn migration_0031_upgrade_backfill_templates_and_idempotence() {
         for (protocol, item, config) in rows {
             db_map.entry(protocol).or_default().insert(item, config);
         }
-        for (protocol, items) in &builtin {
-            if protocol == "openai_chat" || protocol == "moonshot_chat" {
-                continue;
-            }
-            assert_eq!(
-                db_map.get(protocol),
-                Some(items),
-                "template mismatch for {protocol}"
-            );
-        }
         let moonshot = db_map.get("moonshot_chat").expect("moonshot template");
-        for (item, config) in builtin.get("moonshot_chat").expect("builtin moonshot") {
-            if item == "text_output" {
-                assert_eq!(moonshot.get(item), Some(&json!("usage.kimi_out")));
-            } else {
-                assert_eq!(moonshot.get(item), Some(config));
-            }
-        }
+        assert_eq!(moonshot.get("text_output"), Some(&json!("usage.kimi_out")));
+        assert_eq!(
+            moonshot.get("text_input"),
+            Some(
+                &json!({"sources":[{"paths":["usage.prompt_tokens","usage.input_tokens"],"sign":1},{"paths":["usage.prompt_tokens_details.cached_tokens"],"sign":-1},{"paths":["usage.prompt_tokens_details.cache_write_tokens"],"sign":-1}]})
+            )
+        );
         let openai = db_map.get("openai_chat").expect("openai template");
         assert_eq!(openai.get("text_input"), Some(&json!("usage.custom_input")));
         assert_eq!(openai.get("request"), Some(&json!({"constant": 1})));
-        for (item, config) in builtin.get("openai_chat").expect("builtin openai") {
-            if item == "text_input" {
-                continue;
-            }
-            assert_eq!(openai.get(item), Some(config));
-        }
+        assert_eq!(
+            openai.get("text_output"),
+            Some(
+                &json!({"sources":[{"paths":["usage.completion_tokens_details.text_tokens","usage.completion_tokens"],"sign":1},{"paths":["usage.completion_tokens_details.reasoning_tokens"],"sign":-1},{"paths":["usage.completion_tokens_details.audio_tokens"],"sign":-1}]})
+            )
+        );
 
         assert_comment(&mut connection, "usage_mappings", "protocol_code").await;
         assert_comment(&mut connection, "usage_mappings", "alias_id").await;
@@ -467,7 +456,7 @@ async fn fresh_migrations_seed_protocol_templates_and_match_builtins() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 35);
+    assert_eq!(latest_version, 36);
 
     let rows: Vec<(String, String, Value)> = sqlx::query_as(
         "SELECT protocol_code, item_code, config FROM usage_mappings \
@@ -843,7 +832,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
     .await;
     assert_eq!(status, StatusCode::OK);
     let protocols = templates["protocols"].as_array().expect("protocols");
-    assert_eq!(protocols.len(), 20);
+    assert_eq!(protocols.len(), 7);
     let openai_template = protocols
         .iter()
         .find(|item| item["protocol_code"] == "openai_chat")
@@ -859,7 +848,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
         &token,
         Some(json!({
             "protocol_code": "openai_chat",
-            "item_code": "request",
+            "item_code": "video_output_tokens",
             "config": {"constant": 1}
         })),
     )
@@ -878,7 +867,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
         &token,
         Some(json!({
             "protocol_code": "openai_chat",
-            "item_code": "request",
+            "item_code": "video_output_tokens",
             "config": "request.flag",
             "status": "active"
         })),
@@ -913,6 +902,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
         json!({"item_code": "text_input", "config": "usage.x"}),
         json!({"provider_id": provider_id, "item_code": "text_input", "config": "usage.x"}),
         json!({"protocol_code": "unknown_protocol", "item_code": "text_input", "config": "usage.x"}),
+        json!({"protocol_code": "deepseek_chat", "item_code": "text_input", "config": "usage.x"}),
         json!({"protocol_code": "", "item_code": "text_input", "config": "usage.x"}),
         json!({"protocol_code": "openai_chat", "item_code": "text_input", "config": {"sources": []}}),
     ] {
@@ -1007,8 +997,8 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(applied_alias["applied"], 4);
-    assert_eq!(applied_alias["protocol_code"], "deepseek_chat");
+    assert_eq!(applied_alias["applied"], 8);
+    assert_eq!(applied_alias["protocol_code"], "openai_chat");
     let (status, applied_alias_again) = send_json(
         &app,
         Method::POST,
@@ -1018,7 +1008,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(applied_alias_again["applied"], 4);
+    assert_eq!(applied_alias_again["applied"], 8);
     let (status, alias_list) = send_json(
         &app,
         Method::GET,
@@ -1028,7 +1018,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(alias_list["total"], 4);
+    assert_eq!(alias_list["total"], 8);
 
     for invalid in [
         json!({}),

@@ -264,11 +264,11 @@ async fn migrations_0027_to_0029_backfill_and_migrator_idempotence() {
         .fetch_one(&pool)
         .await
         .expect("billing count");
-    assert_eq!(billing_count, 18);
+    assert_eq!(billing_count, 19);
     let latest_version: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
         .fetch_one(&pool)
         .await
         .expect("latest migration version");
-    assert_eq!(latest_version, 35);
+    assert_eq!(latest_version, 36);
     drop_isolated_database(&maintenance_url, pool, &db_name).await;
 }

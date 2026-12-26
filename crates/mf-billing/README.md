@@ -4,7 +4,7 @@ ModelFerry 共享纯函数计费引擎：无 IO、无系统时钟、无随机数
 
 ## 公开 API
 
-- `compile_mapping(config) -> Result<CompiledExpr, CompileError>`：映射编译/校验（简写路径或 `{sources,array,scale_num,scale_den,clamp_min,constant}`）。
+- `compile_mapping(config) -> Result<CompiledExpr, CompileError>`：映射编译/校验（简写路径或 `{sources,array,scale_num,scale_den,clamp_min,constant,optional}`）；`optional: true` 的来源/顶层表达式路径缺失按 0 计且不记 `mapping_miss`。
 - `merge_stream_usage(strategy, docs) -> Value`：流式 usage 合并（`LastNonNull` 默认 / `Sum`）。
 - `price(&PriceInput) -> Result<Charge, PriceError>`：取值 → 维度 → 档位 → 时段 → 行金额（i128 有理数）→ 行级 FX → 汇总。
 - `plan_ledger(reserve_micro, charge_micro, outcome, request_id) -> Result<LedgerPlan, PriceError>`：reserve/commit/refund 金额与幂等键。

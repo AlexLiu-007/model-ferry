@@ -7,15 +7,24 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use thiserror::Error;
 
-const ALLOWED_TOP_KEYS: [&str; 6] = [
+const ALLOWED_TOP_KEYS: [&str; 7] = [
     "sources",
     "array",
     "scale_num",
     "scale_den",
     "clamp_min",
     "constant",
+    "optional",
 ];
-const ALLOWED_SOURCE_KEYS: [&str; 6] = ["path", "paths", "sign", "scale_num", "scale_den", "array"];
+const ALLOWED_SOURCE_KEYS: [&str; 7] = [
+    "path",
+    "paths",
+    "sign",
+    "scale_num",
+    "scale_den",
+    "array",
+    "optional",
+];
 const ALLOWED_ARRAY_KEYS: [&str; 4] = ["path", "where", "value_field", "agg"];
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -88,6 +97,9 @@ pub struct CompiledTerm {
     pub sign: i8,
     pub scale_num: i64,
     pub scale_den: i64,
+    /// 可选来源：路径缺失时按 0 计且不算 `mapping_miss`（REQ-048）。
+    #[serde(default)]
+    pub optional: bool,
     pub value: TermValue,
 }
 
@@ -286,6 +298,7 @@ fn compile_array(value: &Value) -> Result<CompiledTerm, CompileError> {
         sign: 1,
         scale_num: 1,
         scale_den: 1,
+        optional: false,
         value: TermValue::Array {
             path,
             filter: filter.into_iter().collect(),
@@ -316,6 +329,7 @@ fn compile_constant(value: &Value) -> Result<CompiledTerm, CompileError> {
         sign: 1,
         scale_num: 1,
         scale_den: 1,
+        optional: false,
         value: TermValue::Constant {
             numerator,
             denominator,
@@ -350,6 +364,15 @@ fn compile_source(value: &Value) -> Result<Vec<CompiledTerm>, CompileError> {
         None | Some(Value::Null) => 1,
         Some(value) => positive_i64(value)?,
     };
+    let optional = match object.get("optional") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(value)) => *value,
+        Some(_) => {
+            return Err(CompileError::InvalidShape(
+                "source.optional must be a bool".to_owned(),
+            ))
+        }
+    };
     let mut terms = Vec::new();
     let paths = compile_paths_from_object(object, "paths")?;
     if let Some(paths) = paths {
@@ -357,6 +380,7 @@ fn compile_source(value: &Value) -> Result<Vec<CompiledTerm>, CompileError> {
             sign,
             scale_num,
             scale_den,
+            optional,
             value: TermValue::Paths { paths },
         });
     }
@@ -365,6 +389,7 @@ fn compile_source(value: &Value) -> Result<Vec<CompiledTerm>, CompileError> {
         term.sign = sign;
         term.scale_num = scale_num;
         term.scale_den = scale_den;
+        term.optional = optional;
         terms.push(term);
     }
     if terms.is_empty() {
@@ -388,6 +413,7 @@ pub fn compile_mapping(config: &Value) -> Result<CompiledExpr, CompileError> {
                 sign: 1,
                 scale_num: 1,
                 scale_den: 1,
+                optional: false,
                 value: TermValue::Paths {
                     paths: vec![compile_path(path)?],
                 },
@@ -430,6 +456,20 @@ pub fn compile_mapping(config: &Value) -> Result<CompiledExpr, CompileError> {
                 return Err(CompileError::InvalidShape(
                     "mapping requires sources, array or constant".to_owned(),
                 ));
+            }
+            let optional = match object.get("optional") {
+                None | Some(Value::Null) => false,
+                Some(Value::Bool(value)) => *value,
+                Some(_) => {
+                    return Err(CompileError::InvalidShape(
+                        "mapping optional must be a bool".to_owned(),
+                    ))
+                }
+            };
+            if optional {
+                for term in &mut terms {
+                    term.optional = true;
+                }
             }
             let scale_num = match object.get("scale_num") {
                 None | Some(Value::Null) => 1,
@@ -618,7 +658,7 @@ pub(crate) fn eval_rational(
     let mut missing = false;
     for term in &expr.terms {
         let (value, term_missing) = eval_term(term, doc)?;
-        missing |= term_missing;
+        missing |= term_missing && !term.optional;
         let signed = Rational::from_int(term.sign as i128)
             .mul(value)?
             .mul(Rational::from_int(term.scale_num as i128))?
