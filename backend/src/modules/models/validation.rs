@@ -4,7 +4,6 @@ pub const MAX_TOKEN_LIMIT: i32 = 10_000_000;
 pub const DEFAULT_MAX_CONTEXT_TOKENS: i32 = 1_000_000;
 pub const DEFAULT_MAX_OUTPUT_TOKENS: i32 = 128_000;
 pub const DEFAULT_THINKING_ENABLED: bool = true;
-pub const DEFAULT_REASONING_EFFORT: &str = "high";
 pub const ALLOWED_REASONING_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 pub const ALLOWED_MODALITIES: [&str; 4] = ["text", "image", "audio", "video"];
 
@@ -61,8 +60,28 @@ pub fn token_limit_is_valid(value: i32) -> bool {
     (1..=MAX_TOKEN_LIMIT).contains(&value)
 }
 
-pub fn reasoning_effort_is_valid(value: &str) -> bool {
-    ALLOWED_REASONING_EFFORTS.contains(&value)
+/// 推理强度集合默认值：全选 5 档，保持固定顺序 low/medium/high/xhigh/max。
+pub fn default_reasoning_efforts() -> Vec<String> {
+    ALLOWED_REASONING_EFFORTS
+        .iter()
+        .map(|value| (*value).to_owned())
+        .collect()
+}
+
+/// 推理强度多选校验：非空、白名单 low/medium/high/xhigh/max、不允许重复且保持原有顺序。
+/// PostgreSQL CHECK 约束无法简洁校验数组元素唯一性，重复值在此由应用层拒绝。
+pub fn normalize_reasoning_efforts(values: &[String]) -> Option<Vec<String>> {
+    if values.is_empty() {
+        return None;
+    }
+    let mut normalized: Vec<String> = Vec::with_capacity(values.len());
+    for value in values {
+        if !ALLOWED_REASONING_EFFORTS.contains(&value.as_str()) || normalized.contains(value) {
+            return None;
+        }
+        normalized.push(value.clone());
+    }
+    Some(normalized)
 }
 
 /// 两者均非空时要求 max_output_tokens <= max_context_tokens。
@@ -147,11 +166,47 @@ mod tests {
         assert!(token_limits_are_valid(Some(1000), Some(1000)));
         assert!(!token_limits_are_valid(Some(1000), Some(1001)));
 
-        for effort in ["low", "medium", "high", "xhigh", "max"] {
-            assert!(reasoning_effort_is_valid(effort), "{effort}");
-        }
+        assert_eq!(
+            default_reasoning_efforts(),
+            vec![
+                "low".to_owned(),
+                "medium".to_owned(),
+                "high".to_owned(),
+                "xhigh".to_owned(),
+                "max".to_owned()
+            ]
+        );
+        assert_eq!(
+            normalize_reasoning_efforts(&["low".to_owned(), "high".to_owned()]),
+            Some(vec!["low".to_owned(), "high".to_owned()])
+        );
+        assert_eq!(
+            normalize_reasoning_efforts(&[
+                "max".to_owned(),
+                "low".to_owned(),
+                "medium".to_owned(),
+                "high".to_owned(),
+                "xhigh".to_owned()
+            ]),
+            Some(vec![
+                "max".to_owned(),
+                "low".to_owned(),
+                "medium".to_owned(),
+                "high".to_owned(),
+                "xhigh".to_owned()
+            ])
+        );
+        assert_eq!(normalize_reasoning_efforts(&[]), None);
+        assert_eq!(
+            normalize_reasoning_efforts(&["low".to_owned(), "low".to_owned()]),
+            None
+        );
         for effort in ["minimal", "ultra", "HIGH", " high", ""] {
-            assert!(!reasoning_effort_is_valid(effort), "{effort}");
+            assert_eq!(
+                normalize_reasoning_efforts(&[effort.to_owned()]),
+                None,
+                "{effort}"
+            );
         }
     }
 }

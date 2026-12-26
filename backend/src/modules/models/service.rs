@@ -141,12 +141,11 @@ impl ModelsService {
         let thinking_enabled = request
             .thinking_enabled
             .unwrap_or(validation::DEFAULT_THINKING_ENABLED);
-        let reasoning_effort = request
-            .reasoning_effort
-            .unwrap_or_else(|| validation::DEFAULT_REASONING_EFFORT.to_owned());
-        if !validation::reasoning_effort_is_valid(&reasoning_effort) {
-            return Err(DomainError::InvalidRequest);
-        }
+        let reasoning_efforts = match request.reasoning_efforts.as_deref() {
+            Some(values) => validation::normalize_reasoning_efforts(values)
+                .ok_or(DomainError::InvalidRequest)?,
+            None => validation::default_reasoning_efforts(),
+        };
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
         let owned_by = repository::provider_name(&mut transaction, request.provider_id)
             .await
@@ -173,7 +172,7 @@ impl ModelsService {
                 max_context_tokens: Some(max_context_tokens),
                 max_output_tokens: Some(max_output_tokens),
                 thinking_enabled,
-                reasoning_effort: &reasoning_effort,
+                reasoning_efforts: &reasoning_efforts,
             },
         )
         .await
@@ -218,7 +217,7 @@ impl ModelsService {
                 "max_context_tokens": created.max_context_tokens,
                 "max_output_tokens": created.max_output_tokens,
                 "thinking_enabled": created.thinking_enabled,
-                "reasoning_effort": &created.reasoning_effort,
+                "reasoning_efforts": &created.reasoning_efforts,
                 "active_version_id": created.active_version_id,
                 "active_version": &created.active_version,
                 "version_count": created.version_count,
@@ -277,11 +276,13 @@ impl ModelsService {
                 return Err(DomainError::InvalidRequest);
             }
         }
-        if let Some(effort) = &request.reasoning_effort {
-            if !validation::reasoning_effort_is_valid(effort) {
-                return Err(DomainError::InvalidRequest);
-            }
-        }
+        let reasoning_efforts = match request.reasoning_efforts.as_deref() {
+            Some(values) => Some(
+                validation::normalize_reasoning_efforts(values)
+                    .ok_or(DomainError::InvalidRequest)?,
+            ),
+            None => None,
+        };
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
         if !repository::lock_model_alias(&mut transaction, target_id)
             .await
@@ -309,7 +310,7 @@ impl ModelsService {
             || request.max_context_tokens.is_some()
             || request.max_output_tokens.is_some()
             || request.thinking_enabled.is_some()
-            || request.reasoning_effort.is_some();
+            || request.reasoning_efforts.is_some();
         if !has_other_changes {
             // 仅传入与现有名称大小写相同的 name：视为无变更，直接返回当前模型。
             return Ok(current);
@@ -349,7 +350,7 @@ impl ModelsService {
                 max_context_tokens: request.max_context_tokens,
                 max_output_tokens: request.max_output_tokens,
                 thinking_enabled: request.thinking_enabled,
-                reasoning_effort: request.reasoning_effort.as_deref(),
+                reasoning_efforts: reasoning_efforts.as_deref(),
             },
         )
         .await
@@ -393,8 +394,8 @@ impl ModelsService {
         if request.thinking_enabled.is_some() {
             changed_fields.push("thinking_enabled");
         }
-        if request.reasoning_effort.is_some() {
-            changed_fields.push("reasoning_effort");
+        if request.reasoning_efforts.is_some() {
+            changed_fields.push("reasoning_efforts");
         }
         let audit = AuditEntry {
             actor_type: "admin",
@@ -415,7 +416,7 @@ impl ModelsService {
                 "max_context_tokens": updated.max_context_tokens,
                 "max_output_tokens": updated.max_output_tokens,
                 "thinking_enabled": updated.thinking_enabled,
-                "reasoning_effort": &updated.reasoning_effort,
+                "reasoning_efforts": &updated.reasoning_efforts,
                 "active_version_id": updated.active_version_id,
                 "active_version": &updated.active_version,
                 "version_count": updated.version_count,

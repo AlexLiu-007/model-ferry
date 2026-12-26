@@ -359,7 +359,7 @@ async fn req045_migration_fresh_upgrade_checks_comments_and_idempotence() {
     };
     let sql_0033 = migration_0033_sql();
 
-    // 迁移目录版本连续 1..34（0034 顺延，未改旧文件）。
+    // 迁移目录版本连续 1..35（0034/0035 顺延，未改旧文件）。
     let mut versions: Vec<u32> = std::fs::read_dir(migrations_dir())
         .expect("read migrations")
         .filter_map(Result::ok)
@@ -372,7 +372,7 @@ async fn req045_migration_fresh_upgrade_checks_comments_and_idempotence() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=34).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=35).collect::<Vec<u32>>());
 
     // ---------- 场景 A：全新库 1..34 + 默认值/CHECK 拒绝矩阵/注释/幂等 ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "fresh").await;

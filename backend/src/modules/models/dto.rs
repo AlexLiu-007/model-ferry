@@ -34,7 +34,7 @@ pub struct CreateModelAliasRequest {
     #[serde(default)]
     pub thinking_enabled: Option<bool>,
     #[serde(default)]
-    pub reasoning_effort: Option<String>,
+    pub reasoning_efforts: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -63,7 +63,7 @@ pub struct UpdateModelAliasRequest {
     #[serde(default)]
     pub thinking_enabled: Option<bool>,
     #[serde(default)]
-    pub reasoning_effort: Option<String>,
+    pub reasoning_efforts: Option<Vec<String>>,
 }
 
 impl UpdateModelAliasRequest {
@@ -79,7 +79,7 @@ impl UpdateModelAliasRequest {
             || self.max_context_tokens.is_some()
             || self.max_output_tokens.is_some()
             || self.thinking_enabled.is_some()
-            || self.reasoning_effort.is_some()
+            || self.reasoning_efforts.is_some()
     }
 }
 
