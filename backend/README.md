@@ -225,19 +225,20 @@ backend/src/modules/<feature>/
 |------|------|------|
 | GET | `/api/admin/v1/usage/requests` | 分页列表 `{items,total,page,page_size}`；`?keyword&tenant_id&model&status&key_prefix&from&to&page&page_size`；items 含 `tenant_name`/key 快照/模型/状态/tokens/成本/耗时/`attempt_count`/`created_at`，按 `created_at DESC, request_id DESC` |
 | GET | `/api/admin/v1/usage/requests/{request_id}` | 详情（列表全部字段 + `price_snapshot`/`raw_usage`）+ `attempts[]`（按 `attempt_index` 升序）；不存在 `404` |
-| GET | `/api/admin/v1/usage/overview` | KPI totals + `days[]`（UTC 日界，仅含有数据日期升序）；`?from&to`，默认近 7 天 |
+| GET | `/api/admin/v1/usage/overview` | KPI totals + `days[]`（UTC 日界，仅含有数据日期升序）；`?from&to`，默认今天（Asia/Shanghai 00:00~24:00） |
 | GET | `/api/admin/v1/usage/report` | 维度聚合 `{items,total,page,page_size}`；`?from&to&tenant_id&group_by=key|tenant|model|channel&page&page_size`，默认 `group_by=key`、近 30 天 |
 | GET | `/api/portal/v1/usage/requests` | 同 admin 列表（无 `tenant_id` 参数），固定本租户并按成员可见性收敛 |
 | GET | `/api/portal/v1/usage/requests/{request_id}` | 详情 + attempts；跨租户或成员不可见均 `404` |
-| GET | `/api/portal/v1/usage/overview` | KPI + days（本租户 + 可见性），默认近 7 天 |
+| GET | `/api/portal/v1/usage/overview` | KPI + days（本租户 + 可见性），默认今天（Asia/Shanghai 00:00~24:00） |
 | GET | `/api/portal/v1/usage/report` | 聚合；`group_by=key|model`（默认 key），默认近 30 天 |
 
 - 参数与校验：`from`/`to` 为 RFC3339（必须带时区），`from > to` 或跨度 >366 天 → `400`；`page` ≥1、`page_size` 1..=100（默认 20，越界 `400`）；`status ∈ {success,error,canceled}` 非法 `400`；`tenant_id`（仅 admin）非法 UUID `400`；`keyword` 用 `like_pattern` 转义后 ILIKE 匹配 `request_id`/`key_prefix`/`key_name`；`model`/`key_prefix` 精确匹配。`requests` 不设默认时间窗（均可省略；仅传 `from` 时 `to = now`）。
-- 聚合口径（全部基于 `usage_requests`，一次请求一行）：`requests=count(*)`，`success_count/error_count/canceled_count` 为 `FILTER (status=...)` 计数；`success_rate = success_count / requests`（空为 `0.0`）；tokens 为各列 `sum`；`cost_micro=sum(cost_micro)`、`upstream_cost_micro=sum(upstream_cost_micro)`、`profit_micro = cost_micro.saturating_sub(upstream_cost_micro)`；`avg_ttft_ms = round(avg(ttft_ms) FILTER (status='success' AND ttft_ms IS NOT NULL))`（空→0）、`avg_duration_ms = round(avg(duration_ms))`（空→0）；空库返回全 0 且 `days: []`，不报错。
+- 默认时间窗（REQ-043）：admin 与 portal 的 `overview` 共用 `overview_inner`，`from`/`to` 均未传时默认「今天（Asia/Shanghai，固定 UTC+8）00:00:00 ~ 次日 00:00:00」，按 `usage_requests.created_at`（UTC timestamptz）比较；闭区间 SQL 取 `to = 次日零点 - 1 微秒`，即包含当天 23:59:59.999999、排除次日 00:00:00。显式 `from`/`to` 原样生效；仅传 `from` 时 `to = now`，仅传 `to` 时 `from = now - 7 天`（沿用既有补全）。`report` 默认仍为近 30 天。
+- 聚合口径（全部基于 `usage_requests`，一次请求一行）：`requests=count(*)`，`success_count/error_count/canceled_count` 为 `FILTER (status=...)` 计数；`success_rate = success_count / requests`（空为 `0.0`）；tokens 为各列 `sum`（`prompt_tokens`/`completion_tokens`/`cache_write_tokens`/`cached_input_tokens`/`total_tokens`，REQ-043 起 overview 增 `cache_write_tokens`/`cached_input_tokens`，admin 与 portal 共用）；`cost_micro=sum(cost_micro)`、`upstream_cost_micro=sum(upstream_cost_micro)`、`profit_micro = cost_micro.saturating_sub(upstream_cost_micro)`（admin overview 保留不变）；`avg_ttft_ms = round(avg(ttft_ms) FILTER (status='success' AND ttft_ms IS NOT NULL))`（空→0）、`avg_duration_ms = round(avg(duration_ms))`（空→0）；空库返回全 0 且 `days: []`，不报错。
 - 单位：token 为非负整数；成本/毛利为整数微货币单位（1e-6 货币）；延迟与耗时均为毫秒整数；`days[].date` 为 `YYYY-MM-DD`（UTC 日界，`created_at AT TIME ZONE 'UTC'`）。
 - 报表维度：`key` 按 `(key_id, key_prefix)` 分组、`key_name = max(key_name)`（快照名随改名变化时的简化口径）；`tenant` 按 `tenant_id` + `tenants.name`；`model` 按 `model`；`channel` 按 `(channel_id, channel_name)`。排序固定 `cost_micro DESC, requests DESC, 维度值 ASC`。报表项用 `skip_serializing_if` 省略非当前维度字段（`key_id` 为空的分组以 `key_prefix=''` 归组，`key_id` 字段省略）。
-- portal 可见性：owner 可见本租户全部请求；member 仅可见当前 `virtual_keys` 中 `created_by=me OR assigned_user_id=me` 的 key 对应的 `key_id`（与 REQ-019 一致）；被硬删 key 的历史用量对 member 不可见（owner 仍可见）；不可见/跨租户详情 `404`。无 token 或 admin token → `401`。
-- 单元测试：新增 8 条无数据库单测（时间范围默认/边界与上限、from>to/非法日期、admin/portal group_by、`profit_micro` 饱和、`success_rate` 空/半、分页边界、keyword LIKE 转义、status 白名单）。
+- portal 可见性：owner 可见本租户全部请求；member 仅可见当前 `virtual_keys` 中 `created_by=me OR assigned_user_id=me` 的 key 对应的 `key_id`（与 REQ-019 一致）；被硬删 key 的历史用量对 member 不可见（owner 仍可见）；overview/list/report/detail 均按同一 `tenant_id + viewer` scope 过滤，不可见/跨租户详情 `404`。无 token 或 admin token → `401`。
+- 测试：无数据库单测覆盖时间范围默认（含 Asia/Shanghai 今天边界）/上限、from>to/非法日期、admin/portal group_by、`profit_micro` 饱和、`success_rate` 空/半、分页边界、keyword LIKE 转义、status 白名单；`tests/req043_usage_billing.rs`（隔离库，`MF_TEST_DATABASE_URL` 设置时运行）覆盖 overview 缓存字段聚合、默认今天边界与显式范围、成员/owner scope（overview/list/report/detail 与越权 404）、admin overview 回归。
 
 ## 配置版本、审计与系统设置（REQ-012）
 

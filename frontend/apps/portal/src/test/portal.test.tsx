@@ -220,6 +220,8 @@ it('门户登录成功默认进入仪表盘 /usage', async () => {
         success_rate: 0,
         prompt_tokens: 0,
         completion_tokens: 0,
+        cache_write_tokens: 0,
+        cached_input_tokens: 0,
         total_tokens: 0,
         cost_micro: 0,
         upstream_cost_micro: 0,

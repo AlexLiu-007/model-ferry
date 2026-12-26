@@ -6,7 +6,7 @@ import {
   waitFor
 } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import type {
   UsageAttemptItem,
   UsageOverview,
@@ -16,6 +16,10 @@ import { AppProviders, createAppQueryClient } from '../app/providers';
 import { AppRoutes } from '../app/router';
 
 configure({ asyncUtilTimeout: 8000 });
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const jsonResponse = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -176,6 +180,11 @@ const stubDashboardFetch = (overview: UsageOverview): string[] => {
 };
 
 it('仪表盘用量 KPI 空数据展示零值与空态文案', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-27T05:30:00.000Z'));
+  const errorSpy = vi
+    .spyOn(console, 'error')
+    .mockImplementation(() => undefined);
   const urls = stubDashboardFetch(emptyOverview);
   window.localStorage.setItem('mf_admin_token', 'admin-token');
 
@@ -185,11 +194,24 @@ it('仪表盘用量 KPI 空数据展示零值与空态文案', async () => {
   ).toBeInTheDocument();
   expect(await screen.findByText('暂无用量数据')).toBeInTheDocument();
   expect(screen.getByText('用量概览（近 7 天）')).toBeInTheDocument();
+  expect(screen.getByText('UTC 日界')).toBeInTheDocument();
   expect(screen.getByText('请求数')).toBeInTheDocument();
   expect(screen.getByText('总 Token')).toBeInTheDocument();
   expect(screen.getByText('成功率')).toBeInTheDocument();
   expect(screen.getByText('平均首包')).toBeInTheDocument();
-  expect(urls).toContain('/api/admin/v1/usage/overview');
+  const overviewUrl = urls.find((url) =>
+    url.startsWith('/api/admin/v1/usage/overview')
+  );
+  expect(overviewUrl).toBeDefined();
+  const params = new URL(
+    overviewUrl as string,
+    'http://localhost'
+  ).searchParams;
+  expect(params.get('from')).toBe('2026-12-21T00:00:00.000Z');
+  expect(params.get('to')).toBe('2026-12-27T23:59:59.999999Z');
+  expect(params.get('from')).not.toBe('2026-12-27T00:00:00.000Z');
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
 }, 20000);
 
 it('用量日志页渲染 Tabs，筛选发送查询参数并展示空态', async () => {

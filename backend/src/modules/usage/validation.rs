@@ -1,10 +1,25 @@
 use crate::modules::common::like_pattern;
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, FixedOffset, TimeZone, Utc};
 
 pub const DEFAULT_OVERVIEW_DAYS: i64 = 7;
 pub const DEFAULT_REPORT_DAYS: i64 = 30;
 pub const MAX_RANGE_DAYS: i64 = 366;
 pub const MAX_PAGE_SIZE: i64 = 100;
+
+/// Asia/Shanghai 固定 UTC+8（无夏令时）。
+const SHANGHAI_OFFSET_SECONDS: i32 = 8 * 3600;
+
+/// 缺省时间窗口策略。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DefaultRange {
+    /// 不补默认窗口（请求日志）：`from`/`to` 均可不传；仅传 `from` 时 `to = now`。
+    None,
+    /// 缺省 `from = now - n 天`、`to = now`。
+    Days(i64),
+    /// `from`/`to` 均未传时默认 Asia/Shanghai 今天 00:00:00 ~ 次日 00:00:00；
+    /// 仅传其一保持既有 7 天默认补全。
+    TodayShanghai,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TimeRange {
@@ -28,13 +43,15 @@ pub enum GroupBySurface {
 
 /// 解析 `from`/`to`（RFC3339，必须带时区）并按接口面补默认窗口。
 ///
-/// - `default_days = Some(n)`：缺省 `from = now - n 天`、`to = now`；
-/// - `default_days = None`（requests）：`from`/`to` 均可不传；只传 `from` 时 `to = now`；
-/// - `from > to` 或跨度超过 366 天返回 `None`（映射 400）。
+/// - `DefaultRange::TodayShanghai`：`from`/`to` 均未传时默认 Asia/Shanghai（固定 UTC+8）今天
+///   00:00:00 ~ 次日 00:00:00（按 `usage_requests.created_at` UTC 比较；`to` 取次日零点前 1 微秒以适配闭区间 `<=`）；
+/// - `DefaultRange::Days(n)`：缺省 `from = now - n 天`、`to = now`；
+/// - `DefaultRange::None`（requests）：`from`/`to` 均可不传；只传 `from` 时 `to = now`；
+/// - 显式 `from`/`to` 原样生效；`from > to` 或跨度超过 366 天返回 `None`（映射 400）。
 pub fn parse_time_range(
     from: Option<&str>,
     to: Option<&str>,
-    default_days: Option<i64>,
+    default: DefaultRange,
     now: DateTime<Utc>,
 ) -> Option<TimeRange> {
     let mut from = match from {
@@ -45,18 +62,30 @@ pub fn parse_time_range(
         Some(raw) => Some(parse_rfc3339(raw)?),
         None => None,
     };
-    match default_days {
-        Some(days) => {
-            if from.is_none() {
-                from = Some(now - Duration::days(days));
+    if default == DefaultRange::TodayShanghai && from.is_none() && to.is_none() {
+        let (start, next_start) = shanghai_day_bounds(now);
+        from = Some(start);
+        // SQL 使用闭区间 `created_at <= to`：覆盖当天 23:59:59.999999、排除次日 00:00:00。
+        to = Some(next_start - Duration::microseconds(1));
+    } else {
+        let default_days = match default {
+            DefaultRange::None => None,
+            DefaultRange::Days(days) => Some(days),
+            DefaultRange::TodayShanghai => Some(DEFAULT_OVERVIEW_DAYS),
+        };
+        match default_days {
+            Some(days) => {
+                if from.is_none() {
+                    from = Some(now - Duration::days(days));
+                }
+                if to.is_none() {
+                    to = Some(now);
+                }
             }
-            if to.is_none() {
-                to = Some(now);
-            }
-        }
-        None => {
-            if from.is_some() && to.is_none() {
-                to = Some(now);
+            None => {
+                if from.is_some() && to.is_none() {
+                    to = Some(now);
+                }
             }
         }
     }
@@ -66,6 +95,22 @@ pub fn parse_time_range(
         }
     }
     Some(TimeRange { from, to })
+}
+
+/// 返回 `now` 所在 Asia/Shanghai 自然日的 `[当天 00:00 UTC, 次日 00:00 UTC)`。
+fn shanghai_day_bounds(now: DateTime<Utc>) -> (DateTime<Utc>, DateTime<Utc>) {
+    let offset =
+        FixedOffset::east_opt(SHANGHAI_OFFSET_SECONDS).expect("UTC+8 is a valid fixed offset");
+    let local_date = now.with_timezone(&offset).date_naive();
+    let start_local = local_date
+        .and_hms_opt(0, 0, 0)
+        .expect("midnight is a valid time");
+    let start = offset
+        .from_local_datetime(&start_local)
+        .single()
+        .expect("fixed offset local time is unambiguous")
+        .with_timezone(&Utc);
+    (start, start + Duration::days(1))
 }
 
 fn parse_rfc3339(raw: &str) -> Option<DateTime<Utc>> {
@@ -130,28 +175,111 @@ mod tests {
             .with_timezone(&Utc)
     }
 
+    fn utc(raw: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(raw)
+            .unwrap()
+            .with_timezone(&Utc)
+    }
+
     #[test]
     fn time_range_defaults_per_surface() {
         let now = now();
-        let overview = parse_time_range(None, None, Some(DEFAULT_OVERVIEW_DAYS), now).unwrap();
-        assert_eq!(overview.to, Some(now));
-        assert_eq!(overview.from, Some(now - Duration::days(7)));
-        let report = parse_time_range(None, None, Some(DEFAULT_REPORT_DAYS), now).unwrap();
+        // now = 2026-12-25T12:00:00Z = 上海 2026-12-25 20:00
+        let overview = parse_time_range(None, None, DefaultRange::TodayShanghai, now).unwrap();
+        assert_eq!(overview.from, Some(utc("2026-12-24T16:00:00Z")));
+        assert_eq!(
+            overview.to,
+            Some(utc("2026-12-25T16:00:00Z") - Duration::microseconds(1))
+        );
+        let report =
+            parse_time_range(None, None, DefaultRange::Days(DEFAULT_REPORT_DAYS), now).unwrap();
         assert_eq!(report.from, Some(now - Duration::days(30)));
-        let requests = parse_time_range(None, None, None, now).unwrap();
+        assert_eq!(report.to, Some(now));
+        let requests = parse_time_range(None, None, DefaultRange::None, now).unwrap();
         assert_eq!(requests.from, None);
         assert_eq!(requests.to, None);
-        let open_start =
-            parse_time_range(Some("2026-12-01T00:00:00+08:00"), None, None, now).unwrap();
-        assert_eq!(
-            open_start.from,
-            Some(
-                DateTime::parse_from_rfc3339("2026-11-30T16:00:00Z")
-                    .unwrap()
-                    .with_timezone(&Utc)
-            )
-        );
+        let open_start = parse_time_range(
+            Some("2026-12-01T00:00:00+08:00"),
+            None,
+            DefaultRange::None,
+            now,
+        )
+        .unwrap();
+        assert_eq!(open_start.from, Some(utc("2026-11-30T16:00:00Z")));
         assert_eq!(open_start.to, Some(now));
+    }
+
+    #[test]
+    fn overview_default_today_uses_shanghai_boundaries() {
+        // UTC 15:59:59 = 上海 23:59:59（仍属当天）
+        let late = parse_time_range(
+            None,
+            None,
+            DefaultRange::TodayShanghai,
+            utc("2026-12-25T15:59:59Z"),
+        )
+        .unwrap();
+        assert_eq!(late.from, Some(utc("2026-12-24T16:00:00Z")));
+        assert_eq!(
+            late.to,
+            Some(utc("2026-12-25T16:00:00Z") - Duration::microseconds(1))
+        );
+        // UTC 16:00:00 = 上海次日 00:00:00，默认窗口翻到新的一天
+        let midnight = parse_time_range(
+            None,
+            None,
+            DefaultRange::TodayShanghai,
+            utc("2026-12-25T16:00:00Z"),
+        )
+        .unwrap();
+        assert_eq!(midnight.from, Some(utc("2026-12-25T16:00:00Z")));
+        assert_eq!(
+            midnight.to,
+            Some(utc("2026-12-26T16:00:00Z") - Duration::microseconds(1))
+        );
+        // 闭区间边界：当天 23:59:59 包含、次日 00:00:00 排除
+        let start = late.from.unwrap();
+        let end = late.to.unwrap();
+        assert!(utc("2026-12-25T15:59:59Z") >= start && utc("2026-12-25T15:59:59Z") <= end);
+        assert!(utc("2026-12-25T15:59:59.999999Z") <= end);
+        assert!(utc("2026-12-25T16:00:00Z") > end);
+    }
+
+    #[test]
+    fn overview_explicit_and_partial_ranges_unchanged() {
+        let now = now();
+        // 显式 from/to 原样生效（含时区换算）
+        let explicit = parse_time_range(
+            Some("2026-12-25T00:00:00+08:00"),
+            Some("2026-12-25T12:00:00+08:00"),
+            DefaultRange::TodayShanghai,
+            now,
+        )
+        .unwrap();
+        assert_eq!(explicit.from, Some(utc("2026-12-24T16:00:00Z")));
+        assert_eq!(explicit.to, Some(utc("2026-12-25T04:00:00Z")));
+        // 仅 from / 仅 to 保持既有 7 天默认补全
+        let only_from = parse_time_range(
+            Some("2026-12-01T00:00:00Z"),
+            None,
+            DefaultRange::TodayShanghai,
+            now,
+        )
+        .unwrap();
+        assert_eq!(only_from.from, Some(utc("2026-12-01T00:00:00Z")));
+        assert_eq!(only_from.to, Some(now));
+        let only_to = parse_time_range(
+            None,
+            Some("2026-12-20T00:00:00Z"),
+            DefaultRange::TodayShanghai,
+            now,
+        )
+        .unwrap();
+        assert_eq!(
+            only_to.from,
+            Some(now - Duration::days(DEFAULT_OVERVIEW_DAYS))
+        );
+        assert_eq!(only_to.to, Some(utc("2026-12-20T00:00:00Z")));
     }
 
     #[test]
@@ -160,26 +288,33 @@ mod tests {
         assert!(parse_time_range(
             Some("2026-12-25T00:00:00Z"),
             Some("2026-12-24T00:00:00Z"),
-            None,
+            DefaultRange::None,
+            now
+        )
+        .is_none());
+        assert!(parse_time_range(
+            Some("2026-12-25T00:00:00Z"),
+            Some("2026-12-24T00:00:00Z"),
+            DefaultRange::TodayShanghai,
             now
         )
         .is_none());
         assert!(parse_time_range(
             Some("2025-12-23T00:00:00Z"),
             Some("2026-12-25T00:00:00Z"),
-            None,
+            DefaultRange::None,
             now
         )
         .is_none());
         assert!(parse_time_range(
             Some("2025-12-24T00:00:00Z"),
             Some("2026-12-25T00:00:00Z"),
-            None,
+            DefaultRange::None,
             now
         )
         .is_some());
-        assert!(parse_time_range(Some("2026-12-25"), None, None, now).is_none());
-        assert!(parse_time_range(None, Some("not-a-date"), Some(7), now).is_none());
+        assert!(parse_time_range(Some("2026-12-25"), None, DefaultRange::None, now).is_none());
+        assert!(parse_time_range(None, Some("not-a-date"), DefaultRange::Days(7), now).is_none());
     }
 
     #[test]

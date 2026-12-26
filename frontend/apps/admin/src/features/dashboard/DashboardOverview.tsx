@@ -7,6 +7,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { Alert, Button, Card, Col, Empty, Row, Space, Tag } from 'antd';
 import dayjs from 'dayjs';
+import utc from 'dayjs/plugin/utc';
 import { useNavigate } from 'react-router-dom';
 import { PageContainer } from '@model-ferry/shared-ui';
 import { formatDisplayName } from '@model-ferry/shared-utils';
@@ -18,6 +19,8 @@ import {
   formatMicroAmount,
   formatSuccessRate
 } from '../usage/format';
+
+dayjs.extend(utc);
 
 export function DashboardOverview() {
   const { user } = useAuth();
@@ -31,9 +34,15 @@ export function DashboardOverview() {
   const roleLabel = isSuperAdmin ? '超级管理员' : '管理员';
   const accountStatus = user?.status === 'disabled' ? '已停用' : '正常';
 
+  const overviewEnd = dayjs.utc().endOf('day');
+  const overviewFrom = overviewEnd
+    .subtract(6, 'day')
+    .startOf('day')
+    .toISOString();
+  const overviewTo = `${overviewEnd.toISOString().slice(0, -1)}999Z`;
   const usageQuery = useQuery({
-    queryKey: ['usage-overview', '7d'],
-    queryFn: () => getUsageOverview()
+    queryKey: ['usage-overview', overviewFrom, overviewTo],
+    queryFn: () => getUsageOverview({ from: overviewFrom, to: overviewTo })
   });
   const overview = usageQuery.data;
   const hasUsage = (overview?.requests ?? 0) > 0;

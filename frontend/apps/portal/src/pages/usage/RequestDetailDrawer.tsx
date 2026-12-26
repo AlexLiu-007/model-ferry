@@ -56,7 +56,7 @@ const attemptColumns: TableProps<UsageAttemptItem>['columns'] = [
   },
   { title: '总 Token', dataIndex: 'total_tokens', key: 'total_tokens' },
   {
-    title: '成本',
+    title: '消费金额',
     dataIndex: 'cost_micro',
     key: 'cost_micro',
     render: (value: number) => formatMicroAmount(value)
@@ -144,7 +144,7 @@ const DetailBody = ({ detail }: { detail: UsageRequestDetail }) => {
         <Descriptions.Item label="总 Token">
           {detail.total_tokens}
         </Descriptions.Item>
-        <Descriptions.Item label="成本">
+        <Descriptions.Item label="消费金额">
           {formatMicroAmount(detail.cost_micro)}
         </Descriptions.Item>
         <Descriptions.Item label="首包">
