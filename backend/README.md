@@ -352,7 +352,7 @@ backend/src/modules/<feature>/
 - 迁移 `0035_model_reasoning_efforts.sql`（`0001~0034` 未改动，可幂等重跑）：删除 `model_aliases.reasoning_effort`（旧单值列），新增 `reasoning_efforts text[] NOT NULL DEFAULT ARRAY['low','medium','high','xhigh','max']::text[]`（既有行由默认值自动回填全选 5 档）；CHECK `model_aliases_reasoning_efforts_check` 保证 `cardinality(reasoning_efforts) > 0`、无 NULL 元素且所有元素属于 `low/medium/high/xhigh/max`；PostgreSQL CHECK 不允许子查询，数组元素唯一性由应用层校验（重复返回 `400 invalid_request`），迁移内已注释说明；列带中文 COMMENT（默认全选、取值枚举、唯一性应用层校验、网关映射与回退规则）。
 - 模型 API：`reasoning_efforts` 替代 `reasoning_effort`（`deny_unknown_fields` 拒绝旧字段）：
   - 创建 `POST /api/admin/v1/models`：缺省/显式 `null` → `["low","medium","high","xhigh","max"]`；显式子集原样保存并保持输入顺序；空数组、未知值、重复值、非数组均 `400 invalid_request`。
-  - 更新 `PATCH /api/admin/v1/models/{id}`：提供 `reasoning_efforts` 整体替换（保持输入顺序），非法同上 `400 invalid_request`；空数组/`null` 拒绝清空（不修改原值）；省略保持。
+  - 更新 `PATCH /api/admin/v1/models/{id}`：提供 `reasoning_efforts` 整体替换（保持输入顺序），非法同上 `400 invalid_request`；空数组/显式 `null` 拒绝清空（显式 `null` 即使与 `description` 等其他字段同时提交也整体 `400 invalid_request`，不更新任何字段）；省略保持原值。
   - 响应/列表/详情/门户 `/api/portal/v1/models`/审计 payload 均返回 `reasoning_efforts: string[]`，不再含 `reasoning_effort`；`changed_fields` 记录 `reasoning_efforts`。
 - 网关映射与回退（写入迁移 COMMENT 与 README）：请求 effort 映射 `minimal→low`、`low→low`、`medium→high`、`high→high`、`xhigh→high`、`max→max`、`ultra→max` 得目标档；未传 effort 目标档默认 `high`；目标档不在所选 `reasoning_efforts` 时取所选集合中 ≤ 目标档的最高档，否则取所选最低档；`thinking_enabled=false` 时忽略推理强度。
 - 测试：`tests/req046_reasoning_efforts.rs`（隔离库，设置 `MF_TEST_DATABASE_URL` 时运行；未设置跳过）覆盖 0035 fresh 1..35、upgrade 1..34→35（既有行回填全选/保留思考开关）、重跑×2 幂等、CHECK 拒绝空数组/未知值/NULL 元素、旧列已删、中文 COMMENT；API create 默认全选/显式子集/空数组/未知值/重复值/旧字段 400、PATCH 子集/清空拒绝、列表/详情/门户/审计字段一致。

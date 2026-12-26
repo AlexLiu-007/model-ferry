@@ -276,8 +276,10 @@ impl ModelsService {
                 return Err(DomainError::InvalidRequest);
             }
         }
-        let reasoning_efforts = match request.reasoning_efforts.as_deref() {
-            Some(values) => Some(
+        let reasoning_efforts = match request.reasoning_efforts.as_ref() {
+            // 显式 null 即清空请求：即使同时携带其他合法字段也整体 400，不更新任何字段。
+            Some(None) => return Err(DomainError::InvalidRequest),
+            Some(Some(values)) => Some(
                 validation::normalize_reasoning_efforts(values)
                     .ok_or(DomainError::InvalidRequest)?,
             ),

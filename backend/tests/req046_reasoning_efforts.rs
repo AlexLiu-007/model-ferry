@@ -673,6 +673,56 @@ async fn req046_models_api_reasoning_efforts() {
         assert_eq!(body["error"]["code"], "invalid_request", "{payload}");
     }
 
+    // BUG-049 回归：显式 null 即使与其他合法字段同传也整体 400 invalid_request，且不更新任何字段。
+    for payload in [
+        json!({"reasoning_efforts": null, "description": "null-with-other"}),
+        json!({"reasoning_efforts": null, "name": "DEFAULT-EFFORTS"}),
+        json!({"reasoning_efforts": null, "thinking_enabled": true}),
+    ] {
+        let (status, body) = send_json(
+            &app,
+            Method::PATCH,
+            &format!("/api/admin/v1/models/{alias_id}"),
+            &token,
+            Some(payload.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{payload}");
+        assert_eq!(body["error"]["code"], "invalid_request", "{payload}");
+    }
+    let (status, unchanged) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/admin/v1/models/{alias_id}"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{unchanged}");
+    assert_eq!(unchanged["name"], "default-efforts");
+    assert_eq!(unchanged["description"], "");
+    assert_eq!(unchanged["thinking_enabled"], false);
+    assert_eq!(
+        unchanged["reasoning_efforts"],
+        json!(["low", "medium", "max"])
+    );
+
+    // 省略 reasoning_efforts 仍为部分更新：其他字段生效，集合保持不变。
+    let (status, description_only) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/admin/v1/models/{alias_id}"),
+        &token,
+        Some(json!({"description": "omitted-keeps"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{description_only}");
+    assert_eq!(description_only["description"], "omitted-keeps");
+    assert_eq!(
+        description_only["reasoning_efforts"],
+        json!(["low", "medium", "max"])
+    );
+
     // 详情与列表：返回 reasoning_efforts 且不再含 reasoning_effort。
     let (status, detail) = send_json(
         &app,
@@ -683,6 +733,7 @@ async fn req046_models_api_reasoning_efforts() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["description"], "omitted-keeps");
     assert_eq!(detail["reasoning_efforts"], json!(["low", "medium", "max"]));
     assert!(detail.get("reasoning_effort").is_none());
     let (status, list) = send_json(

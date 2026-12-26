@@ -10,6 +10,17 @@ where
     Option::<i32>::deserialize(deserializer).map(Some)
 }
 
+/// 与 `deserialize_some_i32` 同理：字段缺省保持 `None`，显式 `null` 为 `Some(None)`（PATCH 需拒绝清空），
+/// 数组为 `Some(Some(values))`。
+fn deserialize_some_string_vec<'de, D>(
+    deserializer: D,
+) -> Result<Option<Option<Vec<String>>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<Vec<String>>::deserialize(deserializer).map(Some)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateModelAliasRequest {
@@ -62,8 +73,8 @@ pub struct UpdateModelAliasRequest {
     pub max_output_tokens: Option<Option<i32>>,
     #[serde(default)]
     pub thinking_enabled: Option<bool>,
-    #[serde(default)]
-    pub reasoning_efforts: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "deserialize_some_string_vec")]
+    pub reasoning_efforts: Option<Option<Vec<String>>>,
 }
 
 impl UpdateModelAliasRequest {
@@ -124,6 +135,31 @@ mod tests {
         .is_err());
         assert!(
             serde_json::from_str::<UpdateModelAliasRequest>(r#"{"owned_by":"OpenAI"}"#).is_err()
+        );
+    }
+
+    #[test]
+    fn update_model_request_distinguishes_missing_null_and_values_for_reasoning_efforts() {
+        let missing: UpdateModelAliasRequest =
+            serde_json::from_str(r#"{"description":"x"}"#).expect("missing field");
+        assert!(missing.has_fields());
+        assert!(missing.reasoning_efforts.is_none());
+
+        let explicit_null: UpdateModelAliasRequest =
+            serde_json::from_str(r#"{"reasoning_efforts":null}"#).expect("explicit null");
+        assert_eq!(explicit_null.reasoning_efforts, Some(None));
+        assert!(explicit_null.has_fields());
+
+        let values: UpdateModelAliasRequest =
+            serde_json::from_str(r#"{"reasoning_efforts":["low","high"]}"#).expect("values");
+        assert_eq!(
+            values.reasoning_efforts,
+            Some(Some(vec!["low".to_owned(), "high".to_owned()]))
+        );
+
+        assert!(
+            serde_json::from_str::<UpdateModelAliasRequest>(r#"{"reasoning_efforts":"low"}"#)
+                .is_err()
         );
     }
 }
