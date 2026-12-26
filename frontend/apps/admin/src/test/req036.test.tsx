@@ -226,6 +226,7 @@ const openPreviewDrawer = async () => {
 };
 
 it('价格 Tab 试算抽屉提交 usage 并展示明细、合计、汇率与档位规则', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   const previewRequests: unknown[] = [];
   stubApi({
     previewRequests,
@@ -309,6 +310,8 @@ it('价格 Tab 试算抽屉提交 usage 并展示明细、合计、汇率与档�
   expect(
     within(dialog).getByText('未提供 response，部分维度使用默认值')
   ).toBeInTheDocument();
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
 }, 60000);
 
 it('试算错误响应在抽屉内展示后端 message、错误码与请求 ID', async () => {

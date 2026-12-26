@@ -540,7 +540,9 @@ export function BillingPreviewDrawer({
             />
 
             <Table<BillingChargeLine>
-              rowKey={(line, index) => `${line.item_code}-${index ?? 0}`}
+              rowKey={(line) =>
+                `${line.item_code}-${line.unit}-${line.level_key}`
+              }
               size="small"
               columns={columns}
               dataSource={lines}
