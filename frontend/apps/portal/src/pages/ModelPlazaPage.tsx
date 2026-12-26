@@ -322,7 +322,7 @@ function ModelDetailDrawer({
 }
 
 export function ModelPlazaPage() {
-  const { message } = App.useApp();
+  const { notification } = App.useApp();
   const [providerFilter, setProviderFilter] =
     useState<ProviderFilter | null>(null);
   const [selectedModel, setSelectedModel] = useState<PortalModel | null>(null);
@@ -356,7 +356,11 @@ export function ModelPlazaPage() {
     }
     try {
       await navigator.clipboard.writeText(curl);
-      message.success(`已复制 ${protocolLabel(protocol)} curl 示例`);
+      notification.success({
+        message: `已复制 ${protocolLabel(protocol)} curl 示例`,
+        placement: 'bottomRight',
+        duration: 2
+      });
     } catch {
       // 复制失败时静默降级，用户可手动选择代码块复制。
     }

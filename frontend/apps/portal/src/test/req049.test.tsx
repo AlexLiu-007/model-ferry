@@ -184,7 +184,7 @@ it('卡片展示供应商与支持协议，点击供应商按 provider_id 筛选
   errorSpy.mockRestore();
 }, 60000);
 
-it('点击卡片打开详情抽屉展示模型详情与三种官方协议 curl 示例，可复制并关闭抽屉', async () => {
+it('点击卡片打开详情抽屉展示模型详情与三种官方协议 curl 示例，复制提示出现后可立即关闭抽屉', async () => {
   const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   setupModelsBackend([openaiModel]);
   window.localStorage.setItem('mf_portal_token', 'member-token');
@@ -270,6 +270,13 @@ it('点击卡片打开详情抽屉展示模型详情与三种官方协议 curl �
       expect(writeText).toHaveBeenCalledTimes(1);
     });
     expect(writeText.mock.calls[0][0]).toContain('/v1/chat/completions');
+    expect(
+      await screen.findByText('已复制 OpenAI Chat curl 示例')
+    ).toBeInTheDocument();
+    expect(
+      document.querySelector('.ant-notification-bottomRight')
+    ).not.toBeNull();
+    await closeDrawer();
   } finally {
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -277,7 +284,6 @@ it('点击卡片打开详情抽屉展示模型详情与三种官方协议 curl �
     });
   }
 
-  await closeDrawer();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.getByText('gpt-4o')).toBeInTheDocument();
   expect(errorSpy).not.toHaveBeenCalled();

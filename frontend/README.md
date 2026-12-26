@@ -221,7 +221,7 @@ API Key 相关：`POST /keys` 请求体 `{name, assigned_user_id?, allowed_model
 
 API Key 审批（REQ-026）：owner 创建 Key 为 `approval_status='approved'`，member 创建为 `pending`；`POST /keys/{id}/approve`（pending→approved）与 `POST /keys/{id}/reject`（pending→rejected）仅 owner 可调用，成功返回更新后的 KeySummary（含 `reviewed_by`/`reviewed_at`），非 owner 403、跨租户 404、非 pending 409。门户 `/keys` 新增「审批」列：`pending` 显示橙色「待审批」、`approved` 绿色「已通过」、`rejected` 红色「已拒绝」；仅 owner 对 `pending` 行在该列 Tag 旁显示紧凑「通过」「拒绝」操作（点击通过直接调用 approve；拒绝经 Popconfirm「确认拒绝该 Key？」确认后调用 reject；请求中 loading 防重复，成功提示并刷新 `['portal-keys']`，失败展示后端错误），member 永不显示审批按钮；「操作」列保持启用/停用、编辑、分配/取消分配、删除，不再承载审批操作；member 创建成功的弹窗额外提示「已提交租户管理员审批，审批通过后方可使用」，owner 创建不显示该提示。
 
-门户模型列表（REQ-049）：`GET /models` 支持可选查询参数 `provider_id=<uuid>`（非法 UUID 返回 400 `invalid_request`，不存在的供应商返回空列表 200）；响应每项在既有字段外新增 `provider_id`、`provider_name` 与 `protocols`（当前生效版本 route_targets.protocols 并集去重、稳定顺序；无路由为空数组），并保留既有 `owned_by` 等字段。前端模型广场点击供应商以 `provider_id` 重新请求并展示筛选 Tag/清除按钮，点击卡片打开右侧 720px 详情抽屉按 `protocols` 展示协议 curl 示例（占位网关 `https://api.example.com` 与 `sk-mf-...`）。
+门户模型列表（REQ-049）：`GET /models` 支持可选查询参数 `provider_id=<uuid>`（非法 UUID 返回 400 `invalid_request`，不存在的供应商返回空列表 200）；响应每项在既有字段外新增 `provider_id`、`provider_name` 与 `protocols`（当前生效版本 route_targets.protocols 并集去重、稳定顺序），并保留既有 `owned_by` 等字段。仅 `status='active'` 且当前生效版本存在路由目标的模型会出现在门户列表，无路由/无生效版本/停用模型不返回；`protocols` 为空数组仅表示已上架但无协议（前端抽屉展示「暂无支持协议」空提示）。前端模型广场点击供应商以 `provider_id` 重新请求并展示筛选 Tag/清除按钮，点击卡片打开右侧 720px 详情抽屉按 `protocols` 展示协议 curl 示例（占位网关 `https://api.example.com` 与 `sk-mf-...`）。
 
 
 ## 主题与品牌资产
@@ -353,7 +353,7 @@ npm run preview:admin
   33. REQ-045 模型广场无已上架模型时展示空态；
   34. REQ-045 模型广场加载失败展示错误态；
   35. REQ-049 模型广场卡片展示供应商与支持协议，点击供应商仅请求 `provider_id` 过滤且不打开抽屉，再次点击同供应商或「清除筛选」恢复全部；
-  36. REQ-049 点击卡片打开详情抽屉展示模型详情与三种官方协议 curl 示例（端点/请求头/模型名/复制），关闭后恢复列表且 0 console.error；
+  36. REQ-049 点击卡片打开详情抽屉展示模型详情与三种官方协议 curl 示例（端点/请求头/模型名/复制），复制提示出现后可立即关闭抽屉、关闭后恢复列表且 0 console.error；
   37. REQ-049 详情抽屉对未内置模板的协议提示「该协议请求示例待补充」，对空协议展示「暂无支持协议」。
 
 本阶段不包含 Playwright/E2E、i18n 语言切换、主题切换或前端 CI 流水线。portal 开放注册/邀请/登录、充值申请与 admin 充值审核/调账的真实后端联调、浏览器 E2E 由 QA/BA 验收覆盖。
