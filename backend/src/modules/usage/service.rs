@@ -8,7 +8,7 @@ use crate::modules::usage::dto::{
     UsageRequestDetail, UsageRequestListResponse,
 };
 use crate::modules::usage::repository::{self, RequestFilter};
-use crate::modules::usage::validation::{self, GroupBySurface, TimeRange};
+use crate::modules::usage::validation::{self, DefaultRange, GroupBySurface, TimeRange};
 use crate::state::AppState;
 use chrono::Utc;
 use sqlx::PgPool;
@@ -211,7 +211,7 @@ impl UsageService {
         let range = validation::parse_time_range(
             query.from.as_deref(),
             query.to.as_deref(),
-            Some(validation::DEFAULT_OVERVIEW_DAYS),
+            DefaultRange::TodayShanghai,
             Utc::now(),
         )
         .ok_or(DomainError::InvalidRequest)?;
@@ -240,6 +240,8 @@ impl UsageService {
             success_rate: validation::success_rate(totals.success_count, totals.requests),
             prompt_tokens: totals.prompt_tokens,
             completion_tokens: totals.completion_tokens,
+            cache_write_tokens: totals.cache_write_tokens,
+            cached_input_tokens: totals.cached_input_tokens,
             total_tokens: totals.total_tokens,
             cost_micro: totals.cost_micro,
             upstream_cost_micro: totals.upstream_cost_micro,
@@ -298,7 +300,7 @@ impl UsageService {
         let range = validation::parse_time_range(
             params.from.as_deref(),
             params.to.as_deref(),
-            Some(validation::DEFAULT_REPORT_DAYS),
+            DefaultRange::Days(validation::DEFAULT_REPORT_DAYS),
             Utc::now(),
         )
         .ok_or(DomainError::InvalidRequest)?;
@@ -337,8 +339,13 @@ fn portal_scope(actor: &AuthenticatedPortalUser) -> Scope {
 }
 
 fn parse_request_range(from: Option<String>, to: Option<String>) -> Result<TimeRange, DomainError> {
-    validation::parse_time_range(from.as_deref(), to.as_deref(), None, Utc::now())
-        .ok_or(DomainError::InvalidRequest)
+    validation::parse_time_range(
+        from.as_deref(),
+        to.as_deref(),
+        DefaultRange::None,
+        Utc::now(),
+    )
+    .ok_or(DomainError::InvalidRequest)
 }
 
 fn optional_uuid(raw: Option<String>) -> Result<Option<Uuid>, DomainError> {

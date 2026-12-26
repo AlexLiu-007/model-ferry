@@ -175,6 +175,8 @@ pub async fn overview_totals(
              count(*) FILTER (WHERE r.status = 'canceled') AS canceled_count, \
              coalesce(sum(r.prompt_tokens), 0)::bigint AS prompt_tokens, \
              coalesce(sum(r.completion_tokens), 0)::bigint AS completion_tokens, \
+             coalesce(sum(r.cache_write_tokens), 0)::bigint AS cache_write_tokens, \
+             coalesce(sum(r.cached_input_tokens), 0)::bigint AS cached_input_tokens, \
              coalesce(sum(r.total_tokens), 0)::bigint AS total_tokens, \
              coalesce(sum(r.cost_micro), 0)::bigint AS cost_micro, \
              coalesce(sum(r.upstream_cost_micro), 0)::bigint AS upstream_cost_micro, \
