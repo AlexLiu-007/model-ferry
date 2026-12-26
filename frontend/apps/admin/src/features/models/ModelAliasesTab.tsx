@@ -223,7 +223,7 @@ export function ModelAliasesTab() {
       render: (_, record) =>
         record.active_version
           ? `${record.active_version}（${record.version_count ?? 0} 个版本）`
-          : `—（${record.version_count ?? 0} 个版本）`
+          : `未设置（${record.version_count ?? 0} 个版本）`
     },
     { title: '路由目标数', dataIndex: 'target_count', key: 'target_count' },
     {

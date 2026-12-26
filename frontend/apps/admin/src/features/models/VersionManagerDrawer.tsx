@@ -5,6 +5,7 @@ import {
   Button,
   Checkbox,
   Drawer,
+  Empty,
   Form,
   Input,
   Modal,
@@ -20,6 +21,7 @@ import { useEffect, useState } from 'react';
 import {
   activateModelVersion,
   createModelVersion,
+  deleteModelVersion,
   formatVersionPriceSummary,
   listModelVersions,
   updateModelVersion,
@@ -117,6 +119,11 @@ export function VersionManagerDrawer({
       })
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: (version: ModelVersionSummary) =>
+      deleteModelVersion(aliasId, version.id)
+  });
+
   const handleCreate = async (values: CreateVersionFormValues) => {
     try {
       await createMutation.mutateAsync(values);
@@ -153,6 +160,16 @@ export function VersionManagerDrawer({
       await invalidate();
     } catch (error) {
       showApiError(notification, error, '更新版本描述失败');
+    }
+  };
+
+  const handleDelete = async (version: ModelVersionSummary) => {
+    try {
+      await deleteMutation.mutateAsync(version);
+      notification.success({ message: `版本 ${version.version} 已删除` });
+      await invalidate();
+    } catch (error) {
+      showApiError(notification, error, '删除版本失败');
     }
   };
 
@@ -207,34 +224,59 @@ export function VersionManagerDrawer({
     {
       title: '操作',
       key: 'actions',
-      render: (_, record) => (
-        <Space size="small">
-          {record.status === 'active' ? (
-            <Button type="link" size="small" disabled>
-              切换生效
-            </Button>
-          ) : (
-            <Popconfirm
-              title={`切换版本 ${record.version} 为生效版本？`}
-              description="切换后新请求将使用该版本路由与价格，历史版本与售价保留"
-              okText="确认切换"
-              cancelText="取消"
-              onConfirm={() => handleActivate(record)}
-            >
-              <Button type="link" size="small">
+      render: (_, record) => {
+        const isLastVersion = versions.length <= 1;
+        const deleteTitle = isLastVersion
+          ? `删除最后一个版本 ${record.version}？`
+          : record.status === 'active'
+            ? `删除生效版本 ${record.version}？`
+            : `删除版本 ${record.version}？`;
+        const deleteDescription = isLastVersion
+          ? '删除后模型将变为无版本（未上架，门户不可见）'
+          : record.status === 'active'
+            ? '将自动切换到剩余最新版本'
+            : '该版本下路由与价格将一并删除';
+        return (
+          <Space size="small">
+            {record.status === 'active' ? (
+              <Button type="link" size="small" disabled>
                 切换生效
               </Button>
+            ) : (
+              <Popconfirm
+                title={`切换版本 ${record.version} 为生效版本？`}
+                description="切换后新请求将使用该版本路由与价格，历史版本与售价保留"
+                okText="确认切换"
+                cancelText="取消"
+                onConfirm={() => handleActivate(record)}
+              >
+                <Button type="link" size="small">
+                  切换生效
+                </Button>
+              </Popconfirm>
+            )}
+            <Button
+              type="link"
+              size="small"
+              onClick={() => setEditing(record)}
+            >
+              编辑描述
+            </Button>
+            <Popconfirm
+              title={deleteTitle}
+              description={deleteDescription}
+              okText="删除"
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              onConfirm={() => handleDelete(record)}
+            >
+              <Button type="link" size="small" danger>
+                删除
+              </Button>
             </Popconfirm>
-          )}
-          <Button
-            type="link"
-            size="small"
-            onClick={() => setEditing(record)}
-          >
-            编辑描述
-          </Button>
-        </Space>
-      )
+          </Space>
+        );
+      }
     }
   ];
 
@@ -280,7 +322,14 @@ export function VersionManagerDrawer({
           columns={columns}
           dataSource={versions}
           loading={versionsQuery.isFetching}
-          locale={{ emptyText: '暂无版本' }}
+          locale={{
+            emptyText: (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description="暂无版本"
+              />
+            )
+          }}
           pagination={false}
         />
       </Drawer>
@@ -329,7 +378,9 @@ export function VersionManagerDrawer({
             <Input.TextArea rows={3} aria-label="版本描述" />
           </Form.Item>
           <Form.Item name="copy" valuePropName="checked">
-            <Checkbox>复制当前生效版本路由与价格</Checkbox>
+            <Checkbox disabled={versions.length === 0}>
+              复制当前生效版本路由与价格
+            </Checkbox>
           </Form.Item>
         </Form>
       </Modal>

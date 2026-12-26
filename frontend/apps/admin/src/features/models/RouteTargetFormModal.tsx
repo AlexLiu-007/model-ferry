@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Form, Input, InputNumber, Modal, Select } from 'antd';
+import { Alert, Form, Input, InputNumber, Modal, Select } from 'antd';
 import { useEffect } from 'react';
 import type { ChannelSummary } from '../../api/channels';
 import { listModelVersions } from '../../api/modelVersions';
@@ -87,6 +87,11 @@ export function RouteTargetFormModal({
     label: `${version.version}（${version.status === 'active' ? '生效' : '停用'}）`,
     value: version.id
   }));
+  const selectedAliasHasNoVersions =
+    !isEdit &&
+    Boolean(selectedAliasId) &&
+    versionsQuery.isSuccess &&
+    (aliasVersions?.length ?? 0) === 0;
 
   useEffect(() => {
     if (!open) {
@@ -170,6 +175,9 @@ export function RouteTargetFormModal({
       okText={isEdit ? '保存修改' : '创建'}
       cancelText="取消"
       confirmLoading={submitting}
+      okButtonProps={{
+        disabled: selectedAliasHasNoVersions
+      }}
       onOk={() => form.submit()}
       onCancel={onCancel}
       destroyOnHidden
@@ -218,21 +226,42 @@ export function RouteTargetFormModal({
             />
           </Form.Item>
         ) : (
-          <Form.Item
-            label="版本"
-            name="version_id"
-            rules={[{ required: true, message: '请选择版本' }]}
-          >
-            <Select
-              options={versionOptions}
-              loading={versionsQuery.isLoading}
-              disabled={!selectedAliasId}
-              aria-label="版本"
-              placeholder={
-                selectedAliasId ? '选择版本（默认生效版本）' : '请先选择模型别名'
-              }
-            />
-          </Form.Item>
+          <>
+            {selectedAliasHasNoVersions && (
+              <Alert
+                type="warning"
+                showIcon
+                style={{ marginBottom: 12 }}
+                message="该模型暂无版本，请先在版本管理中创建版本"
+              />
+            )}
+            <Form.Item
+              label="版本"
+              name="version_id"
+              rules={[
+                {
+                  required: true,
+                  message: selectedAliasHasNoVersions
+                    ? '该模型暂无版本，请先在版本管理中创建版本'
+                    : '请选择版本'
+                }
+              ]}
+            >
+              <Select
+                options={versionOptions}
+                loading={versionsQuery.isLoading}
+                disabled={!selectedAliasId || selectedAliasHasNoVersions}
+                aria-label="版本"
+                placeholder={
+                  selectedAliasHasNoVersions
+                    ? '该模型暂无版本，请先在版本管理中创建版本'
+                    : selectedAliasId
+                      ? '选择版本（默认生效版本）'
+                      : '请先选择模型别名'
+                }
+              />
+            </Form.Item>
+          </>
         )}
         <Form.Item
           label="渠道"

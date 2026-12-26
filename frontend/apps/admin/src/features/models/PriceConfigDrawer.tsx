@@ -68,6 +68,7 @@ export function PriceConfigDrawer({
   const isInactiveVersion = selectedVersion
     ? selectedVersion.status !== 'active'
     : false;
+  const hasNoVersions = versionsQuery.isSuccess && versions.length === 0;
 
   const versionOptions = versions.map((version) => ({
     label: `${version.version}（${version.status === 'active' ? '生效' : '停用'}）`,
@@ -95,7 +96,7 @@ export function PriceConfigDrawer({
         page: 1,
         pageSize: 100
       }),
-    enabled: alias !== null
+    enabled: alias !== null && Boolean(effectiveVersionId)
   });
 
   const billingItemsQuery = useQuery({
@@ -198,7 +199,14 @@ export function PriceConfigDrawer({
             style={{ marginBottom: 12 }}
           />
         )}
-        {alias && (
+        {alias && hasNoVersions && (
+          <Alert
+            type="warning"
+            showIcon
+            message="该模型暂无版本，请先在版本管理中创建版本"
+          />
+        )}
+        {alias && !hasNoVersions && (
           <>
             <Space style={{ marginBottom: 12 }} wrap>
               <Typography.Text strong>版本</Typography.Text>

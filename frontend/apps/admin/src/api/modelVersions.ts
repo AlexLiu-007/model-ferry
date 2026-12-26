@@ -76,6 +76,14 @@ export const updateModelVersion = (
     body: input
   });
 
+export const deleteModelVersion = (
+  aliasId: string,
+  versionId: string
+): Promise<void> =>
+  httpClient.request<void>(versionPath(aliasId, versionId), {
+    method: 'DELETE'
+  });
+
 export const formatVersionPriceSummary = (
   summary: ModelVersionPriceSummary | null | undefined
 ): string => {

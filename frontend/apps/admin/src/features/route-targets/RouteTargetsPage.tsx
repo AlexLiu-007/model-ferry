@@ -76,6 +76,10 @@ export function RouteTargetsPage() {
     label: `${version.version}（${version.status === 'active' ? '生效' : '停用'}）`,
     value: version.id
   }));
+  const selectedAliasHasNoVersions =
+    Boolean(aliasId) &&
+    versionsQuery.isSuccess &&
+    (versionsQuery.data?.items.length ?? 0) === 0;
 
   const targetsQuery = useQuery({
     queryKey: [
@@ -325,6 +329,7 @@ export function RouteTargetsPage() {
         />
         <Button
           type="primary"
+          disabled={selectedAliasHasNoVersions}
           onClick={() => {
             setEditing(null);
             setFormOpen(true);
@@ -333,6 +338,14 @@ export function RouteTargetsPage() {
           新建路由目标
         </Button>
       </div>
+      {selectedAliasHasNoVersions && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="该模型暂无版本，请先在版本管理中创建版本"
+        />
+      )}
       {listError && (
         <Alert
           className="admin-users-error"
