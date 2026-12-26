@@ -587,6 +587,125 @@ input {
   margin-bottom: 20px;
   border-radius: var(--mf-radius-lg);
 }
+.model-plaza-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.model-plaza-grid .ant-col {
+  display: flex;
+}
+
+.model-plaza-card.ant-card {
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  transition:
+    transform 0.18s ease,
+    box-shadow 0.18s ease,
+    border-color 0.18s ease;
+}
+
+.model-plaza-card.ant-card:hover {
+  border-color: var(--mf-primary);
+  box-shadow: 0 12px 28px var(--mf-shadow);
+  transform: translateY(-2px);
+}
+
+.model-plaza-card .ant-card-body {
+  height: 100%;
+}
+
+.model-plaza-card__provider {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--mf-border);
+}
+
+.model-plaza-card__provider-label {
+  flex: none;
+  font-size: 12px;
+}
+
+.model-plaza-card__provider-link.ant-btn {
+  max-width: 100%;
+  height: auto;
+  padding: 0 2px;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-plaza-card__title.ant-typography {
+  margin: 0;
+  color: var(--mf-navy);
+  font-size: 17px;
+  font-weight: 700;
+  word-break: break-word;
+}
+
+.model-plaza-card__description.ant-typography {
+  display: -webkit-box;
+  min-height: 40px;
+  margin: 6px 0 0;
+  overflow: hidden;
+  color: var(--mf-text-secondary);
+  font-size: 13px;
+  line-height: 1.55;
+  word-break: break-word;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.model-plaza-card__tokens {
+  color: var(--mf-text-secondary);
+  font-size: 12.5px;
+  word-break: break-word;
+}
+
+.model-drawer__section-title.ant-typography {
+  margin: 0 0 4px;
+  color: var(--mf-navy);
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.model-plaza-drawer__hint.ant-typography {
+  margin-bottom: 12px;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.model-plaza-protocol.ant-card {
+  border-radius: var(--mf-radius);
+}
+
+.model-plaza-protocol .ant-card-head {
+  min-height: 42px;
+}
+
+.model-plaza-curl {
+  max-height: 260px;
+  margin: 0;
+  padding: 12px 14px;
+  overflow: auto;
+  border-radius: 10px;
+  background: #102b50;
+  color: #e6f0ff;
+  font-family: "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono",
+    monospace;
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre;
+}
 
 .portal-usage-card {
   border-top: 3px solid var(--mf-primary);
