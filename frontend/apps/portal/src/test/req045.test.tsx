@@ -37,6 +37,9 @@ const listedModel: PortalModel = {
   id: 'alias-1',
   name: 'gpt-4o',
   owned_by: 'OpenAI',
+  provider_id: 'provider-openai',
+  provider_name: 'OpenAI',
+  protocols: ['openai_chat', 'openai_responses'],
   description: '通用多模态模型',
   input_modalities: ['text', 'image'],
   output_modalities: ['text'],
@@ -52,6 +55,9 @@ const disabledModel: PortalModel = {
   id: 'alias-2',
   name: 'qwen-max',
   owned_by: 'Alibaba',
+  provider_id: 'provider-alibaba',
+  provider_name: 'Alibaba',
+  protocols: ['openai_chat'],
   description: '关闭思考模式的模型',
   input_modalities: ['text'],
   output_modalities: ['text'],
@@ -156,7 +162,7 @@ it('模型广场展示已上架模型及能力信息，成员菜单含模型广�
     await screen.findByRole('heading', { name: '模型广场' })
   ).toBeInTheDocument();
   expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
-  expect(screen.getByText('归属方：OpenAI')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'OpenAI' })).toBeInTheDocument();
   expect(screen.getByText('通用多模态模型')).toBeInTheDocument();
   expect(screen.getAllByText('输入模态')).toHaveLength(2);
   expect(screen.getAllByText('输出模态')).toHaveLength(2);

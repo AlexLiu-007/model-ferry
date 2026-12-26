@@ -149,7 +149,7 @@ function CreateKeyModal({
 
   const modelsQuery = useQuery({
     queryKey: ['portal-models'],
-    queryFn: listPortalModels,
+    queryFn: () => listPortalModels(),
     enabled: open
   });
 
@@ -431,7 +431,7 @@ function EditKeyModal({
 
   const modelsQuery = useQuery({
     queryKey: ['portal-models'],
-    queryFn: listPortalModels,
+    queryFn: () => listPortalModels(),
     enabled: record !== null
   });
 

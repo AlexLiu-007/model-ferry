@@ -8,6 +8,9 @@ export interface PortalModel {
   id: string;
   name: string;
   owned_by: string;
+  provider_id: string;
+  provider_name: string;
+  protocols: string[];
   description: string;
   input_modalities?: PortalModelModality[];
   output_modalities?: PortalModelModality[];
@@ -23,7 +26,21 @@ export interface PortalModelListResponse {
   items: PortalModel[];
 }
 
+export interface ListPortalModelsParams {
+  provider_id?: string;
+}
+
 const MODELS_PATH = '/api/portal/v1/models';
 
-export const listPortalModels = (): Promise<PortalModelListResponse> =>
-  httpClient.request<PortalModelListResponse>(MODELS_PATH);
+export const listPortalModels = (
+  params: ListPortalModelsParams = {}
+): Promise<PortalModelListResponse> => {
+  const search = new URLSearchParams();
+  if (params.provider_id) {
+    search.set('provider_id', params.provider_id);
+  }
+  const query = search.toString();
+  return httpClient.request<PortalModelListResponse>(
+    query ? `${MODELS_PATH}?${query}` : MODELS_PATH
+  );
+};
