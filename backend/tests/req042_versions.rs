@@ -444,7 +444,21 @@ async fn req042_migration_fresh_upgrade_backfill_indexes_and_constraints() {
             .await
             .expect("max token bounds");
             assert_eq!(bounds, (Some(1_000_000), Some(128_000)), "{name}");
+            let thinking: (bool, String) = sqlx::query_as(
+                "SELECT thinking_enabled, reasoning_effort FROM model_aliases WHERE id = $1",
+            )
+            .bind(alias_id)
+            .fetch_one(&mut *connection)
+            .await
+            .expect("thinking defaults");
+            assert_eq!(thinking, (true, "high".to_owned()), "{name}");
         }
+        let err =
+            sqlx::query("UPDATE model_aliases SET reasoning_effort = 'minimal' WHERE id = $1")
+                .bind(alias_b)
+                .execute(&mut *connection)
+                .await
+                .expect_err("invalid reasoning_effort must be rejected");
         let legacy_version: Uuid =
             sqlx::query_scalar("SELECT id FROM model_versions WHERE alias_id = $1")
                 .bind(alias_a)
@@ -639,10 +653,13 @@ async fn req042_migration_fresh_upgrade_backfill_indexes_and_constraints() {
         .await
         .expect("price in another version allowed");
 
-        // model_aliases 能力上限列默认值 1000000/128000（仍可显式 null 清空）。
+        // model_aliases 能力上限列默认值 1000000/128000（仍可显式 null 清空）；
+        // 思考模式默认开启 + high。
         for (column, expected_default) in [
             ("max_context_tokens", "1000000"),
             ("max_output_tokens", "128000"),
+            ("thinking_enabled", "true"),
+            ("reasoning_effort", "high"),
         ] {
             let column_default: Option<String> = sqlx::query_scalar(
                 "SELECT column_default FROM information_schema.columns \
@@ -676,6 +693,8 @@ async fn req042_migration_fresh_upgrade_backfill_indexes_and_constraints() {
             assert_column_comment(&mut connection, "model_versions", column).await;
         }
         for (table, column) in [
+            ("model_aliases", "thinking_enabled"),
+            ("model_aliases", "reasoning_effort"),
             ("route_targets", "version_id"),
             ("model_prices", "version_id"),
             ("usage_requests", "model_version"),
@@ -735,6 +754,14 @@ async fn req042_migration_fresh_upgrade_backfill_indexes_and_constraints() {
                 .await
                 .expect("cleared context");
         assert_eq!(cleared_context, None);
+        let preserved_thinking: (bool, String) = sqlx::query_as(
+            "SELECT thinking_enabled, reasoning_effort FROM model_aliases WHERE id = $1",
+        )
+        .bind(alias_b)
+        .fetch_one(&mut *connection)
+        .await
+        .expect("preserved thinking config");
+        assert_eq!(preserved_thinking, (false, "xhigh".to_owned()));
     }
     drop_isolated_database(&maintenance, pool, &db_name).await;
 
@@ -756,6 +783,8 @@ async fn req042_migration_fresh_upgrade_backfill_indexes_and_constraints() {
         assert_eq!(table_exists, 1);
         assert_table_comment(&mut connection, "model_versions").await;
         for (table, column) in [
+            ("model_aliases", "thinking_enabled"),
+            ("model_aliases", "reasoning_effort"),
             ("route_targets", "version_id"),
             ("model_prices", "version_id"),
             ("usage_requests", "model_version"),
@@ -826,6 +855,8 @@ async fn req042_alias_normalization_immutability_and_version_api() {
     assert_eq!(created["is_listed"], false);
     assert_eq!(created["max_context_tokens"], 1_000_000);
     assert_eq!(created["max_output_tokens"], 128_000);
+    assert_eq!(created["thinking_enabled"], true);
+    assert_eq!(created["reasoning_effort"], "high");
     // 显式 null 与未传同样落到默认能力上限。
     let (status, null_bounds) = create_model(
         &app,
@@ -842,6 +873,39 @@ async fn req042_alias_normalization_immutability_and_version_api() {
     assert_eq!(null_bounds["name"], "null-bounds-model");
     assert_eq!(null_bounds["max_context_tokens"], 1_000_000);
     assert_eq!(null_bounds["max_output_tokens"], 128_000);
+    assert_eq!(null_bounds["thinking_enabled"], true);
+    assert_eq!(null_bounds["reasoning_effort"], "high");
+    // 思考模式完整配置：关闭 + xhigh。
+    let (status, thinking_full) = create_model(
+        &app,
+        &token,
+        &provider_id,
+        json!({
+            "name": "Thinking-Full",
+            "thinking_enabled": false,
+            "reasoning_effort": "xhigh"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{thinking_full}");
+    assert_eq!(thinking_full["name"], "thinking-full");
+    assert_eq!(thinking_full["thinking_enabled"], false);
+    assert_eq!(thinking_full["reasoning_effort"], "xhigh");
+    // 非法推理强度创建 → 400 invalid_request。
+    for (index, effort) in ["minimal", "ultra", "HIGH", " high", ""].iter().enumerate() {
+        let (status, body) = create_model(
+            &app,
+            &token,
+            &provider_id,
+            json!({
+                "name": format!("bad-effort-{index}"),
+                "reasoning_effort": effort
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "effort={effort:?}");
+        assert_eq!(body["error"]["code"], "invalid_request");
+    }
     let alias_id = created["id"].as_str().expect("alias id").to_owned();
     let v1_id = created["active_version_id"]
         .as_str()
@@ -910,6 +974,42 @@ async fn req042_alias_normalization_immutability_and_version_api() {
     assert_eq!(status, StatusCode::OK, "{patched}");
     assert_eq!(patched["name"], "deepseek-flash");
     assert_eq!(patched["description"], "已更新描述");
+    assert_eq!(patched["thinking_enabled"], true);
+    assert_eq!(patched["reasoning_effort"], "high");
+
+    // 思考模式 PATCH 部分更新：仅改开关不改强度，再仅改强度不改开关。
+    let (status, thinking_off) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/admin/v1/models/{alias_id}"),
+        &token,
+        Some(json!({"thinking_enabled": false})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{thinking_off}");
+    assert_eq!(thinking_off["thinking_enabled"], false);
+    assert_eq!(thinking_off["reasoning_effort"], "high");
+    let (status, effort_medium) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/admin/v1/models/{alias_id}"),
+        &token,
+        Some(json!({"reasoning_effort": "medium"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{effort_medium}");
+    assert_eq!(effort_medium["thinking_enabled"], false);
+    assert_eq!(effort_medium["reasoning_effort"], "medium");
+    let (status, body) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/admin/v1/models/{alias_id}"),
+        &token,
+        Some(json!({"reasoning_effort": "ultra"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["code"], "invalid_request");
 
     // 初始版本列表。
     let (status, versions) = send_json(
@@ -1374,6 +1474,8 @@ async fn req042_alias_normalization_immutability_and_version_api() {
     assert_eq!(detail["version_count"], 4);
     assert_eq!(detail["target_count"], 1);
     assert_eq!(detail["is_listed"], true);
+    assert_eq!(detail["thinking_enabled"], false);
+    assert_eq!(detail["reasoning_effort"], "medium");
     let (status, list) = send_json(
         &app,
         Method::GET,
@@ -1387,6 +1489,8 @@ async fn req042_alias_normalization_immutability_and_version_api() {
     assert_eq!(list["items"][0]["version_count"], 4);
     assert_eq!(list["items"][0]["target_count"], 1);
     assert_eq!(list["items"][0]["is_listed"], true);
+    assert_eq!(list["items"][0]["thinking_enabled"], false);
+    assert_eq!(list["items"][0]["reasoning_effort"], "medium");
 
     // 历史版本价格仍可查询且标记非生效。
     let (status, prices) = send_json(
@@ -1962,7 +2066,7 @@ async fn req042_route_targets_prices_preview_and_portal_by_version() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // PATCH v2 价格不影响 v1。
+    // PATCH v2 价格不影响 v1（不带 version_id，兼容旧客户端）。
     let (status, p2_updated) = send_json(
         &app,
         Method::PATCH,
@@ -1979,6 +2083,69 @@ async fn req042_route_targets_prices_preview_and_portal_by_version() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{p2_updated}");
+    assert_eq!(p2_updated["version_id"], v2_id.as_str());
+    // PATCH 携带匹配的 version_id（价格抽屉实际请求体）→ 200。
+    let (status, p2_with_version) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/admin/v1/models/prices/{p2_id}"),
+        &token,
+        Some(json!({
+            "version_id": v2_id,
+            "currency": "CNY",
+            "tier_scheme": {"levels": []},
+            "schedule_id": null,
+            "items": [{
+                "item_code": "text_input",
+                "per_units": 1000000,
+                "prices": {"default": 2500000},
+                "cost_prices": {"default": 0},
+                "cost_mode": "computed",
+                "cost_mapping": {},
+                "status": "active"
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{p2_with_version}");
+    assert_eq!(p2_with_version["version_id"], v2_id.as_str());
+    assert_eq!(
+        p2_with_version["items"][0]["prices"],
+        json!({"default": 2500000})
+    );
+    // PATCH 携带不匹配的 version_id → 400 invalid_request 且价格不变。
+    let (status, mismatch) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/admin/v1/models/prices/{p2_id}"),
+        &token,
+        Some(json!({
+            "version_id": v1_id,
+            "items": [{
+                "item_code": "text_input",
+                "per_units": 1000000,
+                "prices": {"default": 9999999},
+                "cost_prices": {"default": 0}
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{mismatch}");
+    assert_eq!(mismatch["error"]["code"], "invalid_request");
+    let (status, p2_after_mismatch) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/admin/v1/models/prices/{p2_id}"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(p2_after_mismatch["version_id"], v2_id.as_str());
+    assert_eq!(
+        p2_after_mismatch["items"][0]["prices"],
+        json!({"default": 2500000})
+    );
     let (status, p1_after) = send_json(
         &app,
         Method::GET,
@@ -2157,6 +2324,25 @@ async fn req042_route_targets_prices_preview_and_portal_by_version() {
     let names = portal_names(app.clone(), portal_token.clone()).await;
     assert!(names.contains(&"version-model".to_owned()), "{names:?}");
     assert!(!names.contains(&"other-route-model".to_owned()));
+    // 门户模型广场返回思考模式配置字段。
+    let response = send(
+        &app,
+        Method::GET,
+        "/api/portal/v1/models",
+        Some(&portal_token),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let portal_body = body_json(response).await;
+    let portal_model = portal_body["items"]
+        .as_array()
+        .expect("portal items")
+        .iter()
+        .find(|item| item["name"] == "version-model")
+        .expect("portal version-model");
+    assert_eq!(portal_model["thinking_enabled"], true);
+    assert_eq!(portal_model["reasoning_effort"], "high");
     // other-route-model 在 v1 建路由 → 可见；再建无路由 v2 并激活 → 隐藏；给 v2 建路由 → 重新可见。
     let (status, other_t1) = send_json(
         &app,

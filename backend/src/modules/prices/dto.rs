@@ -50,6 +50,9 @@ pub struct CreateModelPriceRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateModelPriceRequest {
+    /// 兼容前端价格抽屉：PATCH 可携带目标版本，存在时必须等于该价格所属版本（否则 400）。
+    #[serde(default)]
+    pub version_id: Option<Uuid>,
     #[serde(default)]
     pub currency: Option<String>,
     #[serde(default)]

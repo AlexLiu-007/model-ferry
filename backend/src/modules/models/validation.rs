@@ -3,6 +3,9 @@ pub const MAX_DESCRIPTION_CHARS: usize = 500;
 pub const MAX_TOKEN_LIMIT: i32 = 10_000_000;
 pub const DEFAULT_MAX_CONTEXT_TOKENS: i32 = 1_000_000;
 pub const DEFAULT_MAX_OUTPUT_TOKENS: i32 = 128_000;
+pub const DEFAULT_THINKING_ENABLED: bool = true;
+pub const DEFAULT_REASONING_EFFORT: &str = "high";
+pub const ALLOWED_REASONING_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 pub const ALLOWED_MODALITIES: [&str; 4] = ["text", "image", "audio", "video"];
 
 /// 模型别名规范化与校验：trim → lowercase，必须匹配 `^[a-z0-9][a-z0-9._/-]{0,63}$`。
@@ -56,6 +59,10 @@ pub fn normalize_modalities(values: &[String]) -> Option<Vec<String>> {
 
 pub fn token_limit_is_valid(value: i32) -> bool {
     (1..=MAX_TOKEN_LIMIT).contains(&value)
+}
+
+pub fn reasoning_effort_is_valid(value: &str) -> bool {
+    ALLOWED_REASONING_EFFORTS.contains(&value)
 }
 
 /// 两者均非空时要求 max_output_tokens <= max_context_tokens。
@@ -139,5 +146,12 @@ mod tests {
         assert!(token_limits_are_valid(None, Some(1000)));
         assert!(token_limits_are_valid(Some(1000), Some(1000)));
         assert!(!token_limits_are_valid(Some(1000), Some(1001)));
+
+        for effort in ["low", "medium", "high", "xhigh", "max"] {
+            assert!(reasoning_effort_is_valid(effort), "{effort}");
+        }
+        for effort in ["minimal", "ultra", "HIGH", " high", ""] {
+            assert!(!reasoning_effort_is_valid(effort), "{effort}");
+        }
     }
 }

@@ -280,6 +280,11 @@ impl PricesService {
             .await
             .map_err(DomainError::internal)?
             .ok_or(DomainError::NotFound)?;
+        if let Some(version_id) = request.version_id {
+            if version_id != current.version_id {
+                return Err(DomainError::InvalidRequest);
+            }
+        }
         if let Some(Some(schedule_id)) = request.schedule_id {
             if !repository::schedule_exists(&mut transaction, schedule_id)
                 .await

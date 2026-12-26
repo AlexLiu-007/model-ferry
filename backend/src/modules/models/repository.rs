@@ -24,6 +24,8 @@ pub struct ModelAliasSummary {
     pub supports_tools: bool,
     pub max_context_tokens: Option<i32>,
     pub max_output_tokens: Option<i32>,
+    pub thinking_enabled: bool,
+    pub reasoning_effort: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -40,6 +42,8 @@ pub struct PortalModelSummary {
     pub supports_tools: bool,
     pub max_context_tokens: Option<i32>,
     pub max_output_tokens: Option<i32>,
+    pub thinking_enabled: bool,
+    pub reasoning_effort: String,
 }
 
 pub struct NewModelAlias<'a> {
@@ -54,6 +58,8 @@ pub struct NewModelAlias<'a> {
     pub supports_tools: bool,
     pub max_context_tokens: Option<i32>,
     pub max_output_tokens: Option<i32>,
+    pub thinking_enabled: bool,
+    pub reasoning_effort: &'a str,
 }
 
 pub struct ModelAliasUpdate<'a> {
@@ -67,12 +73,14 @@ pub struct ModelAliasUpdate<'a> {
     pub supports_tools: Option<bool>,
     pub max_context_tokens: Option<Option<i32>>,
     pub max_output_tokens: Option<Option<i32>>,
+    pub thinking_enabled: Option<bool>,
+    pub reasoning_effort: Option<&'a str>,
 }
 
 const SUMMARY_COLUMNS: &str = "a.id, a.name, a.owned_by, a.provider_id, \
      COALESCE(p.name, '') AS provider_name, a.description, a.status, \
      a.input_modalities, a.output_modalities, a.supports_structured_output, a.supports_tools, \
-     a.max_context_tokens, a.max_output_tokens, \
+     a.max_context_tokens, a.max_output_tokens, a.thinking_enabled, a.reasoning_effort, \
      v.id AS active_version_id, v.version AS active_version, \
      (SELECT count(*) FROM model_versions mv WHERE mv.alias_id = a.id) AS version_count, \
      COALESCE((SELECT count(*) FROM route_targets t WHERE t.version_id = v.id), 0) AS target_count, \
@@ -132,7 +140,8 @@ pub async fn list_active_portal_models(
     sqlx::query_as::<_, PortalModelSummary>(
         "SELECT a.id, a.name, COALESCE(p.name, a.owned_by) AS owned_by, a.description, \
                 a.input_modalities, a.output_modalities, a.supports_structured_output, \
-                a.supports_tools, a.max_context_tokens, a.max_output_tokens \
+                a.supports_tools, a.max_context_tokens, a.max_output_tokens, \
+                a.thinking_enabled, a.reasoning_effort \
          FROM model_aliases a \
          LEFT JOIN providers p ON p.id = a.provider_id \
          WHERE a.status = 'active' \
@@ -201,8 +210,8 @@ pub async fn insert_model_alias(
     sqlx::query_scalar(
         "INSERT INTO model_aliases (name, provider_id, owned_by, description, status, \
             input_modalities, output_modalities, supports_structured_output, supports_tools, \
-            max_context_tokens, max_output_tokens) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
+            max_context_tokens, max_output_tokens, thinking_enabled, reasoning_effort) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id",
     )
     .bind(alias.name)
     .bind(alias.provider_id)
@@ -215,6 +224,8 @@ pub async fn insert_model_alias(
     .bind(alias.supports_tools)
     .bind(alias.max_context_tokens)
     .bind(alias.max_output_tokens)
+    .bind(alias.thinking_enabled)
+    .bind(alias.reasoning_effort)
     .fetch_one(&mut *connection)
     .await
 }
@@ -236,6 +247,8 @@ pub async fn update_model_alias(
             supports_tools = COALESCE($11, supports_tools), \
             max_context_tokens = CASE WHEN $12 THEN $13 ELSE max_context_tokens END, \
             max_output_tokens = CASE WHEN $14 THEN $15 ELSE max_output_tokens END, \
+            thinking_enabled = COALESCE($16, thinking_enabled), \
+            reasoning_effort = COALESCE($17, reasoning_effort), \
             updated_at = now() \
          WHERE id = $1",
     )
@@ -254,6 +267,8 @@ pub async fn update_model_alias(
     .bind(update.max_context_tokens.flatten())
     .bind(update.max_output_tokens.is_some())
     .bind(update.max_output_tokens.flatten())
+    .bind(update.thinking_enabled)
+    .bind(update.reasoning_effort)
     .execute(connection)
     .await?;
     Ok(())

@@ -9,6 +9,9 @@
 --    新建 route_targets(version_id,channel_id,lower(upstream_model))/model_prices(version_id) 唯一索引。
 -- 4. model_aliases.max_context_tokens/max_output_tokens 列默认值设为 1000000/128000，
 --    并将既有 NULL 行回填为默认值（保留列可空以支持 PATCH 显式 null 清空；输出不超过上下文）。
+-- 4b. model_aliases 增加思考模式配置 thinking_enabled boolean NOT NULL DEFAULT true、
+--     reasoning_effort text NOT NULL DEFAULT 'high' CHECK IN ('low','medium','high','xhigh','max')；
+--     既有行取默认值（开启 + high）。
 -- 5. usage_requests/usage_request_items 增加 model_version text NOT NULL DEFAULT ''；
 --    usage_requests 增加 version_id uuid（可空快照，无外键）。
 -- 6. config_revisions 白名单与触发器覆盖 model_versions；既有配置表触发器保持。
@@ -140,6 +143,17 @@ BEGIN
 END
 $$;
 
+-- 思考模式配置（REQ-042 追加 AC-004n）：默认开启、推理强度 high；枚举 CHECK；可幂等重跑。
+ALTER TABLE public.model_aliases
+    ADD COLUMN IF NOT EXISTS thinking_enabled boolean NOT NULL DEFAULT true;
+ALTER TABLE public.model_aliases
+    ADD COLUMN IF NOT EXISTS reasoning_effort text NOT NULL DEFAULT 'high';
+ALTER TABLE public.model_aliases
+    DROP CONSTRAINT IF EXISTS model_aliases_reasoning_effort_check;
+ALTER TABLE public.model_aliases
+    ADD CONSTRAINT model_aliases_reasoning_effort_check
+    CHECK (reasoning_effort IN ('low', 'medium', 'high', 'xhigh', 'max'));
+
 -- 用量记录补充版本标签/版本 ID 快照（仅追加历史字段，无外键）。
 ALTER TABLE public.usage_requests
     ADD COLUMN IF NOT EXISTS model_version text NOT NULL DEFAULT '';
@@ -185,6 +199,8 @@ COMMENT ON TABLE public.model_prices IS '模型版本价格表，每个模型版
 
 COMMENT ON COLUMN public.model_aliases.max_context_tokens IS '最大上下文 tokens，正整数（1~10000000），默认 1000000；可显式置空（PATCH null 清空）；与 max_output_tokens 同时非空时需满足输出不大于上下文';
 COMMENT ON COLUMN public.model_aliases.max_output_tokens IS '最大输出 tokens，正整数（1~10000000），默认 128000；可显式置空（PATCH null 清空）；不得大于 max_context_tokens';
+COMMENT ON COLUMN public.model_aliases.thinking_enabled IS '思考模式开关，布尔值，默认 true（开启）；关闭时不启用推理并忽略推理强度配置';
+COMMENT ON COLUMN public.model_aliases.reasoning_effort IS '默认推理强度，枚举 low/medium/high/xhigh/max，默认 high；请求未传 effort 时使用该配置';
 COMMENT ON COLUMN public.usage_requests.model_version IS '请求所用模型版本标签快照（如 v1），默认空字符串；历史请求不随版本切换变化';
 COMMENT ON COLUMN public.usage_requests.version_id IS '请求所用模型版本 ID 快照，可空，不建外键以保留历史';
 COMMENT ON COLUMN public.usage_request_items.model_version IS '扣费明细所用模型版本标签快照，默认空字符串；历史明细不随版本切换变化';
