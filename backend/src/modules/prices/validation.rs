@@ -35,8 +35,9 @@ pub fn currency_or_default(currency: Option<&str>) -> &str {
     currency.unwrap_or(DEFAULT_CURRENCY)
 }
 
+/// 模型计价币种白名单：仅 CNY / USD。
 pub fn currency_is_valid(currency: &str) -> bool {
-    currency.len() == 3 && currency.chars().all(|value| value.is_ascii_uppercase())
+    matches!(currency, "CNY" | "USD")
 }
 
 pub fn price_is_valid(value: i64) -> bool {
@@ -516,8 +517,11 @@ mod tests {
         assert!(currency_is_valid("USD"));
         assert!(currency_is_valid("CNY"));
         assert!(!currency_is_valid("usd"));
+        assert!(!currency_is_valid("EUR"));
+        assert!(!currency_is_valid("JPY"));
         assert!(!currency_is_valid("US"));
         assert!(!currency_is_valid("USDT"));
+        assert!(!currency_is_valid(""));
         assert!(price_is_valid(0));
         assert!(price_is_valid(MAX_PRICE_MICRO));
         assert!(!price_is_valid(-1));

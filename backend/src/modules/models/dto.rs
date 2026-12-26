@@ -1,6 +1,14 @@
 use crate::modules::models::repository::{ModelAliasSummary, PortalModelSummary};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
+
+/// 将显式 `null` 反序列化为 `Some(None)`，字段缺省保持 `None`（用于 PATCH 区分「清空」与「不修改」）。
+fn deserialize_some_i32<'de, D>(deserializer: D) -> Result<Option<Option<i32>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<i32>::deserialize(deserializer).map(Some)
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -11,6 +19,18 @@ pub struct CreateModelAliasRequest {
     pub description: Option<String>,
     #[serde(default)]
     pub status: Option<String>,
+    #[serde(default)]
+    pub input_modalities: Option<Vec<String>>,
+    #[serde(default)]
+    pub output_modalities: Option<Vec<String>>,
+    #[serde(default)]
+    pub supports_structured_output: bool,
+    #[serde(default)]
+    pub supports_tools: bool,
+    #[serde(default)]
+    pub max_context_tokens: Option<i32>,
+    #[serde(default)]
+    pub max_output_tokens: Option<i32>,
 }
 
 #[derive(Deserialize)]
@@ -24,6 +44,18 @@ pub struct UpdateModelAliasRequest {
     pub description: Option<String>,
     #[serde(default)]
     pub status: Option<String>,
+    #[serde(default)]
+    pub input_modalities: Option<Vec<String>>,
+    #[serde(default)]
+    pub output_modalities: Option<Vec<String>>,
+    #[serde(default)]
+    pub supports_structured_output: Option<bool>,
+    #[serde(default)]
+    pub supports_tools: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_some_i32")]
+    pub max_context_tokens: Option<Option<i32>>,
+    #[serde(default, deserialize_with = "deserialize_some_i32")]
+    pub max_output_tokens: Option<Option<i32>>,
 }
 
 impl UpdateModelAliasRequest {
@@ -32,6 +64,12 @@ impl UpdateModelAliasRequest {
             || self.provider_id.is_some()
             || self.description.is_some()
             || self.status.is_some()
+            || self.input_modalities.is_some()
+            || self.output_modalities.is_some()
+            || self.supports_structured_output.is_some()
+            || self.supports_tools.is_some()
+            || self.max_context_tokens.is_some()
+            || self.max_output_tokens.is_some()
     }
 }
 

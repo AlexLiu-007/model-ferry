@@ -356,7 +356,7 @@ async fn migration_0030_backfill_decoupling_and_schema() {
     }
     drop_isolated_database(&maintenance, pool, &db_name).await;
 
-    // 全新库用内嵌迁移器应用 1..30 并重复执行验证幂等。
+    // 全新库用内嵌迁移器应用全部已嵌入迁移并重复执行验证幂等。
     let (pool, db_name) = create_isolated_pool(&maintenance, "fresh").await;
     mf_store::run_migrations(&pool)
         .await
@@ -368,7 +368,7 @@ async fn migration_0030_backfill_decoupling_and_schema() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 32);
+    assert_eq!(latest_version, 33);
     drop_isolated_database(&maintenance, pool, &db_name).await;
 }
 
@@ -662,17 +662,6 @@ async fn req039_provider_channel_model_route_target_flows() {
         assert_eq!(item["owned_by"], "Anthropic Renamed");
     }
 
-    let mut connection = pool.acquire().await.expect("portal connection");
-    let portal_models =
-        mf_admin::modules::models::repository::list_active_portal_models(&mut connection)
-            .await
-            .expect("portal models");
-    let claude_portal = portal_models
-        .iter()
-        .find(|item| item.name == "claude-3")
-        .expect("claude portal model");
-    assert_eq!(claude_portal.owned_by, "Anthropic Renamed");
-
     // 路由目标不限供应商：模型（anthropic）指向任意渠道，同渠道多模型、多上游模型。
     let (status, target) = send_json(
         &app,
@@ -694,6 +683,18 @@ async fn req039_provider_channel_model_route_target_flows() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
+
+    // 门户可见性：存在路由目标后可见，归属方取供应商最新名称（REQ-039 COALESCE）。
+    let mut connection = pool.acquire().await.expect("portal connection");
+    let portal_models =
+        mf_admin::modules::models::repository::list_active_portal_models(&mut connection)
+            .await
+            .expect("portal models");
+    let claude_portal = portal_models
+        .iter()
+        .find(|item| item.name == "claude-3")
+        .expect("claude portal model");
+    assert_eq!(claude_portal.owned_by, "Anthropic Renamed");
 
     let (status, _) = send_json(
         &app,

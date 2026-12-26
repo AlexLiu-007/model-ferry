@@ -68,6 +68,14 @@ impl ApiError {
         Self::new(StatusCode::BAD_REQUEST, "invalid_request", message)
     }
 
+    pub fn invalid_currency() -> Self {
+        Self::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_currency",
+            "currency must be CNY or USD",
+        )
+    }
+
     pub fn forbidden() -> Self {
         Self::new(StatusCode::FORBIDDEN, "forbidden", "forbidden")
     }

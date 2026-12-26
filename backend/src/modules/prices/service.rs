@@ -81,13 +81,18 @@ impl PricesService {
             .keyword
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty());
+        let alias_id = match query.alias_id.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(raw) => Some(Uuid::parse_str(raw).map_err(|_| DomainError::InvalidRequest)?),
+        };
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
-        let total = repository::count_model_prices(&mut transaction, keyword.as_deref())
+        let total = repository::count_model_prices(&mut transaction, keyword.as_deref(), alias_id)
             .await
             .map_err(DomainError::internal)?;
         let rows = repository::list_model_price_rows(
             &mut transaction,
             keyword.as_deref(),
+            alias_id,
             page_size,
             offset,
         )
@@ -131,7 +136,7 @@ impl PricesService {
     ) -> Result<ModelPriceSummary, DomainError> {
         let currency = validation::currency_or_default(request.currency.as_deref()).to_owned();
         if !validation::currency_is_valid(&currency) {
-            return Err(DomainError::InvalidRequest);
+            return Err(DomainError::InvalidCurrency);
         }
         let tier_scheme = request
             .tier_scheme
@@ -228,7 +233,7 @@ impl PricesService {
         }
         if let Some(currency) = &request.currency {
             if !validation::currency_is_valid(currency) {
-                return Err(DomainError::InvalidRequest);
+                return Err(DomainError::InvalidCurrency);
             }
         }
         if let Some(tier_scheme) = &request.tier_scheme {

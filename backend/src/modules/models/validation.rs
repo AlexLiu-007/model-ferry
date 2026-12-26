@@ -1,5 +1,7 @@
 pub const MAX_NAME_CHARS: usize = 128;
 pub const MAX_DESCRIPTION_CHARS: usize = 500;
+pub const MAX_TOKEN_LIMIT: i32 = 10_000_000;
+pub const ALLOWED_MODALITIES: [&str; 4] = ["text", "image", "audio", "video"];
 
 pub fn name_is_valid(name: &str) -> bool {
     let trimmed = name.trim();
@@ -20,6 +22,35 @@ pub fn status_is_valid(status: &str) -> bool {
 
 pub fn deletion_allowed(target_count: i64, price_count: i64) -> bool {
     target_count == 0 && price_count == 0
+}
+
+/// 模态数组校验：非空、白名单 text/image/audio/video、去重且保持原有顺序。
+pub fn normalize_modalities(values: &[String]) -> Option<Vec<String>> {
+    if values.is_empty() {
+        return None;
+    }
+    let mut normalized: Vec<String> = Vec::with_capacity(values.len());
+    for value in values {
+        if !ALLOWED_MODALITIES.contains(&value.as_str()) {
+            return None;
+        }
+        if !normalized.iter().any(|existing| existing == value) {
+            normalized.push(value.clone());
+        }
+    }
+    Some(normalized)
+}
+
+pub fn token_limit_is_valid(value: i32) -> bool {
+    (1..=MAX_TOKEN_LIMIT).contains(&value)
+}
+
+/// 两者均非空时要求 max_output_tokens <= max_context_tokens。
+pub fn token_limits_are_valid(max_context: Option<i32>, max_output: Option<i32>) -> bool {
+    match (max_context, max_output) {
+        (Some(context), Some(output)) => output <= context,
+        _ => true,
+    }
 }
 
 #[cfg(test)]
@@ -48,4 +79,9 @@ mod tests {
         assert!(!deletion_allowed(1, 0));
         assert!(!deletion_allowed(0, 1));
     }
+            Some(vec![
+                "image".to_owned(),
+                "text".to_owned(),
+                "video".to_owned()
+            ])
 }

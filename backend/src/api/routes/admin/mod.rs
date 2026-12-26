@@ -74,6 +74,7 @@ pub fn router() -> Router<AppState> {
         .nest("/holidays", holidays::router())
         .nest("/models", models::router().merge(route_targets::router()))
         .nest("/models/prices", prices::router())
+        .nest("/route-targets", route_targets::global_router())
         .nest("/prices", prices::router())
         .nest("/providers", providers::router())
         .nest("/recharge-orders", recharge::router())

@@ -302,32 +302,32 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
             .fetch_one(&pool)
             .await
             .expect("alias_no_price");
-    let alias_eur: Uuid =
-        sqlx::query_scalar("INSERT INTO model_aliases (name) VALUES ('eur-model') RETURNING id")
+    let alias_no_fx: Uuid =
+        sqlx::query_scalar("INSERT INTO model_aliases (name) VALUES ('no-fx-model') RETURNING id")
             .fetch_one(&pool)
             .await
-            .expect("alias_eur");
-    let eur_price: Uuid = sqlx::query_scalar(
-        "INSERT INTO model_prices (alias_id, currency) VALUES ($1, 'EUR') RETURNING id",
+            .expect("alias_no_fx");
+    let no_fx_price: Uuid = sqlx::query_scalar(
+        "INSERT INTO model_prices (alias_id, currency) VALUES ($1, 'USD') RETURNING id",
     )
-    .bind(alias_eur)
+    .bind(alias_no_fx)
     .fetch_one(&pool)
     .await
-    .expect("eur price");
+    .expect("no fx price");
     sqlx::query(
         "INSERT INTO model_price_items (price_id, item_code, prices) VALUES ($1, 'text_input', '{\"default\": 1000000}'::jsonb)",
     )
-    .bind(eur_price)
+    .bind(no_fx_price)
     .execute(&pool)
     .await
-    .expect("eur item");
+    .expect("no fx item");
     sqlx::query(
         "INSERT INTO usage_mappings (alias_id, item_code, config) VALUES ($1, 'text_input', '\"usage.prompt_tokens\"'::jsonb)",
     )
-    .bind(alias_eur)
+    .bind(alias_no_fx)
     .execute(&pool)
     .await
-    .expect("eur mapping");
+    .expect("no fx mapping");
 
     let alias_bad_book: Uuid =
         sqlx::query_scalar("INSERT INTO model_aliases (name) VALUES ('bad-book') RETURNING id")
@@ -769,15 +769,27 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
         "price_book_not_found"
     );
 
-    // 缺汇率（EUR 无汇率）
+    // 缺汇率：临时移除 USD->CNY 汇率行触发 fx_missing，随后原样恢复（不影响无副作用计数断言）
+    sqlx::query("DELETE FROM fx_rates")
+        .execute(&pool)
+        .await
+        .expect("temporarily remove fx rate");
     let response = post_preview(
         &app,
         Some(&admin_token),
-        &json!({"alias_id": alias_eur, "usage": {"prompt_tokens": 1}}),
+        &json!({"alias_id": alias_no_fx, "usage": {"prompt_tokens": 1}}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(body_json(response).await["error"]["code"], "fx_missing");
+    sqlx::query(
+        "INSERT INTO fx_rates (base_currency, quote_currency, market_rate, markup_bp, effective_rate, source, fetched_at) \
+         VALUES ('USD', 'CNY', 7.1000000000, 999, 7.2000000000, 'provider', $1)",
+    )
+    .bind(fetched_at)
+    .execute(&pool)
+    .await
+    .expect("restore fx rate");
 
     // 无默认档（编译校验失败）
     let response = post_preview(

@@ -334,6 +334,9 @@ async fn req035_routes_require_admin_and_are_mounted() {
         ),
         ("GET", "/api/admin/v1/usage-mappings/templates", ""),
         ("POST", "/api/admin/v1/usage-mappings/apply-template", "{}"),
+        ("GET", "/api/admin/v1/models", ""),
+        ("POST", "/api/admin/v1/models", "{}"),
+        ("GET", "/api/admin/v1/route-targets", ""),
         ("GET", "/api/admin/v1/models/prices", ""),
         ("POST", "/api/admin/v1/models/prices", "{}"),
         (

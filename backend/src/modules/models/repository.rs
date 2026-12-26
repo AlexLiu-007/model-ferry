@@ -14,6 +14,13 @@ pub struct ModelAliasSummary {
     pub description: String,
     pub status: String,
     pub target_count: i64,
+    pub is_listed: bool,
+    pub input_modalities: Vec<String>,
+    pub output_modalities: Vec<String>,
+    pub supports_structured_output: bool,
+    pub supports_tools: bool,
+    pub max_context_tokens: Option<i32>,
+    pub max_output_tokens: Option<i32>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -24,6 +31,12 @@ pub struct PortalModelSummary {
     pub name: String,
     pub owned_by: String,
     pub description: String,
+    pub input_modalities: Vec<String>,
+    pub output_modalities: Vec<String>,
+    pub supports_structured_output: bool,
+    pub supports_tools: bool,
+    pub max_context_tokens: Option<i32>,
+    pub max_output_tokens: Option<i32>,
 }
 
 pub struct NewModelAlias<'a> {
@@ -32,6 +45,12 @@ pub struct NewModelAlias<'a> {
     pub owned_by: &'a str,
     pub description: &'a str,
     pub status: &'a str,
+    pub input_modalities: &'a [String],
+    pub output_modalities: &'a [String],
+    pub supports_structured_output: bool,
+    pub supports_tools: bool,
+    pub max_context_tokens: Option<i32>,
+    pub max_output_tokens: Option<i32>,
 }
 
 pub struct ModelAliasUpdate<'a> {
@@ -40,11 +59,20 @@ pub struct ModelAliasUpdate<'a> {
     pub owned_by: Option<&'a str>,
     pub description: Option<&'a str>,
     pub status: Option<&'a str>,
+    pub input_modalities: Option<&'a [String]>,
+    pub output_modalities: Option<&'a [String]>,
+    pub supports_structured_output: Option<bool>,
+    pub supports_tools: Option<bool>,
+    pub max_context_tokens: Option<Option<i32>>,
+    pub max_output_tokens: Option<Option<i32>>,
 }
 
 const SUMMARY_COLUMNS: &str = "a.id, a.name, a.owned_by, a.provider_id, \
      COALESCE(p.name, '') AS provider_name, a.description, a.status, \
+     a.input_modalities, a.output_modalities, a.supports_structured_output, a.supports_tools, \
+     a.max_context_tokens, a.max_output_tokens, \
      (SELECT count(*) FROM route_targets t WHERE t.alias_id = a.id) AS target_count, \
+     EXISTS (SELECT 1 FROM route_targets t WHERE t.alias_id = a.id) AS is_listed, \
      a.created_at, a.updated_at";
 
 const SUMMARY_FROM: &str = "FROM model_aliases a LEFT JOIN providers p ON p.id = a.provider_id";
@@ -94,11 +122,16 @@ pub async fn list_model_aliases(
 pub async fn list_active_portal_models(
     connection: &mut PgConnection,
 ) -> Result<Vec<PortalModelSummary>, sqlx::Error> {
+    // REQ-045 上架派生：status=active 且存在路由目标；REQ-042 合并后改为按 active 版本存在路由目标
+    // （EXISTS (SELECT 1 FROM route_targets rt WHERE rt.alias_id = a.id AND rt.version_id = active_version.id)）。
     sqlx::query_as::<_, PortalModelSummary>(
-        "SELECT a.id, a.name, COALESCE(p.name, a.owned_by) AS owned_by, a.description \
+        "SELECT a.id, a.name, COALESCE(p.name, a.owned_by) AS owned_by, a.description, \
+                a.input_modalities, a.output_modalities, a.supports_structured_output, \
+                a.supports_tools, a.max_context_tokens, a.max_output_tokens \
          FROM model_aliases a \
          LEFT JOIN providers p ON p.id = a.provider_id \
          WHERE a.status = 'active' \
+           AND EXISTS (SELECT 1 FROM route_targets rt WHERE rt.alias_id = a.id) \
          ORDER BY a.name ASC, a.id ASC",
     )
     .fetch_all(connection)
@@ -157,14 +190,22 @@ pub async fn insert_model_alias(
     alias: &NewModelAlias<'_>,
 ) -> Result<ModelAliasSummary, sqlx::Error> {
     let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO model_aliases (name, provider_id, owned_by, description, status) \
-         VALUES ($1, $2, $3, $4, $5) RETURNING id",
+        "INSERT INTO model_aliases (name, provider_id, owned_by, description, status, \
+            input_modalities, output_modalities, supports_structured_output, supports_tools, \
+            max_context_tokens, max_output_tokens) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
     )
     .bind(alias.name)
     .bind(alias.provider_id)
     .bind(alias.owned_by)
     .bind(alias.description)
     .bind(alias.status)
+    .bind(alias.input_modalities)
+    .bind(alias.output_modalities)
+    .bind(alias.supports_structured_output)
+    .bind(alias.supports_tools)
+    .bind(alias.max_context_tokens)
+    .bind(alias.max_output_tokens)
     .fetch_one(&mut *connection)
     .await?;
     find_model_alias(connection, id)
@@ -184,6 +225,12 @@ pub async fn update_model_alias(
             owned_by = CASE WHEN $5 THEN $6 ELSE owned_by END, \
             description = COALESCE($7, description), \
             status = COALESCE($8, status), \
+            input_modalities = COALESCE($9, input_modalities), \
+            output_modalities = COALESCE($10, output_modalities), \
+            supports_structured_output = COALESCE($11, supports_structured_output), \
+            supports_tools = COALESCE($12, supports_tools), \
+            max_context_tokens = CASE WHEN $13 THEN $14 ELSE max_context_tokens END, \
+            max_output_tokens = CASE WHEN $15 THEN $16 ELSE max_output_tokens END, \
             updated_at = now() \
          WHERE id = $1",
     )
@@ -195,6 +242,14 @@ pub async fn update_model_alias(
     .bind(update.owned_by)
     .bind(update.description)
     .bind(update.status)
+    .bind(update.input_modalities)
+    .bind(update.output_modalities)
+    .bind(update.supports_structured_output)
+    .bind(update.supports_tools)
+    .bind(update.max_context_tokens.is_some())
+    .bind(update.max_context_tokens.flatten())
+    .bind(update.max_output_tokens.is_some())
+    .bind(update.max_output_tokens.flatten())
     .execute(connection)
     .await?;
     Ok(())

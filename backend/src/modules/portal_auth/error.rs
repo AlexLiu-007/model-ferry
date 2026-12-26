@@ -50,7 +50,8 @@ impl From<DomainError> for PortalError {
         match error {
             DomainError::InvalidRequest
             | DomainError::InvalidRequestMessage(_)
-            | DomainError::ScheduleNotFound => Self::InvalidRequest,
+            | DomainError::ScheduleNotFound
+            | DomainError::InvalidCurrency => Self::InvalidRequest,
             DomainError::Conflict => Self::Conflict,
             DomainError::ProviderNotFound => Self::InvalidRequest,
             DomainError::NotFound => Self::NotFound,

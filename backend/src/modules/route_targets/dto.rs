@@ -1,4 +1,4 @@
-use crate::modules::route_targets::repository::RouteTargetSummary;
+use crate::modules::route_targets::repository::{RouteTargetGlobalItem, RouteTargetSummary};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -53,4 +53,21 @@ impl UpdateRouteTargetRequest {
 #[derive(Serialize)]
 pub struct RouteTargetListResponse {
     pub items: Vec<RouteTargetSummary>,
+}
+
+#[derive(Deserialize)]
+pub struct ListRouteTargetsQuery {
+    pub alias_id: Option<String>,
+    pub channel_id: Option<String>,
+    pub keyword: Option<String>,
+    pub page: Option<String>,
+    pub page_size: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct RouteTargetGlobalListResponse {
+    pub items: Vec<RouteTargetGlobalItem>,
+    pub total: i64,
+    pub page: i64,
+    pub page_size: i64,
 }
