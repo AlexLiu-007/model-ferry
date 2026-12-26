@@ -4,7 +4,8 @@ use crate::api::routes::admin::AdminAuth;
 use crate::api::routes::parse_i64;
 use crate::modules::common::DomainError;
 use crate::modules::route_targets::dto::{
-    CreateRouteTargetRequest, ListRouteTargetsQuery, UpdateRouteTargetRequest,
+    CreateRouteTargetRequest, ListAliasRouteTargetsQuery, ListRouteTargetsQuery,
+    UpdateRouteTargetRequest,
 };
 use crate::modules::route_targets::service::RouteTargetsService;
 use crate::state::AppState;
@@ -21,6 +22,11 @@ pub fn router() -> Router<AppState> {
         .route("/{id}/targets", get(list).post(create))
         .route(
             "/{id}/targets/{target_id}",
+            patch(update).delete(delete_target),
+        )
+        .route("/{id}/route-targets", get(list).post(create))
+        .route(
+            "/{id}/route-targets/{target_id}",
             patch(update).delete(delete_target),
         )
 }
@@ -58,9 +64,12 @@ async fn list_global(
     let Ok(channel_id) = parse_optional_uuid(query.channel_id.as_deref()) else {
         return invalid();
     };
+    let Ok(version_id) = parse_optional_uuid(query.version_id.as_deref()) else {
+        return invalid();
+    };
     let service = RouteTargetsService::new(&state);
     match service
-        .list_global(query, alias_id, channel_id, page, page_size)
+        .list_global(query, alias_id, channel_id, version_id, page, page_size)
         .await
     {
         Ok(response) => Json(response).into_response(),
@@ -73,12 +82,20 @@ async fn list(
     Extension(request_id): Extension<RequestId>,
     _admin: AdminAuth,
     path: Result<Path<Uuid>, PathRejection>,
+    query: Result<Query<ListAliasRouteTargetsQuery>, QueryRejection>,
 ) -> Response {
+    let invalid = || DomainError::InvalidRequest.into_response(&request_id.0);
     let Ok(Path(alias_id)) = path else {
-        return DomainError::InvalidRequest.into_response(&request_id.0);
+        return invalid();
+    };
+    let Ok(Query(query)) = query else {
+        return invalid();
+    };
+    let Ok(version_id) = parse_optional_uuid(query.version_id.as_deref()) else {
+        return invalid();
     };
     let service = RouteTargetsService::new(&state);
-    match service.list(alias_id).await {
+    match service.list(alias_id, version_id).await {
         Ok(response) => Json(response).into_response(),
         Err(error) => error.into_response(&request_id.0),
     }

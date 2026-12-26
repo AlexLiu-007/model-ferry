@@ -16,6 +16,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PageContainer } from '@model-ferry/shared-ui';
 import { listChannels } from '../../api/channels';
+import { listModelVersions } from '../../api/modelVersions';
 import { listModelAliases } from '../../api/models';
 import {
   createRouteTarget,
@@ -42,6 +43,7 @@ export function RouteTargetsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const queryAliasId = searchParams.get('alias_id') ?? undefined;
   const [aliasId, setAliasId] = useState<string | undefined>(queryAliasId);
+  const [versionId, setVersionId] = useState<string | undefined>(undefined);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [searchText, setSearchText] = useState('');
@@ -51,6 +53,7 @@ export function RouteTargetsPage() {
 
   useEffect(() => {
     setAliasId(queryAliasId);
+    setVersionId(undefined);
     setPage(1);
   }, [queryAliasId]);
 
@@ -64,11 +67,29 @@ export function RouteTargetsPage() {
     queryFn: () => listChannels({ page: 1, pageSize: 100 })
   });
 
+  const versionsQuery = useQuery({
+    queryKey: ['model-versions', aliasId ?? ''],
+    queryFn: () => listModelVersions(aliasId as string),
+    enabled: Boolean(aliasId)
+  });
+  const versionOptions = (versionsQuery.data?.items ?? []).map((version) => ({
+    label: `${version.version}（${version.status === 'active' ? '生效' : '停用'}）`,
+    value: version.id
+  }));
+
   const targetsQuery = useQuery({
-    queryKey: ['route-targets-global', aliasId, keyword, page, pageSize],
+    queryKey: [
+      'route-targets-global',
+      aliasId,
+      versionId,
+      keyword,
+      page,
+      pageSize
+    ],
     queryFn: () =>
       listRouteTargetsGlobal({
         aliasId,
+        versionId,
         keyword: keyword || undefined,
         page,
         pageSize
@@ -94,7 +115,10 @@ export function RouteTargetsPage() {
       };
       return record
         ? updateRouteTarget(record.alias_id, record.id, input)
-        : createRouteTarget(values.alias_id, input);
+        : createRouteTarget(values.alias_id, {
+            ...input,
+            version_id: values.version_id
+          });
     }
   });
 
@@ -109,6 +133,7 @@ export function RouteTargetsPage() {
     });
     await queryClient.invalidateQueries({ queryKey: ['route-targets'] });
     await queryClient.invalidateQueries({ queryKey: ['model-aliases'] });
+    await queryClient.invalidateQueries({ queryKey: ['model-versions'] });
   };
 
   const handleSubmit = async (values: RouteTargetFormValues) => {
@@ -141,6 +166,20 @@ export function RouteTargetsPage() {
 
   const columns: TableProps<RouteTargetListItem>['columns'] = [
     { title: '模型别名', dataIndex: 'alias_name', key: 'alias_name' },
+    {
+      title: '版本',
+      key: 'version',
+      render: (_, record) => (
+        <Space size={4}>
+          <span>{record.version || '—'}</span>
+          {record.is_active_version ? (
+            <Tag color="green">生效</Tag>
+          ) : (
+            <Tag>停用</Tag>
+          )}
+        </Space>
+      )
+    },
     {
       title: '渠道',
       key: 'channel',
@@ -232,7 +271,7 @@ export function RouteTargetsPage() {
   return (
     <PageContainer
       title="路由目标"
-      subtitle="配置模型在各渠道的上游路由；存在路由目标即视为已上架，租户可见"
+      subtitle="配置模型在各渠道的上游路由；生效版本存在路由目标即视为已上架，租户可见"
     >
       <div className="admin-users-toolbar">
         <Select
@@ -246,6 +285,7 @@ export function RouteTargetsPage() {
           options={aliasOptions}
           onChange={(value?: string) => {
             setAliasId(value);
+            setVersionId(undefined);
             setPage(1);
             const next = new URLSearchParams(searchParams);
             if (value) {
@@ -256,6 +296,21 @@ export function RouteTargetsPage() {
             setSearchParams(next, { replace: true });
           }}
         />
+        {aliasId && (
+          <Select
+            allowClear
+            value={versionId}
+            placeholder="全部版本"
+            aria-label="筛选版本"
+            style={{ width: 200 }}
+            loading={versionsQuery.isLoading}
+            options={versionOptions}
+            onChange={(value?: string) => {
+              setVersionId(value);
+              setPage(1);
+            }}
+          />
+        )}
         <Input.Search
           allowClear
           value={searchText}

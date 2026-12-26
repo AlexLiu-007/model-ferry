@@ -23,6 +23,9 @@ pub struct ModelPriceSummary {
     pub id: Uuid,
     pub alias_id: Uuid,
     pub alias_name: String,
+    pub version_id: Uuid,
+    pub version: String,
+    pub is_active_version: bool,
     pub currency: String,
     pub tier_scheme: Value,
     pub schedule: Value,
@@ -38,6 +41,9 @@ pub struct ModelPriceRow {
     pub id: Uuid,
     pub alias_id: Uuid,
     pub alias_name: String,
+    pub version_id: Uuid,
+    pub version: String,
+    pub is_active_version: bool,
     pub currency: String,
     pub tier_scheme: Value,
     pub schedule: Value,
@@ -53,6 +59,9 @@ impl ModelPriceRow {
             id: self.id,
             alias_id: self.alias_id,
             alias_name: self.alias_name,
+            version_id: self.version_id,
+            version: self.version,
+            is_active_version: self.is_active_version,
             currency: self.currency,
             tier_scheme: self.tier_scheme,
             schedule: self.schedule,
@@ -96,13 +105,15 @@ impl ItemRow {
     }
 }
 
-const SUMMARY_SELECT: &str = "SELECT p.id, p.alias_id, a.name AS alias_name, p.currency, \
+const SUMMARY_SELECT: &str = "SELECT p.id, p.alias_id, a.name AS alias_name, \
+     p.version_id, v.version, (v.status = 'active') AS is_active_version, p.currency, \
      p.tier_scheme, p.schedule_id, s.name AS schedule_name, \
      CASE WHEN s.id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object( \
          'timezone', s.timezone, 'holiday_calendar', s.holiday_calendar, 'rules', s.rules \
      ) END AS schedule, \
      p.created_at, p.updated_at \
      FROM model_prices p JOIN model_aliases a ON a.id = p.alias_id \
+     JOIN model_versions v ON v.id = p.version_id \
      LEFT JOIN billing_schedules s ON s.id = p.schedule_id";
 
 const ITEM_COLUMNS: &str = "id, price_id, item_code, per_units, prices, cost_prices, \
@@ -112,15 +123,18 @@ pub async fn count_model_prices(
     connection: &mut PgConnection,
     keyword: Option<&str>,
     alias_id: Option<Uuid>,
+    version_id: Option<Uuid>,
 ) -> Result<i64, sqlx::Error> {
     let pattern = keyword.map(like_pattern);
     sqlx::query_scalar(
         "SELECT count(*) FROM model_prices p JOIN model_aliases a ON a.id = p.alias_id \
          WHERE ($1::text IS NULL OR a.name ILIKE $1 OR p.currency ILIKE $1) \
-           AND ($2::uuid IS NULL OR p.alias_id = $2)",
+           AND ($2::uuid IS NULL OR p.alias_id = $2) \
+           AND ($3::uuid IS NULL OR p.version_id = $3)",
     )
     .bind(pattern)
     .bind(alias_id)
+    .bind(version_id)
     .fetch_one(connection)
     .await
 }
@@ -129,6 +143,7 @@ pub async fn list_model_price_rows(
     connection: &mut PgConnection,
     keyword: Option<&str>,
     alias_id: Option<Uuid>,
+    version_id: Option<Uuid>,
     limit: i64,
     offset: i64,
 ) -> Result<Vec<ModelPriceRow>, sqlx::Error> {
@@ -137,12 +152,14 @@ pub async fn list_model_price_rows(
         "{SUMMARY_SELECT} \
          WHERE ($1::text IS NULL OR a.name ILIKE $1 OR p.currency ILIKE $1) \
            AND ($2::uuid IS NULL OR p.alias_id = $2) \
+           AND ($3::uuid IS NULL OR p.version_id = $3) \
          ORDER BY p.created_at DESC, p.id DESC \
-         LIMIT $3 OFFSET $4"
+         LIMIT $4 OFFSET $5"
     );
     sqlx::query_as::<_, ModelPriceRow>(&query)
         .bind(pattern)
         .bind(alias_id)
+        .bind(version_id)
         .bind(limit)
         .bind(offset)
         .fetch_all(connection)
@@ -197,12 +214,12 @@ pub async fn alias_exists(connection: &mut PgConnection, id: Uuid) -> Result<boo
         .await
 }
 
-pub async fn price_exists_for_alias(
+pub async fn price_exists_for_version(
     connection: &mut PgConnection,
-    alias_id: Uuid,
+    version_id: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM model_prices WHERE alias_id = $1)")
-        .bind(alias_id)
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM model_prices WHERE version_id = $1)")
+        .bind(version_id)
         .fetch_one(connection)
         .await
 }
@@ -227,15 +244,17 @@ pub async fn schedule_exists(connection: &mut PgConnection, id: Uuid) -> Result<
 pub async fn insert_model_price(
     connection: &mut PgConnection,
     alias_id: Uuid,
+    version_id: Uuid,
     currency: &str,
     tier_scheme: &Value,
     schedule_id: Option<Uuid>,
 ) -> Result<Uuid, sqlx::Error> {
     sqlx::query_scalar(
-        "INSERT INTO model_prices (alias_id, currency, tier_scheme, schedule_id) \
-         VALUES ($1, $2, $3, $4) RETURNING id",
+        "INSERT INTO model_prices (alias_id, version_id, currency, tier_scheme, schedule_id) \
+         VALUES ($1, $2, $3, $4, $5) RETURNING id",
     )
     .bind(alias_id)
+    .bind(version_id)
     .bind(currency)
     .bind(tier_scheme)
     .bind(schedule_id)

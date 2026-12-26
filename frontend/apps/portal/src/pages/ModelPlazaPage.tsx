@@ -109,6 +109,12 @@ export function ModelPlazaPage() {
                       工具：{model.supports_tools ? '支持' : '不支持'}
                     </Tag>
                   </Space>
+                  <Space size={[4, 4]} wrap>
+                    <Tag color={model.thinking_enabled === false ? 'default' : 'cyan'}>
+                      思考模式：{model.thinking_enabled === false ? '关闭' : '开启'}
+                    </Tag>
+                    <Tag>推理强度：{model.reasoning_effort ?? 'high'}</Tag>
+                  </Space>
                   <Typography.Text>
                     最大上下文：
                     {formatTokenCount(model.max_context_tokens)}

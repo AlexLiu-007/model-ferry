@@ -31,6 +31,10 @@ pub struct CreateModelAliasRequest {
     pub max_context_tokens: Option<i32>,
     #[serde(default)]
     pub max_output_tokens: Option<i32>,
+    #[serde(default)]
+    pub thinking_enabled: Option<bool>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -56,6 +60,10 @@ pub struct UpdateModelAliasRequest {
     pub max_context_tokens: Option<Option<i32>>,
     #[serde(default, deserialize_with = "deserialize_some_i32")]
     pub max_output_tokens: Option<Option<i32>>,
+    #[serde(default)]
+    pub thinking_enabled: Option<bool>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
 }
 
 impl UpdateModelAliasRequest {
@@ -70,6 +78,8 @@ impl UpdateModelAliasRequest {
             || self.supports_tools.is_some()
             || self.max_context_tokens.is_some()
             || self.max_output_tokens.is_some()
+            || self.thinking_enabled.is_some()
+            || self.reasoning_effort.is_some()
     }
 }
 

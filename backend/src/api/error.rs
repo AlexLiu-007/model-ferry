@@ -88,6 +88,14 @@ impl ApiError {
         )
     }
 
+    pub fn model_alias_name_immutable() -> Self {
+        Self::new(
+            StatusCode::BAD_REQUEST,
+            "model_alias_name_immutable",
+            "模型别名创建后不可修改，请重新创建",
+        )
+    }
+
     pub fn conflict() -> Self {
         Self::new(StatusCode::CONFLICT, "conflict", "conflict")
     }

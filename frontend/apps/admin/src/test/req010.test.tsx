@@ -54,13 +54,17 @@ const defaultCapabilities: Pick<
   | 'supports_tools'
   | 'max_context_tokens'
   | 'max_output_tokens'
+  | 'thinking_enabled'
+  | 'reasoning_effort'
 > = {
   input_modalities: ['text'],
   output_modalities: ['text'],
   supports_structured_output: false,
   supports_tools: false,
   max_context_tokens: null,
-  max_output_tokens: null
+  max_output_tokens: null,
+  thinking_enabled: true,
+  reasoning_effort: 'high'
 };
 
 const aliasGpt: ModelAliasSummary = {
@@ -73,6 +77,9 @@ const aliasGpt: ModelAliasSummary = {
   status: 'active',
   target_count: 1,
   is_listed: true,
+  active_version_id: 'ver-1',
+  active_version: 'v1',
+  version_count: 1,
   ...defaultCapabilities,
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
@@ -88,6 +95,9 @@ const aliasQwen: ModelAliasSummary = {
   status: 'active',
   target_count: 0,
   is_listed: false,
+  active_version_id: 'ver-2',
+  active_version: 'v1',
+  version_count: 1,
   ...defaultCapabilities,
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
@@ -115,6 +125,8 @@ const channel: ChannelSummary = {
 const gptTarget: RouteTargetSummary = {
   id: 'target-1',
   alias_id: 'alias-1',
+  version_id: 'ver-1',
+  version: 'v1',
   channel_id: 'channel-1',
   channel_name: 'openai-main',
   provider_code: 'openai',
@@ -133,6 +145,9 @@ const price: ModelPriceSummary = {
   id: 'price-1',
   alias_id: 'alias-1',
   alias_name: 'gpt-4o',
+  version_id: 'ver-1',
+  version: 'v1',
+  is_active_version: true,
   currency: 'USD',
   tier_scheme: { levels: [] },
   schedule_id: null,
@@ -192,6 +207,35 @@ const handleFetch = async (
       page_size: 20
     });
   }
+  if (
+    url.startsWith('/api/admin/v1/models/') &&
+    url.endsWith('/versions') &&
+    method === 'GET'
+  ) {
+    const aliasIdForVersions = url
+      .replace('/api/admin/v1/models/', '')
+      .replace('/versions', '');
+    return jsonResponse({
+      items: [
+        {
+          id: aliasIdForVersions === 'alias-2' ? 'ver-2' : 'ver-1',
+          alias_id: aliasIdForVersions,
+          version: 'v1',
+          description: '',
+          status: 'active',
+          activated_at: '2026-12-25T01:00:00Z',
+          route_count: aliasIdForVersions === 'alias-1' ? 1 : 0,
+          price_summary: {
+            has_price: aliasIdForVersions === 'alias-1',
+            currency: aliasIdForVersions === 'alias-1' ? 'USD' : null,
+            item_count: aliasIdForVersions === 'alias-1' ? 1 : 0
+          },
+          created_at: '2026-12-25T01:00:00Z',
+          updated_at: '2026-12-25T01:00:00Z'
+        }
+      ]
+    });
+  }
   if (url === '/api/admin/v1/models/alias-1/targets' && method === 'GET') {
     return jsonResponse({ items: [gptTarget] });
   }
@@ -211,6 +255,9 @@ const handleFetch = async (
           id: 'target-1',
           alias_id: 'alias-1',
           alias_name: 'gpt-4o',
+          version_id: 'ver-1',
+          version: 'v1',
+          is_active_version: true,
           channel_id: 'channel-1',
           channel_name: 'openai-main',
           channel_base_url: 'https://api.openai.com',
@@ -334,11 +381,13 @@ it('模型别名表单拦截必填与非法字符', async () => {
   });
   fireEvent.click(screen.getByRole('button', { name: /^创\s*建$/ }));
   expect(
-    await screen.findByText('模型别名仅支持字母、数字与 . _ : / - 字符')
+    await screen.findByText(
+      '模型别名仅支持字母、数字与 . _ / - 字符（最多 64 个字符，以字母或数字开头）'
+    )
   ).toBeInTheDocument();
 }, 60000);
 
-it('价格配置抽屉拦截负值并展示微单位辅助文案', async () => {
+it('价格配置抽屉展示元单位辅助文案并校验金额格式', async () => {
   vi.stubGlobal('fetch', vi.fn((input, init) => handleFetch(input, init)));
   window.localStorage.setItem('mf_admin_token', 'admin-token');
 
@@ -353,17 +402,20 @@ it('价格配置抽屉拦截负值并展示微单位辅助文案', async () => {
   const saleInput = await drawer.findByLabelText('售价 default 1');
   expect(
     drawer.getByText(
-      '价格统一以定价币种 micro 整数输入（1 单位 = 1,000,000 micro，按 per_units 计价）'
+      '价格以定价币种元为单位输入（最多 6 位小数，1 元 = 1,000,000 micro，按 per_units 计价）'
     )
   ).toBeInTheDocument();
+  expect(drawer.getByText('售价（default）· 元')).toBeInTheDocument();
+  expect(drawer.getByText('成本（default）· 元')).toBeInTheDocument();
+  expect(saleInput).toHaveValue('2.5');
   expect(drawer.getByRole('combobox', { name: '币种' })).toBeInTheDocument();
-  fireEvent.change(saleInput, { target: { value: '-5' } });
+  fireEvent.change(saleInput, { target: { value: '0.1234567' } });
   fireEvent.click(
     drawer.getByRole('button', { name: /^保\s*存\s*修\s*改$/ })
   );
   expect(
     await drawer.findByText(
-      '第 1 行售价：金额需为 0 到 1000000000000000 之间的整数（micro）'
+      '第 1 行售价：金额需为 0 到 1000000000 元之间（最多 6 位小数）'
     )
   ).toBeInTheDocument();
 }, 60000);

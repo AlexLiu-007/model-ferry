@@ -34,12 +34,17 @@ const alias: ModelAliasSummary = {
   status: 'active',
   target_count: 1,
   is_listed: true,
+  active_version_id: 'ver-1',
+  active_version: 'v1',
+  version_count: 1,
   input_modalities: ['text'],
   output_modalities: ['text'],
   supports_structured_output: false,
   supports_tools: false,
   max_context_tokens: null,
   max_output_tokens: null,
+  thinking_enabled: true,
+  reasoning_effort: 'high',
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -48,11 +53,14 @@ const price: ModelPriceSummary = {
   id: 'price-1',
   alias_id: 'alias-1',
   alias_name: 'gpt-4o',
+  version_id: 'ver-1',
+  version: 'v1',
+  is_active_version: true,
   currency: 'USD',
   tier_scheme: {
     levels: [
-      { key: 'base', when: { context: '<=272000' } },
-      { key: 'long', when: {} }
+      { key: 'long-context', when: { context: '>272000' } },
+      { key: 'short-context', when: {} }
     ]
   },
   schedule_id: 'sched-1',
@@ -74,8 +82,8 @@ const price: ModelPriceSummary = {
       id: 'item-1',
       item_code: 'text_input',
       per_units: 1000000,
-      prices: { base: 1500000, long: 3000000 },
-      cost_prices: { base: 1000000, long: 2000000 },
+      prices: { 'long-context': 3000000, 'short-context': 1500000 },
+      cost_prices: { 'long-context': 2000000, 'short-context': 1000000 },
       cost_mode: 'computed',
       cost_mapping: {},
       status: 'active'
@@ -103,14 +111,14 @@ const previewResponse: BillingPreviewResponse = {
     cost_cny_micro: 7000000,
     margin_cny_micro: 14420000,
     flags: ['estimated'],
-    level_key: 'base',
+    level_key: 'short-context',
     schedule_rule_key: 'peak',
     lines: [
       {
         item_code: 'text_input',
         qty_micro: 2000000,
         unit: 'token',
-        level_key: 'base',
+        level_key: 'short-context',
         unit_price_micro: 1500000,
         per_units: 1000000,
         amount_pricing_micro: 3000000,
@@ -133,7 +141,7 @@ const previewResponse: BillingPreviewResponse = {
       }
     ]
   },
-  level_key: 'base',
+  level_key: 'short-context',
   schedule_rule_key: 'peak',
   mapping_misses: ['text_output 未命中映射 usage.completion_tokens'],
   warnings: ['未提供 response，部分维度使用默认值']
@@ -166,6 +174,24 @@ const stubApi = (options: {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? 'GET';
+      if (url === '/api/admin/v1/models/alias-1/versions' && method === 'GET') {
+        return jsonResponse({
+          items: [
+            {
+              id: 'ver-1',
+              alias_id: 'alias-1',
+              version: 'v1',
+              description: '',
+              status: 'active',
+              activated_at: '2026-12-25T01:00:00Z',
+              route_count: 1,
+              price_summary: { has_price: true, currency: 'USD', item_count: 1 },
+              created_at: '2026-12-25T01:00:00Z',
+              updated_at: '2026-12-25T01:00:00Z'
+            }
+          ]
+        });
+      }
       if (url.startsWith('/api/admin/v1/models/prices?')) {
         return jsonResponse({
           items: [price],
@@ -274,6 +300,7 @@ it('价格配置抽屉试算提交 usage 并展示明细、合计、汇率与档
   await waitFor(() => expect(previewRequests).toHaveLength(1));
   expect(previewRequests[0]).toEqual({
     alias_id: 'alias-1',
+    version_id: 'ver-1',
     usage: { prompt_tokens: 1000, completion_tokens: 500 },
     request: { stream: false },
     response: { width: 512 },
@@ -292,7 +319,7 @@ it('价格配置抽屉试算提交 usage 并展示明细、合计、汇率与档
   }
   expect(within(lineRow).getByText('token')).toBeInTheDocument();
   expect(within(lineRow).getByText('2')).toBeInTheDocument();
-  expect(within(lineRow).getByText('base')).toBeInTheDocument();
+  expect(within(lineRow).getByText('short-context')).toBeInTheDocument();
   expect(
     within(lineRow).getByText('1500000 / 1000000')
   ).toBeInTheDocument();
@@ -311,7 +338,9 @@ it('价格配置抽屉试算提交 usage 并展示明细、合计、汇率与档
   expect(
     within(dialog).getByText('市场 7 · 有效 7.14 · 加价 200 bp')
   ).toBeInTheDocument();
-  expect(within(dialog).getAllByText('base').length).toBeGreaterThanOrEqual(2);
+  expect(
+    within(dialog).getAllByText('short-context').length
+  ).toBeGreaterThanOrEqual(2);
   expect(within(dialog).getByText('peak')).toBeInTheDocument();
   expect(within(dialog).getByText('estimated（预估）')).toBeInTheDocument();
   expect(
@@ -417,7 +446,7 @@ it('/models 的 Tabs 移除计费项并保留其余配置页签', async () => {
   ).not.toBeInTheDocument();
 }, 60000);
 
-it('/settings 含计费项 Tab 且 /billing-items 路由不存在', async () => {
+it('/settings 无计费项 Tab 且 /billing-items 为独立页面', async () => {
   window.localStorage.setItem('mf_admin_token', 'token-req036');
   const adminUser = {
     id: 'admin-1',
@@ -493,13 +522,19 @@ it('/settings 含计费项 Tab 且 /billing-items 路由不存在', async () => 
   expect(
     await screen.findByRole('heading', { name: '系统设置' })
   ).toBeInTheDocument();
-  expect(screen.getByRole('tab', { name: '计费项' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('tab', { name: '计费项' }));
-  expect(await screen.findByText('text_input')).toBeInTheDocument();
+  const tabs = await screen.findAllByRole('tab');
+  expect(tabs.map((tab) => tab.textContent)).toEqual([
+    '基础设置',
+    '供应商',
+    '汇率与计费',
+    '时段规则',
+    '配置版本'
+  ]);
+  expect(screen.queryByRole('tab', { name: '计费项' })).not.toBeInTheDocument();
   const sidebar = screen.getByRole('menu');
   expect(
-    within(sidebar).queryByRole('menuitem', { name: /计费项/ })
-  ).not.toBeInTheDocument();
+    within(sidebar).getByRole('menuitem', { name: /计费项/ })
+  ).toBeInTheDocument();
   settingsView.unmount();
 
   render(
@@ -512,5 +547,8 @@ it('/settings 含计费项 Tab 且 /billing-items 路由不存在', async () => 
       </AppProviders>
     </MemoryRouter>
   );
-  expect(await screen.findByText('404')).toBeInTheDocument();
+  expect(
+    await screen.findByRole('heading', { name: '计费项' })
+  ).toBeInTheDocument();
+  expect(await screen.findByText('text_input')).toBeInTheDocument();
 }, 60000);

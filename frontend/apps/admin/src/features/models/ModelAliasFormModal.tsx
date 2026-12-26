@@ -1,12 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
 import {
+  Col,
   Divider,
   Form,
   Input,
   InputNumber,
   Modal,
+  Row,
   Select,
   Switch,
+  Tooltip,
   Typography
 } from 'antd';
 import { useEffect } from 'react';
@@ -14,13 +17,15 @@ import { listProviders } from '../../api/providers';
 import type {
   ModelAliasStatus,
   ModelAliasSummary,
-  ModelModality
+  ModelModality,
+  ReasoningEffort
 } from '../../api/models';
 import {
   DEFAULT_CAPABILITIES,
   MAX_TOKEN_LIMIT,
   MODALITY_OPTIONS,
-  MODEL_NAME_PATTERN,
+  MODEL_ALIAS_NAME_PATTERN,
+  REASONING_EFFORT_OPTIONS,
   STATUS_OPTIONS
 } from './constants';
 
@@ -35,6 +40,8 @@ export interface ModelAliasFormValues {
   supports_tools: boolean;
   max_context_tokens: number | null;
   max_output_tokens: number | null;
+  thinking_enabled: boolean;
+  reasoning_effort: ReasoningEffort;
 }
 
 interface ModelAliasFormModalProps {
@@ -83,14 +90,21 @@ export function ModelAliasFormModal({
         record?.output_modalities ?? DEFAULT_CAPABILITIES.output_modalities,
       supports_structured_output: record?.supports_structured_output ?? false,
       supports_tools: record?.supports_tools ?? false,
-      max_context_tokens: record?.max_context_tokens ?? null,
-      max_output_tokens: record?.max_output_tokens ?? null
+      max_context_tokens:
+        record?.max_context_tokens ?? DEFAULT_CAPABILITIES.max_context_tokens,
+      max_output_tokens:
+        record?.max_output_tokens ?? DEFAULT_CAPABILITIES.max_output_tokens,
+      thinking_enabled:
+        record?.thinking_enabled ?? DEFAULT_CAPABILITIES.thinking_enabled,
+      reasoning_effort:
+        record?.reasoning_effort ?? DEFAULT_CAPABILITIES.reasoning_effort
     });
   }, [form, open, record]);
 
   return (
     <Modal
       open={open}
+      width={760}
       title={isEdit ? '编辑模型别名' : '新建模型别名'}
       okText={isEdit ? '保存修改' : '创建'}
       cancelText="取消"
@@ -118,12 +132,20 @@ export function ModelAliasFormModal({
           supports_structured_output:
             record?.supports_structured_output ?? false,
           supports_tools: record?.supports_tools ?? false,
-          max_context_tokens: record?.max_context_tokens ?? null,
-          max_output_tokens: record?.max_output_tokens ?? null
+          max_context_tokens:
+            record?.max_context_tokens ??
+            DEFAULT_CAPABILITIES.max_context_tokens,
+          max_output_tokens:
+            record?.max_output_tokens ?? DEFAULT_CAPABILITIES.max_output_tokens,
+          thinking_enabled:
+            record?.thinking_enabled ?? DEFAULT_CAPABILITIES.thinking_enabled,
+          reasoning_effort:
+            record?.reasoning_effort ?? DEFAULT_CAPABILITIES.reasoning_effort
         }}
         onFinish={(values) => {
           void onSubmit({
             ...values,
+            name: values.name.trim().toLowerCase(),
             input_modalities: values.input_modalities ?? ['text'],
             output_modalities: values.output_modalities ?? ['text'],
             supports_structured_output: Boolean(
@@ -131,27 +153,53 @@ export function ModelAliasFormModal({
             ),
             supports_tools: Boolean(values.supports_tools),
             max_context_tokens: values.max_context_tokens ?? null,
-            max_output_tokens: values.max_output_tokens ?? null
+            max_output_tokens: values.max_output_tokens ?? null,
+            thinking_enabled: values.thinking_enabled ?? true,
+            reasoning_effort: values.reasoning_effort ?? 'high'
           });
         }}
       >
         <Form.Item
-          label="模型别名"
+          label={
+            isEdit ? (
+              <Tooltip title="创建后不可修改">
+                <span>模型别名</span>
+              </Tooltip>
+            ) : (
+              '模型别名'
+            )
+          }
           name="name"
-          rules={[
-            { required: true, whitespace: true, message: '请输入模型别名' },
-            { max: 128, message: '模型别名不能超过 128 个字符' },
-            {
-              pattern: MODEL_NAME_PATTERN,
-              message: '模型别名仅支持字母、数字与 . _ : / - 字符'
-            }
-          ]}
+          extra={
+            isEdit ? (
+              '创建后不可修改'
+            ) : (
+              <Typography.Text type="danger">
+                模型别名创建后不可修改，请仔细填写（自动转为小写）
+              </Typography.Text>
+            )
+          }
+          rules={
+            isEdit
+              ? []
+              : [
+                  { required: true, whitespace: true, message: '请输入模型别名' },
+                  { max: 64, message: '模型别名不能超过 64 个字符' },
+                  {
+                    pattern: MODEL_ALIAS_NAME_PATTERN,
+                    message:
+                      '模型别名仅支持字母、数字与 . _ / - 字符（最多 64 个字符，以字母或数字开头）'
+                  }
+                ]
+          }
         >
           <Input
-            maxLength={128}
+            maxLength={64}
             autoComplete="off"
+            disabled={isEdit}
+            title={isEdit ? '创建后不可修改' : undefined}
             aria-label="模型别名"
-            placeholder="如 gpt-4o"
+            placeholder="如 gpt-4o（自动转为小写）"
           />
         </Form.Item>
         <Form.Item
@@ -168,156 +216,220 @@ export function ModelAliasFormModal({
             placeholder="选择供应商"
           />
         </Form.Item>
-        <Form.Item
-          label="描述"
-          name="description"
-          rules={[{ max: 500, message: '描述不能超过 500 个字符' }]}
-        >
-          <Input.TextArea maxLength={500} rows={3} aria-label="模型描述" />
-        </Form.Item>
         <Form.Item label="状态" name="status" rules={[{ required: true }]}>
           <Select options={STATUS_OPTIONS} aria-label="模型别名状态" />
         </Form.Item>
         <Divider orientation="left" plain>
           模型能力
         </Divider>
+        <Row gutter={16}>
+          <Col span={12}>
+            <Form.Item
+              label="输入模态"
+              name="input_modalities"
+              extra="可多选，至少选择一种；默认文本"
+              rules={[
+                {
+                  validator: (_, value: ModelModality[] | undefined) =>
+                    (value ?? []).length > 0
+                      ? Promise.resolve()
+                      : Promise.reject(new Error('请至少选择一种输入模态'))
+                }
+              ]}
+            >
+              <Select
+                mode="multiple"
+                options={MODALITY_OPTIONS}
+                aria-label="输入模态"
+                placeholder="选择输入模态"
+              />
+            </Form.Item>
+          </Col>
+          <Col span={12}>
+            <Form.Item
+              label="输出模态"
+              name="output_modalities"
+              extra="可多选，至少选择一种；默认文本"
+              rules={[
+                {
+                  validator: (_, value: ModelModality[] | undefined) =>
+                    (value ?? []).length > 0
+                      ? Promise.resolve()
+                      : Promise.reject(new Error('请至少选择一种输出模态'))
+                }
+              ]}
+            >
+              <Select
+                mode="multiple"
+                options={MODALITY_OPTIONS}
+                aria-label="输出模态"
+                placeholder="选择输出模态"
+              />
+            </Form.Item>
+          </Col>
+        </Row>
+        <Row gutter={16}>
+          <Col span={12}>
+            <Form.Item
+              label="支持结构化输出"
+              name="supports_structured_output"
+              valuePropName="checked"
+            >
+              <Switch aria-label="支持结构化输出" />
+            </Form.Item>
+          </Col>
+          <Col span={12}>
+            <Form.Item
+              label="支持工具"
+              name="supports_tools"
+              valuePropName="checked"
+            >
+              <Switch aria-label="支持工具" />
+            </Form.Item>
+          </Col>
+        </Row>
+        <Row gutter={16}>
+          <Col span={12}>
+            <Form.Item
+              label="最大上下文 tokens"
+              name="max_context_tokens"
+              extra={`可选正整数，1 ~ ${MAX_TOKEN_LIMIT.toLocaleString('en-US')}`}
+              rules={[
+                {
+                  validator: (_, value: number | null | undefined) => {
+                    if (value === null || value === undefined) {
+                      return Promise.resolve();
+                    }
+                    if (
+                      !Number.isInteger(value) ||
+                      value <= 0 ||
+                      value > MAX_TOKEN_LIMIT
+                    ) {
+                      return Promise.reject(
+                        new Error(
+                          `最大上下文需为 1 ~ ${MAX_TOKEN_LIMIT.toLocaleString('en-US')} 的正整数`
+                        )
+                      );
+                    }
+                    return Promise.resolve();
+                  }
+                }
+              ]}
+            >
+              <InputNumber
+                style={{ width: '100%' }}
+                precision={0}
+                min={1}
+                max={MAX_TOKEN_LIMIT}
+                aria-label="最大上下文 tokens"
+                placeholder="如 128000，可留空"
+              />
+            </Form.Item>
+          </Col>
+          <Col span={12}>
+            <Form.Item
+              label="最大输出 tokens"
+              name="max_output_tokens"
+              dependencies={['max_context_tokens']}
+              extra={`可选正整数，1 ~ ${MAX_TOKEN_LIMIT.toLocaleString('en-US')}，且不超过最大上下文`}
+              rules={[
+                ({ getFieldValue }) => ({
+                  validator: (_, value: number | null | undefined) => {
+                    if (value === null || value === undefined) {
+                      return Promise.resolve();
+                    }
+                    if (
+                      !Number.isInteger(value) ||
+                      value <= 0 ||
+                      value > MAX_TOKEN_LIMIT
+                    ) {
+                      return Promise.reject(
+                        new Error(
+                          `最大输出需为 1 ~ ${MAX_TOKEN_LIMIT.toLocaleString('en-US')} 的正整数`
+                        )
+                      );
+                    }
+                    const context = getFieldValue('max_context_tokens') as
+                      | number
+                      | null
+                      | undefined;
+                    if (
+                      context !== null &&
+                      context !== undefined &&
+                      value > context
+                    ) {
+                      return Promise.reject(
+                        new Error('最大输出 tokens 不能大于最大上下文 tokens')
+                      );
+                    }
+                    return Promise.resolve();
+                  }
+                })
+              ]}
+            >
+              <InputNumber
+                style={{ width: '100%' }}
+                precision={0}
+                min={1}
+                max={MAX_TOKEN_LIMIT}
+                aria-label="最大输出 tokens"
+                placeholder="如 8192，可留空"
+              />
+            </Form.Item>
+          </Col>
+        </Row>
+        <Divider orientation="left" plain>
+          思考模式
+        </Divider>
         <Form.Item
-          label="输入模态"
-          name="input_modalities"
-          extra="可多选，至少选择一种；默认文本"
-          rules={[
-            {
-              validator: (_, value: ModelModality[] | undefined) =>
-                (value ?? []).length > 0
-                  ? Promise.resolve()
-                  : Promise.reject(new Error('请至少选择一种输入模态'))
-            }
-          ]}
+          noStyle
+          shouldUpdate={(prev, current) =>
+            prev.thinking_enabled !== current.thinking_enabled
+          }
         >
-          <Select
-            mode="multiple"
-            options={MODALITY_OPTIONS}
-            aria-label="输入模态"
-            placeholder="选择输入模态"
-          />
+          {({ getFieldValue }) => {
+            const thinkingEnabled =
+              (getFieldValue('thinking_enabled') as boolean | undefined) ??
+              true;
+            return (
+              <Row gutter={16}>
+                <Col span={12}>
+                  <Form.Item
+                    label="思考模式"
+                    name="thinking_enabled"
+                    valuePropName="checked"
+                    extra={
+                      thinkingEnabled
+                        ? '开启后按推理强度控制思考深度'
+                        : '关闭后不启用推理'
+                    }
+                  >
+                    <Switch aria-label="思考模式" />
+                  </Form.Item>
+                </Col>
+                <Col span={12}>
+                  <Form.Item
+                    label="推理强度"
+                    name="reasoning_effort"
+                    extra="请求 effort 映射：minimal→low、low→low、medium→high、high→high、xhigh→high、max→max、ultra→max；请求未传 effort 时使用此配置"
+                  >
+                    <Select
+                      aria-label="推理强度"
+                      disabled={!thinkingEnabled}
+                      options={REASONING_EFFORT_OPTIONS}
+                    />
+                  </Form.Item>
+                </Col>
+              </Row>
+            );
+          }}
         </Form.Item>
         <Form.Item
-          label="输出模态"
-          name="output_modalities"
-          extra="可多选，至少选择一种；默认文本"
-          rules={[
-            {
-              validator: (_, value: ModelModality[] | undefined) =>
-                (value ?? []).length > 0
-                  ? Promise.resolve()
-                  : Promise.reject(new Error('请至少选择一种输出模态'))
-            }
-          ]}
+          label="描述"
+          name="description"
+          rules={[{ max: 500, message: '描述不能超过 500 个字符' }]}
         >
-          <Select
-            mode="multiple"
-            options={MODALITY_OPTIONS}
-            aria-label="输出模态"
-            placeholder="选择输出模态"
-          />
-        </Form.Item>
-        <Form.Item
-          label="支持结构化输出"
-          name="supports_structured_output"
-          valuePropName="checked"
-        >
-          <Switch aria-label="支持结构化输出" />
-        </Form.Item>
-        <Form.Item
-          label="支持工具"
-          name="supports_tools"
-          valuePropName="checked"
-        >
-          <Switch aria-label="支持工具" />
-        </Form.Item>
-        <Form.Item
-          label="最大上下文 tokens"
-          name="max_context_tokens"
-          extra={`可选正整数，1 ~ ${MAX_TOKEN_LIMIT.toLocaleString('en-US')}`}
-          rules={[
-            {
-              validator: (_, value: number | null | undefined) => {
-                if (value === null || value === undefined) {
-                  return Promise.resolve();
-                }
-                if (
-                  !Number.isInteger(value) ||
-                  value <= 0 ||
-                  value > MAX_TOKEN_LIMIT
-                ) {
-                  return Promise.reject(
-                    new Error(
-                      `最大上下文需为 1 ~ ${MAX_TOKEN_LIMIT.toLocaleString('en-US')} 的正整数`
-                    )
-                  );
-                }
-                return Promise.resolve();
-              }
-            }
-          ]}
-        >
-          <InputNumber
-            style={{ width: '100%' }}
-            precision={0}
-            min={1}
-            max={MAX_TOKEN_LIMIT}
-            aria-label="最大上下文 tokens"
-            placeholder="如 128000，可留空"
-          />
-        </Form.Item>
-        <Form.Item
-          label="最大输出 tokens"
-          name="max_output_tokens"
-          dependencies={['max_context_tokens']}
-          extra={`可选正整数，1 ~ ${MAX_TOKEN_LIMIT.toLocaleString('en-US')}，且不超过最大上下文`}
-          rules={[
-            ({ getFieldValue }) => ({
-              validator: (_, value: number | null | undefined) => {
-                if (value === null || value === undefined) {
-                  return Promise.resolve();
-                }
-                if (
-                  !Number.isInteger(value) ||
-                  value <= 0 ||
-                  value > MAX_TOKEN_LIMIT
-                ) {
-                  return Promise.reject(
-                    new Error(
-                      `最大输出需为 1 ~ ${MAX_TOKEN_LIMIT.toLocaleString('en-US')} 的正整数`
-                    )
-                  );
-                }
-                const context = getFieldValue('max_context_tokens') as
-                  | number
-                  | null
-                  | undefined;
-                if (
-                  context !== null &&
-                  context !== undefined &&
-                  value > context
-                ) {
-                  return Promise.reject(
-                    new Error('最大输出 tokens 不能大于最大上下文 tokens')
-                  );
-                }
-                return Promise.resolve();
-              }
-            })
-          ]}
-        >
-          <InputNumber
-            style={{ width: '100%' }}
-            precision={0}
-            min={1}
-            max={MAX_TOKEN_LIMIT}
-            aria-label="最大输出 tokens"
-            placeholder="如 8192，可留空"
-          />
+          <Input.TextArea maxLength={500} rows={3} aria-label="模型描述" />
         </Form.Item>
         <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
           能力用于列表摘要与门户模型广场展示。

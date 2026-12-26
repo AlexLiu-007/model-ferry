@@ -7,6 +7,8 @@ export type RouteTargetTransform = 'passthrough' | 'canonical';
 export interface RouteTargetSummary {
   id: string;
   alias_id: string;
+  version_id: string;
+  version: string;
   channel_id: string;
   channel_name: string;
   provider_code: string;
@@ -29,6 +31,9 @@ export interface RouteTargetListItem {
   id: string;
   alias_id: string;
   alias_name: string;
+  version_id: string;
+  version: string;
+  is_active_version: boolean;
   channel_id: string;
   channel_name: string;
   channel_base_url: string;
@@ -51,6 +56,7 @@ export interface RouteTargetGlobalListResponse {
 
 export interface RouteTargetGlobalListParams {
   aliasId?: string;
+  versionId?: string;
   channelId?: string;
   keyword?: string;
   page: number;
@@ -58,6 +64,7 @@ export interface RouteTargetGlobalListParams {
 }
 
 export interface CreateRouteTargetInput {
+  version_id?: string;
   channel_id: string;
   upstream_model: string;
   priority?: number;
@@ -86,12 +93,20 @@ const targetPath = (aliasId: string, targetId: string): string =>
 export const ROUTE_TARGETS_GLOBAL_PATH = '/api/admin/v1/route-targets';
 
 export const listRouteTargets = (
-  aliasId: string
-): Promise<RouteTargetListResponse> =>
-  httpClient.request<RouteTargetListResponse>(targetsPath(aliasId));
+  aliasId: string,
+  versionId?: string
+): Promise<RouteTargetListResponse> => {
+  const query = versionId
+    ? `?${new URLSearchParams({ version_id: versionId }).toString()}`
+    : '';
+  return httpClient.request<RouteTargetListResponse>(
+    `${targetsPath(aliasId)}${query}`
+  );
+};
 
 export const listRouteTargetsGlobal = ({
   aliasId,
+  versionId,
   channelId,
   keyword,
   page,
@@ -103,6 +118,9 @@ export const listRouteTargetsGlobal = ({
   });
   if (aliasId) {
     query.set('alias_id', aliasId);
+  }
+  if (versionId) {
+    query.set('version_id', versionId);
   }
   if (channelId) {
     query.set('channel_id', channelId);

@@ -13,6 +13,9 @@ pub struct ModelAliasSummary {
     pub provider_name: String,
     pub description: String,
     pub status: String,
+    pub active_version_id: Option<Uuid>,
+    pub active_version: Option<String>,
+    pub version_count: i64,
     pub target_count: i64,
     pub is_listed: bool,
     pub input_modalities: Vec<String>,
@@ -21,6 +24,8 @@ pub struct ModelAliasSummary {
     pub supports_tools: bool,
     pub max_context_tokens: Option<i32>,
     pub max_output_tokens: Option<i32>,
+    pub thinking_enabled: bool,
+    pub reasoning_effort: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -37,6 +42,8 @@ pub struct PortalModelSummary {
     pub supports_tools: bool,
     pub max_context_tokens: Option<i32>,
     pub max_output_tokens: Option<i32>,
+    pub thinking_enabled: bool,
+    pub reasoning_effort: String,
 }
 
 pub struct NewModelAlias<'a> {
@@ -51,10 +58,11 @@ pub struct NewModelAlias<'a> {
     pub supports_tools: bool,
     pub max_context_tokens: Option<i32>,
     pub max_output_tokens: Option<i32>,
+    pub thinking_enabled: bool,
+    pub reasoning_effort: &'a str,
 }
 
 pub struct ModelAliasUpdate<'a> {
-    pub name: Option<&'a str>,
     pub provider_id: Option<Uuid>,
     pub owned_by: Option<&'a str>,
     pub description: Option<&'a str>,
@@ -65,17 +73,23 @@ pub struct ModelAliasUpdate<'a> {
     pub supports_tools: Option<bool>,
     pub max_context_tokens: Option<Option<i32>>,
     pub max_output_tokens: Option<Option<i32>>,
+    pub thinking_enabled: Option<bool>,
+    pub reasoning_effort: Option<&'a str>,
 }
 
 const SUMMARY_COLUMNS: &str = "a.id, a.name, a.owned_by, a.provider_id, \
      COALESCE(p.name, '') AS provider_name, a.description, a.status, \
      a.input_modalities, a.output_modalities, a.supports_structured_output, a.supports_tools, \
-     a.max_context_tokens, a.max_output_tokens, \
-     (SELECT count(*) FROM route_targets t WHERE t.alias_id = a.id) AS target_count, \
-     EXISTS (SELECT 1 FROM route_targets t WHERE t.alias_id = a.id) AS is_listed, \
+     a.max_context_tokens, a.max_output_tokens, a.thinking_enabled, a.reasoning_effort, \
+     v.id AS active_version_id, v.version AS active_version, \
+     (SELECT count(*) FROM model_versions mv WHERE mv.alias_id = a.id) AS version_count, \
+     COALESCE((SELECT count(*) FROM route_targets t WHERE t.version_id = v.id), 0) AS target_count, \
+     (v.id IS NOT NULL AND EXISTS (SELECT 1 FROM route_targets t WHERE t.version_id = v.id)) AS is_listed, \
      a.created_at, a.updated_at";
 
-const SUMMARY_FROM: &str = "FROM model_aliases a LEFT JOIN providers p ON p.id = a.provider_id";
+const SUMMARY_FROM: &str = "FROM model_aliases a \
+     LEFT JOIN providers p ON p.id = a.provider_id \
+     LEFT JOIN model_versions v ON v.alias_id = a.id AND v.status = 'active'";
 
 pub async fn count_model_aliases(
     connection: &mut PgConnection,
@@ -122,16 +136,20 @@ pub async fn list_model_aliases(
 pub async fn list_active_portal_models(
     connection: &mut PgConnection,
 ) -> Result<Vec<PortalModelSummary>, sqlx::Error> {
-    // REQ-045 上架派生：status=active 且存在路由目标；REQ-042 合并后改为按 active 版本存在路由目标
-    // （EXISTS (SELECT 1 FROM route_targets rt WHERE rt.alias_id = a.id AND rt.version_id = active_version.id)）。
+    // REQ-042 上架派生：status=active 且 active 版本存在路由目标；无 active 版本或 active 版本无路由则不可见。
     sqlx::query_as::<_, PortalModelSummary>(
         "SELECT a.id, a.name, COALESCE(p.name, a.owned_by) AS owned_by, a.description, \
                 a.input_modalities, a.output_modalities, a.supports_structured_output, \
-                a.supports_tools, a.max_context_tokens, a.max_output_tokens \
+                a.supports_tools, a.max_context_tokens, a.max_output_tokens, \
+                a.thinking_enabled, a.reasoning_effort \
          FROM model_aliases a \
          LEFT JOIN providers p ON p.id = a.provider_id \
          WHERE a.status = 'active' \
-           AND EXISTS (SELECT 1 FROM route_targets rt WHERE rt.alias_id = a.id) \
+           AND EXISTS ( \
+               SELECT 1 FROM route_targets rt \
+               JOIN model_versions v ON v.id = rt.version_id \
+               WHERE v.alias_id = a.id AND v.status = 'active' \
+           ) \
          ORDER BY a.name ASC, a.id ASC",
     )
     .fetch_all(connection)
@@ -188,12 +206,12 @@ pub async fn name_exists_for_other_alias(
 pub async fn insert_model_alias(
     connection: &mut PgConnection,
     alias: &NewModelAlias<'_>,
-) -> Result<ModelAliasSummary, sqlx::Error> {
-    let id: Uuid = sqlx::query_scalar(
+) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar(
         "INSERT INTO model_aliases (name, provider_id, owned_by, description, status, \
             input_modalities, output_modalities, supports_structured_output, supports_tools, \
-            max_context_tokens, max_output_tokens) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
+            max_context_tokens, max_output_tokens, thinking_enabled, reasoning_effort) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id",
     )
     .bind(alias.name)
     .bind(alias.provider_id)
@@ -206,11 +224,10 @@ pub async fn insert_model_alias(
     .bind(alias.supports_tools)
     .bind(alias.max_context_tokens)
     .bind(alias.max_output_tokens)
+    .bind(alias.thinking_enabled)
+    .bind(alias.reasoning_effort)
     .fetch_one(&mut *connection)
-    .await?;
-    find_model_alias(connection, id)
-        .await?
-        .ok_or(sqlx::Error::RowNotFound)
+    .await
 }
 
 pub async fn update_model_alias(
@@ -220,22 +237,22 @@ pub async fn update_model_alias(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE model_aliases SET \
-            name = COALESCE($2, name), \
-            provider_id = CASE WHEN $3 THEN $4 ELSE provider_id END, \
-            owned_by = CASE WHEN $5 THEN $6 ELSE owned_by END, \
-            description = COALESCE($7, description), \
-            status = COALESCE($8, status), \
-            input_modalities = COALESCE($9, input_modalities), \
-            output_modalities = COALESCE($10, output_modalities), \
-            supports_structured_output = COALESCE($11, supports_structured_output), \
-            supports_tools = COALESCE($12, supports_tools), \
-            max_context_tokens = CASE WHEN $13 THEN $14 ELSE max_context_tokens END, \
-            max_output_tokens = CASE WHEN $15 THEN $16 ELSE max_output_tokens END, \
+            provider_id = CASE WHEN $2 THEN $3 ELSE provider_id END, \
+            owned_by = CASE WHEN $4 THEN $5 ELSE owned_by END, \
+            description = COALESCE($6, description), \
+            status = COALESCE($7, status), \
+            input_modalities = COALESCE($8, input_modalities), \
+            output_modalities = COALESCE($9, output_modalities), \
+            supports_structured_output = COALESCE($10, supports_structured_output), \
+            supports_tools = COALESCE($11, supports_tools), \
+            max_context_tokens = CASE WHEN $12 THEN $13 ELSE max_context_tokens END, \
+            max_output_tokens = CASE WHEN $14 THEN $15 ELSE max_output_tokens END, \
+            thinking_enabled = COALESCE($16, thinking_enabled), \
+            reasoning_effort = COALESCE($17, reasoning_effort), \
             updated_at = now() \
          WHERE id = $1",
     )
     .bind(id)
-    .bind(update.name)
     .bind(update.provider_id.is_some())
     .bind(update.provider_id)
     .bind(update.owned_by.is_some())
@@ -250,6 +267,8 @@ pub async fn update_model_alias(
     .bind(update.max_context_tokens.flatten())
     .bind(update.max_output_tokens.is_some())
     .bind(update.max_output_tokens.flatten())
+    .bind(update.thinking_enabled)
+    .bind(update.reasoning_effort)
     .execute(connection)
     .await?;
     Ok(())

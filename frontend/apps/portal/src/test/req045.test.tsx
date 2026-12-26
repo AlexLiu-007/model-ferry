@@ -43,7 +43,9 @@ const listedModel: PortalModel = {
   supports_structured_output: true,
   supports_tools: true,
   max_context_tokens: 128000,
-  max_output_tokens: 8192
+  max_output_tokens: 8192,
+  thinking_enabled: true,
+  reasoning_effort: 'high'
 };
 
 const meAndWallet = async (url: string): Promise<Response | null> => {
@@ -147,6 +149,8 @@ it('模型广场展示已上架模型及能力信息，成员菜单含模型广�
   expect(screen.getByText('图片')).toBeInTheDocument();
   expect(screen.getByText('结构化输出：支持')).toBeInTheDocument();
   expect(screen.getByText('工具：支持')).toBeInTheDocument();
+  expect(screen.getByText('思考模式：开启')).toBeInTheDocument();
+  expect(screen.getByText('推理强度：high')).toBeInTheDocument();
   expect(screen.getByText('最大上下文：128k · 最大输出：8.2k')).toBeInTheDocument();
   const menuLabels = screen
     .getAllByRole('menuitem')

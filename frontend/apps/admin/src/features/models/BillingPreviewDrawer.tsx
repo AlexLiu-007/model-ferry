@@ -1,4 +1,4 @@
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   Alert,
   Button,
@@ -21,6 +21,7 @@ import {
   type BillingPreviewResponse,
   type PreviewBillingInput
 } from '../../api/billing';
+import { listModelVersions } from '../../api/modelVersions';
 import type { ModelPriceSummary } from '../../api/prices';
 import { describeApiError } from '../../app/feedback';
 import { formatMicroCny } from '../../utils/money';
@@ -28,6 +29,7 @@ import { PROTOCOL_OPTIONS, protocolLabel } from '../../utils/protocols';
 
 interface BillingPreviewDrawerProps {
   record: ModelPriceSummary;
+  versionId?: string;
   onClose: () => void;
 }
 
@@ -111,8 +113,12 @@ const parseJsonObject = (
 
 export function BillingPreviewDrawer({
   record,
+  versionId,
   onClose
 }: BillingPreviewDrawerProps) {
+  const [selectedVersionId, setSelectedVersionId] = useState<string | null>(
+    null
+  );
   const [usageText, setUsageText] = useState(USAGE_TEMPLATE);
   const [requestText, setRequestText] = useState('');
   const [responseText, setResponseText] = useState('');
@@ -128,6 +134,35 @@ export function BillingPreviewDrawer({
     mutationFn: (input: PreviewBillingInput) => previewBilling(input)
   });
 
+  const versionsQuery = useQuery({
+    queryKey: ['model-versions', record.alias_id],
+    queryFn: () => listModelVersions(record.alias_id)
+  });
+  const versions = versionsQuery.data?.items ?? [];
+  const activeVersion =
+    versions.find((version) => version.status === 'active') ?? null;
+  const effectiveVersionId =
+    selectedVersionId ??
+    versionId ??
+    record.version_id ??
+    activeVersion?.id ??
+    undefined;
+  const versionOptions = versions.map((version) => ({
+    label: `${version.version}（${version.status === 'active' ? '生效' : '停用'}）`,
+    value: version.id
+  }));
+  if (
+    effectiveVersionId &&
+    !versionOptions.some((option) => option.value === effectiveVersionId) &&
+    record.version_id === effectiveVersionId &&
+    record.version
+  ) {
+    versionOptions.unshift({
+      label: `${record.version}（${record.is_active_version ? '生效' : '停用'}）`,
+      value: effectiveVersionId
+    });
+  }
+
   const handlePreview = async () => {
     setFormError(null);
 
@@ -141,6 +176,9 @@ export function BillingPreviewDrawer({
       alias_id: record.alias_id,
       usage: usage.value
     };
+    if (effectiveVersionId) {
+      body.version_id = effectiveVersionId;
+    }
 
     const requestTextTrimmed = requestText.trim();
     if (requestTextTrimmed) {
@@ -314,6 +352,18 @@ export function BillingPreviewDrawer({
             disabled
             aria-label="试算模型别名"
             value={`${record.alias_name}（${record.alias_id}）`}
+          />
+        </div>
+
+        <div>
+          <Typography.Text strong>版本</Typography.Text>
+          <Select
+            style={{ width: 260, display: 'block' }}
+            aria-label="试算版本"
+            loading={versionsQuery.isLoading}
+            value={effectiveVersionId}
+            options={versionOptions}
+            onChange={(value: string) => setSelectedVersionId(value)}
           />
         </div>
 
@@ -500,6 +550,11 @@ export function BillingPreviewDrawer({
                   children: `市场 ${formatRate(fxMarket)} · 有效 ${formatRate(
                     fxEffective
                   )} · 加价 ${fxMarkup ?? '--'} bp`
+                },
+                {
+                  key: 'version',
+                  label: '版本',
+                  children: preview?.version ?? '--'
                 },
                 {
                   key: 'protocol',

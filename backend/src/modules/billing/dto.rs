@@ -17,6 +17,8 @@ pub struct FxOverride {
 #[serde(deny_unknown_fields)]
 pub struct BillingPreviewRequest {
     pub alias_id: Uuid,
+    #[serde(default)]
+    pub version_id: Option<Uuid>,
     pub usage: Value,
     #[serde(default)]
     pub request: Option<Value>,
@@ -35,6 +37,8 @@ pub struct BillingPreviewRequest {
 #[derive(Debug, Serialize)]
 pub struct BillingPreviewResponse {
     pub protocol: String,
+    pub version_id: Uuid,
+    pub version: String,
     pub charge: Charge,
     pub level_key: String,
     pub schedule_rule_key: Option<String>,

@@ -1,15 +1,33 @@
-pub const MAX_NAME_CHARS: usize = 128;
+pub const MAX_NAME_CHARS: usize = 64;
 pub const MAX_DESCRIPTION_CHARS: usize = 500;
 pub const MAX_TOKEN_LIMIT: i32 = 10_000_000;
+pub const DEFAULT_MAX_CONTEXT_TOKENS: i32 = 1_000_000;
+pub const DEFAULT_MAX_OUTPUT_TOKENS: i32 = 128_000;
+pub const DEFAULT_THINKING_ENABLED: bool = true;
+pub const DEFAULT_REASONING_EFFORT: &str = "high";
+pub const ALLOWED_REASONING_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 pub const ALLOWED_MODALITIES: [&str; 4] = ["text", "image", "audio", "video"];
 
-pub fn name_is_valid(name: &str) -> bool {
-    let trimmed = name.trim();
-    let length = trimmed.chars().count();
-    (1..=MAX_NAME_CHARS).contains(&length)
-        && trimmed.chars().all(|value| {
-            value.is_ascii_alphanumeric() || matches!(value, '.' | '_' | ':' | '/' | '-')
-        })
+/// 模型别名规范化与校验：trim → lowercase，必须匹配 `^[a-z0-9][a-z0-9._/-]{0,63}$`。
+pub fn normalize_name(name: &str) -> Option<String> {
+    let normalized = name.trim().to_ascii_lowercase();
+    let length = normalized.chars().count();
+    if !(1..=MAX_NAME_CHARS).contains(&length) {
+        return None;
+    }
+    let mut chars = normalized.chars();
+    let first = chars.next()?;
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+        return None;
+    }
+    if !chars.all(|value| {
+        value.is_ascii_lowercase()
+            || value.is_ascii_digit()
+            || matches!(value, '.' | '_' | '/' | '-')
+    }) {
+        return None;
+    }
+    Some(normalized)
 }
 
 pub fn description_is_valid(description: &str) -> bool {
@@ -43,6 +61,10 @@ pub fn token_limit_is_valid(value: i32) -> bool {
     (1..=MAX_TOKEN_LIMIT).contains(&value)
 }
 
+pub fn reasoning_effort_is_valid(value: &str) -> bool {
+    ALLOWED_REASONING_EFFORTS.contains(&value)
+}
+
 /// 两者均非空时要求 max_output_tokens <= max_context_tokens。
 pub fn token_limits_are_valid(max_context: Option<i32>, max_output: Option<i32>) -> bool {
     match (max_context, max_output) {
@@ -57,17 +79,25 @@ mod tests {
 
     #[test]
     fn model_alias_name_and_delete_guard_boundaries() {
-        assert!(name_is_valid("gpt-4o"));
-        assert!(name_is_valid("qwen-max"));
-        assert!(name_is_valid("claude-3.5-sonnet"));
-        assert!(name_is_valid("vendor/model:v1_2"));
-        assert!(name_is_valid(&"a".repeat(128)));
-        assert!(name_is_valid("  gpt-4o  "));
-        assert!(!name_is_valid(""));
-        assert!(!name_is_valid("   "));
-        assert!(!name_is_valid(&"a".repeat(129)));
-        assert!(!name_is_valid("gpt 4o"));
-        assert!(!name_is_valid("gpt\n4o"));
+        assert_eq!(normalize_name("GPT-4o"), Some("gpt-4o".to_owned()));
+        assert_eq!(normalize_name("  Qwen-Max  "), Some("qwen-max".to_owned()));
+        assert_eq!(
+            normalize_name("Claude-3.5-Sonnet"),
+            Some("claude-3.5-sonnet".to_owned())
+        );
+        assert_eq!(
+            normalize_name("vendor/V1_2"),
+            Some("vendor/v1_2".to_owned())
+        );
+        assert_eq!(normalize_name(&"A".repeat(64)), Some("a".repeat(64)));
+        assert_eq!(normalize_name(""), None);
+        assert_eq!(normalize_name("   "), None);
+        assert_eq!(normalize_name(&"a".repeat(65)), None);
+        assert_eq!(normalize_name("gpt 4o"), None);
+        assert_eq!(normalize_name("gpt\n4o"), None);
+        assert_eq!(normalize_name("-gpt"), None);
+        assert_eq!(normalize_name(".gpt"), None);
+        assert_eq!(normalize_name("vendor/model:v1"), None);
         assert!(description_is_valid(&"字".repeat(500)));
         assert!(!description_is_valid(&"字".repeat(501)));
         assert!(status_is_valid("active"));
@@ -116,5 +146,12 @@ mod tests {
         assert!(token_limits_are_valid(None, Some(1000)));
         assert!(token_limits_are_valid(Some(1000), Some(1000)));
         assert!(!token_limits_are_valid(Some(1000), Some(1001)));
+
+        for effort in ["low", "medium", "high", "xhigh", "max"] {
+            assert!(reasoning_effort_is_valid(effort), "{effort}");
+        }
+        for effort in ["minimal", "ultra", "HIGH", " high", ""] {
+            assert!(!reasoning_effort_is_valid(effort), "{effort}");
+        }
     }
 }

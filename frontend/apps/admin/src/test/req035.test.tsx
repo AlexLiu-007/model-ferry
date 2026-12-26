@@ -14,11 +14,11 @@ import type { SettingsResponse } from '../api/settings';
 import type { TenantRecord } from '../api/tenants';
 import { AppProviders, createAppQueryClient } from '../app/providers';
 import { AuthContext } from '../auth/AuthContext';
+import { BillingItemsTab } from '../features/billing/BillingItemsTab';
 import { PriceForm } from '../features/models/PriceForm';
 import { TenantFormModal } from '../features/tenants/TenantFormModal';
 import { UsageMappingsTab } from '../features/models/UsageMappingsTab';
 import { FxSettingsTab } from '../features/settings/FxSettingsTab';
-import { SettingsPage } from '../features/settings/SettingsPage';
 import { formatMicroCny, parseYuanToMicroCny } from '../utils/money';
 
 configure({ asyncUtilTimeout: 8000 });
@@ -108,12 +108,17 @@ const alias = {
   status: 'active' as const,
   target_count: 0,
   is_listed: false,
+  active_version_id: 'ver-1',
+  active_version: 'v1',
+  version_count: 1,
   input_modalities: ['text'] as ('text' | 'image' | 'audio' | 'video')[],
   output_modalities: ['text'] as ('text' | 'image' | 'audio' | 'video')[],
   supports_structured_output: false,
   supports_tools: false,
   max_context_tokens: null,
   max_output_tokens: null,
+  thinking_enabled: true,
+  reasoning_effort: 'high' as const,
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -201,11 +206,14 @@ it('micro-CNY 金额工具边界：1 元=1,000,000 micro、两位小数与上限
   expect(parseYuanToMicroCny('abc')).toBeNull();
 });
 
-it('价格新结构弹窗回显档位/时段规则/计量项并校验后提交 micro 价格', async () => {
+it('价格新结构弹窗回显档位/时段规则/计量项并校验后按元输入换算 micro 提交', async () => {
   const record: ModelPriceSummary = {
     id: 'price-1',
     alias_id: 'alias-1',
     alias_name: 'gpt-4o',
+    version_id: 'ver-1',
+    version: 'v1',
+    is_active_version: true,
     currency: 'USD',
     tier_scheme: {
       levels: [
@@ -269,7 +277,7 @@ it('价格新结构弹窗回显档位/时段规则/计量项并校验后提交 m
   );
 
   expect(await screen.findByLabelText('档位键 1')).toHaveValue('base');
-  expect(screen.getByLabelText('档位键 2')).toHaveValue('long');
+  expect(screen.getByLabelText('默认档键')).toHaveValue('long');
   expect(screen.getByLabelText('档位条件值 1-1')).toHaveValue('272000');
   expect(screen.getByRole('switch', { name: '启用时段规则' })).toBeChecked();
   expect(
@@ -279,16 +287,18 @@ it('价格新结构弹窗回显档位/时段规则/计量项并校验后提交 m
   expect(screen.queryByLabelText('时段规则键 1')).not.toBeInTheDocument();
 
   const saleBase = screen.getByLabelText('售价 base 1');
-  fireEvent.change(saleBase, { target: { value: '-5' } });
+  expect(saleBase).toHaveValue('1.5');
+  expect(screen.getByLabelText('成本 base 1')).toHaveValue('0.8');
+  fireEvent.change(saleBase, { target: { value: '0.1234567' } });
   fireEvent.click(screen.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
   expect(
     await screen.findByText(
-      '第 1 行售价：金额需为 0 到 1000000000000000 之间的整数（micro）'
+      '第 1 行售价：金额需为 0 到 1000000000 元之间（最多 6 位小数）'
     )
   ).toBeInTheDocument();
   expect(onSubmit).not.toHaveBeenCalled();
 
-  fireEvent.change(saleBase, { target: { value: '1600000' } });
+  fireEvent.change(saleBase, { target: { value: '1.6' } });
   fireEvent.click(screen.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
   await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
   expect(onSubmit.mock.calls[0][0]).toEqual({
@@ -320,6 +330,9 @@ it('价格弹窗往返保留 dimensions、多条件档位与关联时段规则',
     id: 'price-roundtrip',
     alias_id: 'alias-1',
     alias_name: 'qa-roundtrip',
+    version_id: 'ver-1',
+    version: 'v1',
+    is_active_version: true,
     currency: 'USD',
     tier_scheme: {
       dimensions: {
@@ -381,9 +394,11 @@ it('价格弹窗往返保留 dimensions、多条件档位与关联时段规则',
   );
 
   expect(await screen.findByLabelText('档位键 1')).toHaveValue('combo');
-  expect(screen.getByLabelText('档位键 2')).toHaveValue('default');
+  expect(screen.getByLabelText('默认档键')).toHaveValue('default');
   expect(screen.getByLabelText('档位条件值 1-1')).toHaveValue('1048576');
   expect(screen.getByLabelText('档位条件值 1-2')).toHaveValue('1080P');
+  expect(screen.getByLabelText('售价 combo 1')).toHaveValue('0.0001');
+  expect(screen.getByLabelText('售价 default 1')).toHaveValue('0.0002');
   expect(screen.getByRole('switch', { name: '启用时段规则' })).toBeChecked();
   expect(screen.getByTitle('工作日规则')).toBeInTheDocument();
   expect(screen.queryByLabelText('时段规则星期 1')).not.toBeInTheDocument();
@@ -411,7 +426,96 @@ it('价格弹窗往返保留 dimensions、多条件档位与关联时段规则',
   ]);
 }, 60000);
 
-it('计量项 Tab 支持新增校验、启停与删除', async () => {
+it('档位编辑器区分条件档位与默认档并提交 tier_scheme 与各档价格键', async () => {
+  const onSubmit = vi.fn().mockResolvedValue(undefined);
+  renderWithProviders(
+    <PriceForm
+      record={null}
+      alias={alias}
+      billingItems={[billingItem]}
+      schedules={[]}
+      submitting={false}
+      onSubmit={onSubmit}
+    />
+  );
+
+  expect(
+    await screen.findByText(
+      '档位按从上到下匹配，命中第一个条件即用该档价格；未命中任何条件用默认档（无条件，放最后）'
+    )
+  ).toBeInTheDocument();
+  expect(screen.getByText('默认档（无条件，最后匹配）')).toBeInTheDocument();
+  expect(screen.getByLabelText('默认档键')).toHaveValue('default');
+  expect(
+    screen.getByText('无条件（未命中条件档位时使用；不可添加条件、不可删除）')
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: /添加档位条件/ })
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: /删除档位/ })
+  ).not.toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText('默认档键'), {
+    target: { value: 'short-context' }
+  });
+  fireEvent.click(screen.getByRole('button', { name: '添加档位' }));
+  const levelKeyInput = await screen.findByLabelText('档位键 1');
+  fireEvent.change(levelKeyInput, {
+    target: { value: 'long-context' }
+  });
+  expect(
+    screen.getByRole('button', { name: '添加档位条件 1' })
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole('button', { name: '删除档位条件 1-1' })
+  ).toBeDisabled();
+  fireEvent.click(
+    screen.getByRole('button', { name: '添加档位条件 1' })
+  );
+  expect(await screen.findByLabelText('档位条件值 1-2')).toBeInTheDocument();
+  expect(
+    screen.getByRole('button', { name: '删除档位条件 1-1' })
+  ).toBeEnabled();
+  fireEvent.click(
+    screen.getByRole('button', { name: '删除档位条件 1-2' })
+  );
+  await chooseOption('档位维度 1-1', 'context');
+  await chooseOption('档位运算符 1-1', '>');
+  fireEvent.change(screen.getByLabelText('档位条件值 1-1'), {
+    target: { value: '272000' }
+  });
+
+  await chooseOption('计量项 1', 'text_input（文本输入）');
+  fireEvent.change(screen.getByLabelText('售价 long-context 1'), {
+    target: { value: '0.3' }
+  });
+  fireEvent.change(screen.getByLabelText('售价 short-context 1'), {
+    target: { value: '0.1' }
+  });
+  fireEvent.click(screen.getByRole('button', { name: /^创\s*建$/ }));
+  await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+  const payload = onSubmit.mock.calls[0][0] as {
+    tier_scheme: ModelPriceSummary['tier_scheme'];
+    items: { prices: Record<string, number>; cost_prices: Record<string, number> }[];
+  };
+  expect(payload.tier_scheme).toEqual({
+    levels: [
+      { key: 'long-context', when: { context: '>272000' } },
+      { key: 'short-context', when: {} }
+    ]
+  });
+  expect(payload.items[0].prices).toEqual({
+    'long-context': 300000,
+    'short-context': 100000
+  });
+  expect(payload.items[0].cost_prices).toEqual({
+    'long-context': 0,
+    'short-context': 0
+  });
+}, 60000);
+
+it('计费项页面支持新增校验、启停与删除', async () => {
   const postBodies: unknown[] = [];
   const patchBodies: unknown[] = [];
   const deleteUrls: string[] = [];
@@ -464,11 +568,7 @@ it('计量项 Tab 支持新增校验、启停与删除', async () => {
     })
   );
 
-  renderWithProviders(<SettingsPage />, adminUser);
-  expect(
-    await screen.findByRole('heading', { name: '系统设置' })
-  ).toBeInTheDocument();
-  fireEvent.click(await screen.findByRole('tab', { name: '计费项' }));
+  renderWithProviders(<BillingItemsTab />, adminUser);
   expect(await screen.findByText('text_input')).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: '新建计量项' }));

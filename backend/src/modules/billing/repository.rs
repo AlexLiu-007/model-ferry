@@ -4,6 +4,12 @@ use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
 #[derive(Debug, FromRow)]
+pub struct VersionRow {
+    pub id: Uuid,
+    pub version: String,
+}
+
+#[derive(Debug, FromRow)]
 pub struct PriceRow {
     pub id: Uuid,
     pub currency: String,
@@ -47,9 +53,36 @@ pub async fn find_alias_name(pool: &PgPool, alias_id: Uuid) -> Result<Option<Str
         .await
 }
 
-pub async fn find_price_for_alias(
+pub async fn find_active_version(
     pool: &PgPool,
     alias_id: Uuid,
+) -> Result<Option<VersionRow>, sqlx::Error> {
+    sqlx::query_as::<_, VersionRow>(
+        "SELECT id, version FROM model_versions \
+         WHERE alias_id = $1 AND status = 'active'",
+    )
+    .bind(alias_id)
+    .fetch_optional(pool)
+    .await
+}
+
+pub async fn find_version_by_id(
+    pool: &PgPool,
+    alias_id: Uuid,
+    version_id: Uuid,
+) -> Result<Option<VersionRow>, sqlx::Error> {
+    sqlx::query_as::<_, VersionRow>(
+        "SELECT id, version FROM model_versions WHERE alias_id = $1 AND id = $2",
+    )
+    .bind(alias_id)
+    .bind(version_id)
+    .fetch_optional(pool)
+    .await
+}
+
+pub async fn find_price_for_version(
+    pool: &PgPool,
+    version_id: Uuid,
 ) -> Result<Option<PriceRow>, sqlx::Error> {
     sqlx::query_as::<_, PriceRow>(
         "SELECT p.id, p.currency, p.tier_scheme, \
@@ -61,9 +94,9 @@ pub async fn find_price_for_alias(
                 END AS schedule \
          FROM model_prices p \
          LEFT JOIN billing_schedules s ON s.id = p.schedule_id \
-         WHERE p.alias_id = $1",
+         WHERE p.version_id = $1",
     )
-    .bind(alias_id)
+    .bind(version_id)
     .fetch_optional(pool)
     .await
 }
@@ -104,18 +137,18 @@ pub async fn list_active_mappings(
     .await
 }
 
-/// 模型别名首条路由目标声明的首个上游协议（按 priority/created_at/id 排序）；无路由返回 None。
+/// 指定版本首条路由目标声明的首个上游协议（按 priority/created_at/id 排序）；无路由返回 None。
 pub async fn first_route_protocol(
     pool: &PgPool,
-    alias_id: Uuid,
+    version_id: Uuid,
 ) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT protocols[1] FROM route_targets \
-         WHERE alias_id = $1 \
+         WHERE version_id = $1 \
          ORDER BY priority ASC, created_at ASC, id ASC \
          LIMIT 1",
     )
-    .bind(alias_id)
+    .bind(version_id)
     .fetch_optional(pool)
     .await
 }

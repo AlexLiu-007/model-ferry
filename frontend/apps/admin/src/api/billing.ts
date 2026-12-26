@@ -8,6 +8,7 @@ export interface BillingFxOverride {
 
 export interface PreviewBillingInput {
   alias_id: string;
+  version_id?: string;
   usage: Record<string, unknown>;
   request?: Record<string, unknown>;
   response?: Record<string, unknown>;
@@ -80,6 +81,8 @@ export interface BillingCharge {
 
 export interface BillingPreviewResponse {
   protocol?: string;
+  version?: string;
+  version_id?: string;
   charge: BillingCharge;
   level_key?: string;
   schedule_rule_key?: string | null;

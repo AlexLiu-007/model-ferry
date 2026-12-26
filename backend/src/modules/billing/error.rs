@@ -10,6 +10,8 @@ pub enum BillingPreviewError {
     InvalidRequest,
     #[error("model alias not found")]
     AliasNotFound,
+    #[error("model version not found")]
+    VersionNotFound,
     #[error("price book not found for alias")]
     PriceBookNotFound,
     #[error("invalid price book: {0}")]
@@ -42,6 +44,11 @@ impl BillingPreviewError {
                 StatusCode::BAD_REQUEST,
                 "alias_not_found",
                 "model alias not found",
+            ),
+            Self::VersionNotFound => ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "version_not_found",
+                "model version not found",
             ),
             Self::PriceBookNotFound => ApiError::new(
                 StatusCode::BAD_REQUEST,

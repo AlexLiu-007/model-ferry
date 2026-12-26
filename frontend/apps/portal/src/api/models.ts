@@ -2,6 +2,8 @@ import { httpClient } from './http';
 
 export type PortalModelModality = 'text' | 'image' | 'audio' | 'video';
 
+export type ReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
 export interface PortalModel {
   id: string;
   name: string;
@@ -13,6 +15,8 @@ export interface PortalModel {
   supports_tools?: boolean;
   max_context_tokens?: number | null;
   max_output_tokens?: number | null;
+  thinking_enabled: boolean;
+  reasoning_effort: ReasoningEffort;
 }
 
 export interface PortalModelListResponse {

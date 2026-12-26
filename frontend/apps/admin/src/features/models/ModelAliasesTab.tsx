@@ -30,6 +30,7 @@ import {
   type ModelAliasFormValues
 } from './ModelAliasFormModal';
 import { PriceConfigDrawer } from './PriceConfigDrawer';
+import { VersionManagerDrawer } from './VersionManagerDrawer';
 import {
   MODALITY_LABELS,
   PAGE_SIZE_OPTIONS,
@@ -49,6 +50,8 @@ function CapabilitySummary({ record }: { record: ModelAliasSummary }) {
   const hasOutput =
     record.max_output_tokens !== null &&
     record.max_output_tokens !== undefined;
+  const thinkingEnabled = record.thinking_enabled ?? true;
+  const reasoningEffort = record.reasoning_effort ?? 'high';
   return (
     <Space direction="vertical" size={2}>
       <Space size={[4, 4]} wrap>
@@ -69,6 +72,11 @@ function CapabilitySummary({ record }: { record: ModelAliasSummary }) {
         {record.supports_structured_output && (
           <Tag color="gold">结构化输出</Tag>
         )}
+        <Tag color={thinkingEnabled ? 'blue' : 'default'}>
+          {thinkingEnabled
+            ? `思考:开·${reasoningEffort}`
+            : '思考:关'}
+        </Tag>
         {!record.supports_tools && !record.supports_structured_output && (
           <Typography.Text type="secondary">无扩展能力</Typography.Text>
         )}
@@ -96,6 +104,9 @@ export function ModelAliasesTab() {
   const [pricingAlias, setPricingAlias] = useState<ModelAliasSummary | null>(
     null
   );
+  const [versionAlias, setVersionAlias] = useState<ModelAliasSummary | null>(
+    null
+  );
 
   const listQuery = useQuery({
     queryKey: ['model-aliases', page, pageSize, keyword, status],
@@ -111,7 +122,6 @@ export function ModelAliasesTab() {
       values: ModelAliasFormValues;
     }) => {
       const input = {
-        name: values.name.trim(),
         provider_id: values.provider_id,
         description: (values.description ?? '').trim(),
         status: values.status,
@@ -120,11 +130,16 @@ export function ModelAliasesTab() {
         supports_structured_output: values.supports_structured_output,
         supports_tools: values.supports_tools,
         max_context_tokens: values.max_context_tokens,
-        max_output_tokens: values.max_output_tokens
+        max_output_tokens: values.max_output_tokens,
+        thinking_enabled: values.thinking_enabled,
+        reasoning_effort: values.reasoning_effort
       };
       return record
         ? updateModelAlias(record.id, input)
-        : createModelAlias(input);
+        : createModelAlias({
+            name: values.name.trim().toLowerCase(),
+            ...input
+          });
     }
   });
 
@@ -201,6 +216,14 @@ export function ModelAliasesTab() {
       key: 'capabilities',
       render: (_, record) => <CapabilitySummary record={record} />
     },
+    {
+      title: '当前版本',
+      key: 'version',
+      render: (_, record) =>
+        record.active_version
+          ? `${record.active_version}（${record.version_count ?? 0} 个版本）`
+          : `—（${record.version_count ?? 0} 个版本）`
+    },
     { title: '路由目标数', dataIndex: 'target_count', key: 'target_count' },
     {
       title: '更新时间',
@@ -213,6 +236,13 @@ export function ModelAliasesTab() {
       key: 'actions',
       render: (_, record) => (
         <Space size="small">
+          <Button
+            type="link"
+            size="small"
+            onClick={() => setVersionAlias(record)}
+          >
+            版本管理
+          </Button>
           <Button
             type="link"
             size="small"
@@ -341,6 +371,10 @@ export function ModelAliasesTab() {
       <PriceConfigDrawer
         alias={pricingAlias}
         onClose={() => setPricingAlias(null)}
+      />
+      <VersionManagerDrawer
+        alias={versionAlias}
+        onClose={() => setVersionAlias(null)}
       />
     </div>
   );

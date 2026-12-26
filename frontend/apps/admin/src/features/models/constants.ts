@@ -1,7 +1,8 @@
 import type { GroupStatus } from '../../api/groups';
 import type {
   ModelAliasStatus,
-  ModelModality
+  ModelModality,
+  ReasoningEffort
 } from '../../api/models';
 import type { RouteTargetTransform } from '../../api/route-targets';
 
@@ -30,6 +31,8 @@ export const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 
 export const MODEL_NAME_PATTERN = /^[A-Za-z0-9._:/-]+$/;
 
+export const MODEL_ALIAS_NAME_PATTERN = /^[a-z0-9][a-z0-9._/-]{0,63}$/i;
+
 export const MODALITY_LABELS: Record<ModelModality, string> = {
   text: '文本',
   image: '图片',
@@ -47,13 +50,26 @@ export const MODALITY_OPTIONS: {
 
 export const MAX_TOKEN_LIMIT = 10_000_000;
 
+export const REASONING_EFFORT_OPTIONS: {
+  label: ReasoningEffort;
+  value: ReasoningEffort;
+}[] = [
+  { label: 'low', value: 'low' },
+  { label: 'medium', value: 'medium' },
+  { label: 'high', value: 'high' },
+  { label: 'xhigh', value: 'xhigh' },
+  { label: 'max', value: 'max' }
+];
+
 export const DEFAULT_CAPABILITIES = {
   input_modalities: ['text'] as ModelModality[],
   output_modalities: ['text'] as ModelModality[],
   supports_structured_output: false,
   supports_tools: false,
-  max_context_tokens: null as number | null,
-  max_output_tokens: null as number | null
+  max_context_tokens: 1_000_000 as number | null,
+  max_output_tokens: 128_000 as number | null,
+  thinking_enabled: true,
+  reasoning_effort: 'high' as ReasoningEffort
 };
 
 export const formatTokenCount = (
@@ -88,7 +104,7 @@ export const CURRENCY_OPTIONS = [
 ];
 
 export const PRICE_UNIT_HELPER =
-  '价格统一以定价币种 micro 整数输入（1 单位 = 1,000,000 micro，按 per_units 计价）';
+  '价格以定价币种元为单位输入（最多 6 位小数，1 元 = 1,000,000 micro，按 per_units 计价）';
 
 export const SUPPORTED_CURRENCIES = ['CNY', 'USD'] as const;
 

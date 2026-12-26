@@ -368,7 +368,7 @@ async fn migration_0030_backfill_decoupling_and_schema() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 33);
+    assert_eq!(latest_version, 34);
     drop_isolated_database(&maintenance, pool, &db_name).await;
 }
 
@@ -712,6 +712,14 @@ async fn req039_provider_channel_model_route_target_flows() {
             .fetch_one(&pool)
             .await
             .expect("legacy alias");
+    sqlx::query(
+        "INSERT INTO model_versions (alias_id, version, status, activated_at) \
+         VALUES ($1, 'v1', 'active', now())",
+    )
+    .bind(legacy_alias)
+    .execute(&pool)
+    .await
+    .expect("legacy alias v1");
     let (status, legacy_target) = send_json(
         &app,
         Method::POST,

@@ -4,6 +4,8 @@ export type ModelAliasStatus = 'active' | 'disabled';
 
 export type ModelModality = 'text' | 'image' | 'audio' | 'video';
 
+export type ReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
 export interface ModelCapabilityFields {
   input_modalities: ModelModality[];
   output_modalities: ModelModality[];
@@ -11,6 +13,8 @@ export interface ModelCapabilityFields {
   supports_tools: boolean;
   max_context_tokens: number | null;
   max_output_tokens: number | null;
+  thinking_enabled: boolean;
+  reasoning_effort: ReasoningEffort;
 }
 
 export interface ModelAliasSummary extends ModelCapabilityFields {
@@ -23,6 +27,9 @@ export interface ModelAliasSummary extends ModelCapabilityFields {
   status: ModelAliasStatus;
   target_count: number;
   is_listed: boolean;
+  active_version_id: string | null;
+  active_version: string | null;
+  version_count: number;
   created_at: string;
   updated_at: string;
 }
@@ -49,7 +56,6 @@ export interface CreateModelAliasInput extends Partial<ModelCapabilityFields> {
 }
 
 export interface UpdateModelAliasInput extends Partial<ModelCapabilityFields> {
-  name?: string;
   provider_id?: string;
   description?: string;
   status?: ModelAliasStatus;

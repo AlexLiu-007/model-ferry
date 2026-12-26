@@ -1,5 +1,6 @@
 use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
 use crate::modules::common::{is_foreign_key_violation, is_unique_violation, DomainError};
+use crate::modules::model_versions::repository as version_repository;
 use crate::modules::prices::dto::{
     CreateModelPriceRequest, ListModelPricesQuery, ModelPriceItemInput, ModelPriceListResponse,
     UpdateModelPriceRequest,
@@ -85,14 +86,24 @@ impl PricesService {
             None | Some("") => None,
             Some(raw) => Some(Uuid::parse_str(raw).map_err(|_| DomainError::InvalidRequest)?),
         };
+        let version_id = match query.version_id.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(raw) => Some(Uuid::parse_str(raw).map_err(|_| DomainError::InvalidRequest)?),
+        };
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
-        let total = repository::count_model_prices(&mut transaction, keyword.as_deref(), alias_id)
-            .await
-            .map_err(DomainError::internal)?;
+        let total = repository::count_model_prices(
+            &mut transaction,
+            keyword.as_deref(),
+            alias_id,
+            version_id,
+        )
+        .await
+        .map_err(DomainError::internal)?;
         let rows = repository::list_model_price_rows(
             &mut transaction,
             keyword.as_deref(),
             alias_id,
+            version_id,
             page_size,
             offset,
         )
@@ -158,8 +169,16 @@ impl PricesService {
         {
             return Err(DomainError::InvalidRequest);
         }
+        let version_id = version_repository::resolve_version_id(
+            &mut transaction,
+            request.alias_id,
+            request.version_id,
+        )
+        .await
+        .map_err(DomainError::internal)?
+        .ok_or(DomainError::NotFound)?;
         ensure_items_exist(&mut transaction, &items).await?;
-        if repository::price_exists_for_alias(&mut transaction, request.alias_id)
+        if repository::price_exists_for_version(&mut transaction, version_id)
             .await
             .map_err(DomainError::internal)?
         {
@@ -176,6 +195,7 @@ impl PricesService {
         let price_id = match repository::insert_model_price(
             &mut transaction,
             request.alias_id,
+            version_id,
             &currency,
             &tier_scheme,
             request.schedule_id,
@@ -204,6 +224,9 @@ impl PricesService {
             detail: json!({
                 "alias_id": created.alias_id,
                 "alias_name": &created.alias_name,
+                "version_id": created.version_id,
+                "version": &created.version,
+                "is_active_version": created.is_active_version,
                 "currency": &created.currency,
                 "item_count": created.items.len(),
                 "levels": levels,
@@ -257,6 +280,11 @@ impl PricesService {
             .await
             .map_err(DomainError::internal)?
             .ok_or(DomainError::NotFound)?;
+        if let Some(version_id) = request.version_id {
+            if version_id != current.version_id {
+                return Err(DomainError::InvalidRequest);
+            }
+        }
         if let Some(Some(schedule_id)) = request.schedule_id {
             if !repository::schedule_exists(&mut transaction, schedule_id)
                 .await
@@ -341,6 +369,9 @@ impl PricesService {
             detail: json!({
                 "alias_id": updated.alias_id,
                 "alias_name": &updated.alias_name,
+                "version_id": updated.version_id,
+                "version": &updated.version,
+                "is_active_version": updated.is_active_version,
                 "currency": &updated.currency,
                 "item_count": updated.items.len(),
                 "changed_fields": changed_fields,
@@ -387,6 +418,8 @@ impl PricesService {
             detail: json!({
                 "alias_id": current.alias_id,
                 "alias_name": &current.alias_name,
+                "version_id": current.version_id,
+                "version": &current.version,
                 "currency": &current.currency,
             }),
             request_id: Some(request_id),

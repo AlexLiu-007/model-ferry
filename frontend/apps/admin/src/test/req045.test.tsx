@@ -93,7 +93,9 @@ const defaultCapabilities = {
   supports_structured_output: false,
   supports_tools: false,
   max_context_tokens: null,
-  max_output_tokens: null
+  max_output_tokens: null,
+  thinking_enabled: false,
+  reasoning_effort: 'high' as const
 };
 
 const aliasListed: ModelAliasSummary = {
@@ -106,12 +108,17 @@ const aliasListed: ModelAliasSummary = {
   status: 'active',
   target_count: 1,
   is_listed: true,
+  active_version_id: 'ver-1',
+  active_version: 'v1',
+  version_count: 1,
   input_modalities: ['text', 'image'],
   output_modalities: ['text'],
   supports_structured_output: true,
   supports_tools: true,
   max_context_tokens: 128000,
   max_output_tokens: 8192,
+  thinking_enabled: true,
+  reasoning_effort: 'high',
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -126,6 +133,9 @@ const aliasUnlisted: ModelAliasSummary = {
   status: 'active',
   target_count: 0,
   is_listed: false,
+  active_version_id: 'ver-2',
+  active_version: 'v1',
+  version_count: 1,
   ...defaultCapabilities,
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
@@ -166,6 +176,9 @@ const baseTarget: RouteTargetListItem = {
   id: 'target-1',
   alias_id: 'alias-1',
   alias_name: 'gpt-4o',
+  version_id: 'ver-1',
+  version: 'v1',
+  is_active_version: true,
   channel_id: 'channel-1',
   channel_name: 'openai-main',
   channel_base_url: 'https://api.openai.com',
@@ -181,6 +194,8 @@ const baseTarget: RouteTargetListItem = {
 
 const previewResponse: BillingPreviewResponse = {
   protocol: 'openai_chat',
+  version: 'v1',
+  version_id: 'ver-1',
   charge: {
     alias_id: 'alias-1',
     pricing_currency: 'CNY',
@@ -234,8 +249,20 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
     within(sidebar).queryByRole('menuitem', { name: '模型与路由' })
   ).not.toBeInTheDocument();
   expect(
-    within(sidebar).queryByRole('menuitem', { name: /计费项/ })
+    within(sidebar).getByText('租户与财务')
+  ).toBeInTheDocument();
+  expect(
+    within(sidebar).queryByText('租户与计费')
   ).not.toBeInTheDocument();
+  expect(
+    within(sidebar).getByText('用量计费')
+  ).toBeInTheDocument();
+  expect(
+    within(sidebar).queryByText('用量分析')
+  ).not.toBeInTheDocument();
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /计费项/ })
+  ).toBeInTheDocument();
 
   const tabs = await screen.findAllByRole('tab');
   expect(tabs.map((tab) => tab.textContent)).toEqual([
@@ -256,6 +283,8 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
   expect(within(listedRow).getByText('图片')).toBeInTheDocument();
   expect(within(listedRow).getByText('工具')).toBeInTheDocument();
   expect(within(listedRow).getByText('结构化输出')).toBeInTheDocument();
+  expect(within(listedRow).getByText('思考:开·high')).toBeInTheDocument();
+  expect(within(unlistedRow).getByText('思考:关')).toBeInTheDocument();
   expect(
     within(listedRow).getByText('上下文 128k · 输出 8.2k')
   ).toBeInTheDocument();
@@ -344,10 +373,43 @@ it('模型能力表单回显、校验并提交默认与完整能力字段', asyn
   let dialog = within(await screen.findByRole('dialog'));
   expect(dialog.getByText('模型能力')).toBeInTheDocument();
   expect(dialog.getByText('图片')).toBeInTheDocument();
+  expect(dialog.getByLabelText('模型别名')).toBeDisabled();
+  expect(dialog.getByText('创建后不可修改')).toBeInTheDocument();
+  const modalElement = document.querySelector('.ant-modal') as HTMLElement;
+  expect(modalElement.style.width).toBe('760px');
+  const modalitiesCol = dialog.getByText('输入模态').closest('.ant-col-12');
+  expect(modalitiesCol).not.toBeNull();
   expect(
-    dialog.getByRole('switch', { name: '支持结构化输出' })
-  ).toBeChecked();
+    dialog.getByText('输出模态').closest('.ant-col-12')?.parentElement
+  ).toBe(modalitiesCol?.parentElement);
+  expect(modalitiesCol?.parentElement).toHaveClass('ant-row');
+  const switchesCol = dialog
+    .getByText('支持结构化输出')
+    .closest('.ant-col-12');
+  expect(switchesCol).not.toBeNull();
+  expect(
+    dialog.getByText('支持工具').closest('.ant-col-12')?.parentElement
+  ).toBe(switchesCol?.parentElement);
+  const tokensCol = dialog.getByText('最大上下文 tokens').closest('.ant-col-12');
+  expect(tokensCol).not.toBeNull();
+  expect(
+    dialog.getByText('最大输出 tokens').closest('.ant-col-12')?.parentElement
+  ).toBe(tokensCol?.parentElement);
+  const descriptionLabel = dialog.getByText('描述');
+  const maxOutputLabel = dialog.getByText('最大输出 tokens');
+  expect(
+    maxOutputLabel.compareDocumentPosition(descriptionLabel) &
+      Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+  expect(
+    descriptionLabel.compareDocumentPosition(
+      dialog.getByText('能力用于列表摘要与门户模型广场展示。')
+    ) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+  expect(dialog.getByRole('switch', { name: '支持结构化输出' })).toBeChecked();
   expect(dialog.getByRole('switch', { name: '支持工具' })).toBeChecked();
+  expect(dialog.getByRole('switch', { name: '思考模式' })).toBeChecked();
+  expect(dialog.getByTitle('high')).toBeInTheDocument();
   expect(dialog.getByLabelText('最大上下文 tokens')).toHaveValue('128000');
   expect(dialog.getByLabelText('最大输出 tokens')).toHaveValue('8192');
 
@@ -371,21 +433,31 @@ it('模型能力表单回显、校验并提交默认与完整能力字段', asyn
     supports_structured_output: true,
     supports_tools: true,
     max_context_tokens: 128000,
-    max_output_tokens: 4096
+    max_output_tokens: 4096,
+    thinking_enabled: true,
+    reasoning_effort: 'high'
   });
+  expect(patchBodies[0]).not.toHaveProperty('name');
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   );
 
   fireEvent.click(screen.getByRole('button', { name: '新建模型别名' }));
   dialog = within(await screen.findByRole('dialog'));
+  expect(
+    dialog.getByText('模型别名创建后不可修改，请仔细填写（自动转为小写）')
+  ).toBeInTheDocument();
   expect(dialog.getAllByText('文本').length).toBeGreaterThanOrEqual(2);
   expect(
     dialog.getByRole('switch', { name: '支持结构化输出' })
   ).not.toBeChecked();
   expect(dialog.getByRole('switch', { name: '支持工具' })).not.toBeChecked();
+  expect(dialog.getByRole('switch', { name: '思考模式' })).toBeChecked();
+  expect(dialog.getByTitle('high')).toBeInTheDocument();
+  expect(dialog.getByLabelText('最大上下文 tokens')).toHaveValue('1000000');
+  expect(dialog.getByLabelText('最大输出 tokens')).toHaveValue('128000');
   fireEvent.change(dialog.getByLabelText('模型别名'), {
-    target: { value: 'new-model' }
+    target: { value: 'New-Model' }
   });
   await chooseOption('归属方', 'OpenAI（openai）');
   fireEvent.click(dialog.getByRole('button', { name: /^创\s*建$/ }));
@@ -399,8 +471,10 @@ it('模型能力表单回显、校验并提交默认与完整能力字段', asyn
     output_modalities: ['text'],
     supports_structured_output: false,
     supports_tools: false,
-    max_context_tokens: null,
-    max_output_tokens: null
+    max_context_tokens: 1000000,
+    max_output_tokens: 128000,
+    thinking_enabled: true,
+    reasoning_effort: 'high'
   });
 }, 60000);
 
@@ -411,6 +485,9 @@ it('价格配置抽屉空态新建、币种仅 CNY/USD、保存并打开试算',
     id: 'price-1',
     alias_id: 'alias-1',
     alias_name: 'gpt-4o',
+    version_id: 'ver-1',
+    version: 'v1',
+    is_active_version: true,
     currency: 'CNY',
     tier_scheme: { levels: [] },
     schedule_id: null,
@@ -421,8 +498,8 @@ it('价格配置抽屉空态新建、币种仅 CNY/USD、保存并打开试算',
         id: 'item-1',
         item_code: 'text_input',
         per_units: 1000000,
-        prices: { default: 1000000 },
-        cost_prices: { default: 0 },
+        prices: { default: 3000000 },
+        cost_prices: { default: 500000 },
         cost_mode: 'computed',
         cost_mapping: {},
         status: 'active'
@@ -438,6 +515,31 @@ it('价格配置抽屉空态新建、币种仅 CNY/USD、保存并打开试算',
       const method = init?.method ?? 'GET';
       if (url === '/api/admin/v1/auth/me') {
         return jsonResponse(adminUser);
+      }
+      if (
+        url === '/api/admin/v1/models/alias-1/versions' &&
+        method === 'GET'
+      ) {
+        return jsonResponse({
+          items: [
+            {
+              id: 'ver-1',
+              alias_id: 'alias-1',
+              version: 'v1',
+              description: '',
+              status: 'active',
+              activated_at: '2026-12-25T01:00:00Z',
+              route_count: 0,
+              price_summary: {
+                has_price: true,
+                currency: 'CNY',
+                item_count: 1
+              },
+              created_at: '2026-12-25T01:00:00Z',
+              updated_at: '2026-12-25T01:00:00Z'
+            }
+          ]
+        });
       }
       if (url.startsWith('/api/admin/v1/models/prices?')) {
         return jsonResponse({
@@ -498,13 +600,19 @@ it('价格配置抽屉空态新建、币种仅 CNY/USD、保存并打开试算',
   fireEvent.click(screen.getByTitle('美元（USD）'));
 
   await chooseOption('计量项 1', 'text_input（文本输入）');
+  expect(drawer.getByText('售价（default）· 元')).toBeInTheDocument();
+  expect(drawer.getByText('成本（default）· 元')).toBeInTheDocument();
   fireEvent.change(drawer.getByLabelText('售价 default 1'), {
-    target: { value: '1000000' }
+    target: { value: '3' }
+  });
+  fireEvent.change(drawer.getByLabelText('成本 default 1'), {
+    target: { value: '0.5' }
   });
   fireEvent.click(drawer.getByRole('button', { name: /^创\s*建$/ }));
   await waitFor(() => expect(postBodies).toHaveLength(1));
   expect(postBodies[0]).toEqual({
     alias_id: 'alias-1',
+    version_id: 'ver-1',
     currency: 'USD',
     tier_scheme: { levels: [] },
     schedule_id: null,
@@ -512,8 +620,8 @@ it('价格配置抽屉空态新建、币种仅 CNY/USD、保存并打开试算',
       {
         item_code: 'text_input',
         per_units: 1000000,
-        prices: { default: 1000000 },
-        cost_prices: { default: 0 },
+        prices: { default: 3000000 },
+        cost_prices: { default: 500000 },
         cost_mode: 'computed',
         cost_mapping: {},
         status: 'active'
@@ -549,6 +657,31 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
           page_size: 100
         });
       }
+      if (
+        url === '/api/admin/v1/models/alias-1/versions' &&
+        method === 'GET'
+      ) {
+        return jsonResponse({
+          items: [
+            {
+              id: 'ver-1',
+              alias_id: 'alias-1',
+              version: 'v1',
+              description: '',
+              status: 'active',
+              activated_at: '2026-12-25T01:00:00Z',
+              route_count: 1,
+              price_summary: {
+                has_price: true,
+                currency: 'CNY',
+                item_count: 1
+              },
+              created_at: '2026-12-25T01:00:00Z',
+              updated_at: '2026-12-25T01:00:00Z'
+            }
+          ]
+        });
+      }
       if (url.startsWith('/api/admin/v1/channels?')) {
         return jsonResponse({
           items: [channel],
@@ -572,6 +705,7 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
         const created: RouteTargetListItem = {
           ...baseTarget,
           id: 'target-2',
+          version_id: String(body.version_id),
           channel_id: String(body.channel_id),
           channel_name: 'openai-main',
           upstream_model: String(body.upstream_model),
@@ -619,12 +753,14 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
     await screen.findByRole('heading', { name: '路由目标' })
   ).toBeInTheDocument();
   expect(
-    await screen.findByText('配置模型在各渠道的上游路由；存在路由目标即视为已上架，租户可见')
+    await screen.findByText('配置模型在各渠道的上游路由；生效版本存在路由目标即视为已上架，租户可见')
   ).toBeInTheDocument();
   expect(await screen.findByText('openai-main（api.openai.com）')).toBeInTheDocument();
   expect(screen.getByText('gpt-4o-2024-08-06')).toBeInTheDocument();
   expect(screen.getByText('OpenAI Chat')).toBeInTheDocument();
   expect(screen.getByText('passthrough（透传）')).toBeInTheDocument();
+  expect(screen.getByText('v1')).toBeInTheDocument();
+  expect(screen.getByText('生效')).toBeInTheDocument();
   expect(screen.getAllByText('gpt-4o').length).toBeGreaterThanOrEqual(1);
   await waitFor(() =>
     expect(listUrls[listUrls.length - 1]).toContain('alias_id=alias-1')
@@ -646,6 +782,9 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
   fireEvent.click(screen.getByRole('button', { name: '新建路由目标' }));
   const createDialog = within(await screen.findByRole('dialog'));
   expect(createDialog.getByTitle('gpt-4o（OpenAI）')).toBeInTheDocument();
+  await waitFor(() =>
+    expect(createDialog.getByTitle('v1（生效）')).toBeInTheDocument()
+  );
   await chooseOption('路由渠道', 'openai-main（api.openai.com）');
   fireEvent.change(createDialog.getByLabelText('上游模型名'), {
     target: { value: 'gpt-4o-mini' }
@@ -653,6 +792,7 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
   fireEvent.click(createDialog.getByRole('button', { name: /^创\s*建$/ }));
   await waitFor(() => expect(postBodies).toHaveLength(1));
   expect(postBodies[0]).toMatchObject({
+    version_id: 'ver-1',
     channel_id: 'channel-1',
     upstream_model: 'gpt-4o-mini',
     priority: 100,
@@ -676,6 +816,8 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
   expect(
     editDialog.getByRole('combobox', { name: '模型别名' })
   ).toBeDisabled();
+  expect(editDialog.getByLabelText('版本')).toBeDisabled();
+  expect(editDialog.getByLabelText('版本')).toHaveValue('v1');
   fireEvent.change(editDialog.getByLabelText('上游模型名'), {
     target: { value: 'gpt-4o-edited' }
   });
@@ -808,8 +950,10 @@ it('计费项映射抽屉展示 20 协议并支持新增、校验、编辑、删
   );
   window.localStorage.setItem('mf_admin_token', 'admin-token');
 
-  renderAdmin('/settings');
-  fireEvent.click(await screen.findByRole('tab', { name: '计费项' }));
+  renderAdmin('/billing-items');
+  expect(
+    await screen.findByRole('heading', { name: '计费项' })
+  ).toBeInTheDocument();
   const billingRow = (await screen.findByText('text_input')).closest('tr');
   if (!billingRow) {
     throw new Error('billing row missing');
@@ -954,6 +1098,30 @@ it('渠道新增/编辑弹窗无认证配置区块，保存不提交 auth_config
   expect(dialog.queryByText('认证配置')).not.toBeInTheDocument();
   expect(dialog.queryByLabelText('认证类型')).not.toBeInTheDocument();
   expect(dialog.queryByLabelText('认证 Header 名')).not.toBeInTheDocument();
+  const createChannelLabels = Array.from(
+    document.querySelectorAll('.ant-modal .ant-form-item-label label')
+  ).map((element) => element.textContent?.trim());
+  expect(createChannelLabels).toEqual([
+    '渠道名称',
+    'Base URL',
+    '各协议 Base URL（可选覆盖）',
+    '首个密钥',
+    '权重',
+    '状态',
+    '备注'
+  ]);
+  const channelWeightColumn = dialog
+    .getByLabelText('渠道权重')
+    .closest('.ant-col-12');
+  const channelStatusColumn = dialog
+    .getByRole('combobox', { name: '渠道状态' })
+    .closest('.ant-col-12');
+  expect(channelWeightColumn).not.toBeNull();
+  expect(channelStatusColumn).not.toBeNull();
+  expect(channelWeightColumn?.parentElement).toBe(
+    channelStatusColumn?.parentElement
+  );
+  expect(channelWeightColumn?.parentElement).toHaveClass('ant-row');
   fireEvent.change(dialog.getByLabelText('渠道名称'), {
     target: { value: 'new-channel' }
   });
@@ -983,6 +1151,18 @@ it('渠道新增/编辑弹窗无认证配置区块，保存不提交 auth_config
   dialog = within(await screen.findByRole('dialog'));
   expect(dialog.queryByText('认证配置')).not.toBeInTheDocument();
   expect(dialog.queryByLabelText('认证类型')).not.toBeInTheDocument();
+  expect(dialog.queryByLabelText('首个密钥')).not.toBeInTheDocument();
+  const editChannelLabels = Array.from(
+    document.querySelectorAll('.ant-modal .ant-form-item-label label')
+  ).map((element) => element.textContent?.trim());
+  expect(editChannelLabels).toEqual([
+    '渠道名称',
+    'Base URL',
+    '各协议 Base URL（可选覆盖）',
+    '权重',
+    '状态',
+    '备注'
+  ]);
   fireEvent.click(dialog.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
   await waitFor(() => expect(patchBodies).toHaveLength(1));
   expect(patchBodies[0]).not.toHaveProperty('auth_config');
@@ -1042,8 +1222,10 @@ it('普通管理员打开计费项映射抽屉只读，无新增/编辑/删除�
   );
   window.localStorage.setItem('mf_admin_token', 'admin-token');
 
-  renderAdmin('/settings');
-  fireEvent.click(await screen.findByRole('tab', { name: '计费项' }));
+  renderAdmin('/billing-items');
+  expect(
+    await screen.findByRole('heading', { name: '计费项' })
+  ).toBeInTheDocument();
   const billingRow = (await screen.findByText('text_input')).closest('tr');
   if (!billingRow) {
     throw new Error('billing row missing');
