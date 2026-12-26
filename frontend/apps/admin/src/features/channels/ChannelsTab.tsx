@@ -21,7 +21,6 @@ import {
   type ChannelStatus,
   type ChannelSummary
 } from '../../api/channels';
-import { listProviders, type ProviderSummary } from '../../api/providers';
 import { describeApiError, showApiError } from '../../app/feedback';
 import { ChannelAuthConfigModal } from './ChannelAuthConfigModal';
 import { ChannelFormModal, type ChannelFormValues } from './ChannelFormModal';
@@ -41,36 +40,20 @@ export function ChannelsTab() {
   const [searchText, setSearchText] = useState('');
   const [keyword, setKeyword] = useState('');
   const [status, setStatus] = useState<ChannelStatus | undefined>(undefined);
-  const [providerFilter, setProviderFilter] = useState<string | undefined>(
-    undefined
-  );
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ChannelSummary | null>(null);
   const [authConfigChannel, setAuthConfigChannel] =
     useState<ChannelSummary | null>(null);
   const [viewingKeys, setViewingKeys] = useState<ChannelSummary | null>(null);
 
-  const providersQuery = useQuery({
-    queryKey: ['providers', 'options'],
-    queryFn: () => listProviders({ page: 1, pageSize: 100 })
-  });
-
   const listQuery = useQuery({
-    queryKey: [
-      'channels',
-      page,
-      pageSize,
-      keyword,
-      status,
-      providerFilter
-    ],
+    queryKey: ['channels', page, pageSize, keyword, status],
     queryFn: () =>
       listChannels({
         page,
         pageSize,
         keyword,
-        status,
-        providerId: providerFilter
+        status
       })
   });
 
@@ -83,12 +66,12 @@ export function ChannelsTab() {
       values: ChannelFormValues;
     }) => {
       const input = {
-        provider_id: values.provider_id,
         name: values.name.trim(),
         base_url: values.base_url.trim(),
         weight: values.weight,
         status: values.status,
-        remark: (values.remark ?? '').trim()
+        remark: (values.remark ?? '').trim(),
+        auth_config: toAuthConfig(values)
       };
       if (record) {
         return updateChannel(record.id, input);
@@ -121,7 +104,6 @@ export function ChannelsTab() {
 
   const invalidate = async () => {
     await queryClient.invalidateQueries({ queryKey: ['channels'] });
-    await queryClient.invalidateQueries({ queryKey: ['providers'] });
   };
 
   const handleSubmit = async (values: ChannelFormValues) => {
@@ -174,21 +156,8 @@ export function ChannelsTab() {
     }
   };
 
-  const providerOptions = (providersQuery.data?.items ?? []).map(
-    (provider: ProviderSummary) => ({
-      label: `${provider.name}（${provider.code}）`,
-      value: provider.id
-    })
-  );
-
   const columns: TableProps<ChannelSummary>['columns'] = [
     { title: '名称', dataIndex: 'name', key: 'name' },
-    {
-      title: '供应商',
-      dataIndex: 'provider_name',
-      key: 'provider_name',
-      render: (value: string, record) => `${value}（${record.provider_code}）`
-    },
     { title: 'Base URL', dataIndex: 'base_url', key: 'base_url' },
     { title: '权重', dataIndex: 'weight', key: 'weight' },
     {
@@ -274,21 +243,9 @@ export function ChannelsTab() {
             setKeyword(value.trim());
             setPage(1);
           }}
-          placeholder="搜索名称、Base URL 或供应商"
+          placeholder="搜索名称或 Base URL"
           aria-label="搜索渠道"
           enterButton="搜索"
-        />
-        <Select
-          allowClear
-          value={providerFilter}
-          placeholder="供应商"
-          aria-label="筛选供应商"
-          style={{ width: 200 }}
-          options={providerOptions}
-          onChange={(value) => {
-            setProviderFilter(value);
-            setPage(1);
-          }}
         />
         <Select
           allowClear
@@ -346,7 +303,6 @@ export function ChannelsTab() {
       <ChannelFormModal
         open={formOpen}
         record={editing}
-        providers={providersQuery.data?.items ?? []}
         submitting={saveMutation.isPending}
         onCancel={() => {
           setFormOpen(false);

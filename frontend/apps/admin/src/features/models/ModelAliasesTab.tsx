@@ -61,7 +61,7 @@ export function ModelAliasesTab() {
     }) => {
       const input = {
         name: values.name.trim(),
-        owned_by: (values.owned_by ?? '').trim(),
+        provider_id: values.provider_id,
         description: (values.description ?? '').trim(),
         status: values.status
       };
@@ -110,10 +110,10 @@ export function ModelAliasesTab() {
   const columns: TableProps<ModelAliasSummary>['columns'] = [
     { title: '名称', dataIndex: 'name', key: 'name' },
     {
-      title: '归属方',
-      dataIndex: 'owned_by',
-      key: 'owned_by',
-      render: (value: string) => value || '—'
+      title: '供应商',
+      dataIndex: 'provider_name',
+      key: 'provider_name',
+      render: (value: string, record) => value || record.owned_by || '—'
     },
     {
       title: '状态',
@@ -186,7 +186,7 @@ export function ModelAliasesTab() {
             setKeyword(value.trim());
             setPage(1);
           }}
-          placeholder="搜索模型别名或归属方"
+          placeholder="搜索模型别名或供应商"
           aria-label="搜索模型别名"
           enterButton="搜索"
         />

@@ -138,7 +138,7 @@ export function UsageMappingsTab() {
     try {
       await saveMutation.mutateAsync({ record: editing, values, config });
       notification.success({
-        message: editing ? '用量映射已更新' : '用量映射已创建'
+        message: editing ? '用量字段映射已更新' : '用量字段映射已创建'
       });
       setFormOpen(false);
       setEditing(null);
@@ -147,7 +147,7 @@ export function UsageMappingsTab() {
       showApiError(
         notification,
         error,
-        editing ? '更新用量映射失败' : '创建用量映射失败'
+        editing ? '更新用量字段映射失败' : '创建用量字段映射失败'
       );
     }
   };
@@ -155,10 +155,10 @@ export function UsageMappingsTab() {
   const handleDelete = async (record: UsageMappingSummary) => {
     try {
       await deleteMutation.mutateAsync(record.id);
-      notification.success({ message: '用量映射已删除' });
+      notification.success({ message: '用量字段映射已删除' });
       await invalidate();
     } catch (error) {
-      showApiError(notification, error, '删除用量映射失败');
+      showApiError(notification, error, '删除用量字段映射失败');
     }
   };
 
@@ -222,7 +222,7 @@ export function UsageMappingsTab() {
             编辑
           </Button>
           <Popconfirm
-            title="确认删除该用量映射？"
+            title="确认删除该用量字段映射？"
             okText="删除"
             cancelText="取消"
             okButtonProps={{ danger: true }}
@@ -251,11 +251,18 @@ export function UsageMappingsTab() {
         }));
 
   const listError = listQuery.isError
-    ? describeApiError(listQuery.error, '加载用量映射列表失败')
+    ? describeApiError(listQuery.error, '加载用量字段映射列表失败')
     : null;
 
   return (
     <div>
+      <Alert
+        type="info"
+        showIcon
+        message="什么是用量字段映射？"
+        description="上游模型返回的 usage 字段各家不同。这里配置「平台计费项 ← 上游 usage / 请求 / 响应字段」的对应关系：网关（及价格试算）按此从上游原始 usage JSON 取数量 × 单价计费。例：OpenAI 文本输入 = prompt_tokens − prompt_tokens_details.cached_tokens；Seedream 输出图片数 = usage.generated_images。未配置/字段缺失的计费项按 0 处理并标记 mapping_miss。"
+        style={{ marginBottom: 12 }}
+      />
       <div className="admin-users-toolbar">
         <Radio.Group
           value={scope}
@@ -293,7 +300,7 @@ export function UsageMappingsTab() {
             setFormOpen(true);
           }}
         >
-          新增映射
+          新增字段映射
         </Button>
         <Button
           disabled={templatesQuery.data?.templates.length === 0}
@@ -317,7 +324,7 @@ export function UsageMappingsTab() {
         dataSource={scopeId ? listQuery.data?.items ?? [] : []}
         loading={Boolean(scopeId) && listQuery.isFetching}
         locale={{
-          emptyText: scopeId ? '暂无用量映射' : '请选择供应商或模型别名'
+          emptyText: scopeId ? '暂无用量字段映射' : '请选择供应商或模型别名'
         }}
         pagination={{
           current: page,

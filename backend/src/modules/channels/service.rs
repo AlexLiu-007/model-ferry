@@ -8,7 +8,7 @@ use crate::modules::channels::dto::{
 use crate::modules::channels::keys::{insert_key, NewChannelKey};
 use crate::modules::channels::repository::{self, ChannelSummary, ChannelUpdate, NewChannel};
 use crate::modules::channels::validation;
-use crate::modules::common::{is_foreign_key_violation, is_unique_violation, DomainError};
+use crate::modules::common::{is_foreign_key_violation, DomainError};
 use crate::state::AppState;
 use serde_json::json;
 use sqlx::PgPool;
@@ -56,7 +56,6 @@ impl ChannelsService {
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
         let total = repository::count_channels(
             &mut transaction,
-            query.provider_id,
             keyword.as_deref(),
             query.status.as_deref(),
         )
@@ -64,7 +63,6 @@ impl ChannelsService {
         .map_err(DomainError::internal)?;
         let items = repository::list_channels(
             &mut transaction,
-            query.provider_id,
             keyword.as_deref(),
             query.status.as_deref(),
             page_size,
@@ -132,12 +130,13 @@ impl ChannelsService {
         if !validation::remark_is_valid(&remark) {
             return Err(DomainError::InvalidRequest);
         }
-        let requested_auth = request
+        let auth_config = request
             .auth_config
             .as_ref()
             .map(auth::validate)
             .transpose()
-            .map_err(|_| DomainError::InvalidRequest)?;
+            .map_err(|_| DomainError::InvalidRequest)?
+            .unwrap_or_default();
         let initial_key = match request.initial_secret.as_deref() {
             Some(secret) => {
                 if !validation::secret_is_valid(secret) {
@@ -151,34 +150,9 @@ impl ChannelsService {
             None => None,
         };
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
-        if !repository::provider_exists(&mut transaction, request.provider_id)
-            .await
-            .map_err(DomainError::internal)?
-        {
-            return Err(DomainError::InvalidRequest);
-        }
-        let auth_config = match requested_auth {
-            Some(auth_config) => auth_config,
-            None => repository::provider_auth(&mut transaction, request.provider_id)
-                .await
-                .map_err(DomainError::internal)?
-                .ok_or(DomainError::InvalidRequest)?,
-        };
-        if repository::name_exists_for_other_channel(
-            &mut transaction,
-            request.provider_id,
-            &request.name,
-            None,
-        )
-        .await
-        .map_err(DomainError::internal)?
-        {
-            return Err(DomainError::Conflict);
-        }
-        let channel_id = match repository::insert_channel(
+        let channel_id = repository::insert_channel(
             &mut transaction,
             &NewChannel {
-                provider_id: request.provider_id,
                 name: &request.name,
                 base_url: &request.base_url,
                 weight: weight as i32,
@@ -188,14 +162,7 @@ impl ChannelsService {
             },
         )
         .await
-        {
-            Ok(id) => id,
-            Err(error) if is_unique_violation(&error) => return Err(DomainError::Conflict),
-            Err(error) if is_foreign_key_violation(&error) => {
-                return Err(DomainError::InvalidRequest)
-            }
-            Err(error) => return Err(DomainError::internal(error)),
-        };
+        .map_err(DomainError::internal)?;
         let initial_key = match initial_key {
             Some((ciphertext, last4)) => Some(
                 insert_key(
@@ -226,7 +193,6 @@ impl ChannelsService {
             target_type: "channel",
             target_id: Some(created.id.to_string()),
             detail: json!({
-                "provider_id": created.provider_id,
                 "name": &created.name,
                 "base_url": &created.base_url,
                 "status": &created.status,
@@ -309,35 +275,10 @@ impl ChannelsService {
         {
             return Err(DomainError::NotFound);
         }
-        let current = repository::find_channel(&mut transaction, target_id)
-            .await
-            .map_err(DomainError::internal)?
-            .ok_or(DomainError::NotFound)?;
-        let effective_provider_id = request.provider_id.unwrap_or(current.provider_id);
-        if effective_provider_id != current.provider_id
-            && !repository::provider_exists(&mut transaction, effective_provider_id)
-                .await
-                .map_err(DomainError::internal)?
-        {
-            return Err(DomainError::InvalidRequest);
-        }
-        let effective_name = request.name.as_deref().unwrap_or(&current.name);
-        if repository::name_exists_for_other_channel(
-            &mut transaction,
-            effective_provider_id,
-            effective_name,
-            Some(target_id),
-        )
-        .await
-        .map_err(DomainError::internal)?
-        {
-            return Err(DomainError::Conflict);
-        }
-        match repository::update_channel(
+        repository::update_channel(
             &mut transaction,
             target_id,
             &ChannelUpdate {
-                provider_id: request.provider_id,
                 name: request.name.as_deref(),
                 base_url: request.base_url.as_deref(),
                 weight: request.weight.map(|value| value as i32),
@@ -347,22 +288,12 @@ impl ChannelsService {
             },
         )
         .await
-        {
-            Ok(()) => {}
-            Err(error) if is_unique_violation(&error) => return Err(DomainError::Conflict),
-            Err(error) if is_foreign_key_violation(&error) => {
-                return Err(DomainError::InvalidRequest)
-            }
-            Err(error) => return Err(DomainError::internal(error)),
-        }
+        .map_err(DomainError::internal)?;
         let updated = repository::find_channel(&mut transaction, target_id)
             .await
             .map_err(DomainError::internal)?
             .ok_or(DomainError::NotFound)?;
         let mut changed_fields = Vec::new();
-        if request.provider_id.is_some() {
-            changed_fields.push("provider_id");
-        }
         if request.name.is_some() {
             changed_fields.push("name");
         }
@@ -388,7 +319,6 @@ impl ChannelsService {
             target_type: "channel",
             target_id: Some(updated.id.to_string()),
             detail: json!({
-                "provider_id": updated.provider_id,
                 "name": &updated.name,
                 "base_url": &updated.base_url,
                 "status": &updated.status,
@@ -437,7 +367,6 @@ impl ChannelsService {
             target_type: "channel",
             target_id: Some(current.id.to_string()),
             detail: json!({
-                "provider_id": current.provider_id,
                 "name": &current.name,
                 "base_url": &current.base_url,
             }),

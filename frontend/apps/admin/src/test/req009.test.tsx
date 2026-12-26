@@ -3,7 +3,8 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor
+  waitFor,
+  within
 } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
@@ -48,22 +49,12 @@ const provider: ProviderSummary = {
   name: 'OpenAI',
   status: 'active',
   remark: '',
-  channel_count: 1,
-  auth_config: {
-    auth_type: 'none',
-    auth_header_name: null,
-    auth_value_prefix: null,
-    extra_headers: []
-  },
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
 
 const channel: ChannelSummary = {
   id: 'channel-1',
-  provider_id: 'provider-1',
-  provider_code: 'openai',
-  provider_name: 'OpenAI',
   name: 'openai-main',
   base_url: 'https://api.openai.com',
   weight: 5,
@@ -99,6 +90,9 @@ it('渠道与供应商表单拦截越界权重、非法 base_url 与非法 code'
       const url = String(input);
       if (url === '/api/admin/v1/auth/me') {
         return jsonResponse(adminUser);
+      }
+      if (url === '/api/admin/v1/settings') {
+        return jsonResponse({ items: [] });
       }
       if (url.startsWith('/api/admin/v1/providers?')) {
         return jsonResponse({
@@ -147,7 +141,12 @@ it('渠道与供应商表单拦截越界权重、非法 base_url 与非法 code'
   ).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /^取\s*消$/ }));
 
-  fireEvent.click(screen.getByRole('tab', { name: '供应商' }));
+  fireEvent.click(
+    within(screen.getByRole('menu')).getByRole('menuitem', {
+      name: /系统设置/
+    })
+  );
+  fireEvent.click(await screen.findByRole('tab', { name: '供应商' }));
   fireEvent.click(await screen.findByRole('button', { name: '新建供应商' }));
   fireEvent.change(await screen.findByLabelText('供应商标识'), {
     target: { value: 'Bad_Code' }
@@ -176,6 +175,9 @@ it('密钥池只展示末 4 位、创建提交 secret 且连通性测试返回�
       const method = init?.method ?? 'GET';
       if (url === '/api/admin/v1/auth/me') {
         return jsonResponse(adminUser);
+      }
+      if (url === '/api/admin/v1/settings') {
+        return jsonResponse({ items: [] });
       }
       if (url.startsWith('/api/admin/v1/providers?')) {
         return jsonResponse({

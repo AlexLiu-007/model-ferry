@@ -1,8 +1,5 @@
-use crate::modules::channels::auth::{self, AuthConfig};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use serde_json::Value;
-use sqlx::types::Json;
 use sqlx::{FromRow, PgConnection};
 use uuid::Uuid;
 
@@ -13,8 +10,6 @@ pub struct ProviderSummary {
     pub name: String,
     pub status: String,
     pub remark: String,
-    pub channel_count: i64,
-    pub auth_config: AuthConfig,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -26,13 +21,8 @@ struct ProviderRow {
     name: String,
     status: String,
     remark: String,
-    channel_count: i64,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
-    auth_type: String,
-    auth_header_name: Option<String>,
-    auth_value_prefix: Option<String>,
-    extra_headers: Value,
 }
 
 impl ProviderRow {
@@ -43,13 +33,6 @@ impl ProviderRow {
             name: self.name,
             status: self.status,
             remark: self.remark,
-            channel_count: self.channel_count,
-            auth_config: AuthConfig::from_parts(
-                self.auth_type,
-                self.auth_header_name,
-                self.auth_value_prefix,
-                self.extra_headers,
-            ),
             created_at: self.created_at,
             updated_at: self.updated_at,
         }
@@ -61,20 +44,16 @@ pub struct NewProvider<'a> {
     pub name: &'a str,
     pub status: &'a str,
     pub remark: &'a str,
-    pub auth: &'a AuthConfig,
 }
 
 pub struct ProviderUpdate<'a> {
     pub name: Option<&'a str>,
     pub status: Option<&'a str>,
     pub remark: Option<&'a str>,
-    pub auth: Option<&'a AuthConfig>,
 }
 
-const SUMMARY_COLUMNS: &str = "p.id, p.code, p.name, p.status, p.remark, \
-     (SELECT count(*) FROM channels c WHERE c.provider_id = p.id) AS channel_count, \
-     p.created_at, p.updated_at, \
-     p.auth_type, p.auth_header_name, p.auth_value_prefix, p.extra_headers";
+const SUMMARY_COLUMNS: &str =
+    "p.id, p.code, p.name, p.status, p.remark, p.created_at, p.updated_at";
 
 fn like_pattern(keyword: &str) -> String {
     let escaped = keyword
@@ -158,22 +137,14 @@ pub async fn insert_provider(
     provider: &NewProvider<'_>,
 ) -> Result<ProviderSummary, sqlx::Error> {
     let row = sqlx::query_as::<_, ProviderRow>(
-        "INSERT INTO providers \
-         (code, name, status, remark, auth_type, auth_header_name, auth_value_prefix, \
-          extra_headers) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
-         RETURNING id, code, name, status, remark, 0::bigint AS channel_count, \
-                   created_at, updated_at, auth_type, auth_header_name, auth_value_prefix, \
-                   extra_headers",
+        "INSERT INTO providers (code, name, status, remark) \
+         VALUES ($1, $2, $3, $4) \
+         RETURNING id, code, name, status, remark, created_at, updated_at",
     )
     .bind(provider.code)
     .bind(provider.name)
     .bind(provider.status)
     .bind(provider.remark)
-    .bind(&provider.auth.auth_type)
-    .bind(auth::non_empty(&provider.auth.auth_header_name))
-    .bind(auth::non_empty(&provider.auth.auth_value_prefix))
-    .bind(Json(&provider.auth.extra_headers))
     .fetch_one(connection)
     .await?;
     Ok(row.into_summary())
@@ -184,17 +155,11 @@ pub async fn update_provider(
     id: Uuid,
     update: &ProviderUpdate<'_>,
 ) -> Result<(), sqlx::Error> {
-    let empty = AuthConfig::none();
-    let auth = update.auth.unwrap_or(&empty);
     sqlx::query(
         "UPDATE providers SET \
             name = COALESCE($2, name), \
             status = COALESCE($3, status), \
             remark = COALESCE($4, remark), \
-            auth_type = CASE WHEN $5 THEN $6 ELSE auth_type END, \
-            auth_header_name = CASE WHEN $5 THEN $7 ELSE auth_header_name END, \
-            auth_value_prefix = CASE WHEN $5 THEN $8 ELSE auth_value_prefix END, \
-            extra_headers = CASE WHEN $5 THEN $9 ELSE extra_headers END, \
             updated_at = now() \
          WHERE id = $1",
     )
@@ -202,21 +167,31 @@ pub async fn update_provider(
     .bind(update.name)
     .bind(update.status)
     .bind(update.remark)
-    .bind(update.auth.is_some())
-    .bind(&auth.auth_type)
-    .bind(auth::non_empty(&auth.auth_header_name))
-    .bind(auth::non_empty(&auth.auth_value_prefix))
-    .bind(Json(&auth.extra_headers))
     .execute(connection)
     .await?;
     Ok(())
 }
 
-pub async fn channel_count_for_provider(
+pub async fn sync_model_alias_owned_by(
+    connection: &mut PgConnection,
+    id: Uuid,
+    name: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE model_aliases SET owned_by = $2, updated_at = now() WHERE provider_id = $1",
+    )
+    .bind(id)
+    .bind(name)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+pub async fn model_alias_count_for_provider(
     connection: &mut PgConnection,
     id: Uuid,
 ) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT count(*) FROM channels WHERE provider_id = $1")
+    sqlx::query_scalar("SELECT count(*) FROM model_aliases WHERE provider_id = $1")
         .bind(id)
         .fetch_one(connection)
         .await

@@ -183,7 +183,7 @@ export function BillingItemsTab() {
           </Button>
           <Popconfirm
             title="确认删除该计量项？"
-            description="被用量映射或价格明细引用时无法删除"
+            description="被用量字段映射或价格明细引用时无法删除"
             okText="删除"
             cancelText="取消"
             okButtonProps={{ danger: true }}

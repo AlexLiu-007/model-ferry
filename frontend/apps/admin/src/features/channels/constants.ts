@@ -1,9 +1,9 @@
-import type { ChannelStatus } from '../../api/channels';
 import type {
   AuthConfig,
   AuthNameValue,
-  AuthType
-} from '../../api/providers';
+  AuthType,
+  ChannelStatus
+} from '../../api/channels';
 
 export const CHANNEL_STATUS_LABELS = {
   active: '启用',
@@ -22,80 +22,6 @@ export const AUTH_TYPE_OPTIONS: { label: string; value: AuthType }[] = [
   { label: 'Bearer', value: 'bearer' },
   { label: 'API Key Header', value: 'api_key_header' }
 ];
-
-export interface AuthPreset {
-  value: string;
-  label: string;
-  config: AuthConfig;
-}
-
-export const AUTH_PRESETS: AuthPreset[] = [
-  {
-    value: 'openai',
-    label: 'OpenAI',
-    config: {
-      auth_type: 'bearer',
-      auth_header_name: 'Authorization',
-      auth_value_prefix: 'Bearer ',
-      extra_headers: []
-    }
-  },
-  {
-    value: 'anthropic',
-    label: 'Anthropic',
-    config: {
-      auth_type: 'api_key_header',
-      auth_header_name: 'x-api-key',
-      auth_value_prefix: '',
-      extra_headers: [{ name: 'anthropic-version', value: '2023-06-01' }]
-    }
-  },
-  {
-    value: 'azure',
-    label: 'Azure OpenAI',
-    config: {
-      auth_type: 'api_key_header',
-      auth_header_name: 'api-key',
-      auth_value_prefix: '',
-      extra_headers: []
-    }
-  },
-  {
-    value: 'gemini',
-    label: 'Gemini',
-    config: {
-      auth_type: 'api_key_header',
-      auth_header_name: 'x-goog-api-key',
-      auth_value_prefix: '',
-      extra_headers: []
-    }
-  },
-  {
-    value: 'qwen',
-    label: '通义',
-    config: {
-      auth_type: 'bearer',
-      auth_header_name: 'Authorization',
-      auth_value_prefix: 'Bearer ',
-      extra_headers: []
-    }
-  },
-  {
-    value: 'custom',
-    label: '自定义',
-    config: {
-      auth_type: 'none',
-      auth_header_name: null,
-      auth_value_prefix: null,
-      extra_headers: []
-    }
-  }
-];
-
-export const AUTH_PRESET_OPTIONS = AUTH_PRESETS.map(({ value, label }) => ({
-  value,
-  label
-}));
 
 export interface AuthConfigFormValues {
   auth_type: AuthType;

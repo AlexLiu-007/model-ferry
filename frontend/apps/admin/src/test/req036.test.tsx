@@ -28,6 +28,8 @@ const jsonResponse = (body: unknown, status = 200): Response =>
 const alias: ModelAliasSummary = {
   id: 'alias-1',
   name: 'gpt-4o',
+  provider_id: 'provider-1',
+  provider_name: 'OpenAI',
   owned_by: 'openai',
   description: '',
   status: 'active',
@@ -81,13 +83,6 @@ const provider: ProviderSummary = {
   name: 'OpenAI',
   status: 'active',
   remark: '',
-  channel_count: 1,
-  auth_config: {
-    auth_type: 'bearer',
-    auth_header_name: 'Authorization',
-    auth_value_prefix: 'Bearer ',
-    extra_headers: []
-  },
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -393,14 +388,19 @@ it('/models 的 Tabs 移除计费项并保留其余配置页签', async () => {
   ).toBeInTheDocument();
   expect(screen.getByRole('tab', { name: '路由目标' })).toBeInTheDocument();
   expect(screen.getByRole('tab', { name: '价格' })).toBeInTheDocument();
-  expect(screen.getByRole('tab', { name: '用量映射' })).toBeInTheDocument();
+  expect(
+    screen.getByRole('tab', { name: '用量字段映射' })
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole('tab', { name: '用量映射' })
+  ).not.toBeInTheDocument();
   expect(screen.getByRole('tab', { name: '分组' })).toBeInTheDocument();
   expect(
     screen.queryByRole('tab', { name: '计费项' })
   ).not.toBeInTheDocument();
 }, 60000);
 
-it('/billing-items 独立页面可由侧栏导航进入并维护计费项', async () => {
+it('/settings 含计费项 Tab 且 /billing-items 路由不存在', async () => {
   window.localStorage.setItem('mf_admin_token', 'token-req036');
   const adminUser = {
     id: 'admin-1',
@@ -429,6 +429,27 @@ it('/billing-items 独立页面可由侧栏导航进入并维护计费项', asyn
       if (url === '/api/admin/v1/auth/me') {
         return jsonResponse(adminUser);
       }
+      if (url === '/api/admin/v1/settings') {
+        return jsonResponse({ items: [] });
+      }
+      if (url === '/api/admin/v1/usage/overview') {
+        return jsonResponse({
+          requests: 0,
+          success_count: 0,
+          error_count: 0,
+          canceled_count: 0,
+          success_rate: 0,
+          prompt_tokens: 0,
+          completion_tokens: 0,
+          total_tokens: 0,
+          cost_micro: 0,
+          upstream_cost_micro: 0,
+          profit_micro: 0,
+          avg_ttft_ms: 0,
+          avg_duration_ms: 0,
+          days: []
+        });
+      }
       if (url.startsWith('/api/admin/v1/billing-items?')) {
         return jsonResponse({
           items: [billingItem],
@@ -441,6 +462,29 @@ it('/billing-items 独立页面可由侧栏导航进入并维护计费项', asyn
     })
   );
 
+  const settingsView = render(
+    <MemoryRouter
+      initialEntries={['/settings']}
+      future={{ v7_relativeSplatPath: true, v7_startTransition: true }}
+    >
+      <AppProviders queryClient={createAppQueryClient()}>
+        <AppRoutes />
+      </AppProviders>
+    </MemoryRouter>
+  );
+
+  expect(
+    await screen.findByRole('heading', { name: '系统设置' })
+  ).toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: '计费项' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('tab', { name: '计费项' }));
+  expect(await screen.findByText('text_input')).toBeInTheDocument();
+  const sidebar = screen.getByRole('menu');
+  expect(
+    within(sidebar).queryByRole('menuitem', { name: /计费项/ })
+  ).not.toBeInTheDocument();
+  settingsView.unmount();
+
   render(
     <MemoryRouter
       initialEntries={['/billing-items']}
@@ -451,13 +495,5 @@ it('/billing-items 独立页面可由侧栏导航进入并维护计费项', asyn
       </AppProviders>
     </MemoryRouter>
   );
-
-  expect(
-    await screen.findByRole('heading', { name: '计费项' })
-  ).toBeInTheDocument();
-  expect(await screen.findByText('text_input')).toBeInTheDocument();
-  const sidebar = screen.getByRole('menu');
-  expect(
-    within(sidebar).getByRole('menuitem', { name: /计费项/ })
-  ).toBeInTheDocument();
+  expect(await screen.findByText('404')).toBeInTheDocument();
 }, 60000);

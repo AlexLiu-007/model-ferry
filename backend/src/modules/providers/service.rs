@@ -1,5 +1,4 @@
 use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
-use crate::modules::channels::auth;
 use crate::modules::common::{is_foreign_key_violation, is_unique_violation, DomainError};
 use crate::modules::providers::dto::{
     CreateProviderRequest, ListProvidersQuery, ProviderListResponse, UpdateProviderRequest,
@@ -102,13 +101,6 @@ impl ProvidersService {
         if !validation::remark_is_valid(&remark) {
             return Err(DomainError::InvalidRequest);
         }
-        let auth_config = request
-            .auth_config
-            .as_ref()
-            .map(auth::validate)
-            .transpose()
-            .map_err(|_| DomainError::InvalidRequest)?
-            .unwrap_or_default();
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
         if repository::code_exists(&mut transaction, &request.code)
             .await
@@ -123,7 +115,6 @@ impl ProvidersService {
                 name: &request.name,
                 status: &status,
                 remark: &remark,
-                auth: &auth_config,
             },
         )
         .await
@@ -179,12 +170,6 @@ impl ProvidersService {
                 return Err(DomainError::InvalidRequest);
             }
         }
-        let auth_config = request
-            .auth_config
-            .as_ref()
-            .map(auth::validate)
-            .transpose()
-            .map_err(|_| DomainError::InvalidRequest)?;
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
         if !repository::lock_provider(&mut transaction, target_id)
             .await
@@ -192,6 +177,11 @@ impl ProvidersService {
         {
             return Err(DomainError::NotFound);
         }
+        let previous_name = repository::find_provider(&mut transaction, target_id)
+            .await
+            .map_err(DomainError::internal)?
+            .ok_or(DomainError::NotFound)?
+            .name;
         repository::update_provider(
             &mut transaction,
             target_id,
@@ -199,7 +189,6 @@ impl ProvidersService {
                 name: request.name.as_deref(),
                 status: request.status.as_deref(),
                 remark: request.remark.as_deref(),
-                auth: auth_config.as_ref(),
             },
         )
         .await
@@ -208,6 +197,11 @@ impl ProvidersService {
             .await
             .map_err(DomainError::internal)?
             .ok_or(DomainError::NotFound)?;
+        if updated.name != previous_name {
+            repository::sync_model_alias_owned_by(&mut transaction, target_id, &updated.name)
+                .await
+                .map_err(DomainError::internal)?;
+        }
         let mut changed_fields = Vec::new();
         if request.name.is_some() {
             changed_fields.push("name");
@@ -217,9 +211,6 @@ impl ProvidersService {
         }
         if request.remark.is_some() {
             changed_fields.push("remark");
-        }
-        if auth_config.is_some() {
-            changed_fields.push("auth_config");
         }
         let audit = AuditEntry {
             actor_type: "admin",
@@ -261,7 +252,10 @@ impl ProvidersService {
             .await
             .map_err(DomainError::internal)?
             .ok_or(DomainError::NotFound)?;
-        if !validation::deletion_allowed(provider.channel_count) {
+        let alias_count = repository::model_alias_count_for_provider(&mut transaction, target_id)
+            .await
+            .map_err(DomainError::internal)?;
+        if !validation::deletion_allowed(alias_count) {
             return Err(DomainError::Conflict);
         }
         match repository::delete_provider(&mut transaction, target_id).await {

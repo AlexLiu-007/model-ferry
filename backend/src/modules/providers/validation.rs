@@ -30,8 +30,8 @@ pub fn status_is_valid(status: &str) -> bool {
     matches!(status, "active" | "disabled")
 }
 
-pub fn deletion_allowed(channel_count: i64) -> bool {
-    channel_count == 0
+pub fn deletion_allowed(model_alias_count: i64) -> bool {
+    model_alias_count == 0
 }
 
 #[cfg(test)]

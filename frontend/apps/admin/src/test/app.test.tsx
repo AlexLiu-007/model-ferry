@@ -723,7 +723,10 @@ it('超级管理员侧栏分组、面包屑、页面搜索与通知空态', asyn
     within(sidebar).getByRole('menuitem', { name: /租户管理/ })
   ).toBeInTheDocument();
   expect(
-    within(sidebar).getByRole('menuitem', { name: /计费项/ })
+    within(sidebar).queryByRole('menuitem', { name: /计费项/ })
+  ).not.toBeInTheDocument();
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /系统设置/ })
   ).toBeInTheDocument();
 
   const breadcrumb = screen.getByLabelText('面包屑');
