@@ -61,6 +61,20 @@ export const REASONING_EFFORT_OPTIONS: {
   { label: 'max', value: 'max' }
 ];
 
+const REASONING_EFFORT_ORDER: ReasoningEffort[] =
+  REASONING_EFFORT_OPTIONS.map((option) => option.value);
+
+export const DEFAULT_REASONING_EFFORTS: ReasoningEffort[] = [
+  ...REASONING_EFFORT_ORDER
+];
+
+export const normalizeReasoningEfforts = (
+  efforts: readonly ReasoningEffort[] | null | undefined
+): ReasoningEffort[] => {
+  const selected = new Set(efforts ?? []);
+  return REASONING_EFFORT_ORDER.filter((effort) => selected.has(effort));
+};
+
 export const DEFAULT_CAPABILITIES = {
   input_modalities: ['text'] as ModelModality[],
   output_modalities: ['text'] as ModelModality[],
@@ -69,7 +83,7 @@ export const DEFAULT_CAPABILITIES = {
   max_context_tokens: 1_000_000 as number | null,
   max_output_tokens: 128_000 as number | null,
   thinking_enabled: true,
-  reasoning_effort: 'high' as ReasoningEffort
+  reasoning_efforts: [...DEFAULT_REASONING_EFFORTS]
 };
 
 export const formatTokenCount = (

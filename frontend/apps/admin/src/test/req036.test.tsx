@@ -44,7 +44,7 @@ const alias: ModelAliasSummary = {
   max_context_tokens: null,
   max_output_tokens: null,
   thinking_enabled: true,
-  reasoning_effort: 'high',
+  reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };

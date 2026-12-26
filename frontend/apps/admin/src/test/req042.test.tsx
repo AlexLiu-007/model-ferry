@@ -15,6 +15,10 @@ import type { ModelPriceSummary } from '../api/prices';
 import type { RouteTargetListItem } from '../api/route-targets';
 import { AppProviders, createAppQueryClient } from '../app/providers';
 import { AppRoutes } from '../app/router';
+import {
+  ModelAliasFormModal,
+  type ModelAliasFormValues
+} from '../features/models/ModelAliasFormModal';
 
 configure({ asyncUtilTimeout: 8000 });
 
@@ -38,6 +42,25 @@ const renderAdmin = (initialEntry: string) =>
 
 const chooseOption = async (ariaLabel: string, optionTitle: string) => {
   fireEvent.mouseDown(screen.getByRole('combobox', { name: ariaLabel }));
+  const options = await screen.findAllByTitle(optionTitle);
+  const optionElements = options.filter((element) =>
+    element.classList.contains('ant-select-item-option')
+  );
+  const visible = optionElements.filter(
+    (element) => !element.closest('.ant-select-dropdown-hidden')
+  );
+  const option =
+    visible[visible.length - 1] ??
+    optionElements[optionElements.length - 1] ??
+    options[0];
+  fireEvent.click(option);
+};
+
+const toggleOption = async (ariaLabel: string, optionTitle: string) => {
+  const combobox = screen.getByRole('combobox', { name: ariaLabel });
+  if (combobox.getAttribute('aria-expanded') !== 'true') {
+    fireEvent.mouseDown(combobox);
+  }
   const options = await screen.findAllByTitle(optionTitle);
   const optionElements = options.filter((element) =>
     element.classList.contains('ant-select-item-option')
@@ -100,7 +123,7 @@ const baseAlias = {
   max_context_tokens: null,
   max_output_tokens: null,
   thinking_enabled: true,
-  reasoning_effort: 'high' as const,
+  reasoning_efforts: ['low', 'max'] as ModelAliasSummary['reasoning_efforts'],
   active_version_id: 'ver-1',
   active_version: 'v1',
   version_count: 2,
@@ -791,9 +814,9 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
           name: String(body.name),
           description: String(body.description ?? ''),
           thinking_enabled: body.thinking_enabled !== false,
-          reasoning_effort:
-            (body.reasoning_effort as ModelAliasSummary['reasoning_effort']) ??
-            'high',
+          reasoning_efforts:
+            (body.reasoning_efforts as ModelAliasSummary['reasoning_efforts']) ??
+            ['low', 'medium', 'high', 'xhigh', 'max'],
           active_version_id: 'ver-created-1',
           active_version: 'v1',
           version_count: 1
@@ -817,6 +840,11 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
 
   renderAdmin('/models');
   expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
+  const summaryRow = screen.getByText('gpt-4o').closest('tr');
+  if (!summaryRow) {
+    throw new Error('alias summary row missing');
+  }
+  expect(within(summaryRow).getByText('思考:开·low/max')).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: '新建模型别名' }));
   let dialog = within(await screen.findByRole('dialog'));
@@ -863,16 +891,22 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
   ).toBeInTheDocument();
   const thinkingSwitch = dialog.getByRole('switch', { name: '思考模式' });
   expect(thinkingSwitch).toBeChecked();
-  expect(dialog.getByTitle('high')).toBeInTheDocument();
+  for (const effort of ['low', 'medium', 'high', 'xhigh', 'max']) {
+    expect(dialog.getByTitle(effort)).toBeInTheDocument();
+  }
   expect(dialog.getByText(/minimal→low/)).toBeInTheDocument();
+  expect(
+    dialog.getByText(/未传 effort 默认 high（若未支持则取所选最高档）/)
+  ).toBeInTheDocument();
+  expect(
+    dialog.getByText(/目标档未选中时取 ≤ 目标档的最高所选档，否则取所选最低档/)
+  ).toBeInTheDocument();
   fireEvent.click(thinkingSwitch);
   expect(
     dialog.getByRole('combobox', { name: '推理强度' })
   ).toBeDisabled();
   expect(dialog.getByText('关闭后不启用推理')).toBeInTheDocument();
   fireEvent.click(thinkingSwitch);
-  await chooseOption('推理强度', 'xhigh');
-  expect(dialog.getByTitle('xhigh')).toBeInTheDocument();
 
   fireEvent.change(dialog.getByLabelText('模型别名'), {
     target: { value: 'DeepSeek-Flash' }
@@ -884,8 +918,9 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
     name: 'deepseek-flash',
     provider_id: 'provider-1',
     thinking_enabled: true,
-    reasoning_effort: 'xhigh'
+    reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max']
   });
+  expect(createBodies[0]).not.toHaveProperty('reasoning_effort');
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   );
@@ -904,7 +939,11 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
   expect(dialog.getByLabelText('最大上下文 tokens')).toHaveValue('1000000');
   expect(dialog.getByLabelText('最大输出 tokens')).toHaveValue('128000');
   expect(dialog.getByRole('switch', { name: '思考模式' })).toBeChecked();
-  expect(dialog.getByTitle('high')).toBeInTheDocument();
+  expect(dialog.getByTitle('low')).toBeInTheDocument();
+  expect(dialog.getByTitle('max')).toBeInTheDocument();
+  expect(dialog.queryByTitle('medium')).not.toBeInTheDocument();
+  expect(dialog.queryByTitle('high')).not.toBeInTheDocument();
+  expect(dialog.queryByTitle('xhigh')).not.toBeInTheDocument();
   fireEvent.click(dialog.getByRole('switch', { name: '思考模式' }));
   expect(
     dialog.getByRole('combobox', { name: '推理强度' })
@@ -921,8 +960,9 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
     max_context_tokens: 1000000,
     max_output_tokens: 128000,
     thinking_enabled: false,
-    reasoning_effort: 'high'
+    reasoning_efforts: ['low', 'max']
   });
+  expect(patchBodies[0]).not.toHaveProperty('reasoning_effort');
   expect(patchBodies[0]).not.toHaveProperty('name');
 }, 60000);
 
@@ -992,4 +1032,93 @@ it('菜单分组调整为租户与财务与用量计费，计费项独立页可�
     '配置版本'
   ]);
   expect(screen.queryByRole('tab', { name: '计费项' })).not.toBeInTheDocument();
+}, 60000);
+
+it('REQ-046 推理强度多选：切换取消、空选阻止提交并规范化回传', async () => {
+  const onSubmit = vi.fn(async (_values: ModelAliasFormValues) => undefined);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('/api/admin/v1/providers?')) {
+        return jsonResponse({
+          items: [
+            {
+              id: 'provider-1',
+              code: 'openai',
+              name: 'OpenAI',
+              status: 'active',
+              remark: '',
+              created_at: '2026-12-25T01:00:00Z',
+              updated_at: '2026-12-25T01:00:00Z'
+            }
+          ],
+          total: 1,
+          page: 1,
+          page_size: 100
+        });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    })
+  );
+  render(
+    <AppProviders queryClient={createAppQueryClient()}>
+      <ModelAliasFormModal
+        open
+        record={null}
+        submitting={false}
+        onCancel={() => undefined}
+        onSubmit={onSubmit}
+      />
+    </AppProviders>
+  );
+  const dialog = within(await screen.findByRole('dialog'));
+  for (const effort of ['low', 'medium', 'high', 'xhigh', 'max']) {
+    expect(dialog.getByTitle(effort)).toBeInTheDocument();
+  }
+  fireEvent.change(dialog.getByLabelText('模型别名'), {
+    target: { value: 'Effort-Model' }
+  });
+  await chooseOption('归属方', 'OpenAI（openai）');
+
+  const effortSelect = dialog
+    .getByRole('combobox', { name: '推理强度' })
+    .closest('.ant-select') as HTMLElement;
+  const clearButton = effortSelect.querySelector('.ant-select-clear');
+  if (!clearButton) {
+    throw new Error('effort clear button missing');
+  }
+  fireEvent.mouseDown(clearButton);
+  for (const effort of ['low', 'medium', 'high', 'xhigh', 'max']) {
+    expect(dialog.queryByTitle(effort)).not.toBeInTheDocument();
+  }
+  fireEvent.click(dialog.getByRole('button', { name: /^创\s*建$/ }));
+  expect(
+    await dialog.findByText('请至少选择一种推理强度')
+  ).toBeInTheDocument();
+  expect(onSubmit).not.toHaveBeenCalled();
+
+  await toggleOption('推理强度', 'high');
+  await toggleOption('推理强度', 'low');
+  await toggleOption('推理强度', 'max');
+  await toggleOption('推理强度', 'medium');
+  expect(dialog.getByTitle('medium')).toBeInTheDocument();
+  await toggleOption('推理强度', 'medium');
+  expect(dialog.queryByTitle('medium')).not.toBeInTheDocument();
+  fireEvent.keyDown(dialog.getByRole('combobox', { name: '推理强度' }), {
+    key: 'Escape'
+  });
+  expect(dialog.getByTitle('low')).toBeInTheDocument();
+  expect(dialog.getByTitle('high')).toBeInTheDocument();
+  expect(dialog.getByTitle('max')).toBeInTheDocument();
+  expect(dialog.queryByTitle('xhigh')).not.toBeInTheDocument();
+
+  fireEvent.click(dialog.getByRole('button', { name: /^创\s*建$/ }));
+  await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+  expect(onSubmit.mock.calls[0][0]).toMatchObject({
+    name: 'effort-model',
+    provider_id: 'provider-1',
+    thinking_enabled: true,
+    reasoning_efforts: ['low', 'high', 'max']
+  });
 }, 60000);

@@ -26,7 +26,8 @@ import {
   MODALITY_OPTIONS,
   MODEL_ALIAS_NAME_PATTERN,
   REASONING_EFFORT_OPTIONS,
-  STATUS_OPTIONS
+  STATUS_OPTIONS,
+  normalizeReasoningEfforts
 } from './constants';
 
 export interface ModelAliasFormValues {
@@ -41,7 +42,7 @@ export interface ModelAliasFormValues {
   max_context_tokens: number | null;
   max_output_tokens: number | null;
   thinking_enabled: boolean;
-  reasoning_effort: ReasoningEffort;
+  reasoning_efforts: ReasoningEffort[];
 }
 
 interface ModelAliasFormModalProps {
@@ -96,8 +97,9 @@ export function ModelAliasFormModal({
         record?.max_output_tokens ?? DEFAULT_CAPABILITIES.max_output_tokens,
       thinking_enabled:
         record?.thinking_enabled ?? DEFAULT_CAPABILITIES.thinking_enabled,
-      reasoning_effort:
-        record?.reasoning_effort ?? DEFAULT_CAPABILITIES.reasoning_effort
+      reasoning_efforts: normalizeReasoningEfforts(
+        record?.reasoning_efforts ?? DEFAULT_CAPABILITIES.reasoning_efforts
+      )
     });
   }, [form, open, record]);
 
@@ -139,8 +141,9 @@ export function ModelAliasFormModal({
             record?.max_output_tokens ?? DEFAULT_CAPABILITIES.max_output_tokens,
           thinking_enabled:
             record?.thinking_enabled ?? DEFAULT_CAPABILITIES.thinking_enabled,
-          reasoning_effort:
-            record?.reasoning_effort ?? DEFAULT_CAPABILITIES.reasoning_effort
+          reasoning_efforts: normalizeReasoningEfforts(
+            record?.reasoning_efforts ?? DEFAULT_CAPABILITIES.reasoning_efforts
+          )
         }}
         onFinish={(values) => {
           void onSubmit({
@@ -155,7 +158,9 @@ export function ModelAliasFormModal({
             max_context_tokens: values.max_context_tokens ?? null,
             max_output_tokens: values.max_output_tokens ?? null,
             thinking_enabled: values.thinking_enabled ?? true,
-            reasoning_effort: values.reasoning_effort ?? 'high'
+            reasoning_efforts: normalizeReasoningEfforts(
+              values.reasoning_efforts ?? DEFAULT_CAPABILITIES.reasoning_efforts
+            )
           });
         }}
       >
@@ -410,13 +415,26 @@ export function ModelAliasFormModal({
                 <Col span={12}>
                   <Form.Item
                     label="推理强度"
-                    name="reasoning_effort"
-                    extra="请求 effort 映射：minimal→low、low→low、medium→high、high→high、xhigh→high、max→max、ultra→max；请求未传 effort 时使用此配置"
+                    name="reasoning_efforts"
+                    extra="请求 effort 映射：minimal→low、low→low、medium→high、high→high、xhigh→high、max→max、ultra→max；未传 effort 默认 high（若未支持则取所选最高档）；目标档未选中时取 ≤ 目标档的最高所选档，否则取所选最低档"
+                    rules={[
+                      {
+                        validator: (_, value: ReasoningEffort[] | undefined) =>
+                          (value ?? []).length > 0
+                            ? Promise.resolve()
+                            : Promise.reject(
+                                new Error('请至少选择一种推理强度')
+                              )
+                      }
+                    ]}
                   >
                     <Select
+                      mode="multiple"
+                      allowClear
                       aria-label="推理强度"
                       disabled={!thinkingEnabled}
                       options={REASONING_EFFORT_OPTIONS}
+                      placeholder="选择推理强度"
                     />
                   </Form.Item>
                 </Col>

@@ -92,7 +92,7 @@ const alias = {
   max_context_tokens: null,
   max_output_tokens: null,
   thinking_enabled: true,
-  reasoning_effort: 'high' as const,
+  reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -251,7 +251,7 @@ it('模型别名表单使用供应商下拉并提交 provider_id，编辑回显�
     max_context_tokens: 1000000,
     max_output_tokens: 128000,
     thinking_enabled: true,
-    reasoning_effort: 'high'
+    reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max']
   });
   expect(createBodies[0]).not.toHaveProperty('owned_by');
   await waitFor(() =>
@@ -284,7 +284,7 @@ it('模型别名表单使用供应商下拉并提交 provider_id，编辑回显�
     max_context_tokens: 1000000,
     max_output_tokens: 128000,
     thinking_enabled: true,
-    reasoning_effort: 'high'
+    reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max']
   });
   expect(patchBodies[0]).not.toHaveProperty('owned_by');
   expect(patchBodies[0]).not.toHaveProperty('name');

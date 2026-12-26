@@ -36,7 +36,8 @@ import {
   PAGE_SIZE_OPTIONS,
   STATUS_LABELS,
   STATUS_OPTIONS,
-  formatTokenCount
+  formatTokenCount,
+  normalizeReasoningEfforts
 } from './constants';
 
 const LISTING_TOOLTIP = '配置路由目标后自动上架，租户可见';
@@ -51,7 +52,7 @@ function CapabilitySummary({ record }: { record: ModelAliasSummary }) {
     record.max_output_tokens !== null &&
     record.max_output_tokens !== undefined;
   const thinkingEnabled = record.thinking_enabled ?? true;
-  const reasoningEffort = record.reasoning_effort ?? 'high';
+  const reasoningEfforts = normalizeReasoningEfforts(record.reasoning_efforts);
   return (
     <Space direction="vertical" size={2}>
       <Space size={[4, 4]} wrap>
@@ -74,7 +75,7 @@ function CapabilitySummary({ record }: { record: ModelAliasSummary }) {
         )}
         <Tag color={thinkingEnabled ? 'blue' : 'default'}>
           {thinkingEnabled
-            ? `思考:开·${reasoningEffort}`
+            ? `思考:开${reasoningEfforts.length > 0 ? `·${reasoningEfforts.join('/')}` : ''}`
             : '思考:关'}
         </Tag>
         {!record.supports_tools && !record.supports_structured_output && (
@@ -132,7 +133,7 @@ export function ModelAliasesTab() {
         max_context_tokens: values.max_context_tokens,
         max_output_tokens: values.max_output_tokens,
         thinking_enabled: values.thinking_enabled,
-        reasoning_effort: values.reasoning_effort
+        reasoning_efforts: values.reasoning_efforts
       };
       return record
         ? updateModelAlias(record.id, input)
