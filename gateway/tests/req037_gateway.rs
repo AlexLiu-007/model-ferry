@@ -130,6 +130,33 @@ async fn redis_del(redis: &RedisHandle, keys: &[String]) {
     let _: Result<i64, _> = cmd.query_async(&mut conn).await;
 }
 
+async fn redis_set(redis: &RedisHandle, key: &str, value: &str) {
+    if let Ok(mut conn) = redis.connection().await {
+        let _: Result<String, _> = redis::cmd("SET")
+            .arg(key)
+            .arg(value)
+            .query_async(&mut conn)
+            .await;
+    }
+}
+
+async fn wait_for_spool_file(dir: &std::path::Path, timeout: Duration) -> std::path::PathBuf {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Ok(mut entries) = tokio::fs::read_dir(dir).await {
+            while let Ok(Some(entry)) = entries.next_entry().await {
+                if entry.path().extension().and_then(|e| e.to_str()) == Some("json") {
+                    return entry.path();
+                }
+            }
+        }
+        if Instant::now() >= deadline {
+            panic!("timed out waiting for spool file in {}", dir.display());
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+}
+
 async fn redis_publish(redis: &RedisHandle, channel: &str, payload: &str) {
     if let Ok(mut conn) = redis.connection().await {
         let _: Result<i64, _> = redis::cmd("PUBLISH")
@@ -683,6 +710,8 @@ struct TestOptions {
     with_admin: bool,
     spawn_background: bool,
     poll_interval_ms: u64,
+    hot_key_ttl_secs: u64,
+    reserve_ttl_secs: u64,
     redis_url_override: Option<String>,
 }
 
@@ -711,6 +740,8 @@ impl Default for TestOptions {
             with_admin: false,
             spawn_background: false,
             poll_interval_ms: 10_000,
+            hot_key_ttl_secs: 300,
+            reserve_ttl_secs: 900,
             redis_url_override: None,
         }
     }
@@ -970,6 +1001,8 @@ impl TestEnv {
         config.spool_dir = spool_dir.clone();
         config.snapshot_poll_interval = Duration::from_millis(opts.poll_interval_ms);
         config.heartbeat_interval = Duration::from_millis(200);
+        config.hot_key_ttl_secs = opts.hot_key_ttl_secs;
+        config.reserve_ttl_secs = opts.reserve_ttl_secs;
         if let Some(admin) = &admin {
             config.internal_url = Some(admin.base_url.clone());
             config.internal_token = Some(INTERNAL_TOKEN.to_owned());
@@ -1641,6 +1674,7 @@ async fn ledger_reserve_commit_refund_numeric_and_cold_start() {
         &ledger_ctx,
         tenant,
         "num-req-1",
+        1000,
         700,
     )
     .await
@@ -1669,6 +1703,7 @@ async fn ledger_reserve_commit_refund_numeric_and_cold_start() {
         &ledger_ctx,
         tenant,
         "num-req-2",
+        500,
     )
     .await
     .expect("refund");
@@ -2157,4 +2192,292 @@ async fn no_snapshot_fail_closed_health_and_readyz() {
     assert_eq!(metrics.status(), 200);
     let parsed = parse_metrics(&metrics.text().await.unwrap());
     assert_eq!(parsed.get("mf_gateway_inflight"), Some(&0.0));
+}
+
+#[tokio::test]
+async fn hot_key_ttl_expiry_commit_and_refund_are_correct() {
+    let opts = TestOptions {
+        hot_key_ttl_secs: 1,
+        reserve_ttl_secs: 900,
+        ..TestOptions::default()
+    };
+    let Some(ctx) = TestEnv::start(opts).await else {
+        return;
+    };
+
+    // 1) 取消退款：热键 1s 过期后断开 → 余额应保持 initial，不得多记 R
+    ctx.mock.set_behavior("primary", Behavior::RoleOnlyThenHang);
+    let trace_cancel = format!("trace-hot-cancel-{}", Uuid::new_v4().simple());
+    let response = ctx.chat(default_chat_body(true), &trace_cancel).await;
+    assert_eq!(response.status(), 200);
+    let mut stream = response.bytes_stream();
+    let first = tokio::time::timeout(Duration::from_secs(2), stream.next())
+        .await
+        .expect("first chunk timeout")
+        .expect("first chunk")
+        .unwrap();
+    assert!(String::from_utf8_lossy(&first).contains("\"role\":\"assistant\""));
+    tokio::time::sleep(Duration::from_millis(1300)).await;
+    assert_eq!(
+        redis_exists(&ctx.redis, &format!("mf-bal:{}", ctx.tenant_id)).await,
+        0,
+        "hot keys must have expired before client cancels"
+    );
+    drop(stream);
+    let (_, event) = wait_event(&ctx.redis, &trace_cancel, Duration::from_secs(4)).await;
+    assert_eq!(event["outcome"], "canceled");
+    assert_eq!(event["charge"]["charge_cny_micro"], 0);
+    assert_eq!(
+        ctx.bal().await,
+        Some(ctx.wallet_initial_available),
+        "refund after hot TTL expiry must not overcredit R"
+    );
+    assert_eq!(ctx.frozen().await, Some(0));
+    let request_id = event["request_id"].as_str().unwrap();
+    assert_eq!(
+        redis_exists(&ctx.redis, &format!("mf-rsv:{request_id}")).await,
+        0
+    );
+
+    // 2) 成功 commit：热键 1s 过期、上游 1.5s → 余额 = initial - A、frozen = 0
+    ctx.mock.set_behavior("primary", Behavior::DelayOk(1500));
+    let trace = format!("trace-hot-commit-{}", Uuid::new_v4().simple());
+    let client = ctx.client.clone();
+    let url = format!("{}/v1/chat/completions", ctx.gateway_url);
+    let token = ctx.key_token.clone();
+    let trace_task = trace.clone();
+    let handle = tokio::spawn(async move {
+        client
+            .post(url)
+            .bearer_auth(token)
+            .header("X-Trace-Id", trace_task)
+            .json(&default_chat_body(false))
+            .send()
+            .await
+            .expect("send")
+    });
+    wait_until(
+        || ctx.mock.calls("primary") == 1,
+        Duration::from_secs(2),
+        "long request reaches upstream",
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(1250)).await;
+    assert_eq!(
+        redis_exists(&ctx.redis, &format!("mf-bal:{}", ctx.tenant_id)).await,
+        0,
+        "hot keys must expire mid-flight"
+    );
+    let response = handle.await.expect("join long request");
+    assert_eq!(response.status(), 200);
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["outcome"], "success");
+    assert!(event["duration_ms"].as_i64().unwrap() >= 1500);
+    assert_eq!(event["charge"]["charge_cny_micro"], EXPECTED_ACTUAL);
+    assert_eq!(event["reserve_amount_micro"], EXPECTED_RESERVE);
+    assert_eq!(
+        ctx.bal().await,
+        Some(ctx.wallet_initial_available - EXPECTED_ACTUAL),
+        "commit after hot TTL expiry must not overcredit R"
+    );
+    assert_eq!(ctx.frozen().await, Some(0));
+    let request_id = event["request_id"].as_str().unwrap();
+    assert_eq!(
+        redis_exists(&ctx.redis, &format!("mf-rsv:{request_id}")).await,
+        0
+    );
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn rsv_ttl_expiry_commit_and_refund_are_correct() {
+    let opts = TestOptions {
+        hot_key_ttl_secs: 300,
+        reserve_ttl_secs: 1,
+        ..TestOptions::default()
+    };
+    let Some(ctx) = TestEnv::start(opts).await else {
+        return;
+    };
+
+    // 1) 取消退款：rsv 1s 过期但热键仍在 → 余额应保持 initial、frozen 归零
+    ctx.mock.set_behavior("primary", Behavior::RoleOnlyThenHang);
+    let trace_cancel = format!("trace-rsv-cancel-{}", Uuid::new_v4().simple());
+    let response = ctx.chat(default_chat_body(true), &trace_cancel).await;
+    assert_eq!(response.status(), 200);
+    let mut stream = response.bytes_stream();
+    let first = tokio::time::timeout(Duration::from_secs(2), stream.next())
+        .await
+        .expect("first chunk timeout")
+        .expect("first chunk")
+        .unwrap();
+    assert!(String::from_utf8_lossy(&first).contains("\"role\":\"assistant\""));
+    tokio::time::sleep(Duration::from_millis(1300)).await;
+    assert_eq!(
+        redis_exists(&ctx.redis, &format!("mf-bal:{}", ctx.tenant_id)).await,
+        1,
+        "hot keys should still exist (TTL 300s)"
+    );
+    drop(stream);
+    let (_, event) = wait_event(&ctx.redis, &trace_cancel, Duration::from_secs(4)).await;
+    assert_eq!(event["outcome"], "canceled");
+    assert_eq!(event["charge"]["charge_cny_micro"], 0);
+    assert_eq!(
+        ctx.bal().await,
+        Some(ctx.wallet_initial_available),
+        "refund with expired rsv must restore full R"
+    );
+    assert_eq!(ctx.frozen().await, Some(0));
+    let request_id = event["request_id"].as_str().unwrap();
+    assert_eq!(
+        redis_exists(&ctx.redis, &format!("mf-rsv:{request_id}")).await,
+        0
+    );
+
+    // 2) 成功 commit：rsv 1s 过期、上游 1.5s → 余额 = initial - A、frozen = 0
+    ctx.mock.set_behavior("primary", Behavior::DelayOk(1500));
+    let trace = format!("trace-rsv-commit-{}", Uuid::new_v4().simple());
+    let response = ctx.chat(default_chat_body(false), &trace).await;
+    assert_eq!(response.status(), 200);
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["outcome"], "success");
+    assert!(event["duration_ms"].as_i64().unwrap() >= 1500);
+    assert_eq!(event["charge"]["charge_cny_micro"], EXPECTED_ACTUAL);
+    assert_eq!(event["reserve_amount_micro"], EXPECTED_RESERVE);
+    assert_eq!(
+        ctx.bal().await,
+        Some(ctx.wallet_initial_available - EXPECTED_ACTUAL),
+        "commit with expired rsv must release R correctly"
+    );
+    assert_eq!(ctx.frozen().await, Some(0));
+    let request_id = event["request_id"].as_str().unwrap();
+    assert_eq!(
+        redis_exists(&ctx.redis, &format!("mf-rsv:{request_id}")).await,
+        0
+    );
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn non_stream_commit_failure_writes_event_and_spool() {
+    // A) commit 失败但 Redis/Stream 可用 → 事件写入 mf-usage:stream
+    let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
+        return;
+    };
+    ctx.mock.set_behavior("primary", Behavior::DelayOk(250));
+    let trace = format!("trace-commit-fail-{}", Uuid::new_v4().simple());
+    let client = ctx.client.clone();
+    let url = format!("{}/v1/chat/completions", ctx.gateway_url);
+    let token = ctx.key_token.clone();
+    let trace_task = trace.clone();
+    let handle = tokio::spawn(async move {
+        client
+            .post(url)
+            .bearer_auth(token)
+            .header("X-Trace-Id", trace_task)
+            .json(&default_chat_body(false))
+            .send()
+            .await
+            .expect("send")
+    });
+    wait_until(
+        || ctx.mock.calls("primary") == 1,
+        Duration::from_secs(2),
+        "request reached upstream before commit failure",
+    )
+    .await;
+    // 破坏热键字符串使 commit Lua 报错（reserve 已成功）
+    redis_set(
+        &ctx.redis,
+        &format!("mf-bal:{}", ctx.tenant_id),
+        "corrupt-not-int",
+    )
+    .await;
+    let response = handle.await.expect("join");
+    assert_eq!(response.status(), 503);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "billing_unavailable");
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["outcome"], "error");
+    assert_eq!(event["error_class"], "internal");
+    assert_eq!(event["http_status"], 503);
+    assert_eq!(event["error"]["code"], "billing_unavailable");
+    assert_eq!(event["error"]["type"], "billing_error");
+    assert_eq!(event["charge"]["charge_cny_micro"], EXPECTED_ACTUAL);
+    assert_eq!(event["reserve_amount_micro"], EXPECTED_RESERVE);
+    assert_eq!(event["reserve_mode"], "strict");
+    assert_eq!(event["context"]["alias"], "test-model");
+    assert_eq!(event["trace_id"], trace);
+    assert_eq!(event["perf"]["attempts"][0]["status"], "success");
+    let request_id = event["request_id"].as_str().unwrap();
+    redis_del(&ctx.redis, &[format!("mf-rsv:{request_id}")]).await;
+    ctx.finish().await;
+
+    // B) commit 失败且 XADD 也失败 → 事件落 spool（隔离 Redis db 9）
+    let opts = TestOptions {
+        redis_url_override: Some("redis://127.0.0.1:6380/9".to_owned()),
+        ..TestOptions::default()
+    };
+    let Some(ctx) = TestEnv::start(opts).await else {
+        return;
+    };
+    redis_del(&ctx.redis, &["mf-usage:stream".to_owned()]).await;
+    redis_set(&ctx.redis, "mf-usage:stream", "not-a-stream").await;
+    ctx.mock.set_behavior("primary", Behavior::DelayOk(250));
+    let trace = format!("trace-commit-spool-{}", Uuid::new_v4().simple());
+    let client = ctx.client.clone();
+    let url = format!("{}/v1/chat/completions", ctx.gateway_url);
+    let token = ctx.key_token.clone();
+    let trace_task = trace.clone();
+    let handle = tokio::spawn(async move {
+        client
+            .post(url)
+            .bearer_auth(token)
+            .header("X-Trace-Id", trace_task)
+            .json(&default_chat_body(false))
+            .send()
+            .await
+            .expect("send")
+    });
+    wait_until(
+        || ctx.mock.calls("primary") == 1,
+        Duration::from_secs(2),
+        "request reached upstream (spool case)",
+    )
+    .await;
+    redis_set(
+        &ctx.redis,
+        &format!("mf-bal:{}", ctx.tenant_id),
+        "corrupt-not-int",
+    )
+    .await;
+    let response = handle.await.expect("join");
+    assert_eq!(response.status(), 503);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "billing_unavailable");
+    let spool_path = wait_for_spool_file(&ctx.spool_dir, Duration::from_secs(3)).await;
+    let spool_event: Value =
+        serde_json::from_str(&tokio::fs::read_to_string(&spool_path).await.unwrap()).unwrap();
+    assert_eq!(spool_event["outcome"], "error");
+    assert_eq!(spool_event["error_class"], "internal");
+    assert_eq!(spool_event["error"]["code"], "billing_unavailable");
+    assert_eq!(spool_event["charge"]["charge_cny_micro"], EXPECTED_ACTUAL);
+    assert_eq!(spool_event["reserve_amount_micro"], EXPECTED_RESERVE);
+    assert_eq!(spool_event["trace_id"], trace);
+    let request_id = spool_event["request_id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        spool_path.file_stem().unwrap().to_str().unwrap(),
+        request_id
+    );
+    redis_del(
+        &ctx.redis,
+        &[
+            "mf-usage:stream".to_owned(),
+            format!("mf-rsv:{request_id}"),
+            format!("mf-bal:{}", ctx.tenant_id),
+            format!("mf-frozen:{}", ctx.tenant_id),
+        ],
+    )
+    .await;
+    ctx.finish().await;
 }

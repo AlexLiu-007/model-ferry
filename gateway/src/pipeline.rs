@@ -52,6 +52,7 @@ struct ReservationGuard {
     ledger: LedgerContext,
     tenant_id: String,
     request_id: String,
+    reserve_micro: i64,
     active: bool,
 }
 
@@ -70,6 +71,7 @@ impl Drop for ReservationGuard {
         let ledger = self.ledger.clone();
         let tenant_id = self.tenant_id.clone();
         let request_id = self.request_id.clone();
+        let reserve_micro = self.reserve_micro;
         tokio::spawn(async move {
             if let Err(err) = ledger::refund(
                 &state.redis,
@@ -77,6 +79,7 @@ impl Drop for ReservationGuard {
                 &ledger,
                 &tenant_id,
                 &request_id,
+                reserve_micro,
             )
             .await
             {
@@ -671,6 +674,7 @@ async fn handle_chat_completions(
         ledger: ledger_ctx.clone(),
         tenant_id: key.tenant_id.clone(),
         request_id: request_id.clone(),
+        reserve_micro,
         active: true,
     };
 
@@ -1077,6 +1081,7 @@ async fn handle_chat_completions(
                     &ledger_ctx,
                     &key.tenant_id,
                     &request_id,
+                    reserve_micro,
                 )
                 .await;
                 reservation_guard.disarm();
@@ -1087,45 +1092,6 @@ async fn handle_chat_completions(
             .get("charge_cny_micro")
             .and_then(Value::as_i64)
             .unwrap_or(0);
-        let mut overdraft = false;
-        match ledger::commit(
-            &state.redis,
-            state.db.as_ref(),
-            &ledger_ctx,
-            &key.tenant_id,
-            &request_id,
-            actual_micro,
-        )
-        .await
-        {
-            Ok(result) => {
-                overdraft = result.overdraft;
-                reservation_guard.disarm();
-            }
-            Err(err) => {
-                tracing::error!(error = %err, request_id = %request_id, "ledger commit failed");
-                if state.config.strict_mode {
-                    let _ = ledger::refund(
-                        &state.redis,
-                        state.db.as_ref(),
-                        &ledger_ctx,
-                        &key.tenant_id,
-                        &request_id,
-                    )
-                    .await;
-                    reservation_guard.disarm();
-                    return Err(ApiError::unavailable(
-                        "billing_unavailable",
-                        "Billing ledger commit failed.",
-                    ));
-                }
-                reservation_guard.disarm();
-            }
-        }
-
-        let (prompt_tokens, completion_tokens, _) = usage_token_counts(&effective_usage);
-        let output_tps = compute_output_tps(true, completion_tokens, duration_ms, Some(ttft_ms));
-        let output_tps = if stream { output_tps } else { None };
         attempts.push(AttemptRecord {
             attempt_index,
             channel_id: context.channel_id.clone(),
@@ -1141,6 +1107,12 @@ async fn handle_chat_completions(
             queue_ms,
             perf: json!({}),
         });
+        let (prompt_tokens, completion_tokens, _) = usage_token_counts(&effective_usage);
+        let output_tps = if stream {
+            compute_output_tps(true, completion_tokens, duration_ms, Some(ttft_ms))
+        } else {
+            None
+        };
         let perf = build_perf_json(
             1,
             0,
@@ -1152,6 +1124,111 @@ async fn handle_chat_completions(
             estimated,
             load_test,
         );
+        let mut overdraft = false;
+        match ledger::commit(
+            &state.redis,
+            state.db.as_ref(),
+            &ledger_ctx,
+            &key.tenant_id,
+            &request_id,
+            reserve_micro,
+            actual_micro,
+        )
+        .await
+        {
+            Ok(result) => {
+                overdraft = result.overdraft;
+                reservation_guard.disarm();
+            }
+            Err(err) => {
+                tracing::error!(error = %err, request_id = %request_id, "ledger commit failed");
+                if state.config.strict_mode {
+                    if let Err(refund_err) = ledger::refund(
+                        &state.redis,
+                        state.db.as_ref(),
+                        &ledger_ctx,
+                        &key.tenant_id,
+                        &request_id,
+                        reserve_micro,
+                    )
+                    .await
+                    {
+                        tracing::warn!(error = %refund_err, request_id = %request_id, "ledger refund after commit failure failed");
+                    }
+                    reservation_guard.disarm();
+                    let completed_at = Utc::now().fixed_offset();
+                    let final_duration_ms = elapsed_ms(t0).max(duration_ms);
+                    let billing_error = json!({
+                        "code": "billing_unavailable",
+                        "type": "billing_error",
+                        "message": "Billing ledger commit failed.",
+                        "http_status": 503
+                    });
+                    let failure_event = EventFields {
+                        request_id: request_id.clone(),
+                        trace_id: trace_id.clone(),
+                        tenant_id: key.tenant_id.clone(),
+                        key_id: key.id.clone(),
+                        key_prefix: key.key_prefix.clone(),
+                        key_name: key.name.clone(),
+                        user_id: user_id.clone(),
+                        alias: alias.name.clone(),
+                        model: alias.name.clone(),
+                        upstream_model: context.upstream_model.clone(),
+                        provider_id: provider_id.clone(),
+                        provider_code: provider_code.clone(),
+                        provider_name: provider_name.clone(),
+                        channel_id: Some(context.channel_id.clone()),
+                        channel_name: context.channel_name.clone(),
+                        outcome: "error",
+                        error_class: Some("internal".to_owned()),
+                        http_status: Some(503),
+                        upstream_request_id: upstream_request_id.clone(),
+                        upstream_error: billing_error,
+                        requested_at,
+                        completed_at,
+                        stream,
+                        attempt_count: attempt_count as i64,
+                        queue_ms,
+                        ttft_ms: Some(ttft_ms),
+                        upstream_ttft_ms: Some(upstream_ttft_ms),
+                        duration_ms: final_duration_ms,
+                        upstream_duration_ms,
+                        output_tps,
+                        gateway_node: state.config.node_id.clone(),
+                        inflight_at_start,
+                        perf: perf.clone(),
+                        raw_usage: raw_usage.clone(),
+                        usage: effective_usage.clone(),
+                        request_facts: request_facts.clone(),
+                        response_facts: response_facts.clone(),
+                        charge: charge_json.clone(),
+                        reserve_amount_micro: reserve_micro,
+                        reserve_mode: ledger_ctx.mode().to_owned(),
+                        overdraft: false,
+                        config_revision: snapshot.config_revision,
+                        fx_revision: snapshot.fx_revision,
+                        snapshot_hash: snapshot.snapshot_hash.clone(),
+                        model_version: alias.active_version.clone(),
+                        version_id: alias.active_version_id.clone(),
+                    };
+                    emit_usage_event(&state, &request_id, &failure_event.into_json()).await;
+                    state.metrics.record_tokens("input", prompt_tokens);
+                    state.metrics.record_tokens("output", completion_tokens);
+                    state.metrics.observe_timing(
+                        Some(ttft_ms.max(0) as u64),
+                        Some(upstream_ttft_ms.max(0) as u64),
+                        final_duration_ms.max(0) as u64,
+                    );
+                    drop(inflight_guard);
+                    return Err(ApiError::unavailable(
+                        "billing_unavailable",
+                        "Billing ledger commit failed.",
+                    ));
+                }
+                reservation_guard.disarm();
+            }
+        }
         let completed_at = Utc::now().fixed_offset();
         let event = EventFields {
             request_id: request_id.clone(),
@@ -1235,6 +1312,7 @@ async fn handle_chat_completions(
             &ledger_ctx,
             &key.tenant_id,
             &request_id,
+            reserve_micro,
         )
         .await
         {
@@ -1535,6 +1613,7 @@ impl StreamTask {
                         &self.ledger,
                         &self.tenant_id,
                         &self.request_id,
+                        self.reserved_micro,
                         actual,
                     )
                     .await
@@ -1552,6 +1631,7 @@ impl StreamTask {
                                     &self.ledger,
                                     &self.tenant_id,
                                     &self.request_id,
+                                    self.reserved_micro,
                                 )
                                 .await;
                             }
@@ -1569,6 +1649,7 @@ impl StreamTask {
                             &self.ledger,
                             &self.tenant_id,
                             &self.request_id,
+                            self.reserved_micro,
                         )
                         .await;
                     }
@@ -1587,6 +1668,7 @@ impl StreamTask {
                     &self.ledger,
                     &self.tenant_id,
                     &self.request_id,
+                    self.reserved_micro,
                 )
                 .await
                 {

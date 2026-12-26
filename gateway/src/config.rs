@@ -12,7 +12,8 @@ pub const DEFAULT_MAX_ATTEMPTS: usize = 3;
 pub const DEFAULT_SNAPSHOT_POLL_SECS: u64 = 10;
 pub const DEFAULT_HEARTBEAT_SECS: u64 = 15;
 pub const DEFAULT_RESERVE_TTL_SECS: u64 = 900;
-pub const DEFAULT_HOT_KEY_TTL_SECS: u64 = 30;
+/// 热键 TTL 默认覆盖默认上游超时（120s）+ 余量；即使被缩短，ledger 结算/退款仍按传入 R/A 正确执行。
+pub const DEFAULT_HOT_KEY_TTL_SECS: u64 = 300;
 pub const DEFAULT_UPSTREAM_TIMEOUT_SECS: u64 = 120;
 pub const DEFAULT_UPSTREAM_CONNECT_TIMEOUT_SECS: u64 = 5;
 pub const DEFAULT_SPOOL_DIR: &str = "./gateway-spool";
