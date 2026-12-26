@@ -359,7 +359,7 @@ async fn req045_migration_fresh_upgrade_checks_comments_and_idempotence() {
     };
     let sql_0033 = migration_0033_sql();
 
-    // 迁移目录版本连续 1..33（0033 顺延，未改旧文件）。
+    // 迁移目录版本连续 1..34（0034 顺延，未改旧文件）。
     let mut versions: Vec<u32> = std::fs::read_dir(migrations_dir())
         .expect("read migrations")
         .filter_map(Result::ok)
@@ -372,13 +372,13 @@ async fn req045_migration_fresh_upgrade_checks_comments_and_idempotence() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=33).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=34).collect::<Vec<u32>>());
 
-    // ---------- 场景 A：全新库 1..33 + 默认值/CHECK 拒绝矩阵/注释/幂等 ----------
+    // ---------- 场景 A：全新库 1..34 + 默认值/CHECK 拒绝矩阵/注释/幂等 ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "fresh").await;
     {
         let mut connection = pool.acquire().await.expect("acquire connection");
-        apply_migration_files(&mut connection, 1, 33).await;
+        apply_migration_files(&mut connection, 1, 34).await;
 
         for (column, data_type, nullable) in [
             ("input_modalities", "_text", "NO"),
@@ -475,8 +475,8 @@ async fn req045_migration_fresh_upgrade_checks_comments_and_idempotence() {
                 vec!["text".to_owned()],
                 false,
                 false,
-                None,
-                None
+                Some(1_000_000),
+                Some(128_000)
             )
         );
 
@@ -518,13 +518,23 @@ async fn req045_migration_fresh_upgrade_checks_comments_and_idempotence() {
         .fetch_one(&mut *connection)
         .await
         .expect("price alias");
+        let price_alias_version: Uuid = sqlx::query_scalar(
+            "INSERT INTO model_versions (alias_id, version, status, activated_at) \
+             VALUES ($1, 'v1', 'active', now()) RETURNING id",
+        )
+        .bind(price_alias)
+        .fetch_one(&mut *connection)
+        .await
+        .expect("price alias version");
         for currency in ["EUR", "JPY", "usd", ""] {
-            let result =
-                sqlx::query("INSERT INTO model_prices (alias_id, currency) VALUES ($1, $2)")
-                    .bind(price_alias)
-                    .bind(currency)
-                    .execute(&mut *connection)
-                    .await;
+            let result = sqlx::query(
+                "INSERT INTO model_prices (alias_id, version_id, currency) VALUES ($1, $2, $3)",
+            )
+            .bind(price_alias)
+            .bind(price_alias_version)
+            .bind(currency)
+            .execute(&mut *connection)
+            .await;
             assert!(
                 result.is_err(),
                 "expected currency CHECK reject: {currency}"
@@ -532,10 +542,11 @@ async fn req045_migration_fresh_upgrade_checks_comments_and_idempotence() {
         }
         for currency in ["CNY", "USD"] {
             sqlx::query(
-                "INSERT INTO model_prices (alias_id, currency) VALUES ($1, $2) \
-                 ON CONFLICT (alias_id) DO UPDATE SET currency = EXCLUDED.currency",
+                "INSERT INTO model_prices (alias_id, version_id, currency) VALUES ($1, $2, $3) \
+                 ON CONFLICT (version_id) DO UPDATE SET currency = EXCLUDED.currency",
             )
             .bind(price_alias)
+            .bind(price_alias_version)
             .bind(currency)
             .execute(&mut *connection)
             .await
@@ -612,6 +623,16 @@ async fn req045_migration_fresh_upgrade_checks_comments_and_idempotence() {
             .execute(&mut *connection)
             .await
             .expect("re-apply 0033 upgrade is idempotent");
+        let sql_0034 = std::fs::read_to_string(migrations_dir().join("0034_model_versions.sql"))
+            .expect("read 0034");
+        sqlx::raw_sql(&sql_0034)
+            .execute(&mut *connection)
+            .await
+            .expect("apply 0034 upgrade");
+        sqlx::raw_sql(&sql_0034)
+            .execute(&mut *connection)
+            .await
+            .expect("re-apply 0034 upgrade is idempotent");
 
         #[derive(sqlx::FromRow)]
         struct LegacyAliasRow {
@@ -635,9 +656,17 @@ async fn req045_migration_fresh_upgrade_checks_comments_and_idempotence() {
         assert_eq!(legacy.output_modalities, vec!["text".to_owned()]);
         assert!(!legacy.supports_structured_output);
         assert!(!legacy.supports_tools);
-        assert_eq!(legacy.max_context_tokens, None);
-        assert_eq!(legacy.max_output_tokens, None);
+        assert_eq!(legacy.max_context_tokens, Some(1_000_000));
+        assert_eq!(legacy.max_output_tokens, Some(128_000));
         assert_eq!(legacy.owned_by, "Legacy Provider");
+        let legacy_versions: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM model_versions WHERE alias_id = \
+             (SELECT id FROM model_aliases WHERE name = 'legacy-model') AND status = 'active'",
+        )
+        .fetch_one(&mut *connection)
+        .await
+        .expect("legacy versions");
+        assert_eq!(legacy_versions, 1);
         let currency: String = sqlx::query_scalar(
             "SELECT p.currency FROM model_prices p JOIN model_aliases a ON a.id = p.alias_id \
              WHERE a.name = 'legacy-model'",
@@ -746,8 +775,8 @@ async fn req045_model_capabilities_create_update_validation_and_audit() {
     assert_eq!(defaults["output_modalities"], json!(["text"]));
     assert_eq!(defaults["supports_structured_output"], false);
     assert_eq!(defaults["supports_tools"], false);
-    assert_eq!(defaults["max_context_tokens"], Value::Null);
-    assert_eq!(defaults["max_output_tokens"], Value::Null);
+    assert_eq!(defaults["max_context_tokens"], 1_000_000);
+    assert_eq!(defaults["max_output_tokens"], 128_000);
     assert_eq!(defaults["is_listed"], false);
     let defaults_id = defaults["id"].as_str().expect("defaults id").to_owned();
 
@@ -1305,6 +1334,9 @@ async fn req045_route_targets_global_list_and_portal_visibility() {
         "id",
         "alias_id",
         "alias_name",
+        "version_id",
+        "version",
+        "is_active_version",
         "channel_id",
         "channel_name",
         "channel_base_url",

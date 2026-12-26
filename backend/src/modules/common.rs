@@ -13,6 +13,8 @@ pub enum DomainError {
     InvalidCurrency,
     #[error("billing schedule not found")]
     ScheduleNotFound,
+    #[error("model alias name is immutable")]
+    ModelAliasNameImmutable,
     #[error("conflict")]
     Conflict,
     #[error("provider not found")]
@@ -40,6 +42,7 @@ impl DomainError {
                 "schedule_not_found",
                 "billing schedule not found",
             ),
+            Self::ModelAliasNameImmutable => ApiError::model_alias_name_immutable(),
             Self::Conflict => ApiError::conflict(),
             Self::ProviderNotFound => ApiError::provider_not_found(),
             Self::NotFound => ApiError::not_found(),

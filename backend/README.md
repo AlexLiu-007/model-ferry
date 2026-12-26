@@ -311,11 +311,39 @@ backend/src/modules/<feature>/
 ## 模型能力、上架可见性与全局路由目标（REQ-045）
 
 - 迁移 `0033_model_capabilities.sql`（`0001~0032` 未改动，可幂等重跑；中文 COMMENT）：`model_aliases` 新增 `input_modalities text[] NOT NULL DEFAULT ARRAY['text']`、`output_modalities text[] NOT NULL DEFAULT ARRAY['text']`（CHECK 非空、无 NULL 元素、子集 `{text,image,audio,video}`）、`supports_structured_output boolean NOT NULL DEFAULT false`、`supports_tools boolean NOT NULL DEFAULT false`、`max_context_tokens integer`（可空且 >0）、`max_output_tokens integer`（可空且 >0；两者均非空时 `max_output_tokens <= max_context_tokens`）；`model_prices.currency` 增加 CHECK `currency IN ('CNY','USD')` 并将列默认改为 `CNY`，若存在其他币种历史行迁移明确报错提示先人工改为 CNY/USD；种子「DeepSeek 分时（工作日高峰）」更新为仅高峰 2 条（`peak-am`/`peak-pm` 20000bp，无 `off-peak`，幂等且仅在变更时更新）；既有 alias 能力更新继续由 `trg_model_aliases_config_revision` 触发 `config_revisions`。
-- 模型能力 API：`POST /api/admin/v1/models` 与 `PATCH /api/admin/v1/models/{id}` 接受 `input_modalities`/`output_modalities`/`supports_structured_output`/`supports_tools`/`max_context_tokens`/`max_output_tokens`；create 缺省输入/输出 `["text"]`、两个 bool `false`、max 为 null；update 为部分更新，`max_context_tokens`/`max_output_tokens` 传 `null` 表示清空、省略保持；校验模态非空、不允许重复（重复 `400 invalid_request`）、保持输入顺序、白名单 `text/image/audio/video`，max 范围 `1..=10_000_000`，合并既有值后 output 不得大于 context，非法 `400 invalid_request`。`ModelAliasSummary`（列表/详情）与审计 payload 含 6 个能力字段及 `is_listed: bool`（= `target_count > 0`）。
+- 模型能力 API：`POST /api/admin/v1/models` 与 `PATCH /api/admin/v1/models/{id}` 接受 `input_modalities`/`output_modalities`/`supports_structured_output`/`supports_tools`/`max_context_tokens`/`max_output_tokens`；create 缺省输入/输出 `["text"]`、两个 bool `false`、max 缺省为 `1000000`/`128000`（REQ-042 追加：未传或显式 `null` 均取默认）；update 为部分更新，`max_context_tokens`/`max_output_tokens` 传 `null` 表示清空、省略保持（列保持可空）；校验模态非空、不允许重复（重复 `400 invalid_request`）、保持输入顺序、白名单 `text/image/audio/video`，max 范围 `1..=10_000_000`，合并既有值后 output 不得大于 context，非法 `400 invalid_request`。`ModelAliasSummary`（列表/详情）与审计 payload 含 6 个能力字段及 `is_listed: bool`（= `target_count > 0`）。
 - 上架可见性（REQ-045 D2）：`GET /api/portal/v1/models`（`repository::list_active_portal_models`）条件为 `a.status='active' AND EXISTS (SELECT 1 FROM route_targets rt WHERE rt.alias_id = a.id)`；无路由目标（未上架）或 `disabled` 的模型不返回，加路由目标即出现、删除全部路由目标即隐藏；`PortalModelSummary` 返回 6 个能力字段与 `owned_by = COALESCE(providers.name, model_aliases.owned_by)`（保留 REQ-039）。REQ-042 合并后按 active 版本路由目标判定。
 - 全局路由目标列表：新增 `GET /api/admin/v1/route-targets`（`AdminAuth`，普通 admin 可读；未登录 `401`）；query `alias_id?`/`channel_id?`（非法 UUID `400`）、`keyword?`（模型别名/渠道名/上游模型 ILIKE）、`page`/`page_size`（默认 20、最大 100，越界/非整数 `400`）；响应 `{items:[{id,alias_id,alias_name,channel_id,channel_name,channel_base_url,upstream_model,protocols,transform,priority,weight,capabilities,created_at,updated_at}],total,page,page_size}`，排序 `priority ASC, weight DESC, id ASC`；既有 `/api/admin/v1/models/{alias_id}/targets` GET/POST/PATCH/DELETE 保持兼容与权限/审计/配置版本不变。
 - 模型价格：`GET /api/admin/v1/models/prices` 新增 `alias_id` query 过滤（非法 UUID `400`，可与 `keyword`/分页组合）；`POST`/`PATCH` 币种白名单仅 `CNY`/`USD`，其他币种或空串返回 `400 invalid_currency`（`currency` 缺省为 `CNY`，DB 列默认亦为 `CNY`，响应/试算/快照币种处理不变）。
 - 测试：`tests/req045_capabilities.rs`（隔离库，设置 `MF_TEST_DATABASE_URL` 时运行；未设置跳过）覆盖 1..33 全新迁移、1..32 升级默认值/既有数据保留/触发器、0033 幂等、CHECK 拒绝矩阵（模态/max/币种）、非 CNY/USD 历史行迁移明确报错、模型能力创建默认/完整/保持顺序/重复 400/非法/PATCH 部分更新与显式 null 清空/合并校验/审计 payload、0033 种子仅高峰 2 条 ×2 与默认币种 CNY、门户 Key `created_by_role` 与成员创建 Key 分配 `403 key_assign_forbidden`、`is_listed` 与门户可见性（无路由隐藏/加路由可见/删光隐藏/disabled 隐藏/能力字段返回）、全局路由列表分页/排序/过滤/keyword/401/非法参数/嵌套兼容、价格 `alias_id` 过滤及币种白名单；既有 `req035_services.rs`/`req036_preview.rs`/`req039_binding.rs` 同步适配。
+
+## 模型版本管理（REQ-042）
+
+- 迁移 `0034_model_versions.sql`（`0001~0033` 未改动，可幂等重跑；全部新增表/列/变更列带中文 COMMENT）：
+  - 新建 `model_versions`：`id uuid PK`、`alias_id uuid NOT NULL REFERENCES model_aliases(id)`、`version text NOT NULL`（CHECK `^[A-Za-z0-9._-]{1,32}$`）、`description text NOT NULL DEFAULT ''`、`status text NOT NULL DEFAULT 'inactive' CHECK (status IN ('active','inactive'))`、`activated_at timestamptz`、`created_by`/`updated_by uuid`、`created_at`/`updated_at timestamptz NOT NULL DEFAULT now()`；唯一索引 `model_versions_alias_version_key (alias_id, lower(version))`、部分唯一索引 `model_versions_single_active_key (alias_id) WHERE status='active'`（同时仅一版生效）、`model_versions_alias_idx`。
+  - 回填：为每个既有 `model_aliases`（尚无版本）创建默认版本 `v1`（`active`，`activated_at=now()`）；`route_targets`/`model_prices` 新增 `version_id uuid REFERENCES model_versions(id)`，将既有路由/价格回填到对应别名 `v1` 后 `SET NOT NULL`，保留 `alias_id` 冗余列。
+  - 唯一约束切换：删除旧 `route_targets_unique_key (alias_id,channel_id,lower(upstream_model))` 与 `model_prices_alias_id_key (alias_id)`；新建 `route_targets_version_unique_key (version_id,channel_id,lower(upstream_model))`、`route_targets_version_idx` 与 `model_prices_version_key (version_id)`。
+  - 用量快照：`usage_requests`/`usage_request_items` 增 `model_version text NOT NULL DEFAULT ''`；`usage_requests` 增 `version_id uuid`（可空，无外键）。
+  - 能力上限：`model_aliases.max_context_tokens`/`max_output_tokens` 列默认值设为 `1000000`/`128000`，并将既有 NULL 行回填为默认值（先上下文后输出且保证 output<=context；列保持可空以支持 PATCH 显式 null 清空）。
+  - `config_revisions` 表名白名单扩展为 12 张（新增 `model_versions`）并新增 `trg_model_versions_config_revision` 触发器；既有 `route_targets`/`model_prices` 等触发器保持。
+- 模型别名 API（`/api/admin/v1/models[/{id}]`）：
+  - 创建：`name = trim(name).to_lowercase()` 后校验 `^[a-z0-9][a-z0-9._/-]{0,63}$`（非法 `400 invalid_request`）；重复（大小写不敏感）`409 conflict`；同一事务自动创建默认版本 `v1`（active）；响应新增 `active_version_id`、`active_version`、`version_count`，`target_count` 改为 active 版本路由数、`is_listed` 改为 active 版本存在路由目标。
+  - 更新：若传 `name` 且 `trim().to_lowercase()` 与当前名称不同 → `400 model_alias_name_immutable`（message「模型别名创建后不可修改，请重新创建」）；仅大小写相同视为无变更；其他字段部分更新照旧。列表/详情 join active 版本返回上述字段。
+  - 删除：仍要求无路由目标且无价格行（否则 409）；允许删除时同事务清理该别名下的版本行。
+- 版本 API（`AdminAuth`）：
+  - `GET /api/admin/v1/models/{alias_id}/versions` → `{items:[{id,alias_id,version,description,status,activated_at,route_count,price_summary:{has_price,currency,item_count},created_at,updated_at}]}`；按 `created_at ASC, id ASC`；别名不存在 `404`。
+  - `POST /api/admin/v1/models/{alias_id}/versions` body `{version, description?, copy_from_version_id?}`：版本格式 `^[A-Za-z0-9._-]{1,32}$`（非法 400），同别名 `lower(version)` 唯一（重复 409）；省略 `copy_from_version_id` 默认复制当前 active 版本的路由（含 `protocols/transform/priority/weight/capabilities`）与价格（含 `currency/tier_scheme/schedule_id` 及明细 `model_price_items` 阶梯，生成独立新行）；显式 `null` 不复制；指定其他别名版本 `404`；新版本 `inactive`；审计 `model_version.create`；返回 201 版本摘要（含 `route_count`/`price_summary` 复制结果）。
+  - `POST /api/admin/v1/models/{alias_id}/versions/{version_id}/activate`：事务内旧 active→inactive、目标→active（`activated_at=now()`），别名行锁串行化，部分唯一索引保证单活；重复激活幂等返回 200；目标不存在或不属于该别名 `404`；审计 `model_version.activate`。
+  - `PATCH /api/admin/v1/models/{alias_id}/versions/{version_id}` body `{version?, description?}`：改名格式校验与唯一冲突 409；审计 `model_version.update`；不提供删除（`DELETE` 返回 405，历史版本保留）。
+- 路由目标按版本：
+  - 既有嵌套端点 `/api/admin/v1/models/{alias_id}/targets` 及同义 `/api/admin/v1/models/{alias_id}/route-targets`：GET 支持 `version_id?`（缺省 active；非法 UUID `400`；别名不存在/指定版本不属于别名/无 active `404`）；POST body 支持 `version_id?`（缺省 active）；PATCH/DELETE 按 target id 且校验 `alias_id` 匹配；响应 items 增 `version_id`/`version`；唯一冲突按 `(version_id, channel_id, lower(upstream_model))` 409。
+  - 全局 `GET /api/admin/v1/route-targets`：items 增 `version_id`/`version`/`is_active_version`，新增可选 `version_id` 过滤（非法 UUID 400），默认全部版本；排序保持 `priority ASC, weight DESC, id ASC`。
+- 价格按版本：
+  - `GET /api/admin/v1/models/prices`（及 `/api/admin/v1/prices`）支持 `alias_id` + `version_id` 过滤（默认全部版本）；响应 `ModelPriceSummary` 增 `version_id`/`version`/`is_active_version`；`GET /api/admin/v1/models/prices/{id}` 同上。
+  - `POST /api/admin/v1/models/prices` body 增 `version_id?`（缺省取 alias active 版本；指定版本不存在/不属于 alias 或 alias 无 active 版本 `404`；alias 不存在 400）；同版本已有价格 `409 conflict`；价格表唯一键改为 `version_id`；`PATCH/DELETE` 按 price id（只影响该版本，历史版本价格保留可查）。
+- 试算按版本：`POST /api/admin/v1/billing/preview` body 增 `version_id?`（缺省 alias active 版本）；按该版本价格表与路由默认协议（显式 `protocol` 仍优先）解析，usage 映射仍按 alias 覆盖 > 协议模板；响应增 `version_id`/`version`；版本不属于 alias/不存在/无 active 版本返回 `400 version_not_found`（alias 不存在仍 `400 alias_not_found`）。
+- 门户可见性：`GET /api/portal/v1/models` 条件改为 `a.status='active' AND EXISTS (SELECT 1 FROM route_targets rt JOIN model_versions v ON v.id=rt.version_id WHERE v.alias_id=a.id AND v.status='active')`；无 active 版本或 active 版本无路由目标均不返回，能力字段与 `owned_by` 保持不变。
+- 测试：新增 `tests/req042_versions.rs`（隔离库，设置 `MF_TEST_DATABASE_URL` 时运行；未设置跳过）覆盖 1..34 全新迁移/幂等、1..33 升级回填 v1 与 `version_id`/旧索引删除/新索引/usage 版本列/能力上限回填与列默认值/中文注释/`config_revisions` 触发器、DB 双 active 与版本大小写唯一/格式 CHECK 拒绝、别名小写规范化与不可修改 400、版本列表/默认复制/显式 null 不复制/重名 409/非法 400/单活激活幂等/审计/编辑/不可删除、路由与价格按版本隔离及全局列表版本字段/过滤/排序、试算按版本价格与协议、门户按 active 版本路由可见性；同步更新 `tests/migrations_req035.rs`、`tests/req035_services.rs`、`tests/req036_preview.rs`、`tests/req039_binding.rs`、`tests/req040_protocols.rs`、`tests/req044_schedules.rs`、`tests/req045_capabilities.rs` 的版本字段/迁移版本断言/默认上限断言。
 
 ## 本地门禁
 
@@ -328,6 +356,6 @@ cargo build --workspace
 cargo test --workspace
 ```
 
-REQ-045 后端测试：`cargo test -p mf-admin -p mf-billing`（设置隔离维护库 `MF_TEST_DATABASE_URL`；运行 `req045_capabilities` 等集成测试）。
+REQ-045/REQ-042 后端测试：`cargo test -p mf-admin -p mf-billing`（设置隔离维护库 `MF_TEST_DATABASE_URL`；运行 `req042_versions`/`req045_capabilities` 等集成测试）。
 
 环境变量、迁移与本地启动说明见仓库根 `README.md`。

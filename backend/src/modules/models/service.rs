@@ -98,10 +98,7 @@ impl ModelsService {
         request_id: &str,
         client_ip: Option<IpAddr>,
     ) -> Result<ModelAliasSummary, DomainError> {
-        let name = request.name.trim().to_owned();
-        if !validation::name_is_valid(&name) {
-            return Err(DomainError::InvalidRequest);
-        }
+        let name = validation::normalize_name(&request.name).ok_or(DomainError::InvalidRequest)?;
         let status = request
             .status
             .as_deref()
@@ -126,20 +123,18 @@ impl ModelsService {
             }
             None => vec![DEFAULT_MODALITY.to_owned()],
         };
-        if let Some(value) = request.max_context_tokens {
-            if !validation::token_limit_is_valid(value) {
-                return Err(DomainError::InvalidRequest);
-            }
+        let max_context_tokens = request
+            .max_context_tokens
+            .unwrap_or(validation::DEFAULT_MAX_CONTEXT_TOKENS);
+        let max_output_tokens = request
+            .max_output_tokens
+            .unwrap_or(validation::DEFAULT_MAX_OUTPUT_TOKENS);
+        if !validation::token_limit_is_valid(max_context_tokens)
+            || !validation::token_limit_is_valid(max_output_tokens)
+        {
+            return Err(DomainError::InvalidRequest);
         }
-        if let Some(value) = request.max_output_tokens {
-            if !validation::token_limit_is_valid(value) {
-                return Err(DomainError::InvalidRequest);
-            }
-        }
-        if !validation::token_limits_are_valid(
-            request.max_context_tokens,
-            request.max_output_tokens,
-        ) {
+        if !validation::token_limits_are_valid(Some(max_context_tokens), Some(max_output_tokens)) {
             return Err(DomainError::InvalidRequest);
         }
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
@@ -153,7 +148,7 @@ impl ModelsService {
         {
             return Err(DomainError::Conflict);
         }
-        let created = match repository::insert_model_alias(
+        let alias_id = match repository::insert_model_alias(
             &mut transaction,
             &NewModelAlias {
                 name: &name,
@@ -165,16 +160,33 @@ impl ModelsService {
                 output_modalities: &output_modalities,
                 supports_structured_output: request.supports_structured_output,
                 supports_tools: request.supports_tools,
-                max_context_tokens: request.max_context_tokens,
-                max_output_tokens: request.max_output_tokens,
+                max_context_tokens: Some(max_context_tokens),
+                max_output_tokens: Some(max_output_tokens),
             },
         )
         .await
         {
-            Ok(created) => created,
+            Ok(id) => id,
             Err(error) if is_unique_violation(&error) => return Err(DomainError::Conflict),
             Err(error) => return Err(DomainError::internal(error)),
         };
+        // 每个模型别名创建时自动生成默认生效版本 v1。
+        let version_repository_error = version_repository::insert_default_active_version(
+            &mut transaction,
+            alias_id,
+            Some(actor_id),
+        )
+        .await;
+        if let Err(error) = version_repository_error {
+            if is_unique_violation(&error) {
+                return Err(DomainError::Conflict);
+            }
+            return Err(DomainError::internal(error));
+        }
+        let created = repository::find_model_alias(&mut transaction, alias_id)
+            .await
+            .map_err(DomainError::internal)?
+            .ok_or(DomainError::NotFound)?;
         let audit = AuditEntry {
             actor_type: "admin",
             actor_id: Some(actor_id),
@@ -193,6 +205,9 @@ impl ModelsService {
                 "supports_tools": created.supports_tools,
                 "max_context_tokens": created.max_context_tokens,
                 "max_output_tokens": created.max_output_tokens,
+                "active_version_id": created.active_version_id,
+                "active_version": &created.active_version,
+                "version_count": created.version_count,
                 "is_listed": created.is_listed,
             }),
             request_id: Some(request_id),
@@ -216,16 +231,6 @@ impl ModelsService {
         if !request.has_fields() {
             return Err(DomainError::InvalidRequest);
         }
-        let name = match request.name.as_deref() {
-            Some(value) => {
-                let trimmed = value.trim();
-                if !validation::name_is_valid(trimmed) {
-                    return Err(DomainError::InvalidRequest);
-                }
-                Some(trimmed.to_owned())
-            }
-            None => None,
-        };
         if let Some(description) = &request.description {
             if !validation::description_is_valid(description) {
                 return Err(DomainError::InvalidRequest);
@@ -269,6 +274,25 @@ impl ModelsService {
             .await
             .map_err(DomainError::internal)?
             .ok_or(DomainError::NotFound)?;
+        // 模型别名创建后不可修改：大小写不敏感比较，不同则 400 model_alias_name_immutable。
+        if let Some(raw_name) = request.name.as_deref() {
+            if raw_name.trim().to_lowercase() != current.name.to_lowercase() {
+                return Err(DomainError::ModelAliasNameImmutable);
+            }
+        }
+        let has_other_changes = request.provider_id.is_some()
+            || request.description.is_some()
+            || request.status.is_some()
+            || request.input_modalities.is_some()
+            || request.output_modalities.is_some()
+            || request.supports_structured_output.is_some()
+            || request.supports_tools.is_some()
+            || request.max_context_tokens.is_some()
+            || request.max_output_tokens.is_some();
+        if !has_other_changes {
+            // 仅传入与现有名称大小写相同的 name：视为无变更，直接返回当前模型。
+            return Ok(current);
+        }
         let effective_context = match request.max_context_tokens {
             Some(value) => value,
             None => current.max_context_tokens,
@@ -289,19 +313,10 @@ impl ModelsService {
             ),
             None => None,
         };
-        if let Some(name) = &name {
-            if repository::name_exists_for_other_alias(&mut transaction, name, Some(target_id))
-                .await
-                .map_err(DomainError::internal)?
-            {
-                return Err(DomainError::Conflict);
-            }
-        }
         match repository::update_model_alias(
             &mut transaction,
             target_id,
             &ModelAliasUpdate {
-                name: name.as_deref(),
                 provider_id: request.provider_id,
                 owned_by: owned_by.as_deref(),
                 description: request.description.as_deref(),
@@ -325,9 +340,6 @@ impl ModelsService {
             .map_err(DomainError::internal)?
             .ok_or(DomainError::NotFound)?;
         let mut changed_fields = Vec::new();
-        if name.is_some() {
-            changed_fields.push("name");
-        }
         if request.provider_id.is_some() {
             changed_fields.push("provider_id");
         }
@@ -373,6 +385,9 @@ impl ModelsService {
                 "supports_tools": updated.supports_tools,
                 "max_context_tokens": updated.max_context_tokens,
                 "max_output_tokens": updated.max_output_tokens,
+                "active_version_id": updated.active_version_id,
+                "active_version": &updated.active_version,
+                "version_count": updated.version_count,
                 "is_listed": updated.is_listed,
                 "changed_fields": changed_fields,
             }),
@@ -410,6 +425,10 @@ impl ModelsService {
         if !validation::deletion_allowed(target_count, price_count) {
             return Err(DomainError::Conflict);
         }
+        // 无路由目标与价格时一并删除该别名下的版本行（历史版本随模型别名删除）。
+        version_repository::delete_versions_for_alias(&mut transaction, target_id)
+            .await
+            .map_err(DomainError::internal)?;
         match repository::delete_model_alias(&mut transaction, target_id).await {
             Ok(_) => {}
             Err(error) if is_foreign_key_violation(&error) => return Err(DomainError::Conflict),

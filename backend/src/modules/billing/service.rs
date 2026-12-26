@@ -194,7 +194,7 @@ impl BillingService {
 
         let protocol = match requested_protocol {
             Some(protocol) => protocol,
-            None => repository::first_route_protocol(&self.pool, request.alias_id)
+            None => repository::first_route_protocol(&self.pool, version_row.id)
                 .await
                 .map_err(BillingPreviewError::internal)?
                 .unwrap_or_else(|| DEFAULT_PROTOCOL.to_owned()),
@@ -278,6 +278,8 @@ impl BillingService {
         .map_err(map_price_error)?;
         Ok(BillingPreviewResponse {
             protocol,
+            version_id: version_row.id,
+            version: version_row.version,
             level_key: charge.level_key.clone(),
             schedule_rule_key: charge.schedule_rule_key.clone(),
             mapping_misses: charge.mapping_misses.clone(),

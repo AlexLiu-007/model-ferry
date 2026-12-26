@@ -21,6 +21,7 @@ pub mod fx;
 pub mod groups;
 pub mod holidays;
 pub mod keys;
+pub mod model_versions;
 pub mod models;
 pub mod prices;
 pub mod providers;
@@ -72,7 +73,12 @@ pub fn router() -> Router<AppState> {
         .nest("/fx", fx::router())
         .nest("/groups", groups::router())
         .nest("/holidays", holidays::router())
-        .nest("/models", models::router().merge(route_targets::router()))
+        .nest(
+            "/models",
+            models::router()
+                .merge(model_versions::router())
+                .merge(route_targets::router()),
+        )
         .nest("/models/prices", prices::router())
         .nest("/route-targets", route_targets::global_router())
         .nest("/prices", prices::router())

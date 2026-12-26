@@ -52,6 +52,7 @@ impl From<DomainError> for PortalError {
         match error {
             DomainError::InvalidRequest
             | DomainError::InvalidRequestMessage(_)
+            | DomainError::ModelAliasNameImmutable
             | DomainError::ScheduleNotFound
             | DomainError::InvalidCurrency => Self::InvalidRequest,
             DomainError::Conflict => Self::Conflict,

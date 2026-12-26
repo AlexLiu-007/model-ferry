@@ -1,6 +1,8 @@
-pub const MAX_NAME_CHARS: usize = 128;
+pub const MAX_NAME_CHARS: usize = 64;
 pub const MAX_DESCRIPTION_CHARS: usize = 500;
 pub const MAX_TOKEN_LIMIT: i32 = 10_000_000;
+pub const DEFAULT_MAX_CONTEXT_TOKENS: i32 = 1_000_000;
+pub const DEFAULT_MAX_OUTPUT_TOKENS: i32 = 128_000;
 pub const ALLOWED_MODALITIES: [&str; 4] = ["text", "image", "audio", "video"];
 
 pub fn name_is_valid(name: &str) -> bool {
@@ -57,17 +59,25 @@ mod tests {
 
     #[test]
     fn model_alias_name_and_delete_guard_boundaries() {
-        assert!(name_is_valid("gpt-4o"));
-        assert!(name_is_valid("qwen-max"));
-        assert!(name_is_valid("claude-3.5-sonnet"));
-        assert!(name_is_valid("vendor/model:v1_2"));
-        assert!(name_is_valid(&"a".repeat(128)));
-        assert!(name_is_valid("  gpt-4o  "));
-        assert!(!name_is_valid(""));
-        assert!(!name_is_valid("   "));
-        assert!(!name_is_valid(&"a".repeat(129)));
-        assert!(!name_is_valid("gpt 4o"));
-        assert!(!name_is_valid("gpt\n4o"));
+        assert_eq!(normalize_name("GPT-4o"), Some("gpt-4o".to_owned()));
+        assert_eq!(normalize_name("  Qwen-Max  "), Some("qwen-max".to_owned()));
+        assert_eq!(
+            normalize_name("Claude-3.5-Sonnet"),
+            Some("claude-3.5-sonnet".to_owned())
+        );
+        assert_eq!(
+            normalize_name("vendor/V1_2"),
+            Some("vendor/v1_2".to_owned())
+        );
+        assert_eq!(normalize_name(&"A".repeat(64)), Some("a".repeat(64)));
+        assert_eq!(normalize_name(""), None);
+        assert_eq!(normalize_name("   "), None);
+        assert_eq!(normalize_name(&"a".repeat(65)), None);
+        assert_eq!(normalize_name("gpt 4o"), None);
+        assert_eq!(normalize_name("gpt\n4o"), None);
+        assert_eq!(normalize_name("-gpt"), None);
+        assert_eq!(normalize_name(".gpt"), None);
+        assert_eq!(normalize_name("vendor/model:v1"), None);
         assert!(description_is_valid(&"字".repeat(500)));
         assert!(!description_is_valid(&"字".repeat(501)));
         assert!(status_is_valid("active"));

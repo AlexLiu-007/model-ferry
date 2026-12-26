@@ -467,7 +467,7 @@ async fn fresh_migrations_seed_protocol_templates_and_match_builtins() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 33);
+    assert_eq!(latest_version, 34);
 
     let rows: Vec<(String, String, Value)> = sqlx::query_as(
         "SELECT protocol_code, item_code, config FROM usage_mappings \
@@ -601,6 +601,14 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
     .fetch_one(&pool)
     .await
     .expect("alias");
+    sqlx::query(
+        "INSERT INTO model_versions (alias_id, version, status, activated_at) \
+         VALUES ($1, 'v1', 'active', now())",
+    )
+    .bind(alias_id)
+    .execute(&pool)
+    .await
+    .expect("req040 alias v1");
 
     // ---------- channels.protocol_base_urls ----------
     let (status, channel) = send_json(
@@ -1075,20 +1083,30 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
     .fetch_one(&pool)
     .await
     .expect("preview alias");
+    let preview_version: Uuid = sqlx::query_scalar(
+        "INSERT INTO model_versions (alias_id, version, status, activated_at) \
+         VALUES ($1, 'v1', 'active', now()) RETURNING id",
+    )
+    .bind(preview_alias)
+    .fetch_one(&pool)
+    .await
+    .expect("preview version");
     sqlx::query(
-        "INSERT INTO route_targets (alias_id, channel_id, upstream_model, priority, protocols) \
-         VALUES ($1, $2, 'preview-claude', 10, ARRAY['anthropic_messages']::text[]), \
-                ($1, $2, 'preview-openai', 20, ARRAY['openai_chat']::text[])",
+        "INSERT INTO route_targets (alias_id, version_id, channel_id, upstream_model, priority, protocols) \
+         VALUES ($1, $3, $2, 'preview-claude', 10, ARRAY['anthropic_messages']::text[]), \
+                ($1, $3, $2, 'preview-openai', 20, ARRAY['openai_chat']::text[])",
     )
     .bind(preview_alias)
     .bind(Uuid::parse_str(&channel_id).expect("channel uuid"))
+    .bind(preview_version)
     .execute(&pool)
     .await
     .expect("preview routes");
     let preview_price: Uuid = sqlx::query_scalar(
-        "INSERT INTO model_prices (alias_id, currency) VALUES ($1, 'CNY') RETURNING id",
+        "INSERT INTO model_prices (alias_id, version_id, currency) VALUES ($1, $2, 'CNY') RETURNING id",
     )
     .bind(preview_alias)
+    .bind(preview_version)
     .fetch_one(&pool)
     .await
     .expect("preview price");
@@ -1110,10 +1128,19 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
     .fetch_one(&pool)
     .await
     .expect("preview no route alias");
-    let no_route_price: Uuid = sqlx::query_scalar(
-        "INSERT INTO model_prices (alias_id, currency) VALUES ($1, 'CNY') RETURNING id",
+    let preview_no_route_version: Uuid = sqlx::query_scalar(
+        "INSERT INTO model_versions (alias_id, version, status, activated_at) \
+         VALUES ($1, 'v1', 'active', now()) RETURNING id",
     )
     .bind(preview_no_route)
+    .fetch_one(&pool)
+    .await
+    .expect("preview no route version");
+    let no_route_price: Uuid = sqlx::query_scalar(
+        "INSERT INTO model_prices (alias_id, version_id, currency) VALUES ($1, $2, 'CNY') RETURNING id",
+    )
+    .bind(preview_no_route)
+    .bind(preview_no_route_version)
     .fetch_one(&pool)
     .await
     .expect("no route price");

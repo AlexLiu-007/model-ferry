@@ -8,6 +8,8 @@ pub struct CreateRouteTargetRequest {
     pub channel_id: Uuid,
     pub upstream_model: String,
     #[serde(default)]
+    pub version_id: Option<Uuid>,
+    #[serde(default)]
     pub priority: Option<i64>,
     #[serde(default)]
     pub weight: Option<i64>,
@@ -59,9 +61,15 @@ pub struct RouteTargetListResponse {
 pub struct ListRouteTargetsQuery {
     pub alias_id: Option<String>,
     pub channel_id: Option<String>,
+    pub version_id: Option<String>,
     pub keyword: Option<String>,
     pub page: Option<String>,
     pub page_size: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct ListAliasRouteTargetsQuery {
+    pub version_id: Option<String>,
 }
 
 #[derive(Serialize)]

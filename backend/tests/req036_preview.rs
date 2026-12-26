@@ -156,6 +156,17 @@ async fn count(pool: &PgPool, table: &str) -> i64 {
         .expect("count")
 }
 
+async fn insert_v1(pool: &PgPool, alias_id: Uuid) -> Uuid {
+    sqlx::query_scalar(
+        "INSERT INTO model_versions (alias_id, version, status, activated_at) \
+         VALUES ($1, 'v1', 'active', now()) RETURNING id",
+    )
+    .bind(alias_id)
+    .fetch_one(pool)
+    .await
+    .expect("insert v1 version")
+}
+
 #[tokio::test]
 async fn req036_preview_http_success_errors_and_no_side_effects() {
     if maintenance_url().is_none() {
@@ -190,11 +201,13 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
     .fetch_one(&pool)
     .await
     .expect("alias");
+    let alias_version = insert_v1(&pool, alias).await;
     sqlx::query(
-        "INSERT INTO route_targets (alias_id, channel_id, upstream_model) \
-         VALUES ($1, $2, 'gpt-4o-2026')",
+        "INSERT INTO route_targets (alias_id, version_id, channel_id, upstream_model) \
+         VALUES ($1, $2, $3, 'gpt-4o-2026')",
     )
     .bind(alias)
+    .bind(alias_version)
     .bind(channel)
     .execute(&pool)
     .await
@@ -212,10 +225,11 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
     .await
     .expect("billing schedule");
     let price_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO model_prices (alias_id, currency, tier_scheme, schedule_id) \
-         VALUES ($1, 'USD', $2::jsonb, $3) RETURNING id",
+        "INSERT INTO model_prices (alias_id, version_id, currency, tier_scheme, schedule_id) \
+         VALUES ($1, $2, 'USD', $3::jsonb, $4) RETURNING id",
     )
     .bind(alias)
+    .bind(alias_version)
     .bind(
         json!({
             "levels": [
@@ -302,15 +316,18 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
             .fetch_one(&pool)
             .await
             .expect("alias_no_price");
+    insert_v1(&pool, alias_no_price).await;
     let alias_no_fx: Uuid =
         sqlx::query_scalar("INSERT INTO model_aliases (name) VALUES ('no-fx-model') RETURNING id")
             .fetch_one(&pool)
             .await
             .expect("alias_no_fx");
+    let no_fx_version = insert_v1(&pool, alias_no_fx).await;
     let no_fx_price: Uuid = sqlx::query_scalar(
-        "INSERT INTO model_prices (alias_id, currency) VALUES ($1, 'USD') RETURNING id",
+        "INSERT INTO model_prices (alias_id, version_id, currency) VALUES ($1, $2, 'USD') RETURNING id",
     )
     .bind(alias_no_fx)
+    .bind(no_fx_version)
     .fetch_one(&pool)
     .await
     .expect("no fx price");
@@ -334,11 +351,13 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
             .fetch_one(&pool)
             .await
             .expect("alias_bad_book");
+    let bad_book_version = insert_v1(&pool, alias_bad_book).await;
     sqlx::query(
-        "INSERT INTO model_prices (alias_id, currency, tier_scheme) \
-         VALUES ($1, 'USD', '{\"levels\":[{\"key\":\"only\",\"when\":{\"context\":\"<=1\"}}]}'::jsonb)",
+        "INSERT INTO model_prices (alias_id, version_id, currency, tier_scheme) \
+         VALUES ($1, $2, 'USD', '{\"levels\":[{\"key\":\"only\",\"when\":{\"context\":\"<=1\"}}]}'::jsonb)",
     )
     .bind(alias_bad_book)
+    .bind(bad_book_version)
     .execute(&pool)
     .await
     .expect("bad book price");
@@ -360,20 +379,23 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
     .fetch_one(&pool)
     .await
     .expect("alias_multi");
+    let multi_version = insert_v1(&pool, alias_multi).await;
     sqlx::query(
-        "INSERT INTO route_targets (alias_id, channel_id, upstream_model, priority, protocols) VALUES \
-         ($1, $2, 'claude-3-sonnet', 10, ARRAY['anthropic_messages']::text[]), \
-         ($1, $2, 'gpt-4o-proxy', 20, ARRAY['openai_chat']::text[])",
+        "INSERT INTO route_targets (alias_id, version_id, channel_id, upstream_model, priority, protocols) VALUES \
+         ($1, $3, $2, 'claude-3-sonnet', 10, ARRAY['anthropic_messages']::text[]), \
+         ($1, $3, $2, 'gpt-4o-proxy', 20, ARRAY['openai_chat']::text[])",
     )
     .bind(alias_multi)
     .bind(channel)
+    .bind(multi_version)
     .execute(&pool)
     .await
     .expect("multi protocol targets");
     let multi_price: Uuid = sqlx::query_scalar(
-        "INSERT INTO model_prices (alias_id, currency) VALUES ($1, 'USD') RETURNING id",
+        "INSERT INTO model_prices (alias_id, version_id, currency) VALUES ($1, $2, 'USD') RETURNING id",
     )
     .bind(alias_multi)
+    .bind(multi_version)
     .fetch_one(&pool)
     .await
     .expect("multi price");
@@ -396,10 +418,12 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
     .fetch_one(&pool)
     .await
     .expect("alias_no_route");
+    let no_route_version = insert_v1(&pool, alias_no_route).await;
     let no_route_price: Uuid = sqlx::query_scalar(
-        "INSERT INTO model_prices (alias_id, currency) VALUES ($1, 'USD') RETURNING id",
+        "INSERT INTO model_prices (alias_id, version_id, currency) VALUES ($1, $2, 'USD') RETURNING id",
     )
     .bind(alias_no_route)
+    .bind(no_route_version)
     .fetch_one(&pool)
     .await
     .expect("no route price");

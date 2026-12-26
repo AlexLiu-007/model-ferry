@@ -247,6 +247,14 @@ async fn req035_services_crud_validation_audit_and_units() {
             .fetch_one(&pool)
             .await
             .expect("alias");
+    sqlx::query(
+        "INSERT INTO model_versions (alias_id, version, status, activated_at) \
+         VALUES ($1, 'v1', 'active', now())",
+    )
+    .bind(alias_id)
+    .execute(&pool)
+    .await
+    .expect("alias v1");
 
     // ---------- usage_mappings ----------
     let mappings = UsageMappingsService::new(&state);
@@ -740,6 +748,7 @@ async fn req035_services_crud_validation_audit_and_units() {
                 page_size: None,
                 keyword: Some("gpt-4o".into()),
                 alias_id: None,
+                version_id: None,
             },
             1,
             20,
@@ -833,6 +842,14 @@ async fn req035_services_crud_validation_audit_and_units() {
     .fetch_one(&pool)
     .await
     .expect("other alias");
+    sqlx::query(
+        "INSERT INTO model_versions (alias_id, version, status, activated_at) \
+         VALUES ($1, 'v1', 'active', now())",
+    )
+    .bind(other_alias)
+    .execute(&pool)
+    .await
+    .expect("other alias v1");
     let missing_schedule: CreateModelPriceRequest = serde_json::from_value(json!({
         "alias_id": other_alias,
         "schedule_id": Uuid::new_v4(),

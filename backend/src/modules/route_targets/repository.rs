@@ -8,6 +8,8 @@ use uuid::Uuid;
 pub struct RouteTargetSummary {
     pub id: Uuid,
     pub alias_id: Uuid,
+    pub version_id: Uuid,
+    pub version: String,
     pub channel_id: Uuid,
     pub channel_name: String,
     pub provider_code: String,
@@ -27,6 +29,9 @@ pub struct RouteTargetGlobalItem {
     pub id: Uuid,
     pub alias_id: Uuid,
     pub alias_name: String,
+    pub version_id: Uuid,
+    pub version: String,
+    pub is_active_version: bool,
     pub channel_id: Uuid,
     pub channel_name: String,
     pub channel_base_url: String,
@@ -42,6 +47,7 @@ pub struct RouteTargetGlobalItem {
 
 pub struct NewRouteTarget<'a> {
     pub alias_id: Uuid,
+    pub version_id: Uuid,
     pub channel_id: Uuid,
     pub upstream_model: &'a str,
     pub priority: i32,
@@ -61,12 +67,13 @@ pub struct RouteTargetUpdate<'a> {
     pub protocols: Option<&'a [String]>,
 }
 
-const SUMMARY_COLUMNS: &str = "rt.id, rt.alias_id, rt.channel_id, c.name AS channel_name, \
-     COALESCE(p.code, '') AS provider_code, c.status AS channel_status, rt.upstream_model, \
-     rt.priority, rt.weight, rt.transform, rt.capabilities, rt.protocols, \
+const SUMMARY_COLUMNS: &str = "rt.id, rt.alias_id, rt.version_id, v.version, rt.channel_id, \
+     c.name AS channel_name, COALESCE(p.code, '') AS provider_code, c.status AS channel_status, \
+     rt.upstream_model, rt.priority, rt.weight, rt.transform, rt.capabilities, rt.protocols, \
      rt.created_at, rt.updated_at";
 
 const SUMMARY_JOINS: &str = "FROM route_targets rt \
+     JOIN model_versions v ON v.id = rt.version_id \
      JOIN channels c ON c.id = rt.channel_id \
      JOIN model_aliases a ON a.id = rt.alias_id \
      LEFT JOIN providers p ON p.id = a.provider_id";
@@ -85,33 +92,40 @@ pub async fn channel_exists(connection: &mut PgConnection, id: Uuid) -> Result<b
         .await
 }
 
-const GLOBAL_SELECT: &str = "SELECT rt.id, rt.alias_id, a.name AS alias_name, rt.channel_id, \
-     c.name AS channel_name, c.base_url AS channel_base_url, rt.upstream_model, rt.protocols, \
-     rt.transform, rt.priority, rt.weight, rt.capabilities, rt.created_at, rt.updated_at \
+const GLOBAL_SELECT: &str = "SELECT rt.id, rt.alias_id, a.name AS alias_name, \
+     rt.version_id, v.version, (v.status = 'active') AS is_active_version, \
+     rt.channel_id, c.name AS channel_name, c.base_url AS channel_base_url, \
+     rt.upstream_model, rt.protocols, rt.transform, rt.priority, rt.weight, rt.capabilities, \
+     rt.created_at, rt.updated_at \
      FROM route_targets rt \
      JOIN model_aliases a ON a.id = rt.alias_id \
+     JOIN model_versions v ON v.id = rt.version_id \
      JOIN channels c ON c.id = rt.channel_id";
 
 const GLOBAL_WHERE: &str = "WHERE ($1::uuid IS NULL OR rt.alias_id = $1) \
      AND ($2::uuid IS NULL OR rt.channel_id = $2) \
-     AND ($3::text IS NULL OR a.name ILIKE $3 OR c.name ILIKE $3 OR rt.upstream_model ILIKE $3)";
+     AND ($3::uuid IS NULL OR rt.version_id = $3) \
+     AND ($4::text IS NULL OR a.name ILIKE $4 OR c.name ILIKE $4 OR rt.upstream_model ILIKE $4)";
 
 pub async fn count_global_route_targets(
     connection: &mut PgConnection,
     alias_id: Option<Uuid>,
     channel_id: Option<Uuid>,
+    version_id: Option<Uuid>,
     keyword: Option<&str>,
 ) -> Result<i64, sqlx::Error> {
     let pattern = keyword.map(like_pattern);
     let query = format!(
         "SELECT count(*) FROM route_targets rt \
          JOIN model_aliases a ON a.id = rt.alias_id \
+         JOIN model_versions v ON v.id = rt.version_id \
          JOIN channels c ON c.id = rt.channel_id \
          {GLOBAL_WHERE}"
     );
     sqlx::query_scalar(&query)
         .bind(alias_id)
         .bind(channel_id)
+        .bind(version_id)
         .bind(pattern)
         .fetch_one(connection)
         .await
@@ -121,6 +135,7 @@ pub async fn list_global_route_targets(
     connection: &mut PgConnection,
     alias_id: Option<Uuid>,
     channel_id: Option<Uuid>,
+    version_id: Option<Uuid>,
     keyword: Option<&str>,
     limit: i64,
     offset: i64,
@@ -129,11 +144,12 @@ pub async fn list_global_route_targets(
     let query = format!(
         "{GLOBAL_SELECT} {GLOBAL_WHERE} \
          ORDER BY rt.priority ASC, rt.weight DESC, rt.id ASC \
-         LIMIT $4 OFFSET $5"
+         LIMIT $5 OFFSET $6"
     );
     sqlx::query_as::<_, RouteTargetGlobalItem>(&query)
         .bind(alias_id)
         .bind(channel_id)
+        .bind(version_id)
         .bind(pattern)
         .bind(limit)
         .bind(offset)
@@ -144,14 +160,16 @@ pub async fn list_global_route_targets(
 pub async fn list_route_targets(
     connection: &mut PgConnection,
     alias_id: Uuid,
+    version_id: Uuid,
 ) -> Result<Vec<RouteTargetSummary>, sqlx::Error> {
     let query = format!(
         "SELECT {SUMMARY_COLUMNS} {SUMMARY_JOINS} \
-         WHERE rt.alias_id = $1 \
+         WHERE rt.alias_id = $1 AND rt.version_id = $2 \
          ORDER BY rt.priority ASC, rt.created_at ASC, rt.id ASC"
     );
     sqlx::query_as::<_, RouteTargetSummary>(&query)
         .bind(alias_id)
+        .bind(version_id)
         .fetch_all(connection)
         .await
 }
@@ -189,17 +207,17 @@ pub async fn lock_route_target(
 
 pub async fn duplicate_exists(
     connection: &mut PgConnection,
-    alias_id: Uuid,
+    version_id: Uuid,
     channel_id: Uuid,
     upstream_model: &str,
     exclude_id: Option<Uuid>,
 ) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM route_targets \
-         WHERE alias_id = $1 AND channel_id = $2 AND lower(upstream_model) = lower($3) \
+         WHERE version_id = $1 AND channel_id = $2 AND lower(upstream_model) = lower($3) \
            AND ($4::uuid IS NULL OR id <> $4))",
     )
-    .bind(alias_id)
+    .bind(version_id)
     .bind(channel_id)
     .bind(upstream_model)
     .bind(exclude_id)
@@ -213,10 +231,11 @@ pub async fn insert_route_target(
 ) -> Result<Uuid, sqlx::Error> {
     sqlx::query_scalar(
         "INSERT INTO route_targets \
-         (alias_id, channel_id, upstream_model, priority, weight, transform, capabilities, protocols) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+         (alias_id, version_id, channel_id, upstream_model, priority, weight, transform, capabilities, protocols) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
     )
     .bind(target.alias_id)
+    .bind(target.version_id)
     .bind(target.channel_id)
     .bind(target.upstream_model)
     .bind(target.priority)

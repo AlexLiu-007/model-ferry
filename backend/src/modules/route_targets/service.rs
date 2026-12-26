@@ -30,7 +30,11 @@ impl RouteTargetsService {
         }
     }
 
-    pub async fn list(&self, alias_id: Uuid) -> Result<RouteTargetListResponse, DomainError> {
+    pub async fn list(
+        &self,
+        alias_id: Uuid,
+        version_id: Option<Uuid>,
+    ) -> Result<RouteTargetListResponse, DomainError> {
         let mut connection = self.pool.acquire().await.map_err(DomainError::internal)?;
         if !repository::alias_exists(&mut connection, alias_id)
             .await
@@ -38,7 +42,12 @@ impl RouteTargetsService {
         {
             return Err(DomainError::NotFound);
         }
-        let items = repository::list_route_targets(&mut connection, alias_id)
+        let resolved_version_id =
+            version_repository::resolve_version_id(&mut connection, alias_id, version_id)
+                .await
+                .map_err(DomainError::internal)?
+                .ok_or(DomainError::NotFound)?;
+        let items = repository::list_route_targets(&mut connection, alias_id, resolved_version_id)
             .await
             .map_err(DomainError::internal)?;
         Ok(RouteTargetListResponse { items })
@@ -49,6 +58,7 @@ impl RouteTargetsService {
         query: ListRouteTargetsQuery,
         alias_id: Option<Uuid>,
         channel_id: Option<Uuid>,
+        version_id: Option<Uuid>,
         page: i64,
         page_size: i64,
     ) -> Result<RouteTargetGlobalListResponse, DomainError> {
@@ -67,6 +77,7 @@ impl RouteTargetsService {
             &mut connection,
             alias_id,
             channel_id,
+            version_id,
             keyword.as_deref(),
         )
         .await
@@ -75,6 +86,7 @@ impl RouteTargetsService {
             &mut connection,
             alias_id,
             channel_id,
+            version_id,
             keyword.as_deref(),
             page_size,
             offset,
@@ -136,9 +148,14 @@ impl RouteTargetsService {
         {
             return Err(DomainError::InvalidRequest);
         }
+        let version_id =
+            version_repository::resolve_version_id(&mut transaction, alias_id, request.version_id)
+                .await
+                .map_err(DomainError::internal)?
+                .ok_or(DomainError::NotFound)?;
         if repository::duplicate_exists(
             &mut transaction,
-            alias_id,
+            version_id,
             request.channel_id,
             &upstream_model,
             None,
@@ -152,6 +169,7 @@ impl RouteTargetsService {
             &mut transaction,
             &NewRouteTarget {
                 alias_id,
+                version_id,
                 channel_id: request.channel_id,
                 upstream_model: &upstream_model,
                 priority: priority as i32,
@@ -182,6 +200,8 @@ impl RouteTargetsService {
             target_id: Some(created.id.to_string()),
             detail: json!({
                 "alias_id": created.alias_id,
+                "version_id": created.version_id,
+                "version": &created.version,
                 "channel_id": created.channel_id,
                 "upstream_model": &created.upstream_model,
                 "priority": created.priority,
@@ -270,7 +290,7 @@ impl RouteTargetsService {
         let effective_upstream = upstream_model.as_deref().unwrap_or(&current.upstream_model);
         if repository::duplicate_exists(
             &mut transaction,
-            alias_id,
+            current.version_id,
             effective_channel_id,
             effective_upstream,
             Some(target_id),
@@ -337,6 +357,8 @@ impl RouteTargetsService {
             target_id: Some(updated.id.to_string()),
             detail: json!({
                 "alias_id": updated.alias_id,
+                "version_id": updated.version_id,
+                "version": &updated.version,
                 "channel_id": updated.channel_id,
                 "upstream_model": &updated.upstream_model,
                 "priority": updated.priority,
@@ -385,6 +407,8 @@ impl RouteTargetsService {
             target_id: Some(current.id.to_string()),
             detail: json!({
                 "alias_id": current.alias_id,
+                "version_id": current.version_id,
+                "version": &current.version,
                 "channel_id": current.channel_id,
                 "upstream_model": &current.upstream_model,
                 "protocols": &current.protocols,

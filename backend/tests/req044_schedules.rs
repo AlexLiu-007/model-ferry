@@ -524,7 +524,7 @@ async fn req044_migration_fresh_and_upgrade_backfill_idempotence() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 33);
+    assert_eq!(latest_version, 34);
     let seed_count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM billing_schedules WHERE name = 'DeepSeek 分时（工作日高峰）'",
     )
@@ -912,10 +912,20 @@ async fn req044_billing_schedules_crud_permissions_audit_and_references() {
             .fetch_one(&pool)
             .await
             .expect("alias");
-    sqlx::query(
-        "INSERT INTO model_prices (alias_id, currency, schedule_id) VALUES ($1, 'USD', $2)",
+    let alias_version: Uuid = sqlx::query_scalar(
+        "INSERT INTO model_versions (alias_id, version, status, activated_at) \
+         VALUES ($1, 'v1', 'active', now()) RETURNING id",
     )
     .bind(alias_id)
+    .fetch_one(&pool)
+    .await
+    .expect("alias version");
+    sqlx::query(
+        "INSERT INTO model_prices (alias_id, version_id, currency, schedule_id) \
+         VALUES ($1, $2, 'USD', $3)",
+    )
+    .bind(alias_id)
+    .bind(alias_version)
     .bind(Uuid::parse_str(&created_id).expect("uuid"))
     .execute(&pool)
     .await
@@ -1085,6 +1095,14 @@ async fn req044_price_schedule_reference_and_preview_equivalence() {
     .await
     .expect("alias");
     sqlx::query(
+        "INSERT INTO model_versions (alias_id, version, status, activated_at) \
+         VALUES ($1, 'v1', 'active', now())",
+    )
+    .bind(alias_id)
+    .execute(&pool)
+    .await
+    .expect("sched-preview v1");
+    sqlx::query(
         "INSERT INTO fx_rates (base_currency, quote_currency, market_rate, markup_bp, effective_rate, source) \
          VALUES ('USD', 'CNY', 7.0000000000, 0, 7.0000000000, 'provider')",
     )
@@ -1241,6 +1259,14 @@ async fn req044_price_schedule_reference_and_preview_equivalence() {
     .fetch_one(&pool)
     .await
     .expect("alias embedded");
+    sqlx::query(
+        "INSERT INTO model_versions (alias_id, version, status, activated_at) \
+         VALUES ($1, 'v1', 'active', now())",
+    )
+    .bind(alias_embedded)
+    .execute(&pool)
+    .await
+    .expect("embedded-sched v1");
     let response = send(
         &app,
         Method::POST,
