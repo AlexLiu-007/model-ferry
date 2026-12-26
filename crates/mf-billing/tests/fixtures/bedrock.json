@@ -1,0 +1,39 @@
+{
+  "cases": [
+    {
+      "name": "bedrock_converse",
+      "provider": "bedrock",
+      "book": {
+        "items": [
+          {"item_code": "text_input", "unit": "token", "category": "input", "prices": {"default": 1000000}},
+          {"item_code": "text_output", "unit": "token", "category": "output", "prices": {"default": 2000000}},
+          {"item_code": "cache_read", "unit": "token", "category": "cache", "prices": {"default": 3000000}},
+          {"item_code": "cache_write_m", "unit": "token", "category": "cache", "prices": {"default": 4000000}},
+          {"item_code": "cache_write_h", "unit": "token", "category": "cache", "prices": {"default": 5000000}}
+        ]
+      },
+      "usage_doc": {
+        "usage": {
+          "inputTokens": 1000,
+          "outputTokens": 400,
+          "cacheReadInputTokens": 100,
+          "cacheDetails": [
+            {"ttl": "5m", "inputTokens": 30},
+            {"ttl": "1h", "inputTokens": 20}
+          ]
+        }
+      },
+      "expect": {
+        "mapping_misses": [],
+        "lines": [
+          {"item_code": "text_input", "qty_micro": 850000000, "amount_pricing_micro": 850},
+          {"item_code": "text_output", "qty_micro": 400000000, "amount_pricing_micro": 800},
+          {"item_code": "cache_read", "qty_micro": 100000000, "amount_pricing_micro": 300},
+          {"item_code": "cache_write_m", "qty_micro": 30000000, "amount_pricing_micro": 120},
+          {"item_code": "cache_write_h", "qty_micro": 20000000, "amount_pricing_micro": 100}
+        ],
+        "total_pricing_micro": 2170
+      }
+    }
+  ]
+}

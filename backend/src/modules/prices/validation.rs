@@ -12,7 +12,7 @@ pub const MAX_MULTIPLIER_BP: i64 = 1_000_000;
 const BUILTIN_DIMENSIONS: [&str; 4] = ["context", "pixels", "resolution", "service_tier"];
 const TIER_TOP_KEYS: [&str; 2] = ["dimensions", "levels"];
 const TIER_LEVEL_KEYS: [&str; 2] = ["key", "when"];
-const DIMENSION_SPEC_KEYS: [&str; 4] = ["mode", "path", "paths", "fallback"];
+const DIMENSION_SPEC_KEYS: [&str; 5] = ["mode", "path", "paths", "fallback", "items"];
 const SCHEDULE_KEYS: [&str; 3] = ["timezone", "holiday_calendar", "rules"];
 const RULE_KEYS: [&str; 4] = ["key", "when", "multiplier_bp", "applies_to"];
 const RULE_WHEN_KEYS: [&str; 3] = ["days", "time", "holiday"];
@@ -141,6 +141,17 @@ fn dimension_spec_is_valid(value: &Value) -> bool {
     }
     if let Some(fallback) = spec.get("fallback") {
         if !fallback.as_str().is_some_and(path_expr_is_valid) {
+            return false;
+        }
+    }
+    if let Some(items) = spec.get("items") {
+        let valid = items.as_array().is_some_and(|items| {
+            items.iter().all(|item| {
+                item.as_str()
+                    .is_some_and(|code| !code.is_empty() && code.len() <= 128)
+            })
+        });
+        if !valid {
             return false;
         }
     }

@@ -1,0 +1,46 @@
+{
+  "cases": [
+    {
+      "name": "anthropic_messages",
+      "provider": "anthropic",
+      "book": {
+        "items": [
+          {"item_code": "text_input", "unit": "token", "category": "input", "prices": {"default": 1000000}, "cost_prices": {"default": 500000}},
+          {"item_code": "text_output", "unit": "token", "category": "output", "prices": {"default": 2000000}},
+          {"item_code": "reasoning_output", "unit": "token", "category": "output", "prices": {"default": 3000000}},
+          {"item_code": "cache_read", "unit": "token", "category": "cache", "prices": {"default": 4000000}},
+          {"item_code": "cache_write_m", "unit": "token", "category": "cache", "prices": {"default": 5000000}},
+          {"item_code": "cache_write_h", "unit": "token", "category": "cache", "prices": {"default": 6000000}},
+          {"item_code": "web_search", "unit": "request", "category": "tool", "per_units": 1, "prices": {"default": 1000000}}
+        ]
+      },
+      "usage_doc": {
+        "usage": {
+          "input_tokens": 1000,
+          "output_tokens": 500,
+          "output_tokens_details": {"thinking_tokens": 200},
+          "cache_read_input_tokens": 300,
+          "cache_creation": {"ephemeral_5m_input_tokens": 50, "ephemeral_1h_input_tokens": 20},
+          "server_tool_use": {"web_search_requests": 2}
+        },
+        "meta": {"model": "claude-sonnet-4", "provider_code": "anthropic", "trace_id": "trace-anth"}
+      },
+      "expect": {
+        "mapping_misses": [],
+        "lines": [
+          {"item_code": "text_input", "qty_micro": 1000000000, "amount_pricing_micro": 1000, "cost_amount_pricing_micro": 500, "cost_amount_cny_micro": 500, "cost_fx_rate": "1.0000000000"},
+          {"item_code": "text_output", "qty_micro": 300000000, "amount_pricing_micro": 600},
+          {"item_code": "reasoning_output", "qty_micro": 200000000, "amount_pricing_micro": 600},
+          {"item_code": "cache_read", "qty_micro": 300000000, "amount_pricing_micro": 1200},
+          {"item_code": "cache_write_m", "qty_micro": 50000000, "amount_pricing_micro": 250},
+          {"item_code": "cache_write_h", "qty_micro": 20000000, "amount_pricing_micro": 120},
+          {"item_code": "web_search", "qty_micro": 2000000, "amount_pricing_micro": 2000000}
+        ],
+        "total_pricing_micro": 2003770,
+        "charge_cny_micro": 2003770,
+        "cost_cny_micro": 500,
+        "margin_cny_micro": 2003270
+      }
+    }
+  ]
+}

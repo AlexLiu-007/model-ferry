@@ -1,0 +1,188 @@
+{
+  "cases": [
+    {
+      "name": "zhipu_glm",
+      "provider": "zhipu",
+      "book": {
+        "items": [
+          {"item_code": "text_input", "unit": "token", "category": "input", "prices": {"default": 1000000}},
+          {"item_code": "cache_read", "unit": "token", "category": "cache", "prices": {"default": 2000000}},
+          {"item_code": "text_output", "unit": "token", "category": "output", "prices": {"default": 3000000}},
+          {"item_code": "reasoning_output", "unit": "token", "category": "output", "prices": {"default": 4000000}}
+        ]
+      },
+      "usage_doc": {
+        "usage": {
+          "prompt_tokens": 1000,
+          "completion_tokens": 500,
+          "prompt_tokens_details": {"cached_tokens": 200},
+          "completion_tokens_details": {"reasoning_tokens": 100}
+        }
+      },
+      "expect": {
+        "mapping_misses": [],
+        "lines": [
+          {"item_code": "text_input", "qty_micro": 800000000, "amount_pricing_micro": 800},
+          {"item_code": "cache_read", "qty_micro": 200000000, "amount_pricing_micro": 400},
+          {"item_code": "text_output", "qty_micro": 500000000, "amount_pricing_micro": 1500},
+          {"item_code": "reasoning_output", "qty_micro": 100000000, "amount_pricing_micro": 400}
+        ],
+        "total_pricing_micro": 3100
+      }
+    },
+    {
+      "name": "minimax_chat",
+      "provider": "minimax",
+      "book": {
+        "items": [
+          {"item_code": "text_input", "unit": "token", "category": "input", "prices": {"default": 1000000}},
+          {"item_code": "cache_read", "unit": "token", "category": "cache", "prices": {"default": 2000000}},
+          {"item_code": "text_output", "unit": "token", "category": "output", "prices": {"default": 3000000}}
+        ]
+      },
+      "usage_doc": {
+        "usage": {
+          "prompt_tokens": 1000,
+          "completion_tokens": 500,
+          "prompt_tokens_details": {"cached_tokens": 200}
+        }
+      },
+      "expect": {
+        "mapping_misses": [],
+        "lines": [
+          {"item_code": "text_input", "qty_micro": 800000000, "amount_pricing_micro": 800},
+          {"item_code": "cache_read", "qty_micro": 200000000, "amount_pricing_micro": 400},
+          {"item_code": "text_output", "qty_micro": 500000000, "amount_pricing_micro": 1500}
+        ],
+        "total_pricing_micro": 2700
+      }
+    },
+    {
+      "name": "openrouter_cost_mapped_usd",
+      "provider": "openrouter",
+      "currency": "USD",
+      "fx": {"USD": {"market_rate": "7.1000000000", "markup_bp": 200}},
+      "book": {
+        "items": [
+          {
+            "item_code": "text_input",
+            "unit": "token",
+            "category": "input",
+            "prices": {"default": 1000000},
+            "cost_mode": "mapped",
+            "cost_mapping": {"sources": [{"paths": ["usage.cost"], "sign": 1}], "currency": "USD"}
+          },
+          {"item_code": "text_output", "unit": "token", "category": "output", "prices": {"default": 2000000}, "cost_prices": {"default": 0}},
+          {"item_code": "cache_read", "unit": "token", "category": "cache", "prices": {"default": 3000000}, "cost_prices": {"default": 0}},
+          {"item_code": "reasoning_output", "unit": "token", "category": "output", "prices": {"default": 4000000}, "cost_prices": {"default": 0}}
+        ]
+      },
+      "usage_doc": {
+        "usage": {
+          "prompt_tokens": 1000,
+          "completion_tokens": 500,
+          "prompt_tokens_details": {"cached_tokens": 200},
+          "completion_tokens_details": {"reasoning_tokens": 100},
+          "cost": 0.0312
+        }
+      },
+      "expect": {
+        "pricing_currency": "USD",
+        "mapping_misses": [],
+        "lines": [
+          {
+            "item_code": "text_input",
+            "qty_micro": 800000000,
+            "amount_pricing_micro": 800,
+            "fx_market_rate": "7.1000000000",
+            "fx_effective_rate": "7.2420000000",
+            "fx_markup_bp": 200,
+            "amount_market_cny_micro": 5680,
+            "amount_cny_micro": 5794,
+            "fx_cost_cny_micro": 114,
+            "cost_amount_pricing_micro": 31200,
+            "cost_fx_rate": "7.1000000000",
+            "cost_amount_cny_micro": 221520
+          },
+          {
+            "item_code": "text_output",
+            "qty_micro": 500000000,
+            "amount_pricing_micro": 1000,
+            "amount_market_cny_micro": 7100,
+            "amount_cny_micro": 7242,
+            "fx_cost_cny_micro": 142
+          },
+          {
+            "item_code": "cache_read",
+            "qty_micro": 200000000,
+            "amount_pricing_micro": 600,
+            "amount_market_cny_micro": 4260,
+            "amount_cny_micro": 4345,
+            "fx_cost_cny_micro": 85
+          },
+          {
+            "item_code": "reasoning_output",
+            "qty_micro": 100000000,
+            "amount_pricing_micro": 400,
+            "amount_market_cny_micro": 2840,
+            "amount_cny_micro": 2897,
+            "fx_cost_cny_micro": 57
+          }
+        ],
+        "total_pricing_micro": 2800,
+        "total_market_cny_micro": 19880,
+        "charge_cny_micro": 20278,
+        "fx_cost_cny_micro": 398,
+        "cost_cny_micro": 221520,
+        "margin_cny_micro": -201242
+      }
+    },
+    {
+      "name": "xai_grok",
+      "provider": "xai",
+      "book": {
+        "items": [
+          {"item_code": "text_input", "unit": "token", "category": "input", "prices": {"default": 1000000}},
+          {"item_code": "cache_read", "unit": "token", "category": "cache", "prices": {"default": 2000000}},
+          {"item_code": "text_output", "unit": "token", "category": "output", "prices": {"default": 3000000}},
+          {"item_code": "reasoning_output", "unit": "token", "category": "output", "prices": {"default": 4000000}}
+        ]
+      },
+      "usage_doc": {
+        "usage": {
+          "prompt_tokens": 1000,
+          "completion_tokens": 500,
+          "prompt_tokens_details": {"text_tokens": 600, "cached_tokens": 50},
+          "completion_tokens_details": {"reasoning_tokens": 100}
+        }
+      },
+      "expect": {
+        "mapping_misses": [],
+        "lines": [
+          {"item_code": "text_input", "qty_micro": 550000000, "amount_pricing_micro": 550},
+          {"item_code": "cache_read", "qty_micro": 50000000, "amount_pricing_micro": 100},
+          {"item_code": "text_output", "qty_micro": 500000000, "amount_pricing_micro": 1500},
+          {"item_code": "reasoning_output", "qty_micro": 100000000, "amount_pricing_micro": 400}
+        ],
+        "total_pricing_micro": 2550
+      }
+    },
+    {
+      "name": "whisper_seconds",
+      "provider": "whisper",
+      "book": {
+        "items": [
+          {"item_code": "audio_input_seconds", "unit": "second", "category": "media", "per_units": 1, "prices": {"default": 2000000}}
+        ]
+      },
+      "usage_doc": {"usage": {"seconds": 12.5}},
+      "expect": {
+        "mapping_misses": [],
+        "lines": [
+          {"item_code": "audio_input_seconds", "qty_micro": 12500000, "amount_pricing_micro": 25000000}
+        ],
+        "total_pricing_micro": 25000000
+      }
+    }
+  ]
+}

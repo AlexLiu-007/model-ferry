@@ -1,0 +1,66 @@
+{
+  "cases": [
+    {
+      "name": "kimi_chat",
+      "provider": "moonshot",
+      "book": {
+        "items": [
+          {"item_code": "text_input", "unit": "token", "category": "input", "prices": {"default": 1000000}},
+          {"item_code": "cache_read", "unit": "token", "category": "cache", "prices": {"default": 2000000}},
+          {"item_code": "cache_write_m", "unit": "token", "category": "cache", "prices": {"default": 3000000}},
+          {"item_code": "text_output", "unit": "token", "category": "output", "prices": {"default": 4000000}}
+        ]
+      },
+      "usage_doc": {
+        "usage": {
+          "prompt_tokens": 1000,
+          "completion_tokens": 500,
+          "prompt_tokens_details": {"cached_tokens": 200, "cache_write_tokens": 100}
+        }
+      },
+      "expect": {
+        "mapping_misses": [],
+        "lines": [
+          {"item_code": "text_input", "qty_micro": 700000000, "amount_pricing_micro": 700},
+          {"item_code": "cache_read", "qty_micro": 200000000, "amount_pricing_micro": 400},
+          {"item_code": "cache_write_m", "qty_micro": 100000000, "amount_pricing_micro": 300},
+          {"item_code": "text_output", "qty_micro": 500000000, "amount_pricing_micro": 2000}
+        ],
+        "total_pricing_micro": 3400
+      }
+    },
+    {
+      "name": "qwen_multimodal",
+      "provider": "qwen",
+      "book": {
+        "items": [
+          {"item_code": "text_input", "unit": "token", "category": "input", "prices": {"default": 1000000}},
+          {"item_code": "image_input_tokens", "unit": "token", "category": "input", "prices": {"default": 2000000}},
+          {"item_code": "video_input_tokens", "unit": "token", "category": "input", "prices": {"default": 3000000}},
+          {"item_code": "cache_read", "unit": "token", "category": "cache", "prices": {"default": 4000000}},
+          {"item_code": "text_output", "unit": "token", "category": "output", "prices": {"default": 5000000}},
+          {"item_code": "reasoning_output", "unit": "token", "category": "output", "prices": {"default": 6000000}}
+        ]
+      },
+      "usage_doc": {
+        "usage": {
+          "input_tokens_details": {"text_tokens": 600, "image_tokens": 100, "video_tokens": 50},
+          "prompt_tokens_details": {"cached_tokens": 100},
+          "output_tokens_details": {"text_tokens": 300, "reasoning_tokens": 200}
+        }
+      },
+      "expect": {
+        "mapping_misses": [],
+        "lines": [
+          {"item_code": "text_input", "qty_micro": 600000000, "amount_pricing_micro": 600},
+          {"item_code": "image_input_tokens", "qty_micro": 100000000, "amount_pricing_micro": 200},
+          {"item_code": "video_input_tokens", "qty_micro": 50000000, "amount_pricing_micro": 150},
+          {"item_code": "cache_read", "qty_micro": 100000000, "amount_pricing_micro": 400},
+          {"item_code": "text_output", "qty_micro": 300000000, "amount_pricing_micro": 1500},
+          {"item_code": "reasoning_output", "qty_micro": 200000000, "amount_pricing_micro": 1200}
+        ],
+        "total_pricing_micro": 4050
+      }
+    }
+  ]
+}

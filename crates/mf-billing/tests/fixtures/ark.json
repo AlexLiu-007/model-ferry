@@ -1,0 +1,122 @@
+{
+  "cases": [
+    {
+      "name": "ark_chat",
+      "provider": "ark",
+      "book": {
+        "items": [
+          {"item_code": "text_input", "unit": "token", "category": "input", "prices": {"default": 1000000}},
+          {"item_code": "cache_read", "unit": "token", "category": "cache", "prices": {"default": 2000000}},
+          {"item_code": "text_output", "unit": "token", "category": "output", "prices": {"default": 3000000}},
+          {"item_code": "reasoning_output", "unit": "token", "category": "output", "prices": {"default": 4000000}}
+        ]
+      },
+      "usage_doc": {
+        "usage": {
+          "prompt_tokens": 1000,
+          "completion_tokens": 500,
+          "prompt_tokens_details": {"cached_tokens": 200},
+          "completion_tokens_details": {"reasoning_tokens": 100}
+        }
+      },
+      "expect": {
+        "mapping_misses": [],
+        "lines": [
+          {"item_code": "text_input", "qty_micro": 800000000, "amount_pricing_micro": 800},
+          {"item_code": "cache_read", "qty_micro": 200000000, "amount_pricing_micro": 400},
+          {"item_code": "text_output", "qty_micro": 500000000, "amount_pricing_micro": 1500},
+          {"item_code": "reasoning_output", "qty_micro": 100000000, "amount_pricing_micro": 400}
+        ],
+        "total_pricing_micro": 3100
+      }
+    },
+    {
+      "name": "ark_seedream_small",
+      "provider": "ark",
+      "book": {
+        "tier_scheme": {
+          "levels": [
+            {"key": "small", "when": {"pixels": "<=1000000"}},
+            {"key": "large", "when": {}}
+          ]
+        },
+        "items": [
+          {"item_code": "image_output_count", "unit": "image", "category": "media", "per_units": 1, "prices": {"small": 50000, "large": 100000}},
+          {"item_code": "image_input_count", "unit": "image", "category": "media", "per_units": 1, "prices": {"default": 10000}}
+        ]
+      },
+      "usage_doc": {
+        "usage": {"generated_images": 2, "input_images": 1},
+        "response": {"width": 1024, "height": 768}
+      },
+      "expect": {
+        "level_key": "small",
+        "mapping_misses": [],
+        "lines": [
+          {"item_code": "image_output_count", "qty_micro": 2000000, "unit_price_micro": 50000, "amount_pricing_micro": 100000},
+          {"item_code": "image_input_count", "qty_micro": 1000000, "unit_price_micro": 10000, "amount_pricing_micro": 10000}
+        ],
+        "total_pricing_micro": 110000
+      }
+    },
+    {
+      "name": "ark_seedream_large",
+      "provider": "ark",
+      "book": {
+        "tier_scheme": {
+          "levels": [
+            {"key": "small", "when": {"pixels": "<=1000000"}},
+            {"key": "large", "when": {}}
+          ]
+        },
+        "items": [
+          {"item_code": "image_output_count", "unit": "image", "category": "media", "per_units": 1, "prices": {"small": 50000, "large": 100000}},
+          {"item_code": "image_input_count", "unit": "image", "category": "media", "per_units": 1, "prices": {"default": 10000}}
+        ]
+      },
+      "usage_doc": {
+        "usage": {"generated_images": 2, "input_images": 1},
+        "response": {"width": 2048, "height": 2048}
+      },
+      "expect": {
+        "level_key": "large",
+        "mapping_misses": [],
+        "lines": [
+          {"item_code": "image_output_count", "qty_micro": 2000000, "unit_price_micro": 100000, "amount_pricing_micro": 200000},
+          {"item_code": "image_input_count", "qty_micro": 1000000, "unit_price_micro": 10000, "amount_pricing_micro": 10000}
+        ],
+        "total_pricing_micro": 210000
+      }
+    },
+    {
+      "name": "ark_wan_resolution",
+      "provider": "wan",
+      "book": {
+        "tier_scheme": {
+          "levels": [
+            {"key": "hd", "when": {"resolution": "1080P"}},
+            {"key": "default", "when": {}}
+          ]
+        },
+        "items": [
+          {"item_code": "video_output_seconds", "unit": "second", "category": "media", "per_units": 1, "prices": {"hd": 2000000, "default": 1000000}},
+          {"item_code": "video_input_seconds", "unit": "second", "category": "media", "per_units": 1, "prices": {"default": 500000}}
+        ]
+      },
+      "usage_doc": {
+        "usage": {},
+        "request": {"resolution": "1080p", "duration": 6, "video_duration": 10},
+        "response": {"duration": 5}
+      },
+      "expect": {
+        "level_key": "hd",
+        "mapping_misses": [],
+        "lines": [
+          {"item_code": "video_output_seconds", "qty_micro": 5000000, "unit_price_micro": 2000000, "amount_pricing_micro": 10000000},
+          {"item_code": "video_input_seconds", "qty_micro": 10000000, "unit_price_micro": 500000, "amount_pricing_micro": 5000000}
+        ],
+        "total_pricing_micro": 15000000
+      }
+    }
+  ]
+}

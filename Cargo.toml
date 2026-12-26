@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "backend",
+    "crates/mf-billing",
     "crates/mf-config",
     "crates/mf-obs",
     "crates/mf-store",
@@ -21,7 +22,8 @@ edition = "2021"
  dotenvy = "0.15"
  jsonwebtoken = "9"
  lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "rustls-tls"] }
-mf-config = { path = "crates/mf-config" }
+mf-billing = { path = "crates/mf-billing" }
+ mf-config = { path = "crates/mf-config" }
 mf-obs = { path = "crates/mf-obs" }
  mf-store = { path = "crates/mf-store" }
  rand = "0.8"
