@@ -453,12 +453,24 @@ async fn req042_migration_fresh_upgrade_backfill_indexes_and_constraints() {
             .expect("thinking defaults");
             assert_eq!(thinking, (true, "high".to_owned()), "{name}");
         }
+        // 思考模式 CHECK 拒绝非法枚举；显式值可写入并在重跑迁移后保留。
         let err =
             sqlx::query("UPDATE model_aliases SET reasoning_effort = 'minimal' WHERE id = $1")
                 .bind(alias_b)
                 .execute(&mut *connection)
                 .await
                 .expect_err("invalid reasoning_effort must be rejected");
+        assert!(err
+            .to_string()
+            .contains("model_aliases_reasoning_effort_check"));
+        sqlx::query(
+            "UPDATE model_aliases SET thinking_enabled = false, reasoning_effort = 'xhigh' \
+             WHERE id = $1",
+        )
+        .bind(alias_b)
+        .execute(&mut *connection)
+        .await
+        .expect("valid thinking config update");
         let legacy_version: Uuid =
             sqlx::query_scalar("SELECT id FROM model_versions WHERE alias_id = $1")
                 .bind(alias_a)
