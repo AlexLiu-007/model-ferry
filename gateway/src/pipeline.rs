@@ -4,7 +4,7 @@ use crate::auth::{authenticate_key, check_model_allowed};
 use crate::billing;
 use crate::error::ApiError;
 use crate::event::emit_usage_event;
-use crate::ledger::{self, LedgerContext};
+use crate::ledger::{self, LedgerContext, LedgerReservation};
 use crate::metrics::Metrics;
 use crate::ratelimit::check_rate_limits;
 use crate::route::{build_candidates, build_upstream_headers, select_channel_key, RouteCandidate};
@@ -52,7 +52,7 @@ struct ReservationGuard {
     ledger: LedgerContext,
     tenant_id: String,
     request_id: String,
-    reserve_micro: i64,
+    reservation: LedgerReservation,
     active: bool,
 }
 
@@ -71,7 +71,7 @@ impl Drop for ReservationGuard {
         let ledger = self.ledger.clone();
         let tenant_id = self.tenant_id.clone();
         let request_id = self.request_id.clone();
-        let reserve_micro = self.reserve_micro;
+        let reservation = self.reservation.clone();
         tokio::spawn(async move {
             if let Err(err) = ledger::refund(
                 &state.redis,
@@ -79,7 +79,7 @@ impl Drop for ReservationGuard {
                 &ledger,
                 &tenant_id,
                 &request_id,
-                reserve_micro,
+                &reservation,
             )
             .await
             {
@@ -659,8 +659,8 @@ async fn handle_chat_completions(
         requested_at,
     )?;
 
-    // 预留
-    ledger::reserve(
+    // 预留（strict 冻结并返回代际；soft 仅预检，amount=0 / gen=""）
+    let reservation = ledger::reserve(
         &state.redis,
         state.db.as_ref(),
         &ledger_ctx,
@@ -674,7 +674,7 @@ async fn handle_chat_completions(
         ledger: ledger_ctx.clone(),
         tenant_id: key.tenant_id.clone(),
         request_id: request_id.clone(),
-        reserve_micro,
+        reservation: reservation.clone(),
         active: true,
     };
 
@@ -941,6 +941,7 @@ async fn handle_chat_completions(
                 attempts,
                 attempt_count,
                 reserved_micro: reserve_micro,
+                ledger_reservation: reservation.clone(),
                 reserve_mode: ledger_ctx.mode().to_owned(),
                 ledger: ledger_ctx.clone(),
                 upstream_request_id,
@@ -1081,7 +1082,7 @@ async fn handle_chat_completions(
                     &ledger_ctx,
                     &key.tenant_id,
                     &request_id,
-                    reserve_micro,
+                    &reservation,
                 )
                 .await;
                 reservation_guard.disarm();
@@ -1131,7 +1132,7 @@ async fn handle_chat_completions(
             &ledger_ctx,
             &key.tenant_id,
             &request_id,
-            reserve_micro,
+            &reservation,
             actual_micro,
         )
         .await
@@ -1149,7 +1150,7 @@ async fn handle_chat_completions(
                         &ledger_ctx,
                         &key.tenant_id,
                         &request_id,
-                        reserve_micro,
+                        &reservation,
                     )
                     .await
                     {
@@ -1312,7 +1313,7 @@ async fn handle_chat_completions(
             &ledger_ctx,
             &key.tenant_id,
             &request_id,
-            reserve_micro,
+            &reservation,
         )
         .await
         {
@@ -1445,6 +1446,7 @@ struct StreamTask {
     attempts: Vec<AttemptRecord>,
     attempt_count: usize,
     reserved_micro: i64,
+    ledger_reservation: LedgerReservation,
     reserve_mode: String,
     ledger: LedgerContext,
     upstream_request_id: String,
@@ -1613,7 +1615,7 @@ impl StreamTask {
                         &self.ledger,
                         &self.tenant_id,
                         &self.request_id,
-                        self.reserved_micro,
+                        &self.ledger_reservation,
                         actual,
                     )
                     .await
@@ -1631,7 +1633,7 @@ impl StreamTask {
                                     &self.ledger,
                                     &self.tenant_id,
                                     &self.request_id,
-                                    self.reserved_micro,
+                                    &self.ledger_reservation,
                                 )
                                 .await;
                             }
@@ -1649,7 +1651,7 @@ impl StreamTask {
                             &self.ledger,
                             &self.tenant_id,
                             &self.request_id,
-                            self.reserved_micro,
+                            &self.ledger_reservation,
                         )
                         .await;
                     }
@@ -1668,7 +1670,7 @@ impl StreamTask {
                     &self.ledger,
                     &self.tenant_id,
                     &self.request_id,
-                    self.reserved_micro,
+                    &self.ledger_reservation,
                 )
                 .await
                 {

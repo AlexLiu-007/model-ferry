@@ -71,12 +71,18 @@ cargo run -p gateway --bin mf-gateway
 
 - 请求开始 pin `Arc` 快照（`config_revision/fx_revision/snapshot_hash`）与 `requested_at`；使用 `mf_billing::price`（快照 alias 价格表 + `mappings_by_protocol["openai_chat"]` + 档位/时段/FX；`group_bp` 取租户 `group_id` 对应 `groups`，缺省 10000）。
 - 预留 `R = price({prompt_tokens: 估算 prompt, completion_tokens: max_tokens})`；结算 `A = charge.charge_cny_micro`。
-- Redis 热账本（`mf-bal:{tenant}` 可用额 = balance+credit_limit-frozen，`mf-frozen:{tenant}`，`mf-rsv:{request_id}` hash TTL 900s，**仅作记录/清理**）：
-  - reserve：热键缺失时读 PG `wallets`（Lua `SET NX`），检查可用额，`bal -= R, frozen += R`；不足 429 `quota_exhausted`（不调上游）；
-  - commit：**不依赖 `mf-rsv` 存在**，由调用方传入本请求预留额 `R` 与实际额 `A`；热键存在时 `bal += R - A, frozen -= R`（frozen clamp ≥0）；若热键已过期（`mf-bal` 缺失），先按「已扣除在途预留」的冷启动值 `(available - R, frozen + R)` 初始化再执行同一公式，结果等价于 `bal = available - A, frozen = frozen`（不会重复加回 R，BUG-058/059）；随后清理 `mf-rsv`；`bal < 0` 记 `overdraft=true`；
-  - refund：同样不依赖 `mf-rsv`，按调用方传入的 `R` 执行：热键存在 `bal += R, frozen -= R`（frozen clamp ≥0）；热键缺失按 `(available - R, frozen + R)` 冷启动初始化后再执行，结果等价于 `bal = available, frozen = frozen`（取消/失败不凭空增加余额）；清理 `mf-rsv`；
-  - 热键每次预留/结算/退款刷新 TTL（默认 300s，可配；`GATEWAY_RESERVE_TTL_SECONDS` 默认 900s）；即使运维/测试把热键或 rsv TTL 缩短为 1s，长请求结算/退款数值仍正确（`frozen` 最终归零）；
-  - soft 模式不预留，仅预检 `available > 0`，成功时按 `R=0` 直接 commit 扣费。
+- Redis 热账本（`mf-bal:{tenant}` 可用额 = balance+credit_limit-frozen，`mf-frozen:{tenant}`，`mf-gen-seq:{tenant}` 代际序列（INCR 无 TTL），`mf-gen:{tenant}` 当前代际（TTL 与热键一致并随操作刷新），`mf-rsv:{request_id}` hash（含 gen，TTL 900s，**仅作记录/清理**））：
+  - 热键代际（generation）：每次热键缺失冷启动时 `INCR mf-gen-seq` 生成新代际并写入 `mf-gen`；热键存在时沿用当前代际并刷新 TTL；Lua 原子完成初始化/代际判定/结算；
+  - reserve（strict）：热键缺失时读 PG `wallets` 冷启动，检查可用额，`bal -= R, frozen += R`，写 `mf-rsv`（含 gen），返回 `LedgerReservation { generation, amount_micro: R }`；不足 429 `quota_exhausted`（不调上游）；
+  - commit（strict）：**不依赖 `mf-rsv` 存在**，使用请求持有的 `(R, receipt_gen)` 与 `A`：
+    * 热键缺失 → 冷启动 base（新 gen）：`bal = base_available - A, frozen = base_frozen`（不 +R / 不 -R）；
+    * 热键存在且当前 gen == receipt_gen → 该预留仍在本代际热账本中：`bal += R - A, frozen = max(frozen - R, 0)`；
+    * 热键存在但 gen 不匹配（热键过期后已被其他请求重建/旧预留随旧代际丢失）→ `bal -= A, frozen 不变`；
+    * 刷新热键/gen TTL，删除 `mf-rsv`；`bal < 0` 记 `overdraft=true`；
+  - refund（strict）：同理：热键缺失 → 冷启动 base 且 `bal = base_available, frozen = base_frozen`（不 +R/-R）；gen 匹配 → `bal += R, frozen = max(frozen - R, 0)`；gen 不匹配 → bal/frozen 无操作；刷新 TTL 并删除 `mf-rsv`；
+  - 由此同时保证 BUG-058（单请求热键过期）、BUG-059（rsv 过期）、BUG-063（并发长请求/热键被其他请求重建）结算数值正确；即使热键或 rsv TTL 被缩短为 1s，`bal` 最终为 `initial - ΣA`、`frozen = 0`；
+  - soft 模式（`GATEWAY_STRICT_MODE=false`）不预留、不建 rsv，仅预检 `available > 0`；commit 时 `R` 按 0 处理，仅 `bal -= A`（gen 不匹配/缺失分支），frozen 保持不变（通常 0），成功请求余额 = `initial - A`（BUG-062）；
+  - 热键每次预留/预检/结算/退款刷新 TTL（默认 300s，可配；`GATEWAY_RESERVE_TTL_SECONDS` 默认 900s）。
 - 事件：`XADD mf-usage:stream MAXLEN ~ 100000 * schema_version 1 request_id <id> payload <json>`；`payload` 为 schema v1：`{schema_version, request_id, trace_id, tenant_id, key_id, key_prefix, key_name, user_id, alias, model, upstream_model, provider_*, channel_*, status, outcome, error_class, http_status, upstream_request_id, upstream_error, error, context, requested_at, completed_at, stream, attempt_count, queue_ms, ttft_ms, upstream_ttft_ms, duration_ms, upstream_duration_ms, output_tps, gateway_node, inflight_at_start, perf, raw_usage, usage, request_facts, response_facts, charge, reserve_amount_micro, reserve_mode, overdraft, config_revision, fx_revision, snapshot_hash, entry_protocol, protocol, model_version, version_id}`。XADD 失败写 `{GATEWAY_SPOOL_DIR}/{request_id}.json` 并记录错误日志。
 - 非流式 commit 失败（strict）：退款后仍构造并写入 `outcome=error`、`error_class=internal`、`http_status=503`、`error={code:"billing_unavailable",type:"billing_error",...}` 的事件（含 `charge`/`context`/`perf`/`reserve_*` 等可用字段），XADD 失败时同样落 spool，再返回 503 `billing_unavailable`（BUG-060）。
 
@@ -89,7 +95,7 @@ cargo run -p gateway --bin mf-gateway
 
 ## 测试
 
-单元测试（鉴权矩阵/加权路由/SSE 解析/usage 合并与估算/错误摘要脱敏截断/限流窗口/Lua 脚本/渠道密钥/Admin 快照形状）：
+单元测试（鉴权矩阵/加权路由/SSE 解析/usage 合并与估算/错误摘要脱敏截断/限流窗口/Lua 脚本/渠道密钥/Admin 快照形状/soft 结算预留 0）：
 
 ```bash
 cargo test -p gateway --lib
@@ -105,7 +111,7 @@ cargo test -p gateway
 
 - 每个用例创建独立数据库 `mf_gw_req037_<uuid>` 并执行迁移 1..N（测试结束 `DROP DATABASE ... WITH (FORCE)`），租户/Key 使用随机 UUID 隔离 Redis 键与事件。
 - `MF_TEST_DATABASE_URL` 未设置或 Redis 不可达时集成用例打印 `skip` 并跳过，不阻塞无环境门禁。
-- 覆盖：非流式/流式成功（usage 原始 JSON、TTFT、`include_usage` 注入、model 重写、渠道密钥解密头）、429/500 fallback（仅最终成功计费、attempts 记录）、4xx 不 fallback + 错误脱敏、全失败退款与 `GATEWAY_MAX_ATTEMPTS` 上限、客户端断开（无输出 refund / 部分输出估算 commit + 上游取消）、余额不足 429 不调上游、RPM/TPM 429 + `Retry-After`、账本 reserve/commit/refund 数值与 PG 冷启动/孤儿 TTL、strict Redis 不可用 503 / soft spool、快照 pub/sub 热更新 + 在途请求 pin + 非法快照保持旧值 + 心跳、事件 XADD 字段与 `/metrics` 解析、`/v1/models` 与 HTTP 鉴权矩阵、并发 `inflight_at_start`/TTFT/计数、无快照 fail-closed、长请求热键 TTL=1s 过期后 commit/refund 数值正确、rsv TTL=1s 过期后 commit/refund 数值正确、非流式 commit 失败仍写事件（XADD 失败落 spool）。
+- 覆盖：非流式/流式成功（usage 原始 JSON、TTFT、`include_usage` 注入、model 重写、渠道密钥解密头）、429/500 fallback（仅最终成功计费、attempts 记录）、4xx 不 fallback + 错误脱敏、全失败退款与 `GATEWAY_MAX_ATTEMPTS` 上限、客户端断开（无输出 refund / 部分输出估算 commit + 上游取消）、余额不足 429 不调上游、RPM/TPM 429 + `Retry-After`、账本 reserve/commit/refund 数值与 PG 冷启动/孤儿 TTL、strict Redis 不可用 503 / soft spool、快照 pub/sub 热更新 + 在途请求 pin + 非法快照保持旧值 + 心跳、事件 XADD 字段与 `/metrics` 解析、`/v1/models` 与 HTTP 鉴权矩阵、并发 `inflight_at_start`/TTFT/计数、无快照 fail-closed、长请求热键 TTL=1s 过期后 commit/refund 数值正确、rsv TTL=1s 过期后 commit/refund 数值正确、两条并发长请求热键过期后结算、长请求在途热键被短请求重建后结算、soft 模式非流式/流式余额=initial-A、非流式 commit 失败仍写事件（XADD 失败落 spool，spool 用例使用基于 `MF_TEST_REDIS_URL` 派生的隔离 db）。
 
 ## 范围与限制（REQ-037 MVP）
 

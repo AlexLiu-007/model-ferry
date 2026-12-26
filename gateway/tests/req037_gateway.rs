@@ -70,6 +70,23 @@ fn test_redis_url() -> String {
         .unwrap_or_else(|| "redis://127.0.0.1:6380/0".to_owned())
 }
 
+/// 基于测试 Redis URL 派生隔离 db（保留 host/port/认证，仅更换 db 序号）。
+fn isolated_redis_url_with_db(base_url: &str, db: u32) -> String {
+    let mut url = reqwest::Url::parse(base_url).expect("parse redis url");
+    url.set_path(&format!("/{db}"));
+    url.to_string()
+}
+
+/// 选取与 MF_TEST_REDIS_URL 当前 db 不同的隔离 db 序号（默认 0 → 15；若已是 15 则 14）。
+fn isolated_spool_redis_url(base_url: &str) -> String {
+    let current_db = reqwest::Url::parse(base_url)
+        .ok()
+        .and_then(|url| url.path().trim_start_matches('/').parse::<u32>().ok())
+        .unwrap_or(0);
+    let target_db = if current_db == 15 { 14 } else { 15 };
+    isolated_redis_url_with_db(base_url, target_db)
+}
+
 async fn redis_reachable(url: &str) -> bool {
     tokio::time::timeout(Duration::from_secs(2), async {
         let Ok(handle) = RedisHandle::new(url) else {
@@ -1069,6 +1086,8 @@ impl TestEnv {
         let keys = vec![
             format!("mf-bal:{}", self.tenant_id),
             format!("mf-frozen:{}", self.tenant_id),
+            format!("mf-gen:{}", self.tenant_id),
+            format!("mf-gen-seq:{}", self.tenant_id),
             format!("mf-rl:{}:rpm", self.key_id),
             format!("mf-rl:{}:tpm", self.key_id),
         ];
@@ -1639,8 +1658,8 @@ async fn ledger_reserve_commit_refund_numeric_and_cold_start() {
     let tenant = ctx.tenant_id.as_str();
     let initial = ctx.wallet_initial_available;
 
-    // 热键缺失 → PG 冷启动
-    ledger::reserve(
+    // 热键缺失 → PG 冷启动（生成代际 gen）
+    let reservation_1 = ledger::reserve(
         &ctx.redis,
         ctx.state.db.as_ref(),
         &ledger_ctx,
@@ -1650,12 +1669,17 @@ async fn ledger_reserve_commit_refund_numeric_and_cold_start() {
     )
     .await
     .expect("reserve");
+    assert!(
+        !reservation_1.generation.is_empty(),
+        "reserve returns generation"
+    );
+    assert_eq!(reservation_1.amount_micro, 1000);
     assert_eq!(ctx.bal().await, Some(initial - 1000));
     assert_eq!(ctx.frozen().await, Some(1000));
     assert_eq!(redis_exists(&ctx.redis, "mf-rsv:num-req-1").await, 1);
 
-    // 重复 reserve 幂等
-    ledger::reserve(
+    // 重复 reserve 幂等（返回当前代际，不重复扣减）
+    let duplicate = ledger::reserve(
         &ctx.redis,
         ctx.state.db.as_ref(),
         &ledger_ctx,
@@ -1665,16 +1689,17 @@ async fn ledger_reserve_commit_refund_numeric_and_cold_start() {
     )
     .await
     .expect("duplicate reserve");
+    assert_eq!(duplicate.generation, reservation_1.generation);
     assert_eq!(ctx.bal().await, Some(initial - 1000));
 
-    // commit: bal += R - A, frozen -= R
+    // commit: 同代际 → bal += R - A, frozen -= R
     let result = ledger::commit(
         &ctx.redis,
         ctx.state.db.as_ref(),
         &ledger_ctx,
         tenant,
         "num-req-1",
-        1000,
+        &reservation_1,
         700,
     )
     .await
@@ -1685,7 +1710,7 @@ async fn ledger_reserve_commit_refund_numeric_and_cold_start() {
     assert_eq!(redis_exists(&ctx.redis, "mf-rsv:num-req-1").await, 0);
 
     // reserve → refund: balance 不变、frozen 归零
-    ledger::reserve(
+    let reservation_2 = ledger::reserve(
         &ctx.redis,
         ctx.state.db.as_ref(),
         &ledger_ctx,
@@ -1695,6 +1720,7 @@ async fn ledger_reserve_commit_refund_numeric_and_cold_start() {
     )
     .await
     .expect("reserve 2");
+    assert_eq!(reservation_2.generation, reservation_1.generation);
     assert_eq!(ctx.bal().await, Some(initial - 1200));
     assert_eq!(ctx.frozen().await, Some(500));
     ledger::refund(
@@ -1703,7 +1729,7 @@ async fn ledger_reserve_commit_refund_numeric_and_cold_start() {
         &ledger_ctx,
         tenant,
         "num-req-2",
-        500,
+        &reservation_2,
     )
     .await
     .expect("refund");
@@ -2413,9 +2439,10 @@ async fn non_stream_commit_failure_writes_event_and_spool() {
     redis_del(&ctx.redis, &[format!("mf-rsv:{request_id}")]).await;
     ctx.finish().await;
 
-    // B) commit 失败且 XADD 也失败 → 事件落 spool（隔离 Redis db 9）
+    // B) commit 失败且 XADD 也失败 → 事件落 spool（基于 MF_TEST_REDIS_URL 派生隔离 db）
+    let spool_redis_url = isolated_spool_redis_url(&test_redis_url());
     let opts = TestOptions {
-        redis_url_override: Some("redis://127.0.0.1:6380/9".to_owned()),
+        redis_url_override: Some(spool_redis_url),
         ..TestOptions::default()
     };
     let Some(ctx) = TestEnv::start(opts).await else {
@@ -2479,5 +2506,208 @@ async fn non_stream_commit_failure_writes_event_and_spool() {
         ],
     )
     .await;
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn soft_mode_commit_deducts_actual_without_reserve_credit() {
+    let opts = TestOptions {
+        strict_mode: false,
+        balance: 10_000_000,
+        ..TestOptions::default()
+    };
+    let Some(ctx) = TestEnv::start(opts).await else {
+        return;
+    };
+
+    // 非流式成功：balance = initial - A、frozen = 0
+    let trace = format!("trace-soft-nonstream-{}", Uuid::new_v4().simple());
+    let response = ctx.chat(default_chat_body(false), &trace).await;
+    assert_eq!(response.status(), 200);
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["outcome"], "success");
+    assert_eq!(event["reserve_mode"], "soft");
+    assert_eq!(event["charge"]["charge_cny_micro"], EXPECTED_ACTUAL);
+    assert_eq!(
+        ctx.bal().await,
+        Some(10_000_000 - EXPECTED_ACTUAL),
+        "soft non-stream must only deduct actual A, never credit R"
+    );
+    assert_eq!(ctx.frozen().await, Some(0));
+    let request_id = event["request_id"].as_str().unwrap();
+    assert_eq!(
+        redis_exists(&ctx.redis, &format!("mf-rsv:{request_id}")).await,
+        0
+    );
+
+    // 流式成功：balance = initial - 2A、frozen = 0
+    ctx.mock.set_behavior("primary", Behavior::OkStream);
+    let trace = format!("trace-soft-stream-{}", Uuid::new_v4().simple());
+    let response = ctx.chat(default_chat_body(true), &trace).await;
+    assert_eq!(response.status(), 200);
+    let mut body = String::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        body.push_str(&String::from_utf8_lossy(&chunk.unwrap()));
+    }
+    assert!(body.contains("[DONE]"));
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["outcome"], "success");
+    assert_eq!(event["reserve_mode"], "soft");
+    assert_eq!(event["charge"]["charge_cny_micro"], EXPECTED_ACTUAL);
+    assert_eq!(
+        ctx.bal().await,
+        Some(10_000_000 - EXPECTED_ACTUAL * 2),
+        "soft stream must only deduct actual A, never credit R"
+    );
+    assert_eq!(ctx.frozen().await, Some(0));
+    let request_id = event["request_id"].as_str().unwrap();
+    assert_eq!(
+        redis_exists(&ctx.redis, &format!("mf-rsv:{request_id}")).await,
+        0
+    );
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn concurrent_long_requests_after_hot_key_ttl_expiry_settle_without_overcredit() {
+    let opts = TestOptions {
+        hot_key_ttl_secs: 1,
+        reserve_ttl_secs: 900,
+        ..TestOptions::default()
+    };
+    let Some(ctx) = TestEnv::start(opts).await else {
+        return;
+    };
+    ctx.mock.set_behavior("primary", Behavior::DelayOk(1500));
+    let mut handles = Vec::new();
+    let mut traces = Vec::new();
+    for _ in 0..2 {
+        let trace = format!("trace-conc-long-{}", Uuid::new_v4().simple());
+        traces.push(trace.clone());
+        let client = ctx.client.clone();
+        let url = format!("{}/v1/chat/completions", ctx.gateway_url);
+        let token = ctx.key_token.clone();
+        let body = default_chat_body(false);
+        handles.push(tokio::spawn(async move {
+            client
+                .post(url)
+                .bearer_auth(token)
+                .header("X-Trace-Id", trace)
+                .json(&body)
+                .send()
+                .await
+                .expect("send")
+        }));
+    }
+    wait_until(
+        || ctx.mock.calls("primary") == 2,
+        Duration::from_secs(2),
+        "both long requests reached upstream",
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(1250)).await;
+    assert_eq!(
+        redis_exists(&ctx.redis, &format!("mf-bal:{}", ctx.tenant_id)).await,
+        0,
+        "hot keys expired mid-flight"
+    );
+    for handle in handles {
+        let response = handle.await.expect("join");
+        assert_eq!(response.status(), 200);
+    }
+    let mut request_ids = Vec::new();
+    for trace in &traces {
+        let (_, event) = wait_event(&ctx.redis, trace, Duration::from_secs(3)).await;
+        assert_eq!(event["outcome"], "success");
+        assert_eq!(event["charge"]["charge_cny_micro"], EXPECTED_ACTUAL);
+        assert_eq!(event["reserve_amount_micro"], EXPECTED_RESERVE);
+        request_ids.push(event["request_id"].as_str().unwrap().to_owned());
+    }
+    assert_eq!(
+        ctx.bal().await,
+        Some(ctx.wallet_initial_available - EXPECTED_ACTUAL * 2),
+        "two long requests after hot TTL expiry must settle without overcrediting R"
+    );
+    assert_eq!(ctx.frozen().await, Some(0));
+    for request_id in request_ids {
+        assert_eq!(
+            redis_exists(&ctx.redis, &format!("mf-rsv:{request_id}")).await,
+            0
+        );
+    }
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn long_request_with_intervening_short_request_settles_without_overcredit() {
+    let opts = TestOptions {
+        hot_key_ttl_secs: 1,
+        reserve_ttl_secs: 900,
+        ..TestOptions::default()
+    };
+    let Some(ctx) = TestEnv::start(opts).await else {
+        return;
+    };
+    ctx.mock.set_behavior("primary", Behavior::DelayOk(1800));
+    let trace_long = format!("trace-interleave-long-{}", Uuid::new_v4().simple());
+    let client = ctx.client.clone();
+    let url = format!("{}/v1/chat/completions", ctx.gateway_url);
+    let token = ctx.key_token.clone();
+    let trace_long_task = trace_long.clone();
+    let body = default_chat_body(false);
+    let long_handle = tokio::spawn(async move {
+        client
+            .post(url)
+            .bearer_auth(token)
+            .header("X-Trace-Id", trace_long_task)
+            .json(&body)
+            .send()
+            .await
+            .expect("send long")
+    });
+    wait_until(
+        || ctx.mock.calls("primary") == 1,
+        Duration::from_secs(2),
+        "long request reached upstream",
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert_eq!(
+        redis_exists(&ctx.redis, &format!("mf-bal:{}", ctx.tenant_id)).await,
+        0,
+        "hot keys expired while long request in flight"
+    );
+    // 短请求重建热键（新代际）
+    ctx.mock.set_behavior("primary", Behavior::OkNonStream);
+    let trace_short = format!("trace-interleave-short-{}", Uuid::new_v4().simple());
+    let short_response = ctx.chat(default_chat_body(false), &trace_short).await;
+    assert_eq!(short_response.status(), 200);
+    let (_, short_event) = wait_event(&ctx.redis, &trace_short, Duration::from_secs(3)).await;
+    assert_eq!(short_event["outcome"], "success");
+    assert_eq!(short_event["charge"]["charge_cny_micro"], EXPECTED_ACTUAL);
+    let short_request_id = short_event["request_id"].as_str().unwrap().to_owned();
+
+    let long_response = long_handle.await.expect("join long");
+    assert_eq!(long_response.status(), 200);
+    let (_, long_event) = wait_event(&ctx.redis, &trace_long, Duration::from_secs(3)).await;
+    assert_eq!(long_event["outcome"], "success");
+    assert_eq!(long_event["charge"]["charge_cny_micro"], EXPECTED_ACTUAL);
+    let long_request_id = long_event["request_id"].as_str().unwrap().to_owned();
+
+    assert_eq!(
+        ctx.bal().await,
+        Some(ctx.wallet_initial_available - EXPECTED_ACTUAL * 2),
+        "long request committing after short rebuild must subtract A only, not credit R"
+    );
+    assert_eq!(ctx.frozen().await, Some(0));
+    assert_eq!(
+        redis_exists(&ctx.redis, &format!("mf-rsv:{short_request_id}")).await,
+        0
+    );
+    assert_eq!(
+        redis_exists(&ctx.redis, &format!("mf-rsv:{long_request_id}")).await,
+        0
+    );
     ctx.finish().await;
 }

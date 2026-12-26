@@ -1,21 +1,26 @@
-//! Redis 热账本：Lua 原子 reserve / commit / refund + PG 钱包冷启动。
+//! Redis 热账本：Lua 原子 reserve / commit / refund + 热键代际（generation）+ PG 钱包冷启动。
 //!
 //! 键语义（ADR-007 §8.4 / REQ-037 D3）：
-//! - `mf-bal:{tenant}`    可用额 micro = balance + credit_limit - frozen
-//! - `mf-frozen:{tenant}` 冻结额 micro
-//! - `mf-rsv:{request_id}` hash {tenant_id, amount, mode, expires_at, created_at}，TTL 900s（仅作记录/清理）
+//! - `mf-bal:{tenant}`     可用额 micro = balance + credit_limit - frozen
+//! - `mf-frozen:{tenant}`  冻结额 micro
+//! - `mf-rsv:{request_id}` hash {tenant_id, amount, mode, gen, expires_at, created_at}，TTL 900s（仅作记录/清理）
+//! - `mf-gen:{tenant}`     当前热账本代际（字符串，TTL 与热键一致并随操作刷新）
+//! - `mf-gen-seq:{tenant}` 代际序列（INCR，无 TTL）
 //!
-//! 热键语义：
-//! - reserve：热键缺失时从 PG `wallets` 冷启动（`SET NX`）；`bal -= R, frozen += R`；写 `mf-rsv`。
-//! - commit/refund：**不依赖 `mf-rsv` 是否存在**，由调用方传入本请求持有的预留额 R 与实际额 A。
-//!   热键仍存在：commit `bal += R - A, frozen -= R`；refund `bal += R, frozen -= R`（frozen clamp ≥ 0）。
-//!   热键已过期（`mf-bal` 缺失）：先按冷启动值初始化，但冷启动值已扣除在途预留（`avail - R, frozen + R`），
-//!   因此 run 同样的 `+R`/`-R` 公式后等价于：commit `bal = available - A, frozen = frozen`；
-//!   refund `bal = available, frozen = frozen`，不会重复加回 R（BUG-058/BUG-059 修复）。
-//!   无论 rsv 是否存在，结算/退款后都会尝试清理 `mf-rsv`。
+//! 结算正确性（BUG-058/059/062/063）：
+//! - `reserve` 返回 `LedgerReservation { generation, amount_micro }`（请求内持有）。
+//! - `commit`/`refund` 使用代际判定，不依赖 `mf-rsv` 是否存在：
+//!   * 热键缺失 → 冷启动 base（新 gen）：commit `bal = base_avail - A, frozen = base_frozen`；
+//!     refund `bal = base_avail, frozen = base_frozen`（绝不 +R/-R）；
+//!   * 热键存在且当前 gen == 请求 gen → 该 R 仍在当前热账本中：
+//!     commit `bal += R - A, frozen = max(frozen - R, 0)`；refund `bal += R, frozen = max(frozen - R, 0)`；
+//!   * 热键存在但 gen 不匹配（旧预留已随旧代际丢失/被其他请求重建）：
+//!     commit `bal -= A, frozen 不变`；refund 对 bal/frozen 无操作；
+//!   * 统一刷新热键/gen TTL，清理 `mf-rsv`。
+//! - soft 模式不做预留（`amount_micro = 0`，无 rsv），commit 仅 `bal -= A`（BUG-062）。
 //!
 //! 默认 `GATEWAY_HOT_KEY_TTL_SECONDS=300`（覆盖默认上游超时 120s + 余量）；
-//! 即使运维/测试把热键或 `mf-rsv` TTL 缩短为 1s，结算/退款数值仍正确。
+//! 即使热键或 `mf-rsv` TTL 被缩短为 1s，结算/退款数值仍正确。
 
 use crate::config::GatewayConfig;
 use crate::error::ApiError;
@@ -29,6 +34,8 @@ const RESERVE_LUA: &str = r#"
 local bal_key = KEYS[1]
 local frozen_key = KEYS[2]
 local rsv_key = KEYS[3]
+local gen_key = KEYS[4]
+local gen_seq_key = KEYS[5]
 local init_avail = tonumber(ARGV[1])
 local init_frozen = tonumber(ARGV[2])
 local amount = tonumber(ARGV[3])
@@ -36,45 +43,78 @@ local tenant_id = ARGV[4]
 local rsv_ttl = tonumber(ARGV[5])
 local hot_ttl = tonumber(ARGV[6])
 local now_ms = tonumber(ARGV[7])
+
+local gen
 if redis.call('EXISTS', bal_key) == 0 then
+  local seq = redis.call('INCR', gen_seq_key)
+  gen = tostring(seq)
+  redis.call('SET', gen_key, gen, 'EX', hot_ttl)
   redis.call('SET', bal_key, init_avail, 'EX', hot_ttl)
-end
-if redis.call('EXISTS', frozen_key) == 0 then
   redis.call('SET', frozen_key, init_frozen, 'EX', hot_ttl)
+else
+  if redis.call('EXISTS', frozen_key) == 0 then
+    redis.call('SET', frozen_key, init_frozen, 'EX', hot_ttl)
+  end
+  local current = redis.call('GET', gen_key)
+  if not current then
+    local seq = redis.call('INCR', gen_seq_key)
+    gen = tostring(seq)
+    redis.call('SET', gen_key, gen, 'EX', hot_ttl)
+  else
+    gen = current
+    redis.call('EXPIRE', gen_key, hot_ttl)
+  end
+  redis.call('EXPIRE', bal_key, hot_ttl)
+  redis.call('EXPIRE', frozen_key, hot_ttl)
 end
+
 if redis.call('EXISTS', rsv_key) == 1 then
-  return {2, tonumber(redis.call('GET', bal_key) or '0')}
+  return {2, tonumber(redis.call('GET', bal_key) or '0'), gen}
 end
 local bal = tonumber(redis.call('GET', bal_key) or '0')
 local frozen = tonumber(redis.call('GET', frozen_key) or '0')
 if bal < 0 or (amount > 0 and bal < amount) then
-  return {0, bal}
+  return {0, bal, gen}
 end
 if amount > 0 then
   bal = bal - amount
   frozen = frozen + amount
   redis.call('SET', bal_key, bal, 'EX', hot_ttl)
   redis.call('SET', frozen_key, frozen, 'EX', hot_ttl)
-  redis.call('HSET', rsv_key, 'tenant_id', tenant_id, 'amount', amount, 'mode', 'strict', 'expires_at', now_ms + rsv_ttl * 1000, 'created_at', now_ms)
+  redis.call('HSET', rsv_key, 'tenant_id', tenant_id, 'amount', amount, 'mode', 'strict', 'gen', gen, 'expires_at', now_ms + rsv_ttl * 1000, 'created_at', now_ms)
   redis.call('EXPIRE', rsv_key, rsv_ttl)
 else
   redis.call('SET', bal_key, bal, 'EX', hot_ttl)
   redis.call('SET', frozen_key, frozen, 'EX', hot_ttl)
 end
-return {1, bal}
+return {1, bal, gen}
 "#;
 
 const PRECHECK_LUA: &str = r#"
 local bal_key = KEYS[1]
 local frozen_key = KEYS[2]
+local gen_key = KEYS[3]
+local gen_seq_key = KEYS[4]
 local init_avail = tonumber(ARGV[1])
 local init_frozen = tonumber(ARGV[2])
 local hot_ttl = tonumber(ARGV[3])
 if redis.call('EXISTS', bal_key) == 0 then
+  local seq = redis.call('INCR', gen_seq_key)
+  redis.call('SET', gen_key, tostring(seq), 'EX', hot_ttl)
   redis.call('SET', bal_key, init_avail, 'EX', hot_ttl)
+else
+  redis.call('EXPIRE', bal_key, hot_ttl)
+  if redis.call('EXISTS', gen_key) == 0 then
+    local seq = redis.call('INCR', gen_seq_key)
+    redis.call('SET', gen_key, tostring(seq), 'EX', hot_ttl)
+  else
+    redis.call('EXPIRE', gen_key, hot_ttl)
+  end
 end
 if redis.call('EXISTS', frozen_key) == 0 then
   redis.call('SET', frozen_key, init_frozen, 'EX', hot_ttl)
+else
+  redis.call('EXPIRE', frozen_key, hot_ttl)
 end
 return tonumber(redis.call('GET', bal_key) or '0')
 "#;
@@ -83,59 +123,109 @@ const COMMIT_LUA: &str = r#"
 local bal_key = KEYS[1]
 local frozen_key = KEYS[2]
 local rsv_key = KEYS[3]
+local gen_key = KEYS[4]
+local gen_seq_key = KEYS[5]
 local init_avail = tonumber(ARGV[1])
 local init_frozen = tonumber(ARGV[2])
 local reserve = tonumber(ARGV[3])
 local actual = tonumber(ARGV[4])
-local hot_ttl = tonumber(ARGV[5])
+local receipt_gen = ARGV[5]
+local hot_ttl = tonumber(ARGV[6])
+
 if redis.call('EXISTS', bal_key) == 0 then
-  redis.call('SET', bal_key, init_avail, 'EX', hot_ttl)
+  local seq = redis.call('INCR', gen_seq_key)
+  local gen = tostring(seq)
+  local bal = init_avail - actual
+  local frozen = init_frozen
+  if frozen < 0 then frozen = 0 end
+  redis.call('SET', gen_key, gen, 'EX', hot_ttl)
+  redis.call('SET', bal_key, bal, 'EX', hot_ttl)
+  redis.call('SET', frozen_key, frozen, 'EX', hot_ttl)
+  if redis.call('EXISTS', rsv_key) == 1 then
+    redis.call('DEL', rsv_key)
+  end
+  return {bal, frozen, gen}
 end
+
 if redis.call('EXISTS', frozen_key) == 0 then
-  redis.call('SET', frozen_key, init_frozen, 'EX', hot_ttl)
+  redis.call('SET', frozen_key, 0, 'EX', hot_ttl)
+end
+local current_gen = redis.call('GET', gen_key)
+if not current_gen then
+  local seq = redis.call('INCR', gen_seq_key)
+  current_gen = tostring(seq)
+  redis.call('SET', gen_key, current_gen, 'EX', hot_ttl)
+else
+  redis.call('EXPIRE', gen_key, hot_ttl)
 end
 local bal = tonumber(redis.call('GET', bal_key) or '0')
 local frozen = tonumber(redis.call('GET', frozen_key) or '0')
-bal = bal + reserve - actual
-frozen = frozen - reserve
-if frozen < 0 then frozen = 0 end
+if current_gen == receipt_gen then
+  bal = bal + reserve - actual
+  frozen = frozen - reserve
+  if frozen < 0 then frozen = 0 end
+else
+  bal = bal - actual
+end
 redis.call('SET', bal_key, bal, 'EX', hot_ttl)
 redis.call('SET', frozen_key, frozen, 'EX', hot_ttl)
-local had_rsv = 0
 if redis.call('EXISTS', rsv_key) == 1 then
   redis.call('DEL', rsv_key)
-  had_rsv = 1
 end
-return {1, bal, frozen, had_rsv}
+return {bal, frozen, current_gen}
 "#;
 
 const REFUND_LUA: &str = r#"
 local bal_key = KEYS[1]
 local frozen_key = KEYS[2]
 local rsv_key = KEYS[3]
+local gen_key = KEYS[4]
+local gen_seq_key = KEYS[5]
 local init_avail = tonumber(ARGV[1])
 local init_frozen = tonumber(ARGV[2])
 local reserve = tonumber(ARGV[3])
-local hot_ttl = tonumber(ARGV[4])
+local receipt_gen = ARGV[4]
+local hot_ttl = tonumber(ARGV[5])
+
 if redis.call('EXISTS', bal_key) == 0 then
-  redis.call('SET', bal_key, init_avail, 'EX', hot_ttl)
+  local seq = redis.call('INCR', gen_seq_key)
+  local gen = tostring(seq)
+  local bal = init_avail
+  local frozen = init_frozen
+  if frozen < 0 then frozen = 0 end
+  redis.call('SET', gen_key, gen, 'EX', hot_ttl)
+  redis.call('SET', bal_key, bal, 'EX', hot_ttl)
+  redis.call('SET', frozen_key, frozen, 'EX', hot_ttl)
+  if redis.call('EXISTS', rsv_key) == 1 then
+    redis.call('DEL', rsv_key)
+  end
+  return {bal, frozen, gen}
 end
+
 if redis.call('EXISTS', frozen_key) == 0 then
-  redis.call('SET', frozen_key, init_frozen, 'EX', hot_ttl)
+  redis.call('SET', frozen_key, 0, 'EX', hot_ttl)
+end
+local current_gen = redis.call('GET', gen_key)
+if not current_gen then
+  local seq = redis.call('INCR', gen_seq_key)
+  current_gen = tostring(seq)
+  redis.call('SET', gen_key, current_gen, 'EX', hot_ttl)
+else
+  redis.call('EXPIRE', gen_key, hot_ttl)
 end
 local bal = tonumber(redis.call('GET', bal_key) or '0')
 local frozen = tonumber(redis.call('GET', frozen_key) or '0')
-bal = bal + reserve
-frozen = frozen - reserve
-if frozen < 0 then frozen = 0 end
+if current_gen == receipt_gen then
+  bal = bal + reserve
+  frozen = frozen - reserve
+  if frozen < 0 then frozen = 0 end
+end
 redis.call('SET', bal_key, bal, 'EX', hot_ttl)
 redis.call('SET', frozen_key, frozen, 'EX', hot_ttl)
-local had_rsv = 0
 if redis.call('EXISTS', rsv_key) == 1 then
   redis.call('DEL', rsv_key)
-  had_rsv = 1
 end
-return {1, bal, frozen, had_rsv}
+return {bal, frozen, current_gen}
 "#;
 
 #[derive(Debug, Clone)]
@@ -165,6 +255,22 @@ impl LedgerContext {
     }
 }
 
+/// 请求级预留回执：请求内持有（generation 用于判定该预留是否仍在当前热账本代际中）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LedgerReservation {
+    pub generation: String,
+    pub amount_micro: i64,
+}
+
+/// 结算/退款实际使用的预留额：soft 模式从未预扣，按 0 处理（BUG-062）。
+fn settlement_reserve(ledger: &LedgerContext, reserve_micro: i64) -> i64 {
+    if ledger.strict {
+        reserve_micro.max(0)
+    } else {
+        0
+    }
+}
+
 pub fn bal_key(tenant_id: &str) -> String {
     format!("mf-bal:{tenant_id}")
 }
@@ -177,31 +283,24 @@ pub fn rsv_key(request_id: &str) -> String {
     format!("mf-rsv:{request_id}")
 }
 
+pub fn gen_key(tenant_id: &str) -> String {
+    format!("mf-gen:{tenant_id}")
+}
+
+pub fn gen_seq_key(tenant_id: &str) -> String {
+    format!("mf-gen-seq:{tenant_id}")
+}
+
 fn internal_unavailable(message: &str) -> ApiError {
     ApiError::unavailable("billing_unavailable", message)
 }
 
-/// 结算/退款冷启动时的初始值调整：把「在途预留 R」预置到冷启动值中，
-/// 使 Lua 中统一执行 `bal += R - A` / `bal += R` 时等价于从 PG 可用额直接扣 A / 保持不变。
-fn adjusted_settlement_init(
-    base_available: i64,
-    base_frozen: i64,
-    reserve_micro: i64,
-) -> (i64, i64) {
-    let reserve = reserve_micro.max(0);
-    (
-        base_available.saturating_sub(reserve),
-        base_frozen.max(0).saturating_add(reserve),
-    )
-}
-
-/// 热键缺失时从 PG wallets 冷启动读取 `(available, frozen, hot_exists)`；
-/// `hot_exists=true` 时前两项为占位 0（Lua 不会覆盖已存在的热键）。
+/// 热键缺失时从 PG wallets 冷启动读取 `(available, frozen)`；热键存在时返回占位 (0, 0)。
 async fn cold_start_values(
     redis: &RedisHandle,
     db: Option<&PgPool>,
     tenant_id: &str,
-) -> Result<(i64, i64, bool), String> {
+) -> Result<(i64, i64), String> {
     let mut conn = match redis.connection().await {
         Ok(conn) => conn,
         Err(err) => {
@@ -221,7 +320,7 @@ async fn cold_start_values(
         }
     };
     if exists == 1 {
-        return Ok((0, 0, true));
+        return Ok((0, 0));
     }
     let Some(pool) = db else {
         return Err("wallet cold start requires DATABASE_URL".to_owned());
@@ -235,7 +334,7 @@ async fn cold_start_values(
     .map_err(|err| err.to_string())?;
     let (balance, frozen, credit_limit) = row.unwrap_or((0, 0, 0));
     let available = balance.saturating_add(credit_limit).saturating_sub(frozen);
-    Ok((available, frozen.max(0), false))
+    Ok((available, frozen.max(0)))
 }
 
 /// 确保热键存在（用于 soft 预检），返回当前可用额。
@@ -245,7 +344,7 @@ pub async fn ensure_hot_keys(
     ledger: &LedgerContext,
     tenant_id: &str,
 ) -> Result<i64, ApiError> {
-    let (init_avail, init_frozen, _) =
+    let (base_avail, base_frozen) =
         cold_start_values(redis, db, tenant_id)
             .await
             .map_err(|err| {
@@ -256,18 +355,24 @@ pub async fn ensure_hot_keys(
         tracing::warn!(error = %err, "redis connection failed");
         internal_unavailable("Billing ledger is unavailable.")
     })?;
-    Script::new(PRECHECK_LUA)
+    match Script::new(PRECHECK_LUA)
         .key(bal_key(tenant_id))
         .key(frozen_key(tenant_id))
-        .arg(init_avail)
-        .arg(init_frozen)
+        .key(gen_key(tenant_id))
+        .key(gen_seq_key(tenant_id))
+        .arg(base_avail)
+        .arg(base_frozen)
         .arg(ledger.hot_ttl_secs)
         .invoke_async::<i64>(&mut conn)
         .await
-        .map_err(|err| {
+    {
+        Ok(available) => Ok(available),
+        Err(err) => {
+            redis.invalidate().await;
             tracing::warn!(error = %err, "redis ledger precheck failed");
-            internal_unavailable("Billing ledger is unavailable.")
-        })
+            Err(internal_unavailable("Billing ledger is unavailable."))
+        }
+    }
 }
 
 pub fn quota_exhausted() -> ApiError {
@@ -279,7 +384,9 @@ pub fn quota_exhausted() -> ApiError {
     .with_type("insufficient_quota")
 }
 
-/// 预留：成功返回 Ok(())；余额不足 429 quota_exhausted；Redis/PG 不可用 strict → 503。
+/// 预留：strict 模式冻结 R 并返回 `LedgerReservation { generation, amount_micro }`；
+/// soft 模式仅预检 available > 0，不扣款、不建 rsv，返回 amount_micro=0 / generation=""。
+/// 余额不足 429 quota_exhausted；Redis/PG 不可用 strict → 503。
 pub async fn reserve(
     redis: &RedisHandle,
     db: Option<&PgPool>,
@@ -287,7 +394,7 @@ pub async fn reserve(
     tenant_id: &str,
     request_id: &str,
     amount: i64,
-) -> Result<(), ApiError> {
+) -> Result<LedgerReservation, ApiError> {
     let amount = amount.max(0);
     if !ledger.strict {
         match ensure_hot_keys(redis, db, ledger, tenant_id).await {
@@ -295,15 +402,15 @@ pub async fn reserve(
                 if available <= 0 {
                     return Err(quota_exhausted());
                 }
-                return Ok(());
+                return Ok(LedgerReservation::default());
             }
             Err(err) => {
                 tracing::warn!(error = %err, "soft mode ledger unavailable; continuing");
-                return Ok(());
+                return Ok(LedgerReservation::default());
             }
         }
     }
-    let (init_avail, init_frozen, _) = match cold_start_values(redis, db, tenant_id).await {
+    let (base_avail, base_frozen) = match cold_start_values(redis, db, tenant_id).await {
         Ok(values) => values,
         Err(err) => {
             tracing::warn!(error = %err, "redis ledger cold start failed");
@@ -319,12 +426,14 @@ pub async fn reserve(
         }
     };
     let now_ms = Utc::now().timestamp_millis();
-    let result: Vec<i64> = match Script::new(RESERVE_LUA)
+    let result: (i64, i64, String) = match Script::new(RESERVE_LUA)
         .key(bal_key(tenant_id))
         .key(frozen_key(tenant_id))
         .key(rsv_key(request_id))
-        .arg(init_avail)
-        .arg(init_frozen)
+        .key(gen_key(tenant_id))
+        .key(gen_seq_key(tenant_id))
+        .arg(base_avail)
+        .arg(base_frozen)
         .arg(amount)
         .arg(tenant_id)
         .arg(ledger.reserve_ttl_secs)
@@ -340,9 +449,12 @@ pub async fn reserve(
             return Err(internal_unavailable("Billing ledger is unavailable."));
         }
     };
-    match result.first().copied() {
-        Some(1) | Some(2) => Ok(()),
-        Some(0) => Err(quota_exhausted()),
+    match result.0 {
+        1 | 2 => Ok(LedgerReservation {
+            generation: result.2,
+            amount_micro: amount,
+        }),
+        0 => Err(quota_exhausted()),
         _ => Err(internal_unavailable("Billing ledger is unavailable.")),
     }
 }
@@ -354,8 +466,7 @@ pub struct CommitResult {
     pub overdraft: bool,
 }
 
-/// 提交：按实际金额扣费并释放冻结。调用方必须传入本请求持有的预留额 `reserve_micro`（R），
-/// 不依赖 `mf-rsv` 是否存在（BUG-058/BUG-059）。失败返回 Err 由调用方决定是否影响响应。
+/// 提交：按代际判定结算（见模块注释）。不依赖 `mf-rsv` 存在；失败返回 Err 由调用方决定响应。
 #[allow(clippy::too_many_arguments)]
 pub async fn commit(
     redis: &RedisHandle,
@@ -363,17 +474,17 @@ pub async fn commit(
     ledger: &LedgerContext,
     tenant_id: &str,
     request_id: &str,
-    reserve_micro: i64,
+    reservation: &LedgerReservation,
     actual_micro: i64,
 ) -> Result<CommitResult, String> {
-    let reserve = reserve_micro.max(0);
+    let reserve = settlement_reserve(ledger, reservation.amount_micro);
     let actual = actual_micro.max(0);
-    let (base_avail, base_frozen, hot_exists) = cold_start_values(redis, db, tenant_id).await?;
-    let (init_avail, init_frozen) = if hot_exists {
-        (0, 0)
+    let receipt_gen = if ledger.strict {
+        reservation.generation.as_str()
     } else {
-        adjusted_settlement_init(base_avail, base_frozen, reserve)
+        ""
     };
+    let (base_avail, base_frozen) = cold_start_values(redis, db, tenant_id).await?;
     let mut conn = match redis.connection().await {
         Ok(conn) => conn,
         Err(err) => {
@@ -381,14 +492,17 @@ pub async fn commit(
             return Err(err.to_string());
         }
     };
-    let result: Vec<i64> = match Script::new(COMMIT_LUA)
+    let result: (i64, i64, String) = match Script::new(COMMIT_LUA)
         .key(bal_key(tenant_id))
         .key(frozen_key(tenant_id))
         .key(rsv_key(request_id))
-        .arg(init_avail)
-        .arg(init_frozen)
+        .key(gen_key(tenant_id))
+        .key(gen_seq_key(tenant_id))
+        .arg(base_avail)
+        .arg(base_frozen)
         .arg(reserve)
         .arg(actual)
+        .arg(receipt_gen)
         .arg(ledger.hot_ttl_secs)
         .invoke_async(&mut conn)
         .await
@@ -399,31 +513,29 @@ pub async fn commit(
             return Err(err.to_string());
         }
     };
-    let balance_after = result.get(1).copied().unwrap_or(0);
-    let frozen_after = result.get(2).copied().unwrap_or(0);
     Ok(CommitResult {
-        balance_after,
-        frozen_after,
-        overdraft: balance_after < 0,
+        balance_after: result.0,
+        frozen_after: result.1,
+        overdraft: result.0 < 0,
     })
 }
 
-/// 退款：释放冻结，不扣费。调用方必须传入预留额 `reserve_micro`（R）；不依赖 `mf-rsv` 存在。
+/// 退款：按代际判定释放预留（见模块注释）；不依赖 `mf-rsv` 存在。
 pub async fn refund(
     redis: &RedisHandle,
     db: Option<&PgPool>,
     ledger: &LedgerContext,
     tenant_id: &str,
     request_id: &str,
-    reserve_micro: i64,
+    reservation: &LedgerReservation,
 ) -> Result<(), String> {
-    let reserve = reserve_micro.max(0);
-    let (base_avail, base_frozen, hot_exists) = cold_start_values(redis, db, tenant_id).await?;
-    let (init_avail, init_frozen) = if hot_exists {
-        (0, 0)
+    let reserve = settlement_reserve(ledger, reservation.amount_micro);
+    let receipt_gen = if ledger.strict {
+        reservation.generation.as_str()
     } else {
-        adjusted_settlement_init(base_avail, base_frozen, reserve)
+        ""
     };
+    let (base_avail, base_frozen) = cold_start_values(redis, db, tenant_id).await?;
     let mut conn = match redis.connection().await {
         Ok(conn) => conn,
         Err(err) => {
@@ -435,11 +547,14 @@ pub async fn refund(
         .key(bal_key(tenant_id))
         .key(frozen_key(tenant_id))
         .key(rsv_key(request_id))
-        .arg(init_avail)
-        .arg(init_frozen)
+        .key(gen_key(tenant_id))
+        .key(gen_seq_key(tenant_id))
+        .arg(base_avail)
+        .arg(base_frozen)
         .arg(reserve)
+        .arg(receipt_gen)
         .arg(ledger.hot_ttl_secs)
-        .invoke_async::<Vec<i64>>(&mut conn)
+        .invoke_async::<(i64, i64, String)>(&mut conn)
         .await
     {
         Ok(_) => Ok(()),
@@ -455,24 +570,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn settlement_init_offsets_inflight_reservation_on_cold_start() {
-        // commit: hot keys expired → init = (avail - R, frozen + R)，再 +R-A / -R 后 = (avail - A, frozen)
-        let (init_avail, init_frozen) = adjusted_settlement_init(100_000_000, 0, 4_682);
-        assert_eq!(init_avail, 99_995_318);
-        assert_eq!(init_frozen, 4_682);
-        assert_eq!(init_avail + 4_682 - 45_900, 99_954_100);
-        assert_eq!(init_frozen - 4_682, 0);
-        // refund: init +R / -R 后 = (avail, frozen)，不会凭空多记 R
-        let (init_avail, init_frozen) = adjusted_settlement_init(10_000_000, 0, 2_050);
-        assert_eq!(init_avail + 2_050, 10_000_000);
-        assert_eq!(init_frozen - 2_050, 0);
-    }
-
-    #[test]
-    fn settlement_init_preserves_base_frozen() {
-        let (init_avail, init_frozen) = adjusted_settlement_init(500, 300, 100);
-        assert_eq!(init_avail, 400);
-        assert_eq!(init_frozen, 400);
-        assert_eq!((init_avail + 100, init_frozen - 100), (500, 300));
+    fn settlement_reserve_is_zero_in_soft_mode() {
+        let mut ledger = LedgerContext {
+            strict: true,
+            reserve_ttl_secs: 900,
+            hot_ttl_secs: 300,
+            node: "test".to_owned(),
+        };
+        assert_eq!(settlement_reserve(&ledger, 204), 204);
+        assert_eq!(settlement_reserve(&ledger, -5), 0);
+        ledger.strict = false;
+        assert_eq!(
+            settlement_reserve(&ledger, 204),
+            0,
+            "soft mode never reserved R"
+        );
     }
 }
