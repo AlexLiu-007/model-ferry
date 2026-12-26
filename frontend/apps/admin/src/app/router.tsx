@@ -9,6 +9,7 @@ import { AuditLogsPage } from '../features/audit/AuditLogsPage';
 import { ChannelsPage } from '../features/channels/ChannelsPage';
 import { ModelsPage } from '../features/models/ModelsPage';
 import { RechargesPage } from '../features/recharges/RechargesPage';
+import { RouteTargetsPage } from '../features/route-targets/RouteTargetsPage';
 import { SettingsPage } from '../features/settings/SettingsPage';
 import { TenantsPage } from '../features/tenants/TenantsPage';
 import { UsageLogsPage } from '../features/usage/UsageLogsPage';
@@ -44,6 +45,7 @@ export function AppRoutes() {
           <Route path="/recharges" element={<RechargesPage />} />
           <Route path="/channels" element={<ChannelsPage />} />
           <Route path="/models" element={<ModelsPage />} />
+          <Route path="/route-targets" element={<RouteTargetsPage />} />
           <Route path="/usage-logs" element={<UsageLogsPage />} />
           <Route path="/audit-logs" element={<AuditLogsPage />} />
           <Route path="/settings" element={<SettingsPage />} />

@@ -46,6 +46,23 @@ const adminUser = {
   created_at: '2026-12-25T01:00:00Z'
 };
 
+const defaultCapabilities: Pick<
+  ModelAliasSummary,
+  | 'input_modalities'
+  | 'output_modalities'
+  | 'supports_structured_output'
+  | 'supports_tools'
+  | 'max_context_tokens'
+  | 'max_output_tokens'
+> = {
+  input_modalities: ['text'],
+  output_modalities: ['text'],
+  supports_structured_output: false,
+  supports_tools: false,
+  max_context_tokens: null,
+  max_output_tokens: null
+};
+
 const aliasGpt: ModelAliasSummary = {
   id: 'alias-1',
   name: 'gpt-4o',
@@ -55,6 +72,8 @@ const aliasGpt: ModelAliasSummary = {
   description: '',
   status: 'active',
   target_count: 1,
+  is_listed: true,
+  ...defaultCapabilities,
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -68,6 +87,8 @@ const aliasQwen: ModelAliasSummary = {
   description: '',
   status: 'active',
   target_count: 0,
+  is_listed: false,
+  ...defaultCapabilities,
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -177,6 +198,37 @@ const handleFetch = async (
   if (url === '/api/admin/v1/models/alias-2/targets' && method === 'GET') {
     return jsonResponse({ items: [] });
   }
+  if (url.startsWith('/api/admin/v1/route-targets?')) {
+    const aliasFilter = new URL(url, 'http://localhost').searchParams.get(
+      'alias_id'
+    );
+    if (aliasFilter === 'alias-2') {
+      return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+    }
+    return jsonResponse({
+      items: [
+        {
+          id: 'target-1',
+          alias_id: 'alias-1',
+          alias_name: 'gpt-4o',
+          channel_id: 'channel-1',
+          channel_name: 'openai-main',
+          channel_base_url: 'https://api.openai.com',
+          upstream_model: 'gpt-4o-2024-08-06',
+          protocols: ['openai_chat'],
+          transform: 'passthrough',
+          priority: 100,
+          weight: 1,
+          capabilities: ['vision'],
+          created_at: '2026-12-25T01:00:00Z',
+          updated_at: '2026-12-25T01:00:00Z'
+        }
+      ],
+      total: 1,
+      page: 1,
+      page_size: 20
+    });
+  }
   if (url.startsWith('/api/admin/v1/channels?')) {
     return jsonResponse({
       items: [channel],
@@ -269,7 +321,7 @@ it('模型别名表单拦截必填与非法字符', async () => {
 
   renderAdmin('/models');
   expect(
-    await screen.findByRole('heading', { name: '模型与路由' })
+    await screen.findByRole('heading', { name: '模型管理' })
   ).toBeInTheDocument();
   expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
 
@@ -286,32 +338,31 @@ it('模型别名表单拦截必填与非法字符', async () => {
   ).toBeInTheDocument();
 }, 60000);
 
-it('价格表单拦截负值并展示微单位辅助文案', async () => {
+it('价格配置抽屉拦截负值并展示微单位辅助文案', async () => {
   vi.stubGlobal('fetch', vi.fn((input, init) => handleFetch(input, init)));
   window.localStorage.setItem('mf_admin_token', 'admin-token');
 
   renderAdmin('/models');
-  expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
-
-  fireEvent.click(screen.getByRole('tab', { name: '价格' }));
-  const priceRow = (await screen.findByText('USD')).closest('tr');
-  if (!priceRow) {
-    throw new Error('price row missing');
+  const gptRow = (await screen.findByText('gpt-4o')).closest('tr');
+  if (!gptRow) {
+    throw new Error('alias row missing');
   }
+  fireEvent.click(within(gptRow).getByRole('button', { name: '价格配置' }));
 
-  fireEvent.click(within(priceRow).getByRole('button', { name: '编辑' }));
-  const saleInput = await screen.findByLabelText('售价 default 1');
+  const drawer = within(await screen.findByRole('dialog'));
+  const saleInput = await drawer.findByLabelText('售价 default 1');
   expect(
-    screen.getByText(
+    drawer.getByText(
       '价格统一以定价币种 micro 整数输入（1 单位 = 1,000,000 micro，按 per_units 计价）'
     )
   ).toBeInTheDocument();
+  expect(drawer.getByRole('combobox', { name: '币种' })).toBeInTheDocument();
   fireEvent.change(saleInput, { target: { value: '-5' } });
   fireEvent.click(
-    screen.getByRole('button', { name: /^保\s*存\s*修\s*改$/ })
+    drawer.getByRole('button', { name: /^保\s*存\s*修\s*改$/ })
   );
   expect(
-    await screen.findByText(
+    await drawer.findByText(
       '第 1 行售价：金额需为 0 到 1000000000000000 之间的整数（micro）'
     )
   ).toBeInTheDocument();
@@ -371,33 +422,33 @@ it('分组列表展示倍率并在提交时换算为万分比', async () => {
   });
 }, 60000);
 
-it('路由目标抽屉展示渠道名与空态', async () => {
+it('模型行路由目标跳转独立页并预选模型', async () => {
   vi.stubGlobal('fetch', vi.fn((input, init) => handleFetch(input, init)));
   window.localStorage.setItem('mf_admin_token', 'admin-token');
 
-  renderAdmin('/models');
+  const qwenView = renderAdmin('/models');
   const qwenRow = (await screen.findByText('qwen-max')).closest('tr');
   if (!qwenRow) {
     throw new Error('alias row missing');
   }
   fireEvent.click(within(qwenRow).getByRole('button', { name: '路由目标' }));
+  expect(
+    await screen.findByRole('heading', { name: '路由目标' })
+  ).toBeInTheDocument();
   expect(await screen.findByText('暂无路由目标')).toBeInTheDocument();
+  expect(screen.getByTitle('qwen-max（alibaba）')).toBeInTheDocument();
+  qwenView.unmount();
 
-  const drawerClose = document.querySelector<HTMLButtonElement>(
-    '.ant-drawer-close'
-  );
-  if (!drawerClose) {
-    throw new Error('drawer close button missing');
-  }
-  fireEvent.click(drawerClose);
-
+  renderAdmin('/models');
   const gptRow = (await screen.findByText('gpt-4o')).closest('tr');
   if (!gptRow) {
     throw new Error('alias row missing');
   }
   fireEvent.click(within(gptRow).getByRole('button', { name: '路由目标' }));
-  expect(await screen.findByText('openai-main')).toBeInTheDocument();
+  expect(
+    await screen.findByText('openai-main（api.openai.com）')
+  ).toBeInTheDocument();
   expect(screen.getByText('gpt-4o-2024-08-06')).toBeInTheDocument();
-  expect(screen.getByText('vision')).toBeInTheDocument();
+  expect(screen.getByText('OpenAI Chat')).toBeInTheDocument();
   expect(screen.getByText('100')).toBeInTheDocument();
 }, 60000);

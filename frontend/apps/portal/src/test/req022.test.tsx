@@ -69,6 +69,7 @@ it('成员导航不显示充值，仅保留仪表盘/API Key/个人中心', asyn
   renderPortal('/');
   expect(await screen.findByRole('menuitem', { name: '个人中心' })).toBeInTheDocument();
   expect(screen.getByRole('menuitem', { name: '仪表盘' })).toBeInTheDocument();
+  expect(screen.getByRole('menuitem', { name: '模型广场' })).toBeInTheDocument();
   expect(screen.getByRole('menuitem', { name: 'API Key' })).toBeInTheDocument();
   expect(screen.queryByRole('menuitem', { name: '充值' })).not.toBeInTheDocument();
   expect(screen.queryByRole('menuitem', { name: '成员管理' })).not.toBeInTheDocument();
@@ -132,6 +133,7 @@ it('owner 导航显示充值并可正常进入充值页加载订单列表', asyn
   renderPortal('/recharge');
   expect(await screen.findByRole('menuitem', { name: '充值' })).toBeInTheDocument();
   expect(screen.getByRole('menuitem', { name: '成员管理' })).toBeInTheDocument();
+  expect(screen.getByRole('menuitem', { name: '模型广场' })).toBeInTheDocument();
   expect(await screen.findByRole('heading', { name: '充值' })).toBeInTheDocument();
   expect(await screen.findByLabelText('充值金额')).toBeInTheDocument();
   expect(

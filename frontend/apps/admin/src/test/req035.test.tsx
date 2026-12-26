@@ -14,7 +14,7 @@ import type { SettingsResponse } from '../api/settings';
 import type { TenantRecord } from '../api/tenants';
 import { AppProviders, createAppQueryClient } from '../app/providers';
 import { AuthContext } from '../auth/AuthContext';
-import { PriceFormModal } from '../features/models/PriceFormModal';
+import { PriceForm } from '../features/models/PriceForm';
 import { TenantFormModal } from '../features/tenants/TenantFormModal';
 import { UsageMappingsTab } from '../features/models/UsageMappingsTab';
 import { FxSettingsTab } from '../features/settings/FxSettingsTab';
@@ -107,6 +107,13 @@ const alias = {
   description: '',
   status: 'active' as const,
   target_count: 0,
+  is_listed: false,
+  input_modalities: ['text'] as ('text' | 'image' | 'audio' | 'video')[],
+  output_modalities: ['text'] as ('text' | 'image' | 'audio' | 'video')[],
+  supports_structured_output: false,
+  supports_tools: false,
+  max_context_tokens: null,
+  max_output_tokens: null,
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -239,10 +246,9 @@ it('价格新结构弹窗回显档位/时段规则/计量项并校验后提交 m
   const onSubmit = vi.fn().mockResolvedValue(undefined);
 
   renderWithProviders(
-    <PriceFormModal
-      open
+    <PriceForm
       record={record}
-      models={[alias]}
+      alias={alias}
       billingItems={[billingItem]}
       schedules={[
         {
@@ -258,7 +264,6 @@ it('价格新结构弹窗回显档位/时段规则/计量项并校验后提交 m
         }
       ]}
       submitting={false}
-      onCancel={() => undefined}
       onSubmit={onSubmit}
     />
   );
@@ -365,14 +370,12 @@ it('价格弹窗往返保留 dimensions、多条件档位与关联时段规则',
   const onSubmit = vi.fn().mockResolvedValue(undefined);
 
   renderWithProviders(
-    <PriceFormModal
-      open
+    <PriceForm
       record={record}
-      models={[alias]}
+      alias={alias}
       billingItems={[billingItem]}
       schedules={[]}
       submitting={false}
-      onCancel={() => undefined}
       onSubmit={onSubmit}
     />
   );

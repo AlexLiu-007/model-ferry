@@ -1,13 +1,26 @@
 import { Form, Input, InputNumber, Modal, Select } from 'antd';
+import { useEffect } from 'react';
 import type { ChannelSummary } from '../../api/channels';
-import type {
-  RouteTargetSummary,
-  RouteTargetTransform
-} from '../../api/route-targets';
+import type { ModelAliasSummary } from '../../api/models';
+import type { RouteTargetTransform } from '../../api/route-targets';
 import { DEFAULT_PROTOCOL, PROTOCOL_OPTIONS } from '../../utils/protocols';
 import { MODEL_NAME_PATTERN, TRANSFORM_OPTIONS } from './constants';
 
+export interface RouteTargetFormRecord {
+  id: string;
+  alias_id: string;
+  alias_name?: string;
+  channel_id: string;
+  upstream_model: string;
+  priority: number;
+  weight: number;
+  transform: RouteTargetTransform;
+  capabilities: string[];
+  protocols: string[];
+}
+
 export interface RouteTargetFormValues {
+  alias_id: string;
   channel_id: string;
   upstream_model: string;
   priority: number;
@@ -19,7 +32,9 @@ export interface RouteTargetFormValues {
 
 interface RouteTargetFormModalProps {
   open: boolean;
-  record: RouteTargetSummary | null;
+  record: RouteTargetFormRecord | null;
+  aliases: ModelAliasSummary[];
+  defaultAliasId?: string;
   channels: ChannelSummary[];
   submitting: boolean;
   onCancel: () => void;
@@ -45,6 +60,8 @@ function channelBaseHost(baseUrl: string): string {
 export function RouteTargetFormModal({
   open,
   record,
+  aliases,
+  defaultAliasId,
   channels,
   submitting,
   onCancel,
@@ -52,6 +69,47 @@ export function RouteTargetFormModal({
 }: RouteTargetFormModalProps) {
   const [form] = Form.useForm<RouteTargetFormValues>();
   const isEdit = record !== null;
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    form.setFieldsValue({
+      alias_id: record?.alias_id ?? defaultAliasId ?? undefined,
+      channel_id: record?.channel_id ?? undefined,
+      upstream_model: record?.upstream_model ?? '',
+      priority: record?.priority ?? 100,
+      weight: record?.weight ?? 1,
+      transform: record?.transform ?? 'passthrough',
+      capabilities: record?.capabilities ?? [],
+      protocols: record?.protocols ?? [DEFAULT_PROTOCOL]
+    });
+  }, [defaultAliasId, form, open, record]);
+  const aliasOptions: { label: string; value: string }[] = aliases.map(
+    (alias) => ({
+      label: alias.owned_by ? `${alias.name}（${alias.owned_by}）` : alias.name,
+      value: alias.id
+    })
+  );
+  if (
+    record &&
+    !aliasOptions.some((option) => option.value === record.alias_id)
+  ) {
+    const existing = aliases.find((alias) => alias.id === record.alias_id);
+    if (existing) {
+      aliasOptions.unshift({
+        label: existing.owned_by
+          ? `${existing.name}（${existing.owned_by}）`
+          : existing.name,
+        value: existing.id
+      });
+    } else if (record.alias_name) {
+      aliasOptions.unshift({
+        label: record.alias_name,
+        value: record.alias_id
+      });
+    }
+  }
   const channelOptions = channels
     .filter(
       (channel) =>
@@ -84,6 +142,7 @@ export function RouteTargetFormModal({
         preserve={false}
         requiredMark={false}
         initialValues={{
+          alias_id: record?.alias_id ?? defaultAliasId ?? undefined,
           channel_id: record?.channel_id ?? undefined,
           upstream_model: record?.upstream_model ?? '',
           priority: record?.priority ?? 100,
@@ -96,6 +155,20 @@ export function RouteTargetFormModal({
           void onSubmit(values);
         }}
       >
+        <Form.Item
+          label="模型别名"
+          name="alias_id"
+          rules={[{ required: true, message: '请选择模型别名' }]}
+        >
+          <Select
+            showSearch
+            optionFilterProp="label"
+            disabled={isEdit}
+            options={aliasOptions}
+            aria-label="模型别名"
+            placeholder="选择模型别名"
+          />
+        </Form.Item>
         <Form.Item
           label="渠道"
           name="channel_id"

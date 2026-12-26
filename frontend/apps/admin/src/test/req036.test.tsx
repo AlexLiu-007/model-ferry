@@ -13,7 +13,7 @@ import type { ModelPriceSummary } from '../api/prices';
 import { MemoryRouter } from 'react-router-dom';
 import { AppProviders, createAppQueryClient } from '../app/providers';
 import { AppRoutes } from '../app/router';
-import { PricesTab } from '../features/models/PricesTab';
+import { PriceConfigDrawer } from '../features/models/PriceConfigDrawer';
 import { ModelsPage } from '../features/models/ModelsPage';
 
 configure({ asyncUtilTimeout: 8000 });
@@ -33,6 +33,13 @@ const alias: ModelAliasSummary = {
   description: '',
   status: 'active',
   target_count: 1,
+  is_listed: true,
+  input_modalities: ['text'],
+  output_modalities: ['text'],
+  supports_structured_output: false,
+  supports_tools: false,
+  max_context_tokens: null,
+  max_output_tokens: null,
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -205,23 +212,26 @@ const stubApi = (options: {
   );
 };
 
-const renderPricesTab = () =>
+const renderPriceDrawer = () =>
   render(
     <AppProviders queryClient={createAppQueryClient()}>
-      <PricesTab />
+      <PriceConfigDrawer alias={alias} onClose={() => undefined} />
     </AppProviders>
   );
 
 const openPreviewDrawer = async () => {
-  const row = (await screen.findByText('USD')).closest('tr');
-  if (!row) {
-    throw new Error('price row missing');
+  const trigger = await screen.findByRole('button', { name: '价格试算' });
+  await waitFor(() => expect(trigger).not.toBeDisabled());
+  fireEvent.click(trigger);
+  const title = await screen.findByText('计费试算 · gpt-4o');
+  const drawer = title.closest('.ant-drawer');
+  if (!drawer) {
+    throw new Error('preview drawer missing');
   }
-  fireEvent.click(within(row).getByRole('button', { name: '试算' }));
-  return screen.findByRole('dialog');
+  return drawer as HTMLElement;
 };
 
-it('价格 Tab 试算抽屉提交 usage 并展示明细、合计、汇率与档位规则', async () => {
+it('价格配置抽屉试算提交 usage 并展示明细、合计、汇率与档位规则', async () => {
   const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   const previewRequests: unknown[] = [];
   stubApi({
@@ -229,7 +239,7 @@ it('价格 Tab 试算抽屉提交 usage 并展示明细、合计、汇率与档�
     previewHandler: () => jsonResponse(previewResponse)
   });
 
-  renderPricesTab();
+  renderPriceDrawer();
   const dialog = await openPreviewDrawer();
 
   const usageInput = within(dialog).getByLabelText('usage JSON');
@@ -331,7 +341,7 @@ it('试算错误响应在抽屉内展示后端 message、错误码与请求 ID',
       )
   });
 
-  renderPricesTab();
+  renderPriceDrawer();
   const dialog = await openPreviewDrawer();
   fireEvent.click(within(dialog).getByRole('button', { name: /^开始试算$/ }));
 
@@ -349,7 +359,7 @@ it('试算抽屉前端拦截非法 JSON 且不发送预览请求', async () => {
     previewHandler: () => jsonResponse(previewResponse)
   });
 
-  renderPricesTab();
+  renderPriceDrawer();
   const dialog = await openPreviewDrawer();
 
   fireEvent.change(within(dialog).getByLabelText('usage JSON'), {
@@ -383,22 +393,24 @@ it('/models 的 Tabs 移除计费项并保留其余配置页签', async () => {
   });
 
   render(
-    <AppProviders queryClient={createAppQueryClient()}>
-      <ModelsPage />
-    </AppProviders>
+    <MemoryRouter
+      future={{ v7_relativeSplatPath: true, v7_startTransition: true }}
+    >
+      <AppProviders queryClient={createAppQueryClient()}>
+        <ModelsPage />
+      </AppProviders>
+    </MemoryRouter>
   );
 
   expect(
     await screen.findByRole('tab', { name: '模型别名' })
   ).toBeInTheDocument();
-  expect(screen.getByRole('tab', { name: '路由目标' })).toBeInTheDocument();
-  expect(screen.getByRole('tab', { name: '价格' })).toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: '用量映射' })).toBeInTheDocument();
   expect(
-    screen.getByRole('tab', { name: '用量字段映射' })
-  ).toBeInTheDocument();
-  expect(
-    screen.queryByRole('tab', { name: '用量映射' })
+    screen.queryByRole('tab', { name: '用量字段映射' })
   ).not.toBeInTheDocument();
+  expect(screen.queryByRole('tab', { name: '路由目标' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('tab', { name: '价格' })).not.toBeInTheDocument();
   expect(screen.getByRole('tab', { name: '分组' })).toBeInTheDocument();
   expect(
     screen.queryByRole('tab', { name: '计费项' })

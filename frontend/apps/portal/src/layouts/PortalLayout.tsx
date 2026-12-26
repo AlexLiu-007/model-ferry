@@ -1,4 +1,5 @@
 import {
+  AppstoreOutlined,
   BarChartOutlined,
   KeyOutlined,
   LogoutOutlined,
@@ -75,6 +76,11 @@ export function PortalLayout() {
       key: '/usage',
       icon: <BarChartOutlined aria-hidden="true" />,
       label: '仪表盘'
+    },
+    {
+      key: '/models',
+      icon: <AppstoreOutlined aria-hidden="true" />,
+      label: '模型广场'
     },
     {
       key: '/keys',

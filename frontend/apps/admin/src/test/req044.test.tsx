@@ -13,8 +13,8 @@ import type { ModelAliasSummary } from '../api/models';
 import type { ModelPriceSummary } from '../api/prices';
 import { AppProviders, createAppQueryClient } from '../app/providers';
 import { AuthContext } from '../auth/AuthContext';
-import { PriceFormModal } from '../features/models/PriceFormModal';
-import { PricesTab } from '../features/models/PricesTab';
+import { PriceConfigDrawer } from '../features/models/PriceConfigDrawer';
+import { PriceForm } from '../features/models/PriceForm';
 import { SettingsPage } from '../features/settings/SettingsPage';
 
 configure({ asyncUtilTimeout: 8000 });
@@ -91,6 +91,13 @@ const alias: ModelAliasSummary = {
   description: '',
   status: 'active',
   target_count: 0,
+  is_listed: false,
+  input_modalities: ['text'],
+  output_modalities: ['text'],
+  supports_structured_output: false,
+  supports_tools: false,
+  max_context_tokens: null,
+  max_output_tokens: null,
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -413,17 +420,15 @@ it('时段规则 Tab 普通管理员只读：无新建/编辑/删除按钮', asy
   ).not.toBeInTheDocument();
 }, 60000);
 
-it('价格弹窗启用时段规则开关/下拉校验与提交 schedule_id', async () => {
+it('价格表单启用时段规则开关/下拉校验与提交 schedule_id', async () => {
   const onSubmit = vi.fn().mockResolvedValue(undefined);
   renderWithProviders(
-    <PriceFormModal
-      open
+    <PriceForm
       record={null}
-      models={[alias]}
+      alias={alias}
       billingItems={[billingItem]}
       schedules={[seedSchedule, secondSchedule]}
       submitting={false}
-      onCancel={() => undefined}
       onSubmit={onSubmit}
     />
   );
@@ -438,8 +443,8 @@ it('价格弹窗启用时段规则开关/下拉校验与提交 schedule_id', asy
   expect(
     screen.getByText('时段规则在 系统设置 → 时段规则 维护')
   ).toBeInTheDocument();
+  expect(screen.getByTitle('人民币（CNY）')).toBeInTheDocument();
 
-  await chooseOption('价格模型别名', 'gpt-4o（OpenAI）');
   await chooseOption('计量项 1', 'text_input（文本输入）');
   fireEvent.click(scheduleSwitch);
   expect(
@@ -454,10 +459,11 @@ it('价格弹窗启用时段规则开关/下拉校验与提交 schedule_id', asy
   await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
   const payload = onSubmit.mock.calls[0][0] as Record<string, unknown>;
   expect(payload.schedule_id).toBe('sched-2');
+  expect(payload.currency).toBe('CNY');
   expect(payload).not.toHaveProperty('schedule');
 }, 60000);
 
-it('价格弹窗编辑回显 schedule_id，关闭开关提交 null', async () => {
+it('价格表单编辑回显 schedule_id，关闭开关提交 null', async () => {
   const onSubmit = vi.fn().mockResolvedValue(undefined);
   const record: ModelPriceSummary = {
     id: 'price-1',
@@ -488,14 +494,12 @@ it('价格弹窗编辑回显 schedule_id，关闭开关提交 null', async () =>
     updated_at: '2026-12-25T01:00:00Z'
   };
   renderWithProviders(
-    <PriceFormModal
-      open
+    <PriceForm
       record={record}
-      models={[alias]}
+      alias={alias}
       billingItems={[billingItem]}
       schedules={[seedSchedule, secondSchedule]}
       submitting={false}
-      onCancel={() => undefined}
       onSubmit={onSubmit}
     />
   );
@@ -522,7 +526,7 @@ it('价格弹窗编辑回显 schedule_id，关闭开关提交 null', async () =>
   expect(payload).not.toHaveProperty('schedule');
 }, 60000);
 
-it('价格列表展示时段规则列（规则名或不使用）', async () => {
+it('价格配置抽屉回显时段规则名称，未关联时不启用', async () => {
   const withSchedule: ModelPriceSummary = {
     id: 'price-1',
     alias_id: 'alias-1',
@@ -532,34 +536,35 @@ it('价格列表展示时段规则列（规则名或不使用）', async () => {
     schedule_id: 'sched-seed',
     schedule_name: 'DeepSeek 分时（工作日高峰）',
     schedule: {},
-    items: [],
+    items: [
+      {
+        id: 'item-1',
+        item_code: 'text_input',
+        per_units: 1000000,
+        prices: { default: 1000000 },
+        cost_prices: { default: 0 },
+        cost_mode: 'computed',
+        cost_mapping: {},
+        status: 'active'
+      }
+    ],
     created_at: '2026-12-25T01:00:00Z',
     updated_at: '2026-12-25T01:00:00Z'
   };
   const withoutSchedule: ModelPriceSummary = {
     ...withSchedule,
-    id: 'price-2',
-    alias_id: 'alias-2',
-    alias_name: 'claude-sonnet',
     schedule_id: null,
     schedule_name: null
   };
+  let currentPrices = [withSchedule];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith('/api/admin/v1/models/prices?')) {
         return jsonResponse({
-          items: [withSchedule, withoutSchedule],
-          total: 2,
-          page: 1,
-          page_size: 20
-        });
-      }
-      if (url.startsWith('/api/admin/v1/models?')) {
-        return jsonResponse({
-          items: [alias],
-          total: 1,
+          items: currentPrices,
+          total: currentPrices.length,
           page: 1,
           page_size: 100
         });
@@ -574,16 +579,32 @@ it('价格列表展示时段规则列（规则名或不使用）', async () => {
     })
   );
 
-  renderWithProviders(<PricesTab />);
-  const withRow = (await screen.findByText('gpt-4o')).closest('tr');
-  const withoutRow = screen.getByText('claude-sonnet').closest('tr');
-  if (!withRow || !withoutRow) {
-    throw new Error('price rows missing');
-  }
+  const first = renderWithProviders(
+    <PriceConfigDrawer alias={alias} onClose={() => undefined} />
+  );
+  expect(await screen.findByText('价格配置 · gpt-4o')).toBeInTheDocument();
   expect(
-    within(withRow).getByText('DeepSeek 分时（工作日高峰）')
+    await screen.findByTitle('DeepSeek 分时（工作日高峰）')
   ).toBeInTheDocument();
-  expect(within(withoutRow).getByText('不使用')).toBeInTheDocument();
+  expect(
+    screen.getByRole('switch', { name: '启用时段规则' })
+  ).toBeChecked();
+  expect(screen.getByTitle('美元（USD）')).toBeInTheDocument();
+  first.unmount();
+
+  currentPrices = [withoutSchedule];
+  renderWithProviders(
+    <PriceConfigDrawer alias={alias} onClose={() => undefined} />
+  );
+  expect(await screen.findByText('价格配置 · gpt-4o')).toBeInTheDocument();
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('combobox', { name: '时段规则' })
+    ).not.toBeInTheDocument()
+  );
+  expect(
+    screen.getByRole('switch', { name: '启用时段规则' })
+  ).not.toBeChecked();
 }, 60000);
 
 it('配置版本筛选包含 billing_schedules 并按该表过滤', async () => {

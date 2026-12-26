@@ -9,10 +9,13 @@ import {
   Space,
   Table,
   Tag,
+  Tooltip,
+  Typography,
   type TableProps
 } from 'antd';
 import dayjs from 'dayjs';
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   createModelAlias,
   deleteModelAlias,
@@ -26,12 +29,58 @@ import {
   ModelAliasFormModal,
   type ModelAliasFormValues
 } from './ModelAliasFormModal';
-import { RouteTargetsDrawer } from './RouteTargetsDrawer';
+import { PriceConfigDrawer } from './PriceConfigDrawer';
 import {
+  MODALITY_LABELS,
   PAGE_SIZE_OPTIONS,
   STATUS_LABELS,
-  STATUS_OPTIONS
+  STATUS_OPTIONS,
+  formatTokenCount
 } from './constants';
+
+const LISTING_TOOLTIP = '配置路由目标后自动上架，租户可见';
+
+function CapabilitySummary({ record }: { record: ModelAliasSummary }) {
+  const inputModalities = record.input_modalities ?? ['text'];
+  const outputModalities = record.output_modalities ?? ['text'];
+  const hasContext =
+    record.max_context_tokens !== null &&
+    record.max_context_tokens !== undefined;
+  const hasOutput =
+    record.max_output_tokens !== null &&
+    record.max_output_tokens !== undefined;
+  return (
+    <Space direction="vertical" size={2}>
+      <Space size={[4, 4]} wrap>
+        {inputModalities.map((modality) => (
+          <Tag key={`in-${modality}`} color="blue">
+            {MODALITY_LABELS[modality] ?? modality}
+          </Tag>
+        ))}
+        <span aria-hidden="true">→</span>
+        {outputModalities.map((modality) => (
+          <Tag key={`out-${modality}`} color="cyan">
+            {MODALITY_LABELS[modality] ?? modality}
+          </Tag>
+        ))}
+      </Space>
+      <Space size={[4, 4]} wrap>
+        {record.supports_tools && <Tag color="purple">工具</Tag>}
+        {record.supports_structured_output && (
+          <Tag color="gold">结构化输出</Tag>
+        )}
+        {!record.supports_tools && !record.supports_structured_output && (
+          <Typography.Text type="secondary">无扩展能力</Typography.Text>
+        )}
+      </Space>
+      <Typography.Text type="secondary">
+        {hasContext || hasOutput
+          ? `上下文 ${formatTokenCount(record.max_context_tokens)} · 输出 ${formatTokenCount(record.max_output_tokens)}`
+          : '上下文/输出未限制'}
+      </Typography.Text>
+    </Space>
+  );
+}
 
 export function ModelAliasesTab() {
   const { notification } = App.useApp();
@@ -41,10 +90,12 @@ export function ModelAliasesTab() {
   const [searchText, setSearchText] = useState('');
   const [keyword, setKeyword] = useState('');
   const [status, setStatus] = useState<ModelAliasStatus | undefined>(undefined);
+  const navigate = useNavigate();
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ModelAliasSummary | null>(null);
-  const [viewingTargets, setViewingTargets] =
-    useState<ModelAliasSummary | null>(null);
+  const [pricingAlias, setPricingAlias] = useState<ModelAliasSummary | null>(
+    null
+  );
 
   const listQuery = useQuery({
     queryKey: ['model-aliases', page, pageSize, keyword, status],
@@ -63,7 +114,13 @@ export function ModelAliasesTab() {
         name: values.name.trim(),
         provider_id: values.provider_id,
         description: (values.description ?? '').trim(),
-        status: values.status
+        status: values.status,
+        input_modalities: values.input_modalities,
+        output_modalities: values.output_modalities,
+        supports_structured_output: values.supports_structured_output,
+        supports_tools: values.supports_tools,
+        max_context_tokens: values.max_context_tokens,
+        max_output_tokens: values.max_output_tokens
       };
       return record
         ? updateModelAlias(record.id, input)
@@ -125,6 +182,25 @@ export function ModelAliasesTab() {
         </Tag>
       )
     },
+    {
+      title: '上架状态',
+      dataIndex: 'is_listed',
+      key: 'is_listed',
+      render: (value: boolean | undefined) => (
+        <Tooltip title={LISTING_TOOLTIP}>
+          {value ? (
+            <Tag color="green">已上架</Tag>
+          ) : (
+            <Tag>未上架</Tag>
+          )}
+        </Tooltip>
+      )
+    },
+    {
+      title: '能力摘要',
+      key: 'capabilities',
+      render: (_, record) => <CapabilitySummary record={record} />
+    },
     { title: '路由目标数', dataIndex: 'target_count', key: 'target_count' },
     {
       title: '更新时间',
@@ -140,7 +216,16 @@ export function ModelAliasesTab() {
           <Button
             type="link"
             size="small"
-            onClick={() => setViewingTargets(record)}
+            onClick={() => setPricingAlias(record)}
+          >
+            价格配置
+          </Button>
+          <Button
+            type="link"
+            size="small"
+            onClick={() =>
+              navigate(`/route-targets?alias_id=${encodeURIComponent(record.id)}`)
+            }
           >
             路由目标
           </Button>
@@ -253,9 +338,9 @@ export function ModelAliasesTab() {
         }}
         onSubmit={handleSubmit}
       />
-      <RouteTargetsDrawer
-        alias={viewingTargets}
-        onClose={() => setViewingTargets(null)}
+      <PriceConfigDrawer
+        alias={pricingAlias}
+        onClose={() => setPricingAlias(null)}
       />
     </div>
   );

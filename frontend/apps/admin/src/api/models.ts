@@ -2,7 +2,18 @@ import { httpClient } from './http';
 
 export type ModelAliasStatus = 'active' | 'disabled';
 
-export interface ModelAliasSummary {
+export type ModelModality = 'text' | 'image' | 'audio' | 'video';
+
+export interface ModelCapabilityFields {
+  input_modalities: ModelModality[];
+  output_modalities: ModelModality[];
+  supports_structured_output: boolean;
+  supports_tools: boolean;
+  max_context_tokens: number | null;
+  max_output_tokens: number | null;
+}
+
+export interface ModelAliasSummary extends ModelCapabilityFields {
   id: string;
   name: string;
   provider_id: string | null;
@@ -11,6 +22,7 @@ export interface ModelAliasSummary {
   description: string;
   status: ModelAliasStatus;
   target_count: number;
+  is_listed: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -29,14 +41,14 @@ export interface ModelAliasListParams {
   status?: ModelAliasStatus;
 }
 
-export interface CreateModelAliasInput {
+export interface CreateModelAliasInput extends Partial<ModelCapabilityFields> {
   name: string;
   provider_id: string;
   description?: string;
   status?: ModelAliasStatus;
 }
 
-export interface UpdateModelAliasInput {
+export interface UpdateModelAliasInput extends Partial<ModelCapabilityFields> {
   name?: string;
   provider_id?: string;
   description?: string;

@@ -5,7 +5,6 @@ import {
   Col,
   Input,
   InputNumber,
-  Modal,
   Row,
   Select,
   Space,
@@ -24,9 +23,11 @@ import type {
   PriceTierScheme
 } from '../../api/prices';
 import {
+  CURRENCY_OPTIONS,
   MAX_PER_UNITS,
   MAX_PRICE_VALUE,
-  PRICE_UNIT_HELPER
+  PRICE_UNIT_HELPER,
+  SUPPORTED_CURRENCIES
 } from './constants';
 
 export interface PriceFormValues {
@@ -59,15 +60,14 @@ interface ItemDraft {
   status: PriceItemStatus;
 }
 
-interface PriceFormModalProps {
-  open: boolean;
+interface PriceFormProps {
   record: ModelPriceSummary | null;
-  models: ModelAliasSummary[];
+  alias: ModelAliasSummary;
   billingItems: BillingItemSummary[];
   schedules: BillingSchedule[];
   submitting: boolean;
-  onCancel: () => void;
   onSubmit: (values: PriceFormValues) => Promise<void>;
+  onCancel?: () => void;
 }
 
 const PRICE_ERROR_MESSAGE = `金额需为 0 到 ${MAX_PRICE_VALUE} 之间的整数（micro）`;
@@ -98,10 +98,7 @@ const ITEM_STATUS_OPTIONS = [
   { label: '停用', value: 'disabled' }
 ];
 
-const parseCondition = (
-  dimension: string,
-  raw: unknown
-): ConditionDraft => {
+const parseCondition = (dimension: string, raw: unknown): ConditionDraft => {
   const condition = typeof raw === 'string' ? raw : String(raw ?? '');
   const base = { dimension, plain: false };
   if (condition.startsWith('<=')) {
@@ -181,19 +178,17 @@ const parseItemDrafts = (
   }));
 };
 
-export function PriceFormModal({
-  open,
+export function PriceForm({
   record,
-  models,
+  alias,
   billingItems,
   schedules,
   submitting,
-  onCancel,
-  onSubmit
-}: PriceFormModalProps) {
+  onSubmit,
+  onCancel
+}: PriceFormProps) {
   const isEdit = record !== null;
-  const [aliasId, setAliasId] = useState<string | undefined>(undefined);
-  const [currency, setCurrency] = useState('USD');
+  const [currency, setCurrency] = useState('CNY');
   const [levels, setLevels] = useState<LevelDraft[]>([]);
   const [dimensions, setDimensions] = useState<
     PriceTierScheme['dimensions'] | undefined
@@ -204,26 +199,21 @@ export function PriceFormModal({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open) {
-      return;
-    }
     const nextLevels = parseLevelDrafts(record?.tier_scheme);
-    setAliasId(record?.alias_id ?? undefined);
-    setCurrency(record?.currency ?? 'USD');
+    const recordCurrency = record?.currency;
+    setCurrency(
+      recordCurrency &&
+        (SUPPORTED_CURRENCIES as readonly string[]).includes(recordCurrency)
+        ? recordCurrency
+        : 'CNY'
+    );
     setLevels(nextLevels);
     setDimensions(record?.tier_scheme?.dimensions);
     setScheduleEnabled(Boolean(record?.schedule_id));
     setScheduleId(record?.schedule_id ?? undefined);
     setItems(parseItemDrafts(record?.items, nextLevels));
     setError(null);
-  }, [open, record]);
-
-  const aliasOptions = models.map((model) => ({
-    label: model.owned_by
-      ? `${model.name}（${model.owned_by}）`
-      : model.name,
-    value: model.id
-  }));
+  }, [record]);
 
   const itemOptions = billingItems.map((item) => ({
     label: `${item.code}（${item.name}）`,
@@ -260,9 +250,7 @@ export function PriceFormModal({
       ...current,
       {
         key: '',
-        conditions: [
-          { dimension: '', op: '<=', value: '', plain: false }
-        ]
+        conditions: [{ dimension: '', op: '<=', value: '', plain: false }]
       }
     ]);
     setItems((current) =>
@@ -399,12 +387,11 @@ export function PriceFormModal({
   };
 
   const validateAndBuild = (): PriceFormValues | string => {
-    if (!aliasId) {
-      return '请选择模型别名';
-    }
     const normalizedCurrency = currency.trim().toUpperCase();
-    if (!/^[A-Z]{3}$/.test(normalizedCurrency)) {
-      return '币种需为 3 位大写字母（如 USD）';
+    if (
+      !(SUPPORTED_CURRENCIES as readonly string[]).includes(normalizedCurrency)
+    ) {
+      return '币种仅支持人民币（CNY）或美元（USD）';
     }
 
     const builtLevels: PriceTierScheme['levels'] = [];
@@ -506,11 +493,7 @@ export function PriceFormModal({
       if (item.cost_mode === 'mapped') {
         try {
           const parsed: unknown = JSON.parse(item.cost_mapping_text);
-          if (
-            !parsed ||
-            typeof parsed !== 'object' ||
-            Array.isArray(parsed)
-          ) {
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
             return `第 ${index + 1} 行成本映射需为 JSON 对象`;
           }
           costMapping = parsed as Record<string, unknown>;
@@ -530,7 +513,7 @@ export function PriceFormModal({
     }
 
     return {
-      alias_id: aliasId,
+      alias_id: alias.id,
       currency: normalizedCurrency,
       tier_scheme: {
         ...(dimensions !== undefined ? { dimensions } : {}),
@@ -552,18 +535,7 @@ export function PriceFormModal({
   };
 
   return (
-    <Modal
-      open={open}
-      title={isEdit ? '编辑模型价格' : '新建模型价格'}
-      okText={isEdit ? '保存修改' : '创建'}
-      cancelText="取消"
-      confirmLoading={submitting}
-      onOk={handleSubmit}
-      onCancel={onCancel}
-      width={960}
-      destroyOnHidden
-      styles={{ body: { maxHeight: '65vh', overflowY: 'auto' } }}
-    >
+    <div>
       <Typography.Paragraph type="secondary" style={{ marginBottom: 12 }}>
         {PRICE_UNIT_HELPER}
       </Typography.Paragraph>
@@ -578,27 +550,22 @@ export function PriceFormModal({
       <Row gutter={12}>
         <Col span={12}>
           <div className="mf-field-label">模型别名</div>
-          <Select
-            showSearch
-            optionFilterProp="label"
-            style={{ width: '100%' }}
-            value={aliasId}
-            disabled={isEdit}
-            options={aliasOptions}
-            onChange={setAliasId}
+          <Input
+            disabled
             aria-label="价格模型别名"
-            placeholder="选择模型别名"
+            value={
+              alias.owned_by ? `${alias.name}（${alias.owned_by}）` : alias.name
+            }
           />
         </Col>
         <Col span={12}>
           <div className="mf-field-label">币种</div>
-          <Input
-            maxLength={3}
+          <Select
+            style={{ width: '100%' }}
             value={currency}
-            onChange={(event) => setCurrency(event.target.value)}
-            autoComplete="off"
+            options={CURRENCY_OPTIONS}
+            onChange={setCurrency}
             aria-label="币种"
-            placeholder="如 USD"
           />
         </Col>
       </Row>
@@ -785,9 +752,7 @@ export function PriceFormModal({
                   style={{ width: '100%' }}
                   value={item.item_code || undefined}
                   options={itemOptions}
-                  onChange={(value) =>
-                    updateItem(index, { item_code: value })
-                  }
+                  onChange={(value) => updateItem(index, { item_code: value })}
                   aria-label={`计量项 ${index + 1}`}
                   placeholder="选择计量项"
                 />
@@ -798,9 +763,7 @@ export function PriceFormModal({
                   style={{ width: '100%' }}
                   precision={0}
                   value={item.per_units}
-                  onChange={(value) =>
-                    updateItem(index, { per_units: value })
-                  }
+                  onChange={(value) => updateItem(index, { per_units: value })}
                   aria-label={`per_units ${index + 1}`}
                 />
               </Col>
@@ -885,6 +848,17 @@ export function PriceFormModal({
           添加计量项
         </Button>
       </Card>
-    </Modal>
+
+      <Space style={{ marginTop: 16 }}>
+        {onCancel && (
+          <Button onClick={onCancel} disabled={submitting}>
+            取消
+          </Button>
+        )}
+        <Button type="primary" loading={submitting} onClick={handleSubmit}>
+          {isEdit ? '保存修改' : '创建'}
+        </Button>
+      </Space>
+    </div>
   );
 }

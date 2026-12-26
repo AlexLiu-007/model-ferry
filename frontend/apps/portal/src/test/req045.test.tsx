@@ -1,0 +1,158 @@
+import { configure, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { expect, it, vi } from 'vitest';
+import type { PortalModel } from '../api/models';
+import { AppProviders, createAppQueryClient } from '../app/providers';
+import { AppRoutes } from '../app/router';
+
+configure({ asyncUtilTimeout: 8000 });
+
+const jsonResponse = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', 'x-request-id': 'req-045' }
+  });
+
+const renderPortal = (initialEntry: string) =>
+  render(
+    <MemoryRouter
+      initialEntries={[initialEntry]}
+      future={{ v7_relativeSplatPath: true, v7_startTransition: true }}
+    >
+      <AppProviders queryClient={createAppQueryClient()}>
+        <AppRoutes />
+      </AppProviders>
+    </MemoryRouter>
+  );
+
+const member = {
+  id: 'u-member',
+  email: 'member@acme.test',
+  display_name: 'Member',
+  role: 'member',
+  tenant_id: 'tenant-1'
+};
+
+const listedModel: PortalModel = {
+  id: 'alias-1',
+  name: 'gpt-4o',
+  owned_by: 'OpenAI',
+  description: '通用多模态模型',
+  input_modalities: ['text', 'image'],
+  output_modalities: ['text'],
+  supports_structured_output: true,
+  supports_tools: true,
+  max_context_tokens: 128000,
+  max_output_tokens: 8192
+};
+
+const meAndWallet = async (url: string): Promise<Response | null> => {
+  if (url === '/api/portal/v1/auth/me') {
+    return jsonResponse({
+      user: member,
+      tenant: { id: 'tenant-1', name: 'Acme', slug: 'acme', status: 'active' }
+    });
+  }
+  if (url === '/api/portal/v1/wallet') {
+    return jsonResponse({
+      balance: 0,
+      currency: 'CNY',
+      updated_at: '2026-12-25T06:00:00Z'
+    });
+  }
+  return null;
+};
+
+it('模型广场展示已上架模型及能力信息，成员菜单含模型广场', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const base = await meAndWallet(url);
+      if (base) {
+        return base;
+      }
+      if (url === '/api/portal/v1/models') {
+        return jsonResponse({ items: [listedModel] });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    })
+  );
+  window.localStorage.setItem('mf_portal_token', 'member-token');
+
+  renderPortal('/models');
+  expect(
+    await screen.findByRole('heading', { name: '模型广场' })
+  ).toBeInTheDocument();
+  expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
+  expect(screen.getByText('归属方：OpenAI')).toBeInTheDocument();
+  expect(screen.getByText('通用多模态模型')).toBeInTheDocument();
+  expect(screen.getByText('输入模态')).toBeInTheDocument();
+  expect(screen.getByText('输出模态')).toBeInTheDocument();
+  expect(screen.getAllByText('文本').length).toBeGreaterThanOrEqual(2);
+  expect(screen.getByText('图片')).toBeInTheDocument();
+  expect(screen.getByText('结构化输出：支持')).toBeInTheDocument();
+  expect(screen.getByText('工具：支持')).toBeInTheDocument();
+  expect(screen.getByText('最大上下文：128k · 最大输出：8.2k')).toBeInTheDocument();
+  const menuLabels = screen
+    .getAllByRole('menuitem')
+    .map((item) => item.textContent?.trim());
+  expect(menuLabels).toEqual(['仪表盘', '模型广场', 'API Key', '个人中心']);
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 60000);
+
+it('模型广场无已上架模型时展示空态', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const base = await meAndWallet(url);
+      if (base) {
+        return base;
+      }
+      if (url === '/api/portal/v1/models') {
+        return jsonResponse({ items: [] });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    })
+  );
+  window.localStorage.setItem('mf_portal_token', 'member-token');
+
+  renderPortal('/models');
+  expect(await screen.findByText('暂无已上架模型')).toBeInTheDocument();
+}, 60000);
+
+it('模型广场加载失败展示错误态', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const base = await meAndWallet(url);
+      if (base) {
+        return base;
+      }
+      if (url === '/api/portal/v1/models') {
+        return jsonResponse(
+          {
+            error: {
+              code: 'internal_error',
+              message: '模型列表暂不可用',
+              request_id: 'req-045-err'
+            }
+          },
+          500
+        );
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    })
+  );
+  window.localStorage.setItem('mf_portal_token', 'member-token');
+
+  renderPortal('/models');
+  expect(await screen.findByText('模型列表暂不可用')).toBeInTheDocument();
+  expect(
+    screen.getByText('错误码：internal_error · 请求 ID：req-045-err')
+  ).toBeInTheDocument();
+}, 60000);

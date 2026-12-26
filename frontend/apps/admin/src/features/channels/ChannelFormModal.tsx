@@ -2,16 +2,13 @@ import { Button, Form, Input, InputNumber, Modal, Select } from 'antd';
 import { useEffect } from 'react';
 import type { ChannelStatus, ChannelSummary } from '../../api/channels';
 import { PROTOCOL_OPTIONS } from '../../utils/protocols';
-import { AuthConfigFields } from './AuthConfigFields';
 import {
-  authConfigToFormValues,
   protocolBaseUrlsToRows,
   STATUS_OPTIONS,
-  type AuthConfigFormValues,
   type ProtocolBaseUrlRow
 } from './constants';
 
-export interface ChannelFormValues extends AuthConfigFormValues {
+export interface ChannelFormValues {
   name: string;
   base_url: string;
   protocol_base_urls: ProtocolBaseUrlRow[];
@@ -55,7 +52,6 @@ export function ChannelFormModal({
       return;
     }
     form.setFieldsValue({
-      ...authConfigToFormValues(record?.auth_config),
       name: record?.name ?? '',
       base_url: record?.base_url ?? '',
       protocol_base_urls: protocolBaseUrlsToRows(record?.protocol_base_urls),
@@ -84,7 +80,6 @@ export function ChannelFormModal({
         preserve={false}
         requiredMark={false}
         initialValues={{
-          ...authConfigToFormValues(record?.auth_config),
           name: record?.name ?? '',
           base_url: record?.base_url ?? '',
           protocol_base_urls: protocolBaseUrlsToRows(record?.protocol_base_urls),
@@ -231,7 +226,6 @@ export function ChannelFormModal({
         >
           <Input.TextArea maxLength={500} rows={3} aria-label="渠道备注" />
         </Form.Item>
-        <AuthConfigFields sectionTitle="认证配置" />
         {!isEdit && (
           <Form.Item
             label="首个密钥"

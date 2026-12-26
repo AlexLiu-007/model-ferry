@@ -5,6 +5,7 @@ import { ProfilePage } from '../pages/ProfilePage';
 import { KeysPage } from '../pages/KeysPage';
 import { LoginPage } from '../pages/LoginPage';
 import { MembersPage } from '../pages/MembersPage';
+import { ModelPlazaPage } from '../pages/ModelPlazaPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
 import { RechargePage } from '../pages/RechargePage';
 import { RegisterPage } from '../pages/RegisterPage';
@@ -21,6 +22,7 @@ export function AppRoutes() {
         <Route element={<PortalLayout />}>
           <Route index element={<ProfilePage />} />
           <Route path="/members" element={<MembersPage />} />
+          <Route path="/models" element={<ModelPlazaPage />} />
           <Route path="/keys" element={<KeysPage />} />
           <Route path="/recharge" element={<RechargePage />} />
           <Route path="/usage" element={<UsagePage />} />

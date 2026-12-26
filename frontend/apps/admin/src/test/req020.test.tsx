@@ -159,7 +159,7 @@ it('供应商表单无认证配置，新建仅提交目录字段', async () => {
   expect(createBodies[0]).not.toHaveProperty('auth_config');
 }, 60000);
 
-it('渠道新增弹窗无供应商选择，默认 Bearer 认证可切换并提交 auth_config 与首个密钥', async () => {
+it('渠道新增弹窗无供应商与认证配置，可提交首个密钥且创建后默认 Bearer', async () => {
   const createBodies: unknown[] = [];
   const patchBodies: unknown[] = [];
   const channels: ChannelSummary[] = [
@@ -185,7 +185,7 @@ it('渠道新增弹窗无供应商选择，默认 Bearer 认证可切换并提�
         const body = JSON.parse(String(init?.body)) as {
           name: string;
           base_url: string;
-          auth_config: AuthConfig;
+          auth_config?: AuthConfig;
           initial_secret?: string;
         };
         createBodies.push(body);
@@ -195,7 +195,7 @@ it('渠道新增弹窗无供应商选择，默认 Bearer 认证可切换并提�
           name: body.name,
           base_url: body.base_url,
           key_count: body.initial_secret ? 1 : 0,
-          auth_config: body.auth_config
+          auth_config: bearerAuth
         };
         channels.unshift(created);
         return jsonResponse(created, 201);
@@ -232,11 +232,13 @@ it('渠道新增弹窗无供应商选择，默认 Bearer 认证可切换并提�
   expect(await createDialog.findByLabelText('渠道名称')).toBeInTheDocument();
   expect(screen.queryByLabelText('渠道供应商')).not.toBeInTheDocument();
   expect(createDialog.queryByText('供应商')).not.toBeInTheDocument();
-  expect(await createDialog.findByLabelText('认证 Header 名')).toHaveValue(
-    'Authorization'
-  );
-  expect(createDialog.getByLabelText('认证值前缀')).toHaveValue('Bearer ');
-  expect(createDialog.getByText('认证配置')).toBeInTheDocument();
+  expect(createDialog.queryByText('认证配置')).not.toBeInTheDocument();
+  expect(createDialog.queryByLabelText('认证类型')).not.toBeInTheDocument();
+  expect(createDialog.queryByLabelText('认证 Header 名')).not.toBeInTheDocument();
+  expect(createDialog.queryByLabelText('认证值前缀')).not.toBeInTheDocument();
+  expect(
+    createDialog.queryByRole('button', { name: '添加额外 Header' })
+  ).not.toBeInTheDocument();
 
   fireEvent.change(screen.getByLabelText('渠道名称'), {
     target: { value: 'anthropic-bearer' }
@@ -246,21 +248,6 @@ it('渠道新增弹窗无供应商选择，默认 Bearer 认证可切换并提�
   });
   fireEvent.change(screen.getByLabelText('首个密钥'), {
     target: { value: 'sk-initial-12345678' }
-  });
-
-  await chooseOption('认证类型', 'API Key Header');
-  fireEvent.change(screen.getByLabelText('认证 Header 名'), {
-    target: { value: 'x-api-key' }
-  });
-  fireEvent.change(screen.getByLabelText('认证值前缀'), {
-    target: { value: '' }
-  });
-  fireEvent.click(screen.getByRole('button', { name: '添加额外 Header' }));
-  fireEvent.change(await screen.findByLabelText('额外 Header 名'), {
-    target: { value: 'anthropic-version' }
-  });
-  fireEvent.change(screen.getByLabelText('额外 Header 值'), {
-    target: { value: '2023-06-01' }
   });
   fireEvent.click(screen.getByRole('button', { name: /^创\s*建$/ }));
 
@@ -272,10 +259,10 @@ it('渠道新增弹窗无供应商选择，默认 Bearer 认证可切换并提�
     weight: 1,
     status: 'active',
     remark: '',
-    auth_config: anthropicAuth,
     initial_secret: 'sk-initial-12345678'
   });
   expect(createBodies[0]).not.toHaveProperty('provider_id');
+  expect(createBodies[0]).not.toHaveProperty('auth_config');
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   );
@@ -289,19 +276,31 @@ it('渠道新增弹窗无供应商选择，默认 Bearer 认证可切换并提�
   expect(
     within(createdRow).getByRole('button', { name: '密钥池' })
   ).toBeInTheDocument();
+  fireEvent.click(within(createdRow).getByRole('button', { name: '认证配置' }));
+  const defaultAuthDialog = within(await screen.findByRole('dialog'));
+  expect(await defaultAuthDialog.findByLabelText('认证 Header 名')).toHaveValue(
+    'Authorization'
+  );
+  expect(defaultAuthDialog.getByLabelText('认证值前缀')).toHaveValue('Bearer ');
+  fireEvent.click(
+    defaultAuthDialog.getByRole('button', { name: /^取\s*消$/ })
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  );
 
   fireEvent.click(within(createdRow).getByRole('button', { name: '编辑' }));
-  expect(await screen.findByLabelText('渠道名称')).toHaveValue(
+  const editDialog = within(await screen.findByRole('dialog'));
+  expect(await editDialog.findByLabelText('渠道名称')).toHaveValue(
     'anthropic-bearer'
   );
-  expect(await screen.findByLabelText('认证 Header 名')).toHaveValue(
-    'x-api-key'
-  );
-  expect(screen.getByLabelText('额外 Header 值')).toHaveValue('2023-06-01');
-  expect(screen.queryByLabelText('首个密钥')).not.toBeInTheDocument();
-  expect(screen.queryByLabelText('渠道供应商')).not.toBeInTheDocument();
+  expect(editDialog.queryByText('认证配置')).not.toBeInTheDocument();
+  expect(editDialog.queryByLabelText('认证类型')).not.toBeInTheDocument();
+  expect(editDialog.queryByLabelText('认证 Header 名')).not.toBeInTheDocument();
+  expect(editDialog.queryByLabelText('首个密钥')).not.toBeInTheDocument();
+  expect(editDialog.queryByLabelText('渠道供应商')).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
+  fireEvent.click(editDialog.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
   await waitFor(() => expect(patchBodies).toHaveLength(1));
   expect(patchBodies[0]).toEqual({
     name: 'anthropic-bearer',
@@ -309,10 +308,10 @@ it('渠道新增弹窗无供应商选择，默认 Bearer 认证可切换并提�
     protocol_base_urls: {},
     weight: 5,
     status: 'active',
-    remark: '',
-    auth_config: anthropicAuth
+    remark: ''
   });
   expect(patchBodies[0]).not.toHaveProperty('provider_id');
+  expect(patchBodies[0]).not.toHaveProperty('auth_config');
 }, 60000);
 
 it('渠道列表「认证配置」默认 Authorization，保存 PATCH auth_config 并重新打开回显', async () => {

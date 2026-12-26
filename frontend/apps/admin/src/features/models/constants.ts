@@ -1,5 +1,8 @@
 import type { GroupStatus } from '../../api/groups';
-import type { ModelAliasStatus } from '../../api/models';
+import type {
+  ModelAliasStatus,
+  ModelModality
+} from '../../api/models';
 import type { RouteTargetTransform } from '../../api/route-targets';
 
 export const STATUS_LABELS = {
@@ -27,8 +30,67 @@ export const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 
 export const MODEL_NAME_PATTERN = /^[A-Za-z0-9._:/-]+$/;
 
+export const MODALITY_LABELS: Record<ModelModality, string> = {
+  text: '文本',
+  image: '图片',
+  audio: '音频',
+  video: '视频'
+};
+
+export const MODALITY_OPTIONS: {
+  label: string;
+  value: ModelModality;
+}[] = (Object.keys(MODALITY_LABELS) as ModelModality[]).map((value) => ({
+  label: MODALITY_LABELS[value],
+  value
+}));
+
+export const MAX_TOKEN_LIMIT = 10_000_000;
+
+export const DEFAULT_CAPABILITIES = {
+  input_modalities: ['text'] as ModelModality[],
+  output_modalities: ['text'] as ModelModality[],
+  supports_structured_output: false,
+  supports_tools: false,
+  max_context_tokens: null as number | null,
+  max_output_tokens: null as number | null
+};
+
+export const formatTokenCount = (
+  value: number | null | undefined
+): string => {
+  if (value === null || value === undefined) {
+    return '—';
+  }
+  if (value >= 1_000_000) {
+    return `${Number((value / 1_000_000).toFixed(2))}M`;
+  }
+  if (value >= 1_000) {
+    return `${Number((value / 1_000).toFixed(1))}k`;
+  }
+  return String(value);
+};
+
+export const formatChannelHost = (baseUrl: string | null | undefined): string => {
+  if (!baseUrl) {
+    return '';
+  }
+  try {
+    return new URL(baseUrl).host;
+  } catch {
+    return baseUrl;
+  }
+};
+
+export const CURRENCY_OPTIONS = [
+  { label: '人民币（CNY）', value: 'CNY' },
+  { label: '美元（USD）', value: 'USD' }
+];
+
 export const PRICE_UNIT_HELPER =
   '价格统一以定价币种 micro 整数输入（1 单位 = 1,000,000 micro，按 per_units 计价）';
+
+export const SUPPORTED_CURRENCIES = ['CNY', 'USD'] as const;
 
 export const MAX_PRICE_VALUE = 1_000_000_000_000_000;
 
