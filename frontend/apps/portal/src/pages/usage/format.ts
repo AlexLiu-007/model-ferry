@@ -1,5 +1,4 @@
 import dayjs, { type Dayjs } from 'dayjs';
-import utc from 'dayjs/plugin/utc';
 import type {
   UsageGroupBy,
   UsageReportItem,
@@ -7,7 +6,8 @@ import type {
   UsageStatus
 } from '../../api/usage';
 
-dayjs.extend(utc);
+const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const STATUS_META: Record<
   UsageStatus,
@@ -69,11 +69,46 @@ export const requestKeyLabel = (
   return item.key_prefix || '—';
 };
 
-export const toUtcStart = (value: Dayjs): string =>
-  dayjs.utc(value.format('YYYY-MM-DD')).startOf('day').toISOString();
+const shanghaiDayStartMs = (value: Dayjs): number =>
+  Date.UTC(value.year(), value.month(), value.date()) - SHANGHAI_OFFSET_MS;
 
-export const toUtcEnd = (value: Dayjs): string =>
-  dayjs.utc(value.format('YYYY-MM-DD')).endOf('day').toISOString();
+export const toShanghaiStart = (value: Dayjs): string =>
+  new Date(shanghaiDayStartMs(value)).toISOString();
+
+export const toShanghaiEnd = (value: Dayjs): string =>
+  new Date(shanghaiDayStartMs(value) + DAY_MS - 1).toISOString();
+
+export interface ShanghaiTodayRange {
+  from: string;
+  to: string;
+  dayjsStart: Dayjs;
+  dayjsEnd: Dayjs;
+}
+
+/**
+ * 返回 Asia/Shanghai（固定 UTC+8）今天 00:00:00.000 ~ 23:59:59.999 的 UTC ISO，
+ * 以及用于 DatePicker 回显的本地日历 Date 对象；不依赖运行环境时区。
+ */
+export const shanghaiTodayRange = (
+  now: Date = new Date()
+): ShanghaiTodayRange => {
+  const shifted = new Date(now.getTime() + SHANGHAI_OFFSET_MS);
+  const todayText = `${shifted.getUTCFullYear()}-${String(
+    shifted.getUTCMonth() + 1
+  ).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`;
+  const startMs =
+    Date.UTC(
+      shifted.getUTCFullYear(),
+      shifted.getUTCMonth(),
+      shifted.getUTCDate()
+    ) - SHANGHAI_OFFSET_MS;
+  return {
+    from: new Date(startMs).toISOString(),
+    to: new Date(startMs + DAY_MS - 1).toISOString(),
+    dayjsStart: dayjs(todayText),
+    dayjsEnd: dayjs(todayText)
+  };
+};
 
 export const reportRowKey = (
   row: UsageReportItem,

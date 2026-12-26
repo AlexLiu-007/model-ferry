@@ -19,13 +19,13 @@ import {
 import { describeApiError } from '../../app/feedback';
 import {
   formatDateTime,
-  formatMicroAmount,
   PAGE_SIZE_OPTIONS,
   requestKeyLabel,
+  shanghaiTodayRange,
   STATUS_META,
   STATUS_OPTIONS,
-  toUtcEnd,
-  toUtcStart
+  toShanghaiEnd,
+  toShanghaiStart
 } from './format';
 import { RequestDetailDrawer } from './RequestDetailDrawer';
 
@@ -37,13 +37,16 @@ export function RequestsTab() {
   const [modelText, setModelText] = useState('');
   const [model, setModel] = useState('');
   const [status, setStatus] = useState<UsageStatus | undefined>(undefined);
-  const [range, setRange] = useState<[Dayjs, Dayjs] | null>(null);
+  const [range, setRange] = useState<[Dayjs, Dayjs] | null>(() => {
+    const today = shanghaiTodayRange();
+    return [today.dayjsStart, today.dayjsEnd];
+  });
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(
     null
   );
 
-  const from = range ? toUtcStart(range[0]) : undefined;
-  const to = range ? toUtcEnd(range[1]) : undefined;
+  const from = range ? toShanghaiStart(range[0]) : undefined;
+  const to = range ? toShanghaiEnd(range[1]) : undefined;
 
   const listQuery = useQuery({
     queryKey: [
@@ -97,15 +100,6 @@ export function RequestsTab() {
       dataIndex: 'total_tokens',
       key: 'total_tokens',
       align: 'right'
-    },
-    {
-      title: '成本',
-      dataIndex: 'cost_micro',
-      key: 'cost_micro',
-      align: 'right',
-      render: (value: number, record) => (
-        <span title={record.currency}>{formatMicroAmount(value)}</span>
-      )
     },
     {
       title: '耗时',

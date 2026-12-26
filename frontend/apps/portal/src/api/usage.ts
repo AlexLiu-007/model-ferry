@@ -85,6 +85,8 @@ export interface UsageOverview {
   success_rate: number;
   prompt_tokens: number;
   completion_tokens: number;
+  cache_write_tokens: number;
+  cached_input_tokens: number;
   total_tokens: number;
   cost_micro: number;
   upstream_cost_micro: number;

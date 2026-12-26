@@ -46,6 +46,8 @@ const overview: UsageOverview = {
   success_rate: 0.5,
   prompt_tokens: 2000,
   completion_tokens: 1456,
+  cache_write_tokens: 120,
+  cached_input_tokens: 80,
   total_tokens: 3456,
   cost_micro: 1500000,
   upstream_cost_micro: 900000,
@@ -134,9 +136,19 @@ it('portal 用量页展示 KPI、请求行与按 Key 账单空态', async () => 
   ).toBeInTheDocument();
   expect(screen.getAllByText('仪表盘').length).toBeGreaterThanOrEqual(2);
   expect(await screen.findByText('12')).toBeInTheDocument();
+  expect(screen.getByText('今日用量')).toBeInTheDocument();
   expect(screen.getByText('3,456')).toBeInTheDocument();
-  expect(screen.getByText('1.5')).toBeInTheDocument();
+  expect(screen.getByText('2,000')).toBeInTheDocument();
+  expect(screen.getByText('1,456')).toBeInTheDocument();
   expect(screen.getByText('50.00%')).toBeInTheDocument();
+  expect(screen.queryByText('成本')).not.toBeInTheDocument();
+  expect(screen.queryByText('1.5')).not.toBeInTheDocument();
+  expect(
+    screen.getByRole('columnheader', { name: '耗时' })
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole('columnheader', { name: '成本' })
+  ).not.toBeInTheDocument();
   expect(await screen.findByText('req-portal-1')).toBeInTheDocument();
   expect(screen.getByText('gpt-4o')).toBeInTheDocument();
   expect(screen.getByText('sk-mf-Memb · member-key')).toBeInTheDocument();

@@ -13,8 +13,9 @@ import {
   GROUP_BY_OPTIONS,
   PAGE_SIZE_OPTIONS,
   reportRowKey,
-  toUtcEnd,
-  toUtcStart
+  shanghaiTodayRange,
+  toShanghaiEnd,
+  toShanghaiStart
 } from './format';
 
 type ReportColumn = NonNullable<
@@ -47,10 +48,13 @@ export function ReportTab() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [groupBy, setGroupBy] = useState<UsageGroupBy>('key');
-  const [range, setRange] = useState<[Dayjs, Dayjs] | null>(null);
+  const [range, setRange] = useState<[Dayjs, Dayjs] | null>(() => {
+    const today = shanghaiTodayRange();
+    return [today.dayjsStart, today.dayjsEnd];
+  });
 
-  const from = range ? toUtcStart(range[0]) : undefined;
-  const to = range ? toUtcEnd(range[1]) : undefined;
+  const from = range ? toShanghaiStart(range[0]) : undefined;
+  const to = range ? toShanghaiEnd(range[1]) : undefined;
 
   const reportQuery = useQuery({
     queryKey: ['usage-report', page, pageSize, groupBy, from, to],
@@ -91,7 +95,7 @@ export function ReportTab() {
       align: 'right'
     },
     {
-      title: '成本',
+      title: '消费金额',
       dataIndex: 'cost_micro',
       key: 'cost_micro',
       align: 'right',

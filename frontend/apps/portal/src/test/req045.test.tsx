@@ -107,6 +107,8 @@ it('已登录访问 / 重定向仪表盘，个人中心菜单进入 /profile', a
           success_rate: 0,
           prompt_tokens: 0,
           completion_tokens: 0,
+          cache_write_tokens: 0,
+          cached_input_tokens: 0,
           total_tokens: 0,
           cost_micro: 0,
           upstream_cost_micro: 0,
