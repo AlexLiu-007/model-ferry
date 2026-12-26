@@ -95,18 +95,14 @@ pub async fn list_active_mappings(
     .await
 }
 
-/// 按优先级取 alias 首条路由目标对应渠道的 provider。
+/// 取模型别名绑定的归属方供应商（未绑定返回 None）。
 pub async fn provider_for_alias(
     pool: &PgPool,
     alias_id: Uuid,
 ) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT c.provider_id \
-         FROM route_targets rt \
-         JOIN channels c ON c.id = rt.channel_id \
-         WHERE rt.alias_id = $1 \
-         ORDER BY rt.priority ASC, rt.created_at ASC, rt.id ASC \
-         LIMIT 1",
+        "SELECT provider_id FROM model_aliases \
+         WHERE id = $1 AND provider_id IS NOT NULL",
     )
     .bind(alias_id)
     .fetch_optional(pool)

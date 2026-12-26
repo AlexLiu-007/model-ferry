@@ -182,16 +182,17 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
     .await
     .expect("provider2");
     let channel: Uuid = sqlx::query_scalar(
-        "INSERT INTO channels (provider_id, name, base_url) \
-         VALUES ($1, 'main', 'https://api.example.test') RETURNING id",
+        "INSERT INTO channels (name, base_url) \
+         VALUES ('main', 'https://api.example.test') RETURNING id",
     )
-    .bind(provider1)
     .fetch_one(&pool)
     .await
     .expect("channel");
     let alias: Uuid = sqlx::query_scalar(
-        "INSERT INTO model_aliases (name, owned_by) VALUES ('gpt-4o', 'openai') RETURNING id",
+        "INSERT INTO model_aliases (name, provider_id, owned_by) \
+         VALUES ('gpt-4o', $1, 'OpenAI') RETURNING id",
     )
+    .bind(provider1)
     .fetch_one(&pool)
     .await
     .expect("alias");
@@ -359,7 +360,7 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
     .await
     .expect("bad book item");
 
-    // ---------- 成功试算（任意 admin，无 provider_id：由 route_target 推断 openai） ----------
+    // ---------- 成功试算（任意 admin，无 provider_id：由模型别名绑定供应商推断 openai） ----------
     let before = (
         count(&pool, "usage_requests").await,
         count(&pool, "audit_logs").await,

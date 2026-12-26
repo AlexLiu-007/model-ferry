@@ -67,6 +67,14 @@ impl ApiError {
         Self::new(StatusCode::CONFLICT, "conflict", "conflict")
     }
 
+    pub fn provider_not_found() -> Self {
+        Self::new(
+            StatusCode::BAD_REQUEST,
+            "provider_not_found",
+            "provider not found",
+        )
+    }
+
     pub fn too_many_requests() -> Self {
         Self::new(
             StatusCode::TOO_MANY_REQUESTS,

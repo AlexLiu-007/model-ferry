@@ -9,6 +9,8 @@ pub enum DomainError {
     InvalidRequest,
     #[error("conflict")]
     Conflict,
+    #[error("provider not found")]
+    ProviderNotFound,
     #[error("resource not found")]
     NotFound,
     #[error("operation failed")]
@@ -24,6 +26,7 @@ impl DomainError {
         match self {
             Self::InvalidRequest => ApiError::invalid_request(),
             Self::Conflict => ApiError::conflict(),
+            Self::ProviderNotFound => ApiError::provider_not_found(),
             Self::NotFound => ApiError::not_found(),
             Self::Internal(_) => ApiError::internal_error(),
         }

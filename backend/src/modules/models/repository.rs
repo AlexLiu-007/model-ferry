@@ -9,6 +9,8 @@ pub struct ModelAliasSummary {
     pub id: Uuid,
     pub name: String,
     pub owned_by: String,
+    pub provider_id: Option<Uuid>,
+    pub provider_name: String,
     pub description: String,
     pub status: String,
     pub target_count: i64,
@@ -26,6 +28,7 @@ pub struct PortalModelSummary {
 
 pub struct NewModelAlias<'a> {
     pub name: &'a str,
+    pub provider_id: Uuid,
     pub owned_by: &'a str,
     pub description: &'a str,
     pub status: &'a str,
@@ -33,14 +36,18 @@ pub struct NewModelAlias<'a> {
 
 pub struct ModelAliasUpdate<'a> {
     pub name: Option<&'a str>,
+    pub provider_id: Option<Uuid>,
     pub owned_by: Option<&'a str>,
     pub description: Option<&'a str>,
     pub status: Option<&'a str>,
 }
 
-const SUMMARY_COLUMNS: &str = "a.id, a.name, a.owned_by, a.description, a.status, \
+const SUMMARY_COLUMNS: &str = "a.id, a.name, a.owned_by, a.provider_id, \
+     COALESCE(p.name, '') AS provider_name, a.description, a.status, \
      (SELECT count(*) FROM route_targets t WHERE t.alias_id = a.id) AS target_count, \
      a.created_at, a.updated_at";
+
+const SUMMARY_FROM: &str = "FROM model_aliases a LEFT JOIN providers p ON p.id = a.provider_id";
 
 pub async fn count_model_aliases(
     connection: &mut PgConnection,
@@ -68,7 +75,7 @@ pub async fn list_model_aliases(
 ) -> Result<Vec<ModelAliasSummary>, sqlx::Error> {
     let pattern = keyword.map(like_pattern);
     let query = format!(
-        "SELECT {SUMMARY_COLUMNS} FROM model_aliases a \
+        "SELECT {SUMMARY_COLUMNS} {SUMMARY_FROM} \
          WHERE ($1::text IS NULL OR a.name ILIKE $1 OR a.owned_by ILIKE $1) \
            AND ($2::text IS NULL OR a.status = $2) \
          ORDER BY a.created_at DESC, a.id DESC \
@@ -100,7 +107,7 @@ pub async fn find_model_alias(
     connection: &mut PgConnection,
     id: Uuid,
 ) -> Result<Option<ModelAliasSummary>, sqlx::Error> {
-    let query = format!("SELECT {SUMMARY_COLUMNS} FROM model_aliases a WHERE a.id = $1");
+    let query = format!("SELECT {SUMMARY_COLUMNS} {SUMMARY_FROM} WHERE a.id = $1");
     sqlx::query_as::<_, ModelAliasSummary>(&query)
         .bind(id)
         .fetch_optional(connection)
@@ -116,6 +123,16 @@ pub async fn lock_model_alias(
         .fetch_optional(connection)
         .await
         .map(|row| row.is_some())
+}
+
+pub async fn provider_name(
+    connection: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT name FROM providers WHERE id = $1")
+        .bind(id)
+        .fetch_optional(connection)
+        .await
 }
 
 pub async fn name_exists_for_other_alias(
@@ -137,18 +154,20 @@ pub async fn insert_model_alias(
     connection: &mut PgConnection,
     alias: &NewModelAlias<'_>,
 ) -> Result<ModelAliasSummary, sqlx::Error> {
-    sqlx::query_as::<_, ModelAliasSummary>(
-        "INSERT INTO model_aliases (name, owned_by, description, status) \
-         VALUES ($1, $2, $3, $4) \
-         RETURNING id, name, owned_by, description, status, 0::bigint AS target_count, \
-                   created_at, updated_at",
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO model_aliases (name, provider_id, owned_by, description, status) \
+         VALUES ($1, $2, $3, $4, $5) RETURNING id",
     )
     .bind(alias.name)
+    .bind(alias.provider_id)
     .bind(alias.owned_by)
     .bind(alias.description)
     .bind(alias.status)
-    .fetch_one(connection)
-    .await
+    .fetch_one(&mut *connection)
+    .await?;
+    find_model_alias(connection, id)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)
 }
 
 pub async fn update_model_alias(
@@ -159,14 +178,18 @@ pub async fn update_model_alias(
     sqlx::query(
         "UPDATE model_aliases SET \
             name = COALESCE($2, name), \
-            owned_by = COALESCE($3, owned_by), \
-            description = COALESCE($4, description), \
-            status = COALESCE($5, status), \
+            provider_id = CASE WHEN $3 THEN $4 ELSE provider_id END, \
+            owned_by = CASE WHEN $5 THEN $6 ELSE owned_by END, \
+            description = COALESCE($7, description), \
+            status = COALESCE($8, status), \
             updated_at = now() \
          WHERE id = $1",
     )
     .bind(id)
     .bind(update.name)
+    .bind(update.provider_id.is_some())
+    .bind(update.provider_id)
+    .bind(update.owned_by.is_some())
     .bind(update.owned_by)
     .bind(update.description)
     .bind(update.status)

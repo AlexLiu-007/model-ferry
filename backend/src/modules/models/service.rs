@@ -109,15 +109,15 @@ impl ModelsService {
         if !validation::status_is_valid(&status) {
             return Err(DomainError::InvalidRequest);
         }
-        let owned_by = request.owned_by.unwrap_or_default();
-        if !validation::owned_by_is_valid(&owned_by) {
-            return Err(DomainError::InvalidRequest);
-        }
         let description = request.description.unwrap_or_default();
         if !validation::description_is_valid(&description) {
             return Err(DomainError::InvalidRequest);
         }
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
+        let owned_by = repository::provider_name(&mut transaction, request.provider_id)
+            .await
+            .map_err(DomainError::internal)?
+            .ok_or(DomainError::ProviderNotFound)?;
         if repository::name_exists_for_other_alias(&mut transaction, &name, None)
             .await
             .map_err(DomainError::internal)?
@@ -128,6 +128,7 @@ impl ModelsService {
             &mut transaction,
             &NewModelAlias {
                 name: &name,
+                provider_id: request.provider_id,
                 owned_by: &owned_by,
                 description: &description,
                 status: &status,
@@ -147,6 +148,8 @@ impl ModelsService {
             target_id: Some(created.id.to_string()),
             detail: json!({
                 "name": &created.name,
+                "provider_id": created.provider_id,
+                "provider_name": &created.provider_name,
                 "owned_by": &created.owned_by,
                 "status": &created.status,
             }),
@@ -181,11 +184,6 @@ impl ModelsService {
             }
             None => None,
         };
-        if let Some(owned_by) = &request.owned_by {
-            if !validation::owned_by_is_valid(owned_by) {
-                return Err(DomainError::InvalidRequest);
-            }
-        }
         if let Some(description) = &request.description {
             if !validation::description_is_valid(description) {
                 return Err(DomainError::InvalidRequest);
@@ -203,6 +201,15 @@ impl ModelsService {
         {
             return Err(DomainError::NotFound);
         }
+        let owned_by = match request.provider_id {
+            Some(provider_id) => Some(
+                repository::provider_name(&mut transaction, provider_id)
+                    .await
+                    .map_err(DomainError::internal)?
+                    .ok_or(DomainError::ProviderNotFound)?,
+            ),
+            None => None,
+        };
         if let Some(name) = &name {
             if repository::name_exists_for_other_alias(&mut transaction, name, Some(target_id))
                 .await
@@ -216,7 +223,8 @@ impl ModelsService {
             target_id,
             &ModelAliasUpdate {
                 name: name.as_deref(),
-                owned_by: request.owned_by.as_deref(),
+                provider_id: request.provider_id,
+                owned_by: owned_by.as_deref(),
                 description: request.description.as_deref(),
                 status: request.status.as_deref(),
             },
@@ -235,8 +243,8 @@ impl ModelsService {
         if name.is_some() {
             changed_fields.push("name");
         }
-        if request.owned_by.is_some() {
-            changed_fields.push("owned_by");
+        if request.provider_id.is_some() {
+            changed_fields.push("provider_id");
         }
         if request.description.is_some() {
             changed_fields.push("description");
@@ -252,6 +260,8 @@ impl ModelsService {
             target_id: Some(updated.id.to_string()),
             detail: json!({
                 "name": &updated.name,
+                "provider_id": updated.provider_id,
+                "provider_name": &updated.provider_name,
                 "owned_by": &updated.owned_by,
                 "status": &updated.status,
                 "changed_fields": changed_fields,
@@ -303,6 +313,8 @@ impl ModelsService {
             target_id: Some(current.id.to_string()),
             detail: json!({
                 "name": &current.name,
+                "provider_id": current.provider_id,
+                "provider_name": &current.provider_name,
                 "owned_by": &current.owned_by,
             }),
             request_id: Some(request_id),

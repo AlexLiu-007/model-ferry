@@ -40,12 +40,13 @@ pub struct RouteTargetUpdate<'a> {
 }
 
 const SUMMARY_COLUMNS: &str = "rt.id, rt.alias_id, rt.channel_id, c.name AS channel_name, \
-     p.code AS provider_code, c.status AS channel_status, rt.upstream_model, \
+     COALESCE(p.code, '') AS provider_code, c.status AS channel_status, rt.upstream_model, \
      rt.priority, rt.weight, rt.transform, rt.capabilities, rt.created_at, rt.updated_at";
 
 const SUMMARY_JOINS: &str = "FROM route_targets rt \
      JOIN channels c ON c.id = rt.channel_id \
-     JOIN providers p ON p.id = c.provider_id";
+     JOIN model_aliases a ON a.id = rt.alias_id \
+     LEFT JOIN providers p ON p.id = a.provider_id";
 
 pub async fn alias_exists(connection: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM model_aliases WHERE id = $1)")
