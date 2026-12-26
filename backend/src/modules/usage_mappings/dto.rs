@@ -1,5 +1,5 @@
 use crate::modules::usage_mappings::repository::UsageMappingSummary;
-use crate::modules::usage_mappings::templates::ProviderTemplate;
+use crate::modules::usage_mappings::templates::ProtocolTemplate;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -8,7 +8,7 @@ use uuid::Uuid;
 #[serde(deny_unknown_fields)]
 pub struct UpsertUsageMappingRequest {
     #[serde(default)]
-    pub provider_id: Option<Uuid>,
+    pub protocol_code: Option<String>,
     #[serde(default)]
     pub alias_id: Option<Uuid>,
     pub item_code: String,
@@ -34,7 +34,7 @@ impl UpdateUsageMappingRequest {
 
 #[derive(Deserialize)]
 pub struct ListUsageMappingsQuery {
-    pub provider_id: Option<String>,
+    pub protocol_code: Option<String>,
     pub alias_id: Option<String>,
     pub item_code: Option<String>,
     pub page: Option<String>,
@@ -53,20 +53,18 @@ pub struct UsageMappingListResponse {
 #[serde(deny_unknown_fields)]
 pub struct ApplyTemplateRequest {
     #[serde(default)]
-    pub provider_id: Option<Uuid>,
+    pub protocol_code: Option<String>,
     #[serde(default)]
     pub alias_id: Option<Uuid>,
-    #[serde(default)]
-    pub provider_code: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct ApplyTemplateResponse {
     pub applied: usize,
-    pub provider_code: String,
+    pub protocol_code: String,
 }
 
 #[derive(Serialize)]
 pub struct TemplatesResponse {
-    pub templates: Vec<ProviderTemplate>,
+    pub protocols: Vec<ProtocolTemplate>,
 }

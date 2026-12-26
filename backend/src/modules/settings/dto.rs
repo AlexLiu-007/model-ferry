@@ -14,6 +14,7 @@ pub const KEY_FX_STALE_SECONDS: &str = "fx_stale_seconds";
 pub const KEY_FX_MANUAL_RATES: &str = "fx_manual_rates";
 
 pub const DEFAULT_PLATFORM_NAME: &str = "模渡";
+pub const DEFAULT_FX_PROVIDER_URL: &str = "https://open.er-api.com/v6/latest/USD";
 pub const MAX_PLATFORM_NAME_CHARS: usize = 64;
 pub const MAX_URL_CHARS: usize = 255;
 pub const MIN_FX_REFRESH_SECONDS: i64 = 60;
@@ -79,7 +80,7 @@ pub const DEFINITIONS: [SettingDefinition; 8] = [
         key: KEY_FX_PROVIDER_URL,
         kind: SettingKind::Text,
         default_value: default_fx_provider_url,
-        description: "实时汇率源 URL，空或 http(s) 地址，最长 255 个字符",
+        description: "实时汇率源 URL，空或 http(s) 地址，最长 255 个字符；默认 https://open.er-api.com/v6/latest/USD（免费 USD 基准 rates JSON）",
     },
     SettingDefinition {
         key: KEY_FX_REFRESH_SECONDS,
@@ -114,7 +115,7 @@ fn default_fx_markup() -> Value {
 }
 
 fn default_fx_provider_url() -> Value {
-    Value::String(String::new())
+    Value::String(DEFAULT_FX_PROVIDER_URL.to_owned())
 }
 
 fn default_fx_refresh_seconds() -> Value {
@@ -379,7 +380,9 @@ mod tests {
         );
         assert_eq!(
             default_value(KEY_FX_PROVIDER_URL),
-            Some(Value::String(String::new()))
+            Some(Value::String(
+                "https://open.er-api.com/v6/latest/USD".to_owned()
+            ))
         );
         assert_eq!(default_value(KEY_FX_REFRESH_SECONDS), Some(json!(600)));
         assert_eq!(default_value(KEY_FX_STALE_SECONDS), Some(json!(3600)));
@@ -526,6 +529,10 @@ mod tests {
         assert_eq!(
             response.items[3].value,
             json!({"default_bp": 200, "by_currency": {}})
+        );
+        assert_eq!(
+            response.items[4].value,
+            json!("https://open.er-api.com/v6/latest/USD")
         );
         assert_eq!(response.items[5].value, json!(600));
         assert_eq!(response.items[6].value, json!(3600));

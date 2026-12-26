@@ -3,6 +3,7 @@ use crate::modules::channels::keys::ChannelKeySummary;
 use crate::modules::channels::repository::ChannelSummary;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
 
 fn deserialize_optional_field<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
@@ -18,6 +19,8 @@ where
 pub struct CreateChannelRequest {
     pub name: String,
     pub base_url: String,
+    #[serde(default)]
+    pub protocol_base_urls: Option<Value>,
     #[serde(default)]
     pub weight: Option<i64>,
     #[serde(default)]
@@ -38,6 +41,8 @@ pub struct UpdateChannelRequest {
     #[serde(default)]
     pub base_url: Option<String>,
     #[serde(default)]
+    pub protocol_base_urls: Option<Value>,
+    #[serde(default)]
     pub weight: Option<i64>,
     #[serde(default)]
     pub status: Option<String>,
@@ -51,6 +56,7 @@ impl UpdateChannelRequest {
     pub fn has_fields(&self) -> bool {
         self.name.is_some()
             || self.base_url.is_some()
+            || self.protocol_base_urls.is_some()
             || self.weight.is_some()
             || self.status.is_some()
             || self.remark.is_some()

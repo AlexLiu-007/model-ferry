@@ -16,6 +16,7 @@ pub struct RouteTargetSummary {
     pub weight: i32,
     pub transform: String,
     pub capabilities: Vec<String>,
+    pub protocols: Vec<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -28,6 +29,7 @@ pub struct NewRouteTarget<'a> {
     pub weight: i32,
     pub transform: &'a str,
     pub capabilities: &'a [String],
+    pub protocols: &'a [String],
 }
 
 pub struct RouteTargetUpdate<'a> {
@@ -37,11 +39,13 @@ pub struct RouteTargetUpdate<'a> {
     pub weight: Option<i32>,
     pub transform: Option<&'a str>,
     pub capabilities: Option<&'a [String]>,
+    pub protocols: Option<&'a [String]>,
 }
 
 const SUMMARY_COLUMNS: &str = "rt.id, rt.alias_id, rt.channel_id, c.name AS channel_name, \
      COALESCE(p.code, '') AS provider_code, c.status AS channel_status, rt.upstream_model, \
-     rt.priority, rt.weight, rt.transform, rt.capabilities, rt.created_at, rt.updated_at";
+     rt.priority, rt.weight, rt.transform, rt.capabilities, rt.protocols, \
+     rt.created_at, rt.updated_at";
 
 const SUMMARY_JOINS: &str = "FROM route_targets rt \
      JOIN channels c ON c.id = rt.channel_id \
@@ -134,8 +138,8 @@ pub async fn insert_route_target(
 ) -> Result<Uuid, sqlx::Error> {
     sqlx::query_scalar(
         "INSERT INTO route_targets \
-         (alias_id, channel_id, upstream_model, priority, weight, transform, capabilities) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+         (alias_id, channel_id, upstream_model, priority, weight, transform, capabilities, protocols) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
     )
     .bind(target.alias_id)
     .bind(target.channel_id)
@@ -144,6 +148,7 @@ pub async fn insert_route_target(
     .bind(target.weight)
     .bind(target.transform)
     .bind(target.capabilities)
+    .bind(target.protocols)
     .fetch_one(connection)
     .await
 }
@@ -155,6 +160,7 @@ pub async fn update_route_target(
     update: &RouteTargetUpdate<'_>,
 ) -> Result<(), sqlx::Error> {
     let capabilities = update.capabilities.map(<[String]>::to_vec);
+    let protocols = update.protocols.map(<[String]>::to_vec);
     sqlx::query(
         "UPDATE route_targets SET \
             channel_id = COALESCE($3, channel_id), \
@@ -163,6 +169,7 @@ pub async fn update_route_target(
             weight = COALESCE($6, weight), \
             transform = COALESCE($7, transform), \
             capabilities = COALESCE($8, capabilities), \
+            protocols = COALESCE($9, protocols), \
             updated_at = now() \
          WHERE alias_id = $1 AND id = $2",
     )
@@ -174,6 +181,7 @@ pub async fn update_route_target(
     .bind(update.weight)
     .bind(update.transform)
     .bind(capabilities)
+    .bind(protocols)
     .execute(connection)
     .await?;
     Ok(())

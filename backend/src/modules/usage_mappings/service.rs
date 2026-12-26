@@ -1,5 +1,6 @@
 use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
 use crate::modules::common::DomainError;
+use crate::modules::protocols::protocol_is_valid;
 use crate::modules::usage_mappings::dto::{
     ApplyTemplateRequest, ApplyTemplateResponse, ListUsageMappingsQuery, TemplatesResponse,
     UpdateUsageMappingRequest, UpsertUsageMappingRequest, UsageMappingListResponse,
@@ -15,6 +16,11 @@ use uuid::Uuid;
 
 const DEFAULT_STATUS: &str = "active";
 
+fn normalize_protocol_code(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    (!trimmed.is_empty() && protocol_is_valid(trimmed)).then_some(trimmed)
+}
+
 pub struct UsageMappingsService {
     pool: PgPool,
 }
@@ -29,7 +35,6 @@ impl UsageMappingsService {
     pub async fn list(
         &self,
         query: ListUsageMappingsQuery,
-        provider_id: Option<Uuid>,
         alias_id: Option<Uuid>,
         page: i64,
         page_size: i64,
@@ -40,6 +45,16 @@ impl UsageMappingsService {
         let offset = (page - 1)
             .checked_mul(page_size)
             .ok_or(DomainError::InvalidRequest)?;
+        let protocol_code = query
+            .protocol_code
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        if let Some(code) = protocol_code {
+            if normalize_protocol_code(code).is_none() {
+                return Err(DomainError::InvalidRequest);
+            }
+        }
         let item_code = query
             .item_code
             .map(|value| value.trim().to_owned())
@@ -47,7 +62,7 @@ impl UsageMappingsService {
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
         let total = repository::count_mappings(
             &mut transaction,
-            provider_id,
+            protocol_code,
             alias_id,
             item_code.as_deref(),
         )
@@ -55,7 +70,7 @@ impl UsageMappingsService {
         .map_err(DomainError::internal)?;
         let items = repository::list_mappings(
             &mut transaction,
-            provider_id,
+            protocol_code,
             alias_id,
             item_code.as_deref(),
             page_size,
@@ -87,7 +102,15 @@ impl UsageMappingsService {
         request_id: &str,
         client_ip: Option<IpAddr>,
     ) -> Result<(UsageMappingSummary, bool), DomainError> {
-        if request.provider_id.is_some() == request.alias_id.is_some() {
+        let protocol_code = match request.protocol_code.as_deref() {
+            Some(raw) => Some(
+                normalize_protocol_code(raw)
+                    .ok_or(DomainError::InvalidRequest)?
+                    .to_owned(),
+            ),
+            None => None,
+        };
+        if protocol_code.is_some() == request.alias_id.is_some() {
             return Err(DomainError::InvalidRequest);
         }
         let status = request
@@ -105,14 +128,6 @@ impl UsageMappingsService {
         {
             return Err(DomainError::InvalidRequest);
         }
-        if let Some(provider_id) = request.provider_id {
-            if !repository::provider_exists(&mut transaction, provider_id)
-                .await
-                .map_err(DomainError::internal)?
-            {
-                return Err(DomainError::InvalidRequest);
-            }
-        }
         if let Some(alias_id) = request.alias_id {
             if !repository::alias_exists(&mut transaction, alias_id)
                 .await
@@ -123,7 +138,7 @@ impl UsageMappingsService {
         }
         let existing_id = repository::find_existing_scope_id(
             &mut transaction,
-            request.provider_id,
+            protocol_code.as_deref(),
             request.alias_id,
             &request.item_code,
         )
@@ -131,7 +146,7 @@ impl UsageMappingsService {
         .map_err(DomainError::internal)?;
         let mapping_id = repository::upsert_mapping(
             &mut transaction,
-            request.provider_id,
+            protocol_code.as_deref(),
             request.alias_id,
             &request.item_code,
             &request.config,
@@ -144,8 +159,8 @@ impl UsageMappingsService {
             .await
             .map_err(DomainError::internal)?
             .ok_or(DomainError::NotFound)?;
-        let scope = if request.provider_id.is_some() {
-            "provider"
+        let scope = if protocol_code.is_some() {
+            "protocol"
         } else {
             "alias"
         };
@@ -157,7 +172,7 @@ impl UsageMappingsService {
             target_id: Some(saved.id.to_string()),
             detail: json!({
                 "scope": scope,
-                "provider_id": saved.provider_id,
+                "protocol_code": &saved.protocol_code,
                 "alias_id": saved.alias_id,
                 "item_code": &saved.item_code,
                 "status": &saved.status,
@@ -228,7 +243,7 @@ impl UsageMappingsService {
             target_type: "usage_mapping",
             target_id: Some(updated.id.to_string()),
             detail: json!({
-                "provider_id": updated.provider_id,
+                "protocol_code": &updated.protocol_code,
                 "alias_id": updated.alias_id,
                 "item_code": &updated.item_code,
                 "status": &updated.status,
@@ -272,7 +287,7 @@ impl UsageMappingsService {
             target_type: "usage_mapping",
             target_id: Some(current.id.to_string()),
             detail: json!({
-                "provider_id": current.provider_id,
+                "protocol_code": &current.protocol_code,
                 "alias_id": current.alias_id,
                 "item_code": &current.item_code,
             }),
@@ -288,7 +303,7 @@ impl UsageMappingsService {
 
     pub fn templates(&self) -> TemplatesResponse {
         TemplatesResponse {
-            templates: templates::builtin_templates(),
+            protocols: templates::builtin_templates(),
         }
     }
 
@@ -299,53 +314,27 @@ impl UsageMappingsService {
         request_id: &str,
         client_ip: Option<IpAddr>,
     ) -> Result<ApplyTemplateResponse, DomainError> {
-        if request.provider_id.is_some() == request.alias_id.is_some() {
-            return Err(DomainError::InvalidRequest);
-        }
+        let protocol_code = match request.protocol_code.as_deref() {
+            Some(raw) => normalize_protocol_code(raw).ok_or(DomainError::InvalidRequest)?,
+            None => return Err(DomainError::InvalidRequest),
+        };
+        let template =
+            templates::find_template(protocol_code).ok_or(DomainError::InvalidRequest)?;
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
-        let template = if let Some(provider_id) = request.provider_id {
-            if !repository::provider_exists(&mut transaction, provider_id)
-                .await
-                .map_err(DomainError::internal)?
-            {
-                return Err(DomainError::InvalidRequest);
-            }
-            let provider_code = match request
-                .provider_code
-                .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-            {
-                Some(code) => code.to_owned(),
-                None => repository::provider_code(&mut transaction, provider_id)
-                    .await
-                    .map_err(DomainError::internal)?
-                    .ok_or(DomainError::InvalidRequest)?,
-            };
-            templates::find_template(&provider_code).ok_or(DomainError::InvalidRequest)?
-        } else {
-            let Some(alias_id) = request.alias_id else {
-                return Err(DomainError::InvalidRequest);
-            };
+        if let Some(alias_id) = request.alias_id {
             if !repository::alias_exists(&mut transaction, alias_id)
                 .await
                 .map_err(DomainError::internal)?
             {
                 return Err(DomainError::InvalidRequest);
             }
-            let provider_code = request
-                .provider_code
-                .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .ok_or(DomainError::InvalidRequest)?;
-            templates::find_template(provider_code).ok_or(DomainError::InvalidRequest)?
-        };
+        }
+        let scope_protocol = request.alias_id.is_none().then_some(protocol_code);
         let mut applied = 0usize;
         for template_item in &template.items {
             repository::upsert_mapping(
                 &mut transaction,
-                request.provider_id,
+                scope_protocol,
                 request.alias_id,
                 template_item.item_code,
                 &template_item.config,
@@ -361,16 +350,9 @@ impl UsageMappingsService {
             actor_id: Some(actor_id),
             action: "usage_mapping.apply_template",
             target_type: "usage_mapping",
-            target_id: Some(
-                request
-                    .provider_id
-                    .or(request.alias_id)
-                    .map(|id| id.to_string())
-                    .unwrap_or_default(),
-            ),
+            target_id: request.alias_id.map(|id| id.to_string()),
             detail: json!({
-                "provider_code": template.provider_code,
-                "provider_id": request.provider_id,
+                "protocol_code": template.protocol_code,
                 "alias_id": request.alias_id,
                 "applied": applied,
             }),
@@ -383,7 +365,7 @@ impl UsageMappingsService {
         transaction.commit().await.map_err(DomainError::internal)?;
         Ok(ApplyTemplateResponse {
             applied,
-            provider_code: template.provider_code.to_owned(),
+            protocol_code: template.protocol_code.to_owned(),
         })
     }
 }

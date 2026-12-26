@@ -1,3 +1,4 @@
+use crate::modules::protocols::protocol_label;
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -8,9 +9,9 @@ pub struct TemplateItem {
 }
 
 #[derive(Clone, Debug, Serialize)]
-pub struct ProviderTemplate {
-    pub provider_code: &'static str,
-    pub provider_name: &'static str,
+pub struct ProtocolTemplate {
+    pub protocol_code: &'static str,
+    pub label: &'static str,
     pub items: Vec<TemplateItem>,
 }
 
@@ -38,12 +39,28 @@ fn array_source(sign: i64, array: Value) -> Value {
     json!({ "sign": sign, "array": array })
 }
 
-pub fn builtin_templates() -> Vec<ProviderTemplate> {
+fn modality_array(path: &str, modality: &str) -> Value {
+    json!({
+        "path": path,
+        "where": {"modality": modality},
+        "value_field": "tokenCount",
+        "agg": "sum"
+    })
+}
+
+fn template(protocol_code: &'static str, items: Vec<TemplateItem>) -> ProtocolTemplate {
+    ProtocolTemplate {
+        protocol_code,
+        label: protocol_label(protocol_code),
+        items,
+    }
+}
+
+pub fn builtin_templates() -> Vec<ProtocolTemplate> {
     vec![
-        ProviderTemplate {
-            provider_code: "openai",
-            provider_name: "OpenAI",
-            items: vec![
+        template(
+            "openai_chat",
+            vec![
                 item(
                     "text_input",
                     linear(vec![
@@ -95,11 +112,125 @@ pub fn builtin_templates() -> Vec<ProviderTemplate> {
                     path("usage.completion_tokens_details.audio_tokens"),
                 ),
             ],
-        },
-        ProviderTemplate {
-            provider_code: "anthropic",
-            provider_name: "Anthropic",
-            items: vec![
+        ),
+        template(
+            "openai_responses",
+            vec![
+                item(
+                    "text_input",
+                    linear(vec![
+                        source(1, &["usage.input_tokens"]),
+                        source(-1, &["usage.input_tokens_details.cached_tokens"]),
+                        source(-1, &["usage.cache_write_tokens"]),
+                    ]),
+                ),
+                item(
+                    "cache_read",
+                    path("usage.input_tokens_details.cached_tokens"),
+                ),
+                item(
+                    "cache_write_m",
+                    linear(vec![source(
+                        1,
+                        &[
+                            "usage.cache_write_tokens_details.ttl_30m_tokens",
+                            "usage.cache_write_tokens",
+                        ],
+                    )]),
+                ),
+                item(
+                    "cache_write_h",
+                    path("usage.cache_write_tokens_details.ttl_12h_tokens"),
+                ),
+                item(
+                    "text_output",
+                    linear(vec![
+                        source(1, &["usage.output_tokens"]),
+                        source(-1, &["usage.output_tokens_details.reasoning_tokens"]),
+                    ]),
+                ),
+                item(
+                    "reasoning_output",
+                    path("usage.output_tokens_details.reasoning_tokens"),
+                ),
+            ],
+        ),
+        template(
+            "openai_realtime",
+            vec![
+                item(
+                    "text_input",
+                    linear(vec![
+                        source(1, &["usage.input_token_details.text_tokens"]),
+                        source(
+                            -1,
+                            &["usage.input_token_details.cached_tokens_details.text"],
+                        ),
+                    ]),
+                ),
+                item(
+                    "audio_input_tokens",
+                    linear(vec![
+                        source(1, &["usage.input_token_details.audio_tokens"]),
+                        source(
+                            -1,
+                            &["usage.input_token_details.cached_tokens_details.audio"],
+                        ),
+                    ]),
+                ),
+                item(
+                    "image_input_tokens",
+                    linear(vec![
+                        source(1, &["usage.input_token_details.image_tokens"]),
+                        source(
+                            -1,
+                            &["usage.input_token_details.cached_tokens_details.image"],
+                        ),
+                    ]),
+                ),
+                item(
+                    "cache_read",
+                    path("usage.input_token_details.cached_tokens"),
+                ),
+                item(
+                    "text_output",
+                    path("usage.output_token_details.text_tokens"),
+                ),
+                item(
+                    "audio_output_tokens",
+                    path("usage.output_token_details.audio_tokens"),
+                ),
+            ],
+        ),
+        template(
+            "openai_images",
+            vec![
+                item("text_input", path("usage.input_tokens_details.text_tokens")),
+                item(
+                    "image_input_tokens",
+                    path("usage.input_tokens_details.image_tokens"),
+                ),
+                item("image_output_tokens", path("usage.output_tokens")),
+            ],
+        ),
+        template(
+            "openai_audio",
+            vec![
+                item(
+                    "text_input",
+                    linear(vec![source(1, &["usage.input_token_details.text_tokens"])]),
+                ),
+                item(
+                    "audio_input_tokens",
+                    path("usage.input_token_details.audio_tokens"),
+                ),
+                item("audio_input_seconds", path("usage.seconds")),
+                item("text_output", path("usage.output_tokens")),
+            ],
+        ),
+        template(
+            "anthropic_messages",
+            vec![
                 item("text_input", path("usage.input_tokens")),
                 item(
                     "text_output",
@@ -132,61 +263,36 @@ pub fn builtin_templates() -> Vec<ProviderTemplate> {
                     path("usage.server_tool_use.web_search_requests"),
                 ),
             ],
-        },
-        ProviderTemplate {
-            provider_code: "gemini",
-            provider_name: "Gemini",
-            items: vec![
+        ),
+        template(
+            "gemini_generate_content",
+            vec![
                 item(
                     "text_input",
                     linear(vec![
-                        array_source(
-                            1,
-                            json!({"path": "usage.promptTokensDetails", "where": {"modality": "TEXT"}, "value_field": "tokenCount", "agg": "sum"}),
-                        ),
-                        array_source(
-                            -1,
-                            json!({"path": "usage.cacheTokensDetails", "where": {"modality": "TEXT"}, "value_field": "tokenCount", "agg": "sum"}),
-                        ),
+                        array_source(1, modality_array("usage.promptTokensDetails", "TEXT")),
+                        array_source(-1, modality_array("usage.cacheTokensDetails", "TEXT")),
                     ]),
                 ),
                 item(
                     "image_input_tokens",
                     linear(vec![
-                        array_source(
-                            1,
-                            json!({"path": "usage.promptTokensDetails", "where": {"modality": "IMAGE"}, "value_field": "tokenCount", "agg": "sum"}),
-                        ),
-                        array_source(
-                            -1,
-                            json!({"path": "usage.cacheTokensDetails", "where": {"modality": "IMAGE"}, "value_field": "tokenCount", "agg": "sum"}),
-                        ),
+                        array_source(1, modality_array("usage.promptTokensDetails", "IMAGE")),
+                        array_source(-1, modality_array("usage.cacheTokensDetails", "IMAGE")),
                     ]),
                 ),
                 item(
                     "audio_input_tokens",
                     linear(vec![
-                        array_source(
-                            1,
-                            json!({"path": "usage.promptTokensDetails", "where": {"modality": "AUDIO"}, "value_field": "tokenCount", "agg": "sum"}),
-                        ),
-                        array_source(
-                            -1,
-                            json!({"path": "usage.cacheTokensDetails", "where": {"modality": "AUDIO"}, "value_field": "tokenCount", "agg": "sum"}),
-                        ),
+                        array_source(1, modality_array("usage.promptTokensDetails", "AUDIO")),
+                        array_source(-1, modality_array("usage.cacheTokensDetails", "AUDIO")),
                     ]),
                 ),
                 item(
                     "video_input_tokens",
                     linear(vec![
-                        array_source(
-                            1,
-                            json!({"path": "usage.promptTokensDetails", "where": {"modality": "VIDEO"}, "value_field": "tokenCount", "agg": "sum"}),
-                        ),
-                        array_source(
-                            -1,
-                            json!({"path": "usage.cacheTokensDetails", "where": {"modality": "VIDEO"}, "value_field": "tokenCount", "agg": "sum"}),
-                        ),
+                        array_source(1, modality_array("usage.promptTokensDetails", "VIDEO")),
+                        array_source(-1, modality_array("usage.cacheTokensDetails", "VIDEO")),
                     ]),
                 ),
                 item(
@@ -200,23 +306,22 @@ pub fn builtin_templates() -> Vec<ProviderTemplate> {
                     "text_output",
                     linear(vec![array_source(
                         1,
-                        json!({"path": "usage.candidatesTokensDetails", "where": {"modality": "TEXT"}, "value_field": "tokenCount", "agg": "sum"}),
+                        modality_array("usage.candidatesTokensDetails", "TEXT"),
                     )]),
                 ),
                 item(
                     "image_output_tokens",
                     linear(vec![array_source(
                         1,
-                        json!({"path": "usage.candidatesTokensDetails", "where": {"modality": "IMAGE"}, "value_field": "tokenCount", "agg": "sum"}),
+                        modality_array("usage.candidatesTokensDetails", "IMAGE"),
                     )]),
                 ),
                 item("reasoning_output", path("usage.thoughtsTokenCount")),
             ],
-        },
-        ProviderTemplate {
-            provider_code: "bedrock",
-            provider_name: "Bedrock Converse",
-            items: vec![
+        ),
+        template(
+            "bedrock_converse",
+            vec![
                 item(
                     "text_input",
                     linear(vec![
@@ -245,11 +350,10 @@ pub fn builtin_templates() -> Vec<ProviderTemplate> {
                     )]),
                 ),
             ],
-        },
-        ProviderTemplate {
-            provider_code: "deepseek",
-            provider_name: "DeepSeek",
-            items: vec![
+        ),
+        template(
+            "deepseek_chat",
+            vec![
                 item(
                     "cache_read",
                     linear(vec![source(
@@ -279,11 +383,10 @@ pub fn builtin_templates() -> Vec<ProviderTemplate> {
                     path("usage.completion_tokens_details.reasoning_tokens"),
                 ),
             ],
-        },
-        ProviderTemplate {
-            provider_code: "moonshot",
-            provider_name: "Moonshot / Kimi",
-            items: vec![
+        ),
+        template(
+            "moonshot_chat",
+            vec![
                 item(
                     "text_input",
                     linear(vec![
@@ -302,11 +405,42 @@ pub fn builtin_templates() -> Vec<ProviderTemplate> {
                 ),
                 item("text_output", path("usage.completion_tokens")),
             ],
-        },
-        ProviderTemplate {
-            provider_code: "qwen",
-            provider_name: "Qwen / DashScope",
-            items: vec![
+        ),
+        template(
+            "moonshot_messages",
+            vec![
+                item("text_input", path("usage.input_tokens")),
+                item(
+                    "text_output",
+                    linear(vec![
+                        source(1, &["usage.output_tokens"]),
+                        source(-1, &["usage.output_tokens_details.thinking_tokens"]),
+                    ]),
+                ),
+                item(
+                    "reasoning_output",
+                    path("usage.output_tokens_details.thinking_tokens"),
+                ),
+                item("cache_read", path("usage.cache_read_input_tokens")),
+                item(
+                    "cache_write_m",
+                    linear(vec![source(
+                        1,
+                        &[
+                            "usage.cache_creation.ephemeral_5m_input_tokens",
+                            "usage.cache_creation_input_tokens",
+                        ],
+                    )]),
+                ),
+                item(
+                    "cache_write_h",
+                    path("usage.cache_creation.ephemeral_1h_input_tokens"),
+                ),
+            ],
+        ),
+        template(
+            "dashscope_chat",
+            vec![
                 item("text_input", path("usage.input_tokens_details.text_tokens")),
                 item(
                     "image_input_tokens",
@@ -329,11 +463,10 @@ pub fn builtin_templates() -> Vec<ProviderTemplate> {
                     path("usage.output_tokens_details.reasoning_tokens"),
                 ),
             ],
-        },
-        ProviderTemplate {
-            provider_code: "ark",
-            provider_name: "Ark / Volcengine",
-            items: vec![
+        ),
+        template(
+            "ark_chat",
+            vec![
                 item(
                     "text_input",
                     linear(vec![
@@ -353,11 +486,27 @@ pub fn builtin_templates() -> Vec<ProviderTemplate> {
                 item("image_output_count", path("usage.generated_images")),
                 item("image_input_count", path("usage.input_images")),
             ],
-        },
-        ProviderTemplate {
-            provider_code: "zhipu",
-            provider_name: "Zhipu",
-            items: vec![
+        ),
+        template(
+            "ark_images",
+            vec![
+                item("image_output_count", path("usage.generated_images")),
+                item("image_input_count", path("usage.input_images")),
+            ],
+        ),
+        template(
+            "ark_video",
+            vec![
+                item(
+                    "video_output_seconds",
+                    linear(vec![source(1, &["response.duration", "request.duration"])]),
+                ),
+                item("video_input_seconds", path("request.video_duration")),
+            ],
+        ),
+        template(
+            "zhipu_chat",
+            vec![
                 item(
                     "text_input",
                     linear(vec![
@@ -375,11 +524,10 @@ pub fn builtin_templates() -> Vec<ProviderTemplate> {
                     path("usage.completion_tokens_details.reasoning_tokens"),
                 ),
             ],
-        },
-        ProviderTemplate {
-            provider_code: "minimax",
-            provider_name: "MiniMax",
-            items: vec![
+        ),
+        template(
+            "minimax_chat",
+            vec![
                 item(
                     "text_input",
                     linear(vec![
@@ -393,11 +541,19 @@ pub fn builtin_templates() -> Vec<ProviderTemplate> {
                 ),
                 item("text_output", path("usage.completion_tokens")),
             ],
-        },
-        ProviderTemplate {
-            provider_code: "openrouter",
-            provider_name: "OpenRouter",
-            items: vec![
+        ),
+        template(
+            "minimax_messages",
+            vec![
+                item("text_input", path("usage.input_tokens")),
+                item("cache_read", path("usage.cache_read_input_tokens")),
+                item("cache_write_m", path("usage.cache_creation_input_tokens")),
+                item("text_output", path("usage.output_tokens")),
+            ],
+        ),
+        template(
+            "openrouter_chat",
+            vec![
                 item(
                     "text_input",
                     linear(vec![
@@ -415,11 +571,10 @@ pub fn builtin_templates() -> Vec<ProviderTemplate> {
                     path("usage.completion_tokens_details.reasoning_tokens"),
                 ),
             ],
-        },
-        ProviderTemplate {
-            provider_code: "xai",
-            provider_name: "xAI",
-            items: vec![
+        ),
+        template(
+            "xai_chat",
+            vec![
                 item(
                     "text_input",
                     linear(vec![
@@ -443,71 +598,61 @@ pub fn builtin_templates() -> Vec<ProviderTemplate> {
                     path("usage.completion_tokens_details.reasoning_tokens"),
                 ),
             ],
-        },
+        ),
     ]
 }
 
-/// 解析 provider_code 别名（大小写不敏感；kimi→moonshot、dashscope→qwen、volcengine→ark）。
-pub fn resolve_provider_code(raw: &str) -> Option<&'static str> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "openai" => Some("openai"),
-        "anthropic" => Some("anthropic"),
-        "gemini" => Some("gemini"),
-        "bedrock" => Some("bedrock"),
-        "deepseek" => Some("deepseek"),
-        "moonshot" | "kimi" => Some("moonshot"),
-        "qwen" | "dashscope" => Some("qwen"),
-        "ark" | "volcengine" => Some("ark"),
-        "zhipu" => Some("zhipu"),
-        "minimax" => Some("minimax"),
-        "openrouter" => Some("openrouter"),
-        "xai" => Some("xai"),
-        _ => None,
-    }
-}
-
-pub fn find_template(provider_code: &str) -> Option<ProviderTemplate> {
-    let canonical = resolve_provider_code(provider_code)?;
+pub fn find_template(protocol_code: &str) -> Option<ProtocolTemplate> {
     builtin_templates()
         .into_iter()
-        .find(|template| template.provider_code == canonical)
+        .find(|template| template.protocol_code == protocol_code)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modules::protocols::{protocol_is_valid, PROTOCOL_CODES};
     use crate::modules::usage_mappings::validation::config_is_valid;
+    use std::collections::HashSet;
 
     #[test]
-    fn every_template_item_passes_config_validation_and_codes_resolve() {
-        use std::collections::HashSet;
-
+    fn every_protocol_has_template_with_valid_configs() {
         let templates = builtin_templates();
-        let mut codes = Vec::new();
+        assert_eq!(templates.len(), PROTOCOL_CODES.len());
+        let mut seen_protocols = HashSet::new();
         for template in &templates {
-            codes.push(template.provider_code);
+            assert!(
+                protocol_is_valid(template.protocol_code),
+                "unknown protocol {}",
+                template.protocol_code
+            );
+            assert!(
+                seen_protocols.insert(template.protocol_code),
+                "duplicate protocol {}",
+                template.protocol_code
+            );
+            assert!(!template.label.is_empty());
             assert!(!template.items.is_empty());
-            let mut seen = HashSet::new();
+            let mut seen_items = HashSet::new();
             for item in &template.items {
                 assert!(
                     config_is_valid(&item.config),
                     "invalid template config {}/{}: {}",
-                    template.provider_code,
+                    template.protocol_code,
                     item.item_code,
                     item.config
                 );
                 assert!(
-                    seen.insert(item.item_code),
+                    seen_items.insert(item.item_code),
                     "duplicate item in {}",
-                    template.provider_code
+                    template.protocol_code
                 );
             }
         }
-        assert_eq!(codes.len(), 12);
-        assert_eq!(resolve_provider_code("Kimi"), Some("moonshot"));
-        assert_eq!(resolve_provider_code("dashscope"), Some("qwen"));
-        assert_eq!(resolve_provider_code("VolcEngine"), Some("ark"));
-        assert!(find_template("kimi").is_some());
+        for code in PROTOCOL_CODES {
+            assert!(seen_protocols.contains(code), "missing template {code}");
+            assert!(find_template(code).is_some());
+        }
         assert!(find_template("unknown").is_none());
     }
 }

@@ -239,13 +239,7 @@ async fn req035_services_crud_validation_audit_and_units() {
     assert_eq!(audit_count(&pool, "billing_item.create").await, 1);
     assert_eq!(audit_count(&pool, "billing_item.update").await, 1);
 
-    // ---------- providers / aliases for mappings & prices ----------
-    let provider_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO providers (code, name) VALUES ('openai', 'OpenAI') RETURNING id",
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("provider");
+    // ---------- aliases for mappings & prices ----------
     let alias_id: Uuid =
         sqlx::query_scalar("INSERT INTO model_aliases (name) VALUES ('gpt-4o') RETURNING id")
             .fetch_one(&pool)
@@ -255,19 +249,25 @@ async fn req035_services_crud_validation_audit_and_units() {
     // ---------- usage_mappings ----------
     let mappings = UsageMappingsService::new(&state);
     let templates = mappings.templates();
-    assert_eq!(templates.templates.len(), 12);
+    assert_eq!(templates.protocols.len(), 20);
     let openai_template = templates
-        .templates
+        .protocols
         .iter()
-        .find(|template| template.provider_code == "openai")
-        .expect("openai template");
+        .find(|template| template.protocol_code == "openai_chat")
+        .expect("openai_chat template");
     assert_eq!(openai_template.items.len(), 8);
+    assert_eq!(openai_template.label, "OpenAI Chat");
+    assert!(templates
+        .protocols
+        .iter()
+        .any(|template| template.protocol_code == "openai_responses"));
 
+    // 协议模板行已由迁移 0031 种子：upsert 已存在项返回新建=false 并更新配置。
     let (mapping, is_new) = mappings
         .upsert(
             admin_id,
             UpsertUsageMappingRequest {
-                provider_id: Some(provider_id),
+                protocol_code: Some("openai_chat".into()),
                 alias_id: None,
                 item_code: "text_input".into(),
                 config: json!({"sources": [{"paths": ["usage.prompt_tokens"], "sign": 1}]}),
@@ -278,13 +278,16 @@ async fn req035_services_crud_validation_audit_and_units() {
         )
         .await
         .expect("upsert mapping");
-    assert!(is_new);
-    assert_eq!(mapping.provider_code.as_deref(), Some("openai"));
+    assert!(!is_new);
+    assert_eq!(mapping.protocol_code.as_deref(), Some("openai_chat"));
+    assert!(mapping.alias_id.is_none());
+    assert!(mapping.alias_name.is_none());
+
     let (mapping2, is_new2) = mappings
         .upsert(
             admin_id,
             UpsertUsageMappingRequest {
-                provider_id: Some(provider_id),
+                protocol_code: Some("openai_chat".into()),
                 alias_id: None,
                 item_code: "text_input".into(),
                 config: json!("usage.prompt_tokens"),
@@ -299,12 +302,56 @@ async fn req035_services_crud_validation_audit_and_units() {
     assert_eq!(mapping2.id, mapping.id);
     assert_eq!(mapping2.status, "disabled");
 
+    // 协议模板新增非种子计量项：created。
+    let (extra_protocol_row, is_new_protocol_item) = mappings
+        .upsert(
+            admin_id,
+            UpsertUsageMappingRequest {
+                protocol_code: Some("openai_chat".into()),
+                alias_id: None,
+                item_code: "request".into(),
+                config: json!({"constant": 1}),
+                status: None,
+            },
+            "req-um-2b",
+            ip(),
+        )
+        .await
+        .expect("upsert extra protocol item");
+    assert!(is_new_protocol_item);
+    assert_eq!(
+        extra_protocol_row.protocol_code.as_deref(),
+        Some("openai_chat")
+    );
+
+    // alias 覆盖。
+    let (alias_mapping, alias_is_new) = mappings
+        .upsert(
+            admin_id,
+            UpsertUsageMappingRequest {
+                protocol_code: None,
+                alias_id: Some(alias_id),
+                item_code: "text_input".into(),
+                config: json!("usage.prompt_tokens"),
+                status: None,
+            },
+            "req-um-2c",
+            ip(),
+        )
+        .await
+        .expect("upsert alias mapping");
+    assert!(alias_is_new);
+    assert!(alias_mapping.protocol_code.is_none());
+    assert_eq!(alias_mapping.alias_id, Some(alias_id));
+    assert_eq!(alias_mapping.alias_name.as_deref(), Some("gpt-4o"));
+
+    // 作用域与协议校验。
     assert!(matches!(
         mappings
             .upsert(
                 admin_id,
                 UpsertUsageMappingRequest {
-                    provider_id: Some(provider_id),
+                    protocol_code: Some("openai_chat".into()),
                     alias_id: Some(alias_id),
                     item_code: "text_input".into(),
                     config: json!("usage.prompt_tokens"),
@@ -321,7 +368,41 @@ async fn req035_services_crud_validation_audit_and_units() {
             .upsert(
                 admin_id,
                 UpsertUsageMappingRequest {
-                    provider_id: Some(provider_id),
+                    protocol_code: None,
+                    alias_id: None,
+                    item_code: "text_input".into(),
+                    config: json!("usage.prompt_tokens"),
+                    status: None,
+                },
+                "req-um-3b",
+                ip(),
+            )
+            .await,
+        Err(DomainError::InvalidRequest)
+    ));
+    assert!(matches!(
+        mappings
+            .upsert(
+                admin_id,
+                UpsertUsageMappingRequest {
+                    protocol_code: Some("unknown_protocol".into()),
+                    alias_id: None,
+                    item_code: "text_input".into(),
+                    config: json!("usage.prompt_tokens"),
+                    status: None,
+                },
+                "req-um-3c",
+                ip(),
+            )
+            .await,
+        Err(DomainError::InvalidRequest)
+    ));
+    assert!(matches!(
+        mappings
+            .upsert(
+                admin_id,
+                UpsertUsageMappingRequest {
+                    protocol_code: Some("openai_chat".into()),
                     alias_id: None,
                     item_code: "no_such_item".into(),
                     config: json!("usage.prompt_tokens"),
@@ -338,7 +419,7 @@ async fn req035_services_crud_validation_audit_and_units() {
             .upsert(
                 admin_id,
                 UpsertUsageMappingRequest {
-                    provider_id: Some(provider_id),
+                    protocol_code: Some("openai_chat".into()),
                     alias_id: None,
                     item_code: "text_output".into(),
                     config: json!({"sources": []}),
@@ -350,14 +431,31 @@ async fn req035_services_crud_validation_audit_and_units() {
             .await,
         Err(DomainError::InvalidRequest)
     ));
+    assert!(matches!(
+        mappings
+            .upsert(
+                admin_id,
+                UpsertUsageMappingRequest {
+                    protocol_code: None,
+                    alias_id: Some(Uuid::new_v4()),
+                    item_code: "text_input".into(),
+                    config: json!("usage.prompt_tokens"),
+                    status: None,
+                },
+                "req-um-5b",
+                ip(),
+            )
+            .await,
+        Err(DomainError::InvalidRequest)
+    ));
 
+    // 按协议应用内置模板（幂等）。
     let applied = mappings
         .apply_template(
             admin_id,
             ApplyTemplateRequest {
-                provider_id: Some(provider_id),
+                protocol_code: Some("openai_chat".into()),
                 alias_id: None,
-                provider_code: Some("openai".into()),
             },
             "req-um-6",
             ip(),
@@ -365,62 +463,73 @@ async fn req035_services_crud_validation_audit_and_units() {
         .await
         .expect("apply template");
     assert_eq!(applied.applied, 8);
+    assert_eq!(applied.protocol_code, "openai_chat");
     let applied_again = mappings
         .apply_template(
             admin_id,
             ApplyTemplateRequest {
-                provider_id: Some(provider_id),
+                protocol_code: Some("openai_chat".into()),
                 alias_id: None,
-                provider_code: Some("kimi".into()),
+            },
+            "req-um-6b",
+            ip(),
+        )
+        .await
+        .expect("re-apply protocol template");
+    assert_eq!(applied_again.applied, 8);
+    assert_eq!(applied_again.protocol_code, "openai_chat");
+
+    // 从协议模板生成 alias 覆盖（幂等）。
+    let applied_alias = mappings
+        .apply_template(
+            admin_id,
+            ApplyTemplateRequest {
+                protocol_code: Some("deepseek_chat".into()),
+                alias_id: Some(alias_id),
             },
             "req-um-7",
             ip(),
         )
         .await
         .expect("apply alias template");
-    assert_eq!(applied_again.provider_code, "moonshot");
-    assert_eq!(applied_again.applied, 4);
+    assert_eq!(applied_alias.applied, 4);
+    assert_eq!(applied_alias.protocol_code, "deepseek_chat");
+    let applied_alias_again = mappings
+        .apply_template(
+            admin_id,
+            ApplyTemplateRequest {
+                protocol_code: Some("deepseek_chat".into()),
+                alias_id: Some(alias_id),
+            },
+            "req-um-7b",
+            ip(),
+        )
+        .await
+        .expect("re-apply alias template");
+    assert_eq!(applied_alias_again.applied, 4);
 
-    // BUG-038：provider 作用域省略 provider_code 时按 provider.code 解析内置模板，且幂等
-    let applied_omitted = mappings
-        .apply_template(
-            admin_id,
-            ApplyTemplateRequest {
-                provider_id: Some(provider_id),
-                alias_id: None,
-                provider_code: None,
-            },
-            "req-um-6b",
-            ip(),
-        )
-        .await
-        .expect("apply template without provider_code");
-    assert_eq!(applied_omitted.provider_code, "openai");
-    assert_eq!(applied_omitted.applied, 8);
-    let applied_omitted_again = mappings
-        .apply_template(
-            admin_id,
-            ApplyTemplateRequest {
-                provider_id: Some(provider_id),
-                alias_id: None,
-                provider_code: None,
-            },
-            "req-um-6c",
-            ip(),
-        )
-        .await
-        .expect("re-apply template without provider_code");
-    assert_eq!(applied_omitted_again.provider_code, "openai");
-    assert_eq!(applied_omitted_again.applied, 8);
-    // 未知 provider / 无内置模板的 provider -> 400
+    // 未知协议 / 缺少协议 / 未知 alias → 400。
     assert!(matches!(
         mappings
             .apply_template(
                 admin_id,
                 ApplyTemplateRequest {
-                    provider_id: Some(Uuid::new_v4()),
+                    protocol_code: None,
                     alias_id: None,
-                    provider_code: None,
+                },
+                "req-um-6c",
+                ip(),
+            )
+            .await,
+        Err(DomainError::InvalidRequest)
+    ));
+    assert!(matches!(
+        mappings
+            .apply_template(
+                admin_id,
+                ApplyTemplateRequest {
+                    protocol_code: Some("custom_vendor".into()),
+                    alias_id: None,
                 },
                 "req-um-6d",
                 ip(),
@@ -428,20 +537,13 @@ async fn req035_services_crud_validation_audit_and_units() {
             .await,
         Err(DomainError::InvalidRequest)
     ));
-    let custom_provider_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO providers (code, name) VALUES ('custom_vendor', 'Custom') RETURNING id",
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("custom provider");
     assert!(matches!(
         mappings
             .apply_template(
                 admin_id,
                 ApplyTemplateRequest {
-                    provider_id: Some(custom_provider_id),
-                    alias_id: None,
-                    provider_code: None,
+                    protocol_code: Some("openai_chat".into()),
+                    alias_id: Some(Uuid::new_v4()),
                 },
                 "req-um-6e",
                 ip(),
@@ -449,40 +551,67 @@ async fn req035_services_crud_validation_audit_and_units() {
             .await,
         Err(DomainError::InvalidRequest)
     ));
-    // alias 作用域仍要求 provider_code
-    assert!(matches!(
-        mappings
-            .apply_template(
-                admin_id,
-                ApplyTemplateRequest {
-                    provider_id: None,
-                    alias_id: Some(alias_id),
-                    provider_code: None,
-                },
-                "req-um-6f",
-                ip(),
-            )
-            .await,
-        Err(DomainError::InvalidRequest)
-    ));
-    let provider_list = mappings
+
+    let protocol_list = mappings
         .list(
             ListUsageMappingsQuery {
-                provider_id: Some(provider_id.to_string()),
+                protocol_code: Some("openai_chat".into()),
                 alias_id: None,
                 item_code: None,
                 page: None,
                 page_size: None,
             },
-            Some(provider_id),
             None,
             1,
             100,
         )
         .await
-        .expect("list mappings");
-    // moonshot 的 4 项均与 openai 模板同名，幂等 upsert 后仍为 8 条
-    assert_eq!(provider_list.total, 8);
+        .expect("list protocol mappings");
+    // 8 个模板项 + 额外 request 项
+    assert_eq!(protocol_list.total, 9);
+    assert!(protocol_list
+        .items
+        .iter()
+        .all(|item| item.protocol_code.as_deref() == Some("openai_chat")));
+    let alias_list = mappings
+        .list(
+            ListUsageMappingsQuery {
+                protocol_code: None,
+                alias_id: Some(alias_id.to_string()),
+                item_code: None,
+                page: None,
+                page_size: None,
+            },
+            Some(alias_id),
+            1,
+            100,
+        )
+        .await
+        .expect("list alias mappings");
+    assert_eq!(alias_list.total, 4);
+    assert!(alias_list
+        .items
+        .iter()
+        .all(|item| item.alias_id == Some(alias_id) && item.protocol_code.is_none()));
+    // 未知协议过滤 → 400。
+    assert!(matches!(
+        mappings
+            .list(
+                ListUsageMappingsQuery {
+                    protocol_code: Some("unknown_protocol".into()),
+                    alias_id: None,
+                    item_code: None,
+                    page: None,
+                    page_size: None,
+                },
+                None,
+                1,
+                100,
+            )
+            .await,
+        Err(DomainError::InvalidRequest)
+    ));
+
     let patched = mappings
         .update(
             admin_id,
@@ -498,18 +627,22 @@ async fn req035_services_crud_validation_audit_and_units() {
         .expect("patch mapping");
     assert_eq!(patched.status, "active");
     mappings
-        .delete(admin_id, mapping.id, "req-um-9", ip())
+        .delete(admin_id, extra_protocol_row.id, "req-um-9", ip())
         .await
-        .expect("delete mapping");
+        .expect("delete extra protocol row");
+    mappings
+        .delete(admin_id, alias_mapping.id, "req-um-9b", ip())
+        .await
+        .expect("delete alias mapping");
     assert!(matches!(
         mappings
-            .delete(admin_id, mapping.id, "req-um-10", ip())
+            .delete(admin_id, alias_mapping.id, "req-um-10", ip())
             .await,
         Err(DomainError::NotFound)
     ));
-    assert!(audit_count(&pool, "usage_mapping.upsert").await >= 3);
+    assert_eq!(audit_count(&pool, "usage_mapping.upsert").await, 5);
     assert_eq!(audit_count(&pool, "usage_mapping.apply_template").await, 4);
-    assert_eq!(audit_count(&pool, "usage_mapping.delete").await, 1);
+    assert_eq!(audit_count(&pool, "usage_mapping.delete").await, 2);
 
     // ---------- prices ----------
     let prices = PricesService::new(&state);
@@ -771,6 +904,10 @@ async fn req035_services_crud_validation_audit_and_units() {
     assert_eq!(
         initial.items[3].value,
         json!({"default_bp": 200, "by_currency": {}})
+    );
+    assert_eq!(
+        initial.items[4].value,
+        json!("https://open.er-api.com/v6/latest/USD")
     );
     assert_eq!(initial.items[5].value, json!(600));
     assert_eq!(initial.items[6].value, json!(3600));

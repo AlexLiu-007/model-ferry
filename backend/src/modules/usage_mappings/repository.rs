@@ -7,9 +7,7 @@ use uuid::Uuid;
 #[derive(Clone, Debug, FromRow, Serialize)]
 pub struct UsageMappingSummary {
     pub id: Uuid,
-    pub provider_id: Option<Uuid>,
-    pub provider_code: Option<String>,
-    pub provider_name: Option<String>,
+    pub protocol_code: Option<String>,
     pub alias_id: Option<Uuid>,
     pub alias_name: Option<String>,
     pub item_code: String,
@@ -18,26 +16,24 @@ pub struct UsageMappingSummary {
     pub updated_at: DateTime<Utc>,
 }
 
-const SUMMARY_SELECT: &str = "SELECT m.id, m.provider_id, p.code AS provider_code, \
-     p.name AS provider_name, m.alias_id, a.name AS alias_name, m.item_code, m.config, \
-     m.status, m.updated_at \
+const SUMMARY_SELECT: &str = "SELECT m.id, m.protocol_code, m.alias_id, a.name AS alias_name, \
+     m.item_code, m.config, m.status, m.updated_at \
      FROM usage_mappings m \
-     LEFT JOIN providers p ON p.id = m.provider_id \
      LEFT JOIN model_aliases a ON a.id = m.alias_id";
 
-const FILTER_SQL: &str = "WHERE ($1::uuid IS NULL OR m.provider_id = $1) \
+const FILTER_SQL: &str = "WHERE ($1::text IS NULL OR m.protocol_code = $1) \
      AND ($2::uuid IS NULL OR m.alias_id = $2) \
      AND ($3::text IS NULL OR m.item_code = $3)";
 
 pub async fn count_mappings(
     connection: &mut PgConnection,
-    provider_id: Option<Uuid>,
+    protocol_code: Option<&str>,
     alias_id: Option<Uuid>,
     item_code: Option<&str>,
 ) -> Result<i64, sqlx::Error> {
     let sql = format!("SELECT count(*) FROM usage_mappings m {FILTER_SQL}");
     sqlx::query_scalar(&sql)
-        .bind(provider_id)
+        .bind(protocol_code)
         .bind(alias_id)
         .bind(item_code)
         .fetch_one(connection)
@@ -46,7 +42,7 @@ pub async fn count_mappings(
 
 pub async fn list_mappings(
     connection: &mut PgConnection,
-    provider_id: Option<Uuid>,
+    protocol_code: Option<&str>,
     alias_id: Option<Uuid>,
     item_code: Option<&str>,
     limit: i64,
@@ -57,7 +53,7 @@ pub async fn list_mappings(
          ORDER BY m.updated_at DESC, m.id DESC LIMIT $4 OFFSET $5"
     );
     sqlx::query_as::<_, UsageMappingSummary>(&sql)
-        .bind(provider_id)
+        .bind(protocol_code)
         .bind(alias_id)
         .bind(item_code)
         .bind(limit)
@@ -85,23 +81,6 @@ pub async fn lock_mapping(connection: &mut PgConnection, id: Uuid) -> Result<boo
         .map(|row| row.is_some())
 }
 
-pub async fn provider_exists(connection: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM providers WHERE id = $1)")
-        .bind(id)
-        .fetch_one(connection)
-        .await
-}
-
-pub async fn provider_code(
-    connection: &mut PgConnection,
-    id: Uuid,
-) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT code FROM providers WHERE id = $1")
-        .bind(id)
-        .fetch_optional(connection)
-        .await
-}
-
 pub async fn alias_exists(connection: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM model_aliases WHERE id = $1)")
         .bind(id)
@@ -118,15 +97,15 @@ pub async fn item_exists(connection: &mut PgConnection, code: &str) -> Result<bo
 
 pub async fn find_existing_scope_id(
     connection: &mut PgConnection,
-    provider_id: Option<Uuid>,
+    protocol_code: Option<&str>,
     alias_id: Option<Uuid>,
     item_code: &str,
 ) -> Result<Option<Uuid>, sqlx::Error> {
-    let row: Option<Uuid> = if let Some(provider_id) = provider_id {
+    let row: Option<Uuid> = if let Some(protocol_code) = protocol_code {
         sqlx::query_scalar(
-            "SELECT id FROM usage_mappings WHERE provider_id = $1 AND item_code = $2",
+            "SELECT id FROM usage_mappings WHERE protocol_code = $1 AND item_code = $2",
         )
-        .bind(provider_id)
+        .bind(protocol_code)
         .bind(item_code)
         .fetch_optional(connection)
         .await?
@@ -142,24 +121,24 @@ pub async fn find_existing_scope_id(
 
 pub async fn upsert_mapping(
     connection: &mut PgConnection,
-    provider_id: Option<Uuid>,
+    protocol_code: Option<&str>,
     alias_id: Option<Uuid>,
     item_code: &str,
     config: &Value,
     status: &str,
     updated_by: Uuid,
 ) -> Result<Uuid, sqlx::Error> {
-    if provider_id.is_some() {
+    if let Some(protocol_code) = protocol_code {
         sqlx::query_scalar(
             "INSERT INTO usage_mappings \
-             (provider_id, alias_id, item_code, config, status, updated_by, updated_at) \
-             VALUES ($1, NULL, $2, $3, $4, $5, now()) \
-             ON CONFLICT (provider_id, item_code) WHERE provider_id IS NOT NULL \
+             (protocol_code, item_code, config, status, updated_by, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, now()) \
+             ON CONFLICT (protocol_code, item_code) WHERE protocol_code IS NOT NULL \
              DO UPDATE SET config = EXCLUDED.config, status = EXCLUDED.status, \
                  updated_by = EXCLUDED.updated_by, updated_at = now() \
              RETURNING id",
         )
-        .bind(provider_id)
+        .bind(protocol_code)
         .bind(item_code)
         .bind(config)
         .bind(status)
@@ -169,8 +148,8 @@ pub async fn upsert_mapping(
     } else {
         sqlx::query_scalar(
             "INSERT INTO usage_mappings \
-             (provider_id, alias_id, item_code, config, status, updated_by, updated_at) \
-             VALUES (NULL, $1, $2, $3, $4, $5, now()) \
+             (alias_id, item_code, config, status, updated_by, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, now()) \
              ON CONFLICT (alias_id, item_code) WHERE alias_id IS NOT NULL \
              DO UPDATE SET config = EXCLUDED.config, status = EXCLUDED.status, \
                  updated_by = EXCLUDED.updated_by, updated_at = now() \

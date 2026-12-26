@@ -4,6 +4,24 @@ pub const MAX_WEIGHT: i64 = 1000;
 pub const MAX_CAPABILITIES: usize = 20;
 pub const MAX_CAPABILITY_CHARS: usize = 64;
 
+use crate::modules::protocols::protocol_is_valid;
+
+pub fn normalize_protocols(protocols: &[String]) -> Option<Vec<String>> {
+    if protocols.is_empty() {
+        return None;
+    }
+    let mut normalized: Vec<String> = Vec::new();
+    for protocol in protocols {
+        if !protocol_is_valid(protocol) {
+            return None;
+        }
+        if !normalized.iter().any(|existing| existing == protocol) {
+            normalized.push(protocol.clone());
+        }
+    }
+    Some(normalized)
+}
+
 pub fn upstream_model_is_valid(upstream_model: &str) -> bool {
     let trimmed = upstream_model.trim();
     let length = trimmed.chars().count();
@@ -91,5 +109,29 @@ mod tests {
         assert_eq!(normalize_capabilities(&twenty), Some(twenty));
         let twenty_one: Vec<String> = (0..21).map(|index| format!("cap-{index}")).collect();
         assert_eq!(normalize_capabilities(&twenty_one), None);
+    }
+
+    #[test]
+    fn route_target_protocols_preserve_order_and_enforce_whitelist() {
+        assert_eq!(normalize_protocols(&[]), None);
+        assert_eq!(normalize_protocols(&["openai".to_owned()]), None);
+        assert_eq!(normalize_protocols(&["".to_owned()]), None);
+        assert_eq!(
+            normalize_protocols(&[
+                "anthropic_messages".to_owned(),
+                "openai_chat".to_owned(),
+                "anthropic_messages".to_owned(),
+                "ark_images".to_owned(),
+            ]),
+            Some(vec![
+                "anthropic_messages".to_owned(),
+                "openai_chat".to_owned(),
+                "ark_images".to_owned(),
+            ])
+        );
+        assert_eq!(
+            normalize_protocols(&["openai_chat".to_owned()]),
+            Some(vec!["openai_chat".to_owned()])
+        );
     }
 }

@@ -1,3 +1,6 @@
+use crate::modules::protocols::protocol_is_valid;
+use serde_json::Value;
+
 pub const MAX_NAME_CHARS: usize = 64;
 pub const MAX_BASE_URL_CHARS: usize = 255;
 pub const MAX_WEIGHT: i64 = 1000;
@@ -22,6 +25,16 @@ pub fn base_url_is_valid(base_url: &str) -> bool {
             && !rest
                 .chars()
                 .any(|value| value.is_whitespace() || value.is_control())
+    })
+}
+
+/// 校验 `channels.protocol_base_urls`：JSON 对象；键必须是协议白名单，值为 http(s) URL 且 ≤255。
+pub fn protocol_base_urls_is_valid(value: &Value) -> bool {
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    object.iter().all(|(protocol_code, url)| {
+        protocol_is_valid(protocol_code) && url.as_str().is_some_and(base_url_is_valid)
     })
 }
 
@@ -75,6 +88,33 @@ mod tests {
         assert!(!status_is_valid("paused"));
         assert!(remark_is_valid(&"字".repeat(500)));
         assert!(!remark_is_valid(&"字".repeat(501)));
+    }
+
+    #[test]
+    fn channel_protocol_base_urls_validation() {
+        use serde_json::json;
+
+        assert!(protocol_base_urls_is_valid(&json!({})));
+        assert!(protocol_base_urls_is_valid(&json!({
+            "anthropic_messages": "https://api.deepseek.com/anthropic",
+            "openai_chat": "https://api.deepseek.com"
+        })));
+        assert!(!protocol_base_urls_is_valid(&json!([])));
+        assert!(!protocol_base_urls_is_valid(&json!(
+            "https://api.deepseek.com"
+        )));
+        assert!(!protocol_base_urls_is_valid(&json!({
+            "unknown_protocol": "https://api.deepseek.com"
+        })));
+        assert!(!protocol_base_urls_is_valid(&json!({
+            "openai_chat": "ftp://api.deepseek.com"
+        })));
+        assert!(!protocol_base_urls_is_valid(&json!({
+            "openai_chat": 123
+        })));
+        assert!(!protocol_base_urls_is_valid(&json!({
+            "openai_chat": format!("https://example.com/{}", "a".repeat(MAX_BASE_URL_CHARS))
+        })));
     }
 
     #[test]

@@ -76,33 +76,35 @@ pub async fn list_price_items(
     .await
 }
 
-/// 返回 alias 覆盖与 provider 默认映射；调用方按 alias > provider 合并。
+/// 返回 alias 覆盖与协议模板映射；调用方按 alias > protocol 合并（排序保证 alias 后写入）。
 pub async fn list_active_mappings(
     pool: &PgPool,
     alias_id: Uuid,
-    provider_id: Option<Uuid>,
+    protocol_code: &str,
 ) -> Result<Vec<MappingRow>, sqlx::Error> {
     sqlx::query_as::<_, MappingRow>(
         "SELECT item_code, config, (alias_id IS NOT NULL) AS is_alias \
          FROM usage_mappings \
          WHERE status = 'active' \
-           AND (alias_id = $1 OR ($2::uuid IS NOT NULL AND provider_id = $2)) \
+           AND (alias_id = $1 OR (protocol_code = $2 AND alias_id IS NULL)) \
          ORDER BY (alias_id IS NOT NULL) ASC, item_code ASC",
     )
     .bind(alias_id)
-    .bind(provider_id)
+    .bind(protocol_code)
     .fetch_all(pool)
     .await
 }
 
-/// 取模型别名绑定的归属方供应商（未绑定返回 None）。
-pub async fn provider_for_alias(
+/// 模型别名首条路由目标声明的首个上游协议（按 priority/created_at/id 排序）；无路由返回 None。
+pub async fn first_route_protocol(
     pool: &PgPool,
     alias_id: Uuid,
-) -> Result<Option<Uuid>, sqlx::Error> {
+) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT provider_id FROM model_aliases \
-         WHERE id = $1 AND provider_id IS NOT NULL",
+        "SELECT protocols[1] FROM route_targets \
+         WHERE alias_id = $1 \
+         ORDER BY priority ASC, created_at ASC, id ASC \
+         LIMIT 1",
     )
     .bind(alias_id)
     .fetch_optional(pool)

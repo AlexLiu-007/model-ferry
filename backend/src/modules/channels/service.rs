@@ -130,6 +130,10 @@ impl ChannelsService {
         if !validation::remark_is_valid(&remark) {
             return Err(DomainError::InvalidRequest);
         }
+        let protocol_base_urls = request.protocol_base_urls.unwrap_or_else(|| json!({}));
+        if !validation::protocol_base_urls_is_valid(&protocol_base_urls) {
+            return Err(DomainError::InvalidRequest);
+        }
         let auth_config = request
             .auth_config
             .as_ref()
@@ -155,6 +159,7 @@ impl ChannelsService {
             &NewChannel {
                 name: &request.name,
                 base_url: &request.base_url,
+                protocol_base_urls: &protocol_base_urls,
                 weight: weight as i32,
                 status: &status,
                 remark: &remark,
@@ -195,6 +200,7 @@ impl ChannelsService {
             detail: json!({
                 "name": &created.name,
                 "base_url": &created.base_url,
+                "protocol_base_urls": &created.protocol_base_urls,
                 "status": &created.status,
             }),
             request_id: Some(request_id),
@@ -262,6 +268,11 @@ impl ChannelsService {
                 return Err(DomainError::InvalidRequest);
             }
         }
+        if let Some(protocol_base_urls) = &request.protocol_base_urls {
+            if !validation::protocol_base_urls_is_valid(protocol_base_urls) {
+                return Err(DomainError::InvalidRequest);
+            }
+        }
         let auth_config = request
             .auth_config
             .as_ref()
@@ -281,6 +292,7 @@ impl ChannelsService {
             &ChannelUpdate {
                 name: request.name.as_deref(),
                 base_url: request.base_url.as_deref(),
+                protocol_base_urls: request.protocol_base_urls.as_ref(),
                 weight: request.weight.map(|value| value as i32),
                 status: request.status.as_deref(),
                 remark: request.remark.as_deref(),
@@ -299,6 +311,9 @@ impl ChannelsService {
         }
         if request.base_url.is_some() {
             changed_fields.push("base_url");
+        }
+        if request.protocol_base_urls.is_some() {
+            changed_fields.push("protocol_base_urls");
         }
         if request.weight.is_some() {
             changed_fields.push("weight");
@@ -321,6 +336,7 @@ impl ChannelsService {
             detail: json!({
                 "name": &updated.name,
                 "base_url": &updated.base_url,
+                "protocol_base_urls": &updated.protocol_base_urls,
                 "status": &updated.status,
                 "changed_fields": changed_fields,
             }),
@@ -369,6 +385,7 @@ impl ChannelsService {
             detail: json!({
                 "name": &current.name,
                 "base_url": &current.base_url,
+                "protocol_base_urls": &current.protocol_base_urls,
             }),
             request_id: Some(request_id),
             ip_address: client_ip,

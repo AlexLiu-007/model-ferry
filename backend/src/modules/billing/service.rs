@@ -1,6 +1,7 @@
 use crate::modules::billing::dto::{BillingPreviewRequest, BillingPreviewResponse, FxOverride};
 use crate::modules::billing::error::BillingPreviewError;
 use crate::modules::billing::repository;
+use crate::modules::protocols::{protocol_is_valid, DEFAULT_PROTOCOL};
 use crate::state::AppState;
 use chrono::Utc;
 use mf_billing::{
@@ -61,6 +62,11 @@ fn resolve_markup_bp(setting: Option<&Value>, currency: &str) -> i32 {
 
 fn currency_is_valid(currency: &str) -> bool {
     currency.len() == 3 && currency.chars().all(|ch| ch.is_ascii_uppercase())
+}
+
+fn normalize_protocol(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    (!trimmed.is_empty() && protocol_is_valid(trimmed)).then_some(trimmed)
 }
 
 fn build_fx_override_rate(
@@ -130,6 +136,14 @@ impl BillingService {
         {
             return Err(BillingPreviewError::InvalidRequest);
         }
+        let requested_protocol = match request.protocol.as_deref() {
+            Some(raw) => Some(
+                normalize_protocol(raw)
+                    .ok_or(BillingPreviewError::InvalidRequest)?
+                    .to_owned(),
+            ),
+            None => None,
+        };
         if let Some(fx_override) = &request.fx_override {
             if !currency_is_valid(&fx_override.currency) {
                 return Err(BillingPreviewError::InvalidRequest);
@@ -178,19 +192,20 @@ impl BillingService {
             });
         }
 
-        let provider_id = match request.provider_id {
-            Some(provider_id) => Some(provider_id),
-            None => repository::provider_for_alias(&self.pool, request.alias_id)
+        let protocol = match requested_protocol {
+            Some(protocol) => protocol,
+            None => repository::first_route_protocol(&self.pool, request.alias_id)
                 .await
-                .map_err(BillingPreviewError::internal)?,
+                .map_err(BillingPreviewError::internal)?
+                .unwrap_or_else(|| DEFAULT_PROTOCOL.to_owned()),
         };
         let mapping_rows =
-            repository::list_active_mappings(&self.pool, request.alias_id, provider_id)
+            repository::list_active_mappings(&self.pool, request.alias_id, &protocol)
                 .await
                 .map_err(BillingPreviewError::internal)?;
         let mut mappings = BTreeMap::new();
         for row in mapping_rows {
-            // 查询按 is_alias 升序：先 provider 默认，后 alias 覆盖
+            // 查询按 is_alias 升序：先协议模板，后 alias 覆盖
             mappings.insert(row.item_code, row.config);
         }
 
@@ -262,6 +277,7 @@ impl BillingService {
         })
         .map_err(map_price_error)?;
         Ok(BillingPreviewResponse {
+            protocol,
             level_key: charge.level_key.clone(),
             schedule_rule_key: charge.schedule_rule_key.clone(),
             mapping_misses: charge.mapping_misses.clone(),
