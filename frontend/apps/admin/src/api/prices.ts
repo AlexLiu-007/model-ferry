@@ -48,6 +48,8 @@ export interface ModelPriceSummary {
   alias_name: string;
   currency: string;
   tier_scheme: PriceTierScheme;
+  schedule_id: string | null;
+  schedule_name: string | null;
   schedule: PriceSchedule;
   items: ModelPriceItem[];
   created_at: string;
@@ -71,14 +73,14 @@ export interface CreateModelPriceInput {
   alias_id: string;
   currency?: string;
   tier_scheme?: PriceTierScheme;
-  schedule?: PriceSchedule;
+  schedule_id?: string | null;
   items: ModelPriceItem[];
 }
 
 export interface UpdateModelPriceInput {
   currency?: string;
   tier_scheme?: PriceTierScheme;
-  schedule?: PriceSchedule;
+  schedule_id?: string | null;
   items?: ModelPriceItem[];
 }
 

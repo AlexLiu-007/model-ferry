@@ -1,0 +1,533 @@
+import {
+  configure,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within
+} from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { expect, it, vi } from 'vitest';
+import type { BillingSchedule } from '../api/billingSchedules';
+import type { ModelAliasSummary } from '../api/models';
+import type { ModelPriceSummary } from '../api/prices';
+import { AppProviders, createAppQueryClient } from '../app/providers';
+import { AuthContext } from '../auth/AuthContext';
+import { PriceFormModal } from '../features/models/PriceFormModal';
+import { PricesTab } from '../features/models/PricesTab';
+import { SettingsPage } from '../features/settings/SettingsPage';
+
+configure({ asyncUtilTimeout: 8000 });
+
+const jsonResponse = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json', 'x-request-id': 'req-044' }
+  });
+
+const adminUser = {
+  id: 'admin-1',
+  username: 'admin',
+  email: 'admin@example.com',
+  display_name: '平台管理员',
+  role: 'admin' as const,
+  status: 'active',
+  created_at: '2026-12-25T01:00:00Z'
+};
+
+const superAdmin = { ...adminUser, role: 'super_admin' as const };
+
+const renderWithProviders = (
+  ui: ReactNode,
+  user: typeof adminUser | typeof superAdmin = superAdmin
+) =>
+  render(
+    <AppProviders queryClient={createAppQueryClient()}>
+      <AuthContext.Provider
+        value={{
+          user,
+          initializing: false,
+          login: async () => undefined,
+          logout: async () => undefined
+        }}
+      >
+        {ui}
+      </AuthContext.Provider>
+    </AppProviders>
+  );
+
+const chooseOption = async (ariaLabel: string, optionTitle: string) => {
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: ariaLabel }));
+  const options = await screen.findAllByTitle(optionTitle);
+  const optionElements = options.filter((element) =>
+    element.classList.contains('ant-select-item-option')
+  );
+  const visible = optionElements.filter(
+    (element) => !element.closest('.ant-select-dropdown-hidden')
+  );
+  const option =
+    visible[visible.length - 1] ??
+    optionElements[optionElements.length - 1] ??
+    options[0];
+  fireEvent.click(option);
+};
+
+const confirmPopover = async (title: string) => {
+  const titleElement = await screen.findByText(title);
+  const popover = titleElement.closest('.ant-popover');
+  if (!popover) {
+    throw new Error('popconfirm not found');
+  }
+  const buttons = within(popover as HTMLElement).getAllByRole('button');
+  fireEvent.click(buttons[buttons.length - 1]);
+};
+
+const alias: ModelAliasSummary = {
+  id: 'alias-1',
+  name: 'gpt-4o',
+  provider_id: 'provider-1',
+  provider_name: 'OpenAI',
+  owned_by: 'OpenAI',
+  description: '',
+  status: 'active',
+  target_count: 0,
+  created_at: '2026-12-25T01:00:00Z',
+  updated_at: '2026-12-25T01:00:00Z'
+};
+
+const billingItem = {
+  id: 'bi-1',
+  code: 'text_input',
+  name: '文本输入',
+  unit: 'token' as const,
+  category: 'input' as const,
+  description: '',
+  status: 'active' as const,
+  created_at: '2026-12-25T01:00:00Z',
+  updated_at: '2026-12-25T01:00:00Z'
+};
+
+const seedSchedule: BillingSchedule = {
+  id: 'sched-seed',
+  name: 'DeepSeek 分时（工作日高峰）',
+  description: '',
+  timezone: 'Asia/Shanghai',
+  holiday_calendar: '',
+  rules: [
+    {
+      key: 'peak-am',
+      when: { days: 'mon-fri', time: ['09:00-12:00'] },
+      multiplier_bp: 10000,
+      applies_to: 'both'
+    },
+    {
+      key: 'peak-pm',
+      when: { days: 'mon-fri', time: ['14:00-18:00'] },
+      multiplier_bp: 10000,
+      applies_to: 'both'
+    },
+    { key: 'off-peak', when: {}, multiplier_bp: 5000, applies_to: 'both' }
+  ],
+  used_by_count: 2,
+  created_at: '2026-12-25T01:00:00Z',
+  updated_at: '2026-12-25T02:00:00Z'
+};
+
+const secondSchedule: BillingSchedule = {
+  id: 'sched-2',
+  name: '夜间折扣',
+  description: '夜间',
+  timezone: 'UTC',
+  holiday_calendar: '',
+  rules: [
+    { key: 'night', when: { time: '22:00-06:00' }, multiplier_bp: 8000 },
+    { key: 'base', when: {}, multiplier_bp: 10000 }
+  ],
+  used_by_count: 0,
+  created_at: '2026-12-25T01:00:00Z',
+  updated_at: '2026-12-25T03:00:00Z'
+};
+
+it('系统设置含时段规则 Tab：列表、DeepSeek 预设新建、编辑与删除引用 409 提示', async () => {
+  const errorSpy = vi
+    .spyOn(console, 'error')
+    .mockImplementation(() => undefined);
+  const postBodies: unknown[] = [];
+  const patchBodies: unknown[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url === '/api/admin/v1/settings') {
+        return jsonResponse({ items: [] });
+      }
+      if (
+        url === '/api/admin/v1/billing-schedules' &&
+        method === 'GET'
+      ) {
+        return jsonResponse({ items: [seedSchedule, secondSchedule] });
+      }
+      if (url === '/api/admin/v1/billing-schedules' && method === 'POST') {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        postBodies.push(body);
+        return jsonResponse({ ...seedSchedule, ...body }, 201);
+      }
+      if (
+        url === '/api/admin/v1/billing-schedules/sched-seed' &&
+        method === 'PATCH'
+      ) {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        patchBodies.push(body);
+        return jsonResponse({ ...seedSchedule, ...body });
+      }
+      if (
+        url === '/api/admin/v1/billing-schedules/sched-seed' &&
+        method === 'DELETE'
+      ) {
+        return jsonResponse(
+          {
+            error: {
+              code: 'schedule_in_use',
+              message: '时段规则正被 2 个模型价格使用，无法删除',
+              request_id: 'req-044-in-use'
+            }
+          },
+          409
+        );
+      }
+      throw new Error(`unexpected fetch ${method} ${url}`);
+    })
+  );
+
+  renderWithProviders(<SettingsPage />);
+  expect(
+    await screen.findByRole('heading', { name: '系统设置' })
+  ).toBeInTheDocument();
+  const tabs = await screen.findAllByRole('tab');
+  expect(tabs.map((tab) => tab.textContent)).toEqual([
+    '基础设置',
+    '计费项',
+    '供应商',
+    '汇率与计费',
+    '时段规则',
+    '配置版本'
+  ]);
+
+  fireEvent.click(screen.getByRole('tab', { name: '时段规则' }));
+  expect(
+    await screen.findByText('DeepSeek 分时（工作日高峰）')
+  ).toBeInTheDocument();
+  const seedRow = screen
+    .getByText('DeepSeek 分时（工作日高峰）')
+    .closest('tr');
+  if (!seedRow) {
+    throw new Error('schedule row missing');
+  }
+  expect(within(seedRow).getByText('Asia/Shanghai')).toBeInTheDocument();
+  expect(within(seedRow).getByText('3 条规则')).toBeInTheDocument();
+  expect(
+    within(seedRow).getByText('peak-am 1× / peak-pm 1× / off-peak 0.5×')
+  ).toBeInTheDocument();
+  expect(within(seedRow).getByText('2')).toBeInTheDocument();
+  expect(within(seedRow).getByText('2026-12-25 10:00:00')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: '新建时段规则' }));
+  let dialog = within(await screen.findByRole('dialog'));
+  const nameInput = dialog.getByLabelText('时段规则名称');
+  expect(nameInput).toHaveValue('');
+  expect(dialog.getByLabelText('时段规则时区')).toHaveValue('Asia/Shanghai');
+  expect(dialog.getByLabelText('时段规则节假日日历')).toHaveValue('');
+  expect(
+    dialog.getByText('节假日暂不单独处理，周末/其他时段为空闲')
+  ).toBeInTheDocument();
+
+  fireEvent.click(dialog.getByRole('button', { name: 'DeepSeek 分时预设' }));
+  expect(nameInput).toHaveValue('DeepSeek 分时（工作日高峰）');
+  expect(dialog.getByLabelText('时段规则键 1')).toHaveValue('peak-am');
+  expect(dialog.getByLabelText('时段规则星期 1')).toHaveValue('mon-fri');
+  expect(dialog.getByLabelText('时段规则时间 1')).toHaveValue('09:00-12:00');
+  expect(dialog.getByLabelText('时段规则键 2')).toHaveValue('peak-pm');
+  expect(dialog.getByLabelText('时段规则键 3')).toHaveValue('off-peak');
+  expect(dialog.getByLabelText('时段规则倍率bp 3')).toHaveValue('5000');
+
+  fireEvent.click(dialog.getByRole('button', { name: /^创\s*建$/ }));
+  await waitFor(() => expect(postBodies).toHaveLength(1));
+  expect(postBodies[0]).toEqual({
+    name: 'DeepSeek 分时（工作日高峰）',
+    description: '',
+    timezone: 'Asia/Shanghai',
+    holiday_calendar: '',
+    rules: [
+      {
+        key: 'peak-am',
+        when: { days: 'mon-fri', time: ['09:00-12:00'] },
+        multiplier_bp: 10000,
+        applies_to: 'both'
+      },
+      {
+        key: 'peak-pm',
+        when: { days: 'mon-fri', time: ['14:00-18:00'] },
+        multiplier_bp: 10000,
+        applies_to: 'both'
+      },
+      {
+        key: 'off-peak',
+        when: {},
+        multiplier_bp: 5000,
+        applies_to: 'both'
+      }
+    ]
+  });
+  expect(await screen.findByText('时段规则已创建')).toBeInTheDocument();
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  );
+
+  const refreshedSeedRow = (
+    await screen.findByText('DeepSeek 分时（工作日高峰）')
+  ).closest('tr');
+  if (!refreshedSeedRow) {
+    throw new Error('schedule row missing after create');
+  }
+  fireEvent.click(within(refreshedSeedRow).getByRole('button', { name: '编辑' }));
+  dialog = within(await screen.findByRole('dialog'));
+  fireEvent.change(dialog.getByLabelText('时段规则名称'), {
+    target: { value: 'DeepSeek 分时（改）' }
+  });
+  fireEvent.click(dialog.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
+  await waitFor(() => expect(patchBodies).toHaveLength(1));
+  expect(patchBodies[0]).toMatchObject({
+    name: 'DeepSeek 分时（改）',
+    timezone: 'Asia/Shanghai'
+  });
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  );
+
+  const deleteRow = (
+    await screen.findByText('DeepSeek 分时（工作日高峰）')
+  ).closest('tr');
+  if (!deleteRow) {
+    throw new Error('schedule row missing before delete');
+  }
+  fireEvent.click(within(deleteRow).getByRole('button', { name: '删除' }));
+  await confirmPopover('确认删除时段规则「DeepSeek 分时（工作日高峰）」？');
+  expect(
+    await screen.findByText('时段规则使用中，无法删除')
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      '该时段规则正被 2 个模型价格使用，请先在模型价格中停用该规则'
+    )
+  ).toBeInTheDocument();
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 60000);
+
+it('时段规则 Tab 普通管理员只读：无新建/编辑/删除按钮', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/admin/v1/settings') {
+        return jsonResponse({ items: [] });
+      }
+      if (url === '/api/admin/v1/billing-schedules') {
+        return jsonResponse({ items: [seedSchedule] });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    })
+  );
+
+  renderWithProviders(<SettingsPage />, adminUser);
+  fireEvent.click(await screen.findByRole('tab', { name: '时段规则' }));
+  expect(
+    await screen.findByText('DeepSeek 分时（工作日高峰）')
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText('仅超级管理员可维护时段规则')
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: '新建时段规则' })
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: '编辑' })
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: '删除' })
+  ).not.toBeInTheDocument();
+}, 60000);
+
+it('价格弹窗启用时段规则开关/下拉校验与提交 schedule_id', async () => {
+  const onSubmit = vi.fn().mockResolvedValue(undefined);
+  renderWithProviders(
+    <PriceFormModal
+      open
+      record={null}
+      models={[alias]}
+      billingItems={[billingItem]}
+      schedules={[seedSchedule, secondSchedule]}
+      submitting={false}
+      onCancel={() => undefined}
+      onSubmit={onSubmit}
+    />
+  );
+
+  const scheduleSwitch = await screen.findByRole('switch', {
+    name: '启用时段规则'
+  });
+  expect(scheduleSwitch).not.toBeChecked();
+  expect(
+    screen.queryByRole('combobox', { name: '时段规则' })
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getByText('时段规则在 系统设置 → 时段规则 维护')
+  ).toBeInTheDocument();
+
+  await chooseOption('价格模型别名', 'gpt-4o（OpenAI）');
+  await chooseOption('计量项 1', 'text_input（文本输入）');
+  fireEvent.click(scheduleSwitch);
+  expect(
+    screen.getByRole('combobox', { name: '时段规则' })
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /^创\s*建$/ }));
+  expect(await screen.findByText('请选择时段规则')).toBeInTheDocument();
+  expect(onSubmit).not.toHaveBeenCalled();
+
+  await chooseOption('时段规则', '夜间折扣');
+  fireEvent.click(screen.getByRole('button', { name: /^创\s*建$/ }));
+  await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+  const payload = onSubmit.mock.calls[0][0] as Record<string, unknown>;
+  expect(payload.schedule_id).toBe('sched-2');
+  expect(payload).not.toHaveProperty('schedule');
+}, 60000);
+
+it('价格弹窗编辑回显 schedule_id，关闭开关提交 null', async () => {
+  const onSubmit = vi.fn().mockResolvedValue(undefined);
+  const record: ModelPriceSummary = {
+    id: 'price-1',
+    alias_id: 'alias-1',
+    alias_name: 'gpt-4o',
+    currency: 'USD',
+    tier_scheme: { levels: [] },
+    schedule_id: 'sched-seed',
+    schedule_name: 'DeepSeek 分时（工作日高峰）',
+    schedule: {
+      timezone: 'Asia/Shanghai',
+      holiday_calendar: '',
+      rules: seedSchedule.rules
+    },
+    items: [
+      {
+        id: 'item-1',
+        item_code: 'text_input',
+        per_units: 1000000,
+        prices: { default: 1000000 },
+        cost_prices: { default: 0 },
+        cost_mode: 'computed',
+        cost_mapping: {},
+        status: 'active'
+      }
+    ],
+    created_at: '2026-12-25T01:00:00Z',
+    updated_at: '2026-12-25T01:00:00Z'
+  };
+  renderWithProviders(
+    <PriceFormModal
+      open
+      record={record}
+      models={[alias]}
+      billingItems={[billingItem]}
+      schedules={[seedSchedule, secondSchedule]}
+      submitting={false}
+      onCancel={() => undefined}
+      onSubmit={onSubmit}
+    />
+  );
+
+  const scheduleSwitch = await screen.findByRole('switch', {
+    name: '启用时段规则'
+  });
+  expect(scheduleSwitch).toBeChecked();
+  expect(
+    screen.getByTitle('DeepSeek 分时（工作日高峰）')
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole('combobox', { name: '时段规则' })
+  ).toBeInTheDocument();
+
+  fireEvent.click(scheduleSwitch);
+  expect(
+    screen.queryByRole('combobox', { name: '时段规则' })
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
+  await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+  const payload = onSubmit.mock.calls[0][0] as Record<string, unknown>;
+  expect(payload.schedule_id).toBeNull();
+  expect(payload).not.toHaveProperty('schedule');
+}, 60000);
+
+it('价格列表展示时段规则列（规则名或不使用）', async () => {
+  const withSchedule: ModelPriceSummary = {
+    id: 'price-1',
+    alias_id: 'alias-1',
+    alias_name: 'gpt-4o',
+    currency: 'USD',
+    tier_scheme: { levels: [] },
+    schedule_id: 'sched-seed',
+    schedule_name: 'DeepSeek 分时（工作日高峰）',
+    schedule: {},
+    items: [],
+    created_at: '2026-12-25T01:00:00Z',
+    updated_at: '2026-12-25T01:00:00Z'
+  };
+  const withoutSchedule: ModelPriceSummary = {
+    ...withSchedule,
+    id: 'price-2',
+    alias_id: 'alias-2',
+    alias_name: 'claude-sonnet',
+    schedule_id: null,
+    schedule_name: null
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('/api/admin/v1/models/prices?')) {
+        return jsonResponse({
+          items: [withSchedule, withoutSchedule],
+          total: 2,
+          page: 1,
+          page_size: 20
+        });
+      }
+      if (url.startsWith('/api/admin/v1/models?')) {
+        return jsonResponse({
+          items: [alias],
+          total: 1,
+          page: 1,
+          page_size: 100
+        });
+      }
+      if (url.startsWith('/api/admin/v1/billing-items?')) {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 100 });
+      }
+      if (url === '/api/admin/v1/billing-schedules') {
+        return jsonResponse({ items: [seedSchedule] });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    })
+  );
+
+  renderWithProviders(<PricesTab />);
+  const withRow = (await screen.findByText('gpt-4o')).closest('tr');
+  const withoutRow = screen.getByText('claude-sonnet').closest('tr');
+  if (!withRow || !withoutRow) {
+    throw new Error('price rows missing');
+  }
+  expect(
+    within(withRow).getByText('DeepSeek 分时（工作日高峰）')
+  ).toBeInTheDocument();
+  expect(within(withoutRow).getByText('不使用')).toBeInTheDocument();
+}, 60000);
