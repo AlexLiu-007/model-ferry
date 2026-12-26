@@ -25,8 +25,10 @@ import { describeApiError, showApiError } from '../../app/feedback';
 import { ChannelAuthConfigModal } from './ChannelAuthConfigModal';
 import { ChannelFormModal, type ChannelFormValues } from './ChannelFormModal';
 import { ChannelKeysDrawer } from './ChannelKeysDrawer';
+import { protocolLabel } from '../../utils/protocols';
 import {
   PAGE_SIZE_OPTIONS,
+  rowsToProtocolBaseUrls,
   STATUS_OPTIONS,
   toAuthConfig,
   type AuthConfigFormValues
@@ -68,6 +70,7 @@ export function ChannelsTab() {
       const input = {
         name: values.name.trim(),
         base_url: values.base_url.trim(),
+        protocol_base_urls: rowsToProtocolBaseUrls(values.protocol_base_urls),
         weight: values.weight,
         status: values.status,
         remark: (values.remark ?? '').trim(),
@@ -159,6 +162,27 @@ export function ChannelsTab() {
   const columns: TableProps<ChannelSummary>['columns'] = [
     { title: '名称', dataIndex: 'name', key: 'name' },
     { title: 'Base URL', dataIndex: 'base_url', key: 'base_url' },
+    {
+      title: '协议 Base URL',
+      dataIndex: 'protocol_base_urls',
+      key: 'protocol_base_urls',
+      render: (value: Record<string, string> | undefined) => {
+        const entries = Object.entries(value ?? {});
+        if (entries.length === 0) {
+          return '--';
+        }
+        return (
+          <Space direction="vertical" size={2}>
+            {entries.map(([code, url]) => (
+              <span key={code}>
+                <Tag title={code}>{protocolLabel(code)}</Tag>
+                <span>{url}</span>
+              </span>
+            ))}
+          </Space>
+        );
+      }
+    },
     { title: '权重', dataIndex: 'weight', key: 'weight' },
     {
       title: '状态',

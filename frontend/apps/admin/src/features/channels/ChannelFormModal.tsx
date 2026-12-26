@@ -1,21 +1,36 @@
-import { Form, Input, InputNumber, Modal, Select } from 'antd';
+import { Button, Form, Input, InputNumber, Modal, Select } from 'antd';
 import { useEffect } from 'react';
 import type { ChannelStatus, ChannelSummary } from '../../api/channels';
+import { PROTOCOL_OPTIONS } from '../../utils/protocols';
 import { AuthConfigFields } from './AuthConfigFields';
 import {
   authConfigToFormValues,
+  protocolBaseUrlsToRows,
   STATUS_OPTIONS,
-  type AuthConfigFormValues
+  type AuthConfigFormValues,
+  type ProtocolBaseUrlRow
 } from './constants';
 
 export interface ChannelFormValues extends AuthConfigFormValues {
   name: string;
   base_url: string;
+  protocol_base_urls: ProtocolBaseUrlRow[];
   weight: number;
   status: ChannelStatus;
   remark?: string;
   initial_secret?: string;
 }
+
+const uniqueProtocolRule = {
+  validator: async (_rule: unknown, rows: ProtocolBaseUrlRow[] | undefined) => {
+    const codes = (rows ?? [])
+      .map((row) => String(row?.protocol_code ?? '').trim())
+      .filter(Boolean);
+    if (new Set(codes).size !== codes.length) {
+      throw new Error('同一协议只能配置一个 Base URL');
+    }
+  }
+};
 
 interface ChannelFormModalProps {
   open: boolean;
@@ -43,6 +58,7 @@ export function ChannelFormModal({
       ...authConfigToFormValues(record?.auth_config),
       name: record?.name ?? '',
       base_url: record?.base_url ?? '',
+      protocol_base_urls: protocolBaseUrlsToRows(record?.protocol_base_urls),
       weight: record?.weight ?? 1,
       status: record?.status ?? 'active',
       remark: record?.remark ?? '',
@@ -71,6 +87,7 @@ export function ChannelFormModal({
           ...authConfigToFormValues(record?.auth_config),
           name: record?.name ?? '',
           base_url: record?.base_url ?? '',
+          protocol_base_urls: protocolBaseUrlsToRows(record?.protocol_base_urls),
           weight: record?.weight ?? 1,
           status: record?.status ?? 'active',
           remark: record?.remark ?? '',
@@ -114,6 +131,75 @@ export function ChannelFormModal({
             aria-label="Base URL"
             placeholder="https://api.openai.com/v1"
           />
+        </Form.Item>
+        <Form.Item
+          label="各协议 Base URL（可选覆盖）"
+          extra="默认留空使用 Base URL；可按协议覆盖前缀，例如 DeepSeek Anthropic（anthropic_messages）= https://api.deepseek.com/anthropic"
+        >
+          <Form.List name="protocol_base_urls" rules={[uniqueProtocolRule]}>
+            {(fields, { add, remove }, { errors }) => (
+              <>
+                {fields.map((field) => (
+                  <div
+                    key={field.key}
+                    style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}
+                  >
+                    <Form.Item
+                      preserve
+                      name={[field.name, 'protocol_code']}
+                      rules={[{ required: true, message: '请选择协议' }]}
+                      style={{ flex: 1, marginBottom: 8 }}
+                    >
+                      <Select
+                        showSearch
+                        optionFilterProp="label"
+                        options={PROTOCOL_OPTIONS}
+                        aria-label={`协议 Base URL 协议 ${field.name + 1}`}
+                        placeholder="选择协议"
+                      />
+                    </Form.Item>
+                    <Form.Item
+                      preserve
+                      name={[field.name, 'base_url']}
+                      rules={[
+                        { required: true, whitespace: true, message: '请输入 Base URL' },
+                        { max: 255, message: 'Base URL 不能超过 255 个字符' },
+                        {
+                          pattern: /^https?:\/\/\S+$/,
+                          message: '请输入 http:// 或 https:// 开头的地址'
+                        }
+                      ]}
+                      style={{ flex: 2, marginBottom: 8 }}
+                    >
+                      <Input
+                        maxLength={255}
+                        autoComplete="off"
+                        aria-label={`协议 Base URL ${field.name + 1}`}
+                        placeholder="https://api.deepseek.com/anthropic"
+                      />
+                    </Form.Item>
+                    <Button
+                      type="link"
+                      danger
+                      size="small"
+                      aria-label={`删除协议 Base URL ${field.name + 1}`}
+                      onClick={() => remove(field.name)}
+                    >
+                      删除
+                    </Button>
+                  </div>
+                ))}
+                <Button
+                  type="dashed"
+                  block
+                  onClick={() => add({ protocol_code: undefined, base_url: '' })}
+                >
+                  添加协议 Base URL
+                </Button>
+                <Form.ErrorList errors={errors} />
+              </>
+            )}
+          </Form.List>
         </Form.Item>
         <Form.Item
           label="权重"

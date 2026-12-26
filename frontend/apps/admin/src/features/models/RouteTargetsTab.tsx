@@ -21,6 +21,7 @@ import {
   type RouteTargetSummary
 } from '../../api/route-targets';
 import { describeApiError, showApiError } from '../../app/feedback';
+import { protocolLabel } from '../../utils/protocols';
 import {
   RouteTargetFormModal,
   type RouteTargetFormValues
@@ -64,7 +65,8 @@ export function RouteTargetsTab() {
         priority: values.priority,
         weight: values.weight,
         transform: values.transform,
-        capabilities: values.capabilities ?? []
+        capabilities: values.capabilities ?? [],
+        protocols: values.protocols
       };
       return record
         ? updateRouteTarget(currentAliasId, record.id, input)
@@ -112,6 +114,19 @@ export function RouteTargetsTab() {
 
   const columns: TableProps<RouteTargetSummary>['columns'] = [
     { title: '渠道', dataIndex: 'channel_name', key: 'channel_name' },
+    {
+      title: '协议',
+      dataIndex: 'protocols',
+      key: 'protocols',
+      render: (value: string[] | undefined) =>
+        !value || value.length === 0
+          ? '--'
+          : value.map((code) => (
+              <Tag key={code} title={code}>
+                {protocolLabel(code)}
+              </Tag>
+            ))
+    },
     {
       title: '供应商协议',
       dataIndex: 'provider_code',

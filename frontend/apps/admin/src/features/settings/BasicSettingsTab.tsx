@@ -1,5 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, App, Button, Form, Input, Switch, Typography } from 'antd';
+import {
+  Alert,
+  App,
+  Button,
+  Col,
+  Form,
+  Input,
+  Row,
+  Switch,
+  Typography
+} from 'antd';
 import { useEffect, useState } from 'react';
 import {
   DEFAULT_PLATFORM_NAME,
@@ -99,22 +109,28 @@ export function BasicSettingsTab() {
             onChange={(event) => setPlatformName(event.target.value)}
           />
         </Form.Item>
-        <Form.Item label="门户开放注册" htmlFor="settings-registration">
-          <Switch
-            id="settings-registration"
-            checked={registrationEnabled}
-            disabled={!isSuperAdmin}
-            onChange={setRegistrationEnabled}
-          />
-        </Form.Item>
-        <Form.Item label="门户成员邀请" htmlFor="settings-invite">
-          <Switch
-            id="settings-invite"
-            checked={inviteEnabled}
-            disabled={!isSuperAdmin}
-            onChange={setInviteEnabled}
-          />
-        </Form.Item>
+        <Row gutter={16}>
+          <Col xs={24} sm={12}>
+            <Form.Item label="门户开放注册" htmlFor="settings-registration">
+              <Switch
+                id="settings-registration"
+                checked={registrationEnabled}
+                disabled={!isSuperAdmin}
+                onChange={setRegistrationEnabled}
+              />
+            </Form.Item>
+          </Col>
+          <Col xs={24} sm={12}>
+            <Form.Item label="门户成员邀请" htmlFor="settings-invite">
+              <Switch
+                id="settings-invite"
+                checked={inviteEnabled}
+                disabled={!isSuperAdmin}
+                onChange={setInviteEnabled}
+              />
+            </Form.Item>
+          </Col>
+        </Row>
         {isSuperAdmin && (
           <Button
             type="primary"

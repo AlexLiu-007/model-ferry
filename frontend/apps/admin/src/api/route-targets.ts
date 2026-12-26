@@ -16,6 +16,7 @@ export interface RouteTargetSummary {
   weight: number;
   transform: RouteTargetTransform;
   capabilities: string[];
+  protocols: string[];
   created_at: string;
   updated_at: string;
 }
@@ -31,6 +32,7 @@ export interface CreateRouteTargetInput {
   weight?: number;
   transform?: RouteTargetTransform;
   capabilities?: string[];
+  protocols?: string[];
 }
 
 export interface UpdateRouteTargetInput {
@@ -40,6 +42,7 @@ export interface UpdateRouteTargetInput {
   weight?: number;
   transform?: RouteTargetTransform;
   capabilities?: string[];
+  protocols?: string[];
 }
 
 const targetsPath = (aliasId: string): string =>

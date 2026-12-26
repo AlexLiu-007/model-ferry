@@ -70,6 +70,8 @@ export const DEFAULT_PLATFORM_NAME = '模渡';
 
 export const FX_MARKUP_KEY = 'fx_markup';
 export const FX_PROVIDER_URL_KEY = 'fx_provider_url';
+export const DEFAULT_FX_PROVIDER_URL =
+  'https://open.er-api.com/v6/latest/USD';
 export const FX_REFRESH_SECONDS_KEY = 'fx_refresh_seconds';
 export const FX_STALE_SECONDS_KEY = 'fx_stale_seconds';
 export const FX_MANUAL_RATES_KEY = 'fx_manual_rates';

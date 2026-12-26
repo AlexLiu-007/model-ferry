@@ -57,6 +57,7 @@ const channel: ChannelSummary = {
   id: 'channel-1',
   name: 'openai-main',
   base_url: 'https://api.openai.com',
+  protocol_base_urls: {},
   weight: 5,
   status: 'active',
   remark: '',

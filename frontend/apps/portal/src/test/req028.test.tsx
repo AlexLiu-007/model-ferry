@@ -66,7 +66,7 @@ const stubFetch = (user: typeof owner | typeof member) => {
   );
 };
 
-it('owner 顶栏直接渲染全部 5 个菜单项且顺序不变', async () => {
+it('owner 顶栏直接渲染全部 5 个菜单项且顺序为 仪表盘/API Key/充值/成员管理/个人中心', async () => {
   stubFetch(owner);
   window.localStorage.setItem('mf_portal_token', 'owner-token');
 
@@ -76,13 +76,13 @@ it('owner 顶栏直接渲染全部 5 个菜单项且顺序不变', async () => {
   const labels = screen
     .getAllByRole('menuitem')
     .map((item) => item.textContent?.trim());
-  expect(labels).toEqual(['个人中心', '用量与账单', '充值', 'API Key', '成员管理']);
+  expect(labels).toEqual(['仪表盘', 'API Key', '充值', '成员管理', '个人中心']);
   expect(
     document.querySelector('.ant-menu-overflow-item-rest')
   ).not.toBeInTheDocument();
 });
 
-it('member 顶栏直接渲染全部 3 个菜单项且顺序不变', async () => {
+it('member 顶栏直接渲染全部 3 个菜单项且顺序为 仪表盘/API Key/个人中心', async () => {
   stubFetch(member);
   window.localStorage.setItem('mf_portal_token', 'member-token');
 
@@ -92,7 +92,7 @@ it('member 顶栏直接渲染全部 3 个菜单项且顺序不变', async () => 
   const labels = screen
     .getAllByRole('menuitem')
     .map((item) => item.textContent?.trim());
-  expect(labels).toEqual(['个人中心', '用量与账单', 'API Key']);
+  expect(labels).toEqual(['仪表盘', 'API Key', '个人中心']);
   expect(
     document.querySelector('.ant-menu-overflow-item-rest')
   ).not.toBeInTheDocument();

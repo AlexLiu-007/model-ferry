@@ -4,9 +4,7 @@ export type UsageMappingStatus = 'active' | 'disabled';
 
 export interface UsageMappingSummary {
   id: string;
-  provider_id: string | null;
-  provider_code?: string | null;
-  provider_name?: string | null;
+  protocol_code: string | null;
   alias_id: string | null;
   alias_name?: string | null;
   item_code: string;
@@ -23,7 +21,7 @@ export interface UsageMappingListResponse {
 }
 
 export interface UsageMappingListParams {
-  providerId?: string;
+  protocolCode?: string;
   aliasId?: string;
   itemCode?: string;
   page: number;
@@ -31,7 +29,7 @@ export interface UsageMappingListParams {
 }
 
 export interface UpsertUsageMappingInput {
-  provider_id?: string;
+  protocol_code?: string;
   alias_id?: string;
   item_code: string;
   config: unknown;
@@ -49,24 +47,28 @@ export interface UsageMappingTemplateItem {
 }
 
 export interface UsageMappingTemplate {
-  provider_code: string;
-  provider_name?: string;
+  protocol_code: string;
+  label?: string;
   items: UsageMappingTemplateItem[];
 }
 
 export interface UsageMappingTemplatesResponse {
-  templates: UsageMappingTemplate[];
+  protocols: UsageMappingTemplate[];
 }
 
 export interface ApplyTemplateInput {
-  provider_id?: string;
+  protocol_code: string;
   alias_id?: string;
-  provider_code: string;
 }
 
 export interface ApplyTemplateResponse {
   applied?: number;
   count?: number;
+}
+
+interface RawTemplatesResponse {
+  protocols?: UsageMappingTemplate[];
+  templates?: UsageMappingTemplate[];
 }
 
 export const USAGE_MAPPINGS_PATH = '/api/admin/v1/usage-mappings';
@@ -75,7 +77,7 @@ const usageMappingPath = (id: string): string =>
   `${USAGE_MAPPINGS_PATH}/${encodeURIComponent(id)}`;
 
 export const listUsageMappings = ({
-  providerId,
+  protocolCode,
   aliasId,
   itemCode,
   page,
@@ -85,8 +87,8 @@ export const listUsageMappings = ({
     page: String(page),
     page_size: String(pageSize)
   });
-  if (providerId) {
-    query.set('provider_id', providerId);
+  if (protocolCode) {
+    query.set('protocol_code', protocolCode);
   }
   if (aliasId) {
     query.set('alias_id', aliasId);
@@ -120,10 +122,14 @@ export const deleteUsageMapping = (id: string): Promise<void> =>
   httpClient.request<void>(usageMappingPath(id), { method: 'DELETE' });
 
 export const getUsageMappingTemplates =
-  (): Promise<UsageMappingTemplatesResponse> =>
-    httpClient.request<UsageMappingTemplatesResponse>(
+  async (): Promise<UsageMappingTemplatesResponse> => {
+    const raw = await httpClient.request<RawTemplatesResponse>(
       `${USAGE_MAPPINGS_PATH}/templates`
     );
+    return {
+      protocols: raw.protocols ?? raw.templates ?? []
+    };
+  };
 
 export const applyUsageMappingTemplate = (
   input: ApplyTemplateInput

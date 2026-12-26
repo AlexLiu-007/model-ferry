@@ -76,6 +76,7 @@ const channel: ChannelSummary = {
   id: 'channel-1',
   name: 'openai-main',
   base_url: 'https://api.openai.com',
+  protocol_base_urls: {},
   weight: 5,
   status: 'active',
   remark: '',
@@ -102,6 +103,7 @@ const gptTarget: RouteTargetSummary = {
   weight: 1,
   transform: 'passthrough',
   capabilities: ['vision'],
+  protocols: ['openai_chat'],
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };

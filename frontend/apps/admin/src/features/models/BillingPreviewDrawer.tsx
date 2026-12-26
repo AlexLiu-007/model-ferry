@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import {
   Alert,
   Button,
@@ -22,9 +22,9 @@ import {
   type PreviewBillingInput
 } from '../../api/billing';
 import type { ModelPriceSummary } from '../../api/prices';
-import { listProviders } from '../../api/providers';
 import { describeApiError } from '../../app/feedback';
 import { formatMicroCny } from '../../utils/money';
+import { PROTOCOL_OPTIONS, protocolLabel } from '../../utils/protocols';
 
 interface BillingPreviewDrawerProps {
   record: ModelPriceSummary;
@@ -116,18 +116,13 @@ export function BillingPreviewDrawer({
   const [usageText, setUsageText] = useState(USAGE_TEMPLATE);
   const [requestText, setRequestText] = useState('');
   const [responseText, setResponseText] = useState('');
-  const [providerId, setProviderId] = useState<string | undefined>(undefined);
+  const [protocol, setProtocol] = useState<string | undefined>(undefined);
   const [requestedAt, setRequestedAt] = useState('');
   const [fxEnabled, setFxEnabled] = useState(false);
   const [fxCurrency, setFxCurrency] = useState(record.currency || 'USD');
   const [fxMarketRate, setFxMarketRate] = useState('');
   const [fxMarkupBp, setFxMarkupBp] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
-
-  const providersQuery = useQuery({
-    queryKey: ['providers', 'options'],
-    queryFn: () => listProviders({ page: 1, pageSize: 100 })
-  });
 
   const previewMutation = useMutation({
     mutationFn: (input: PreviewBillingInput) => previewBilling(input)
@@ -167,8 +162,8 @@ export function BillingPreviewDrawer({
       body.response = response.value;
     }
 
-    if (providerId) {
-      body.provider_id = providerId;
+    if (protocol) {
+      body.protocol = protocol;
     }
 
     const requestedAtTrimmed = requestedAt.trim();
@@ -356,21 +351,17 @@ export function BillingPreviewDrawer({
 
         <Space wrap size="middle" align="start">
           <div style={{ minWidth: 240 }}>
-            <Typography.Text strong>供应商（可选）</Typography.Text>
+            <Typography.Text strong>协议（可选）</Typography.Text>
             <Select
               allowClear
               showSearch
               optionFilterProp="label"
               style={{ width: 260, display: 'block' }}
-              aria-label="试算供应商"
-              placeholder="默认按模型绑定供应商"
-              loading={providersQuery.isFetching}
-              value={providerId}
-              onChange={(value?: string) => setProviderId(value)}
-              options={(providersQuery.data?.items ?? []).map((provider) => ({
-                label: `${provider.name}（${provider.code}）`,
-                value: provider.id
-              }))}
+              aria-label="试算协议"
+              placeholder="默认按别名首条路由协议或 openai_chat"
+              value={protocol}
+              onChange={(value?: string) => setProtocol(value)}
+              options={PROTOCOL_OPTIONS}
             />
           </div>
           <div style={{ minWidth: 300 }}>
@@ -509,6 +500,13 @@ export function BillingPreviewDrawer({
                   children: `市场 ${formatRate(fxMarket)} · 有效 ${formatRate(
                     fxEffective
                   )} · 加价 ${fxMarkup ?? '--'} bp`
+                },
+                {
+                  key: 'protocol',
+                  label: '协议',
+                  children: preview?.protocol
+                    ? `${protocolLabel(preview.protocol)}（${preview.protocol}）`
+                    : '--'
                 },
                 {
                   key: 'level_key',

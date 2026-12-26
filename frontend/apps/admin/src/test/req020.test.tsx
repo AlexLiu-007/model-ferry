@@ -84,6 +84,7 @@ const channelWithoutKeys: ChannelSummary = {
   id: 'channel-1',
   name: 'anthropic-main',
   base_url: 'https://api.anthropic.com',
+  protocol_base_urls: {},
   weight: 5,
   status: 'active',
   remark: '',
@@ -267,6 +268,7 @@ it('渠道新增弹窗无供应商选择，默认 Bearer 认证可切换并提�
   expect(createBodies[0]).toEqual({
     name: 'anthropic-bearer',
     base_url: 'https://api.anthropic.com',
+    protocol_base_urls: {},
     weight: 1,
     status: 'active',
     remark: '',
@@ -304,6 +306,7 @@ it('渠道新增弹窗无供应商选择，默认 Bearer 认证可切换并提�
   expect(patchBodies[0]).toEqual({
     name: 'anthropic-bearer',
     base_url: 'https://api.anthropic.com',
+    protocol_base_urls: {},
     weight: 5,
     status: 'active',
     remark: '',

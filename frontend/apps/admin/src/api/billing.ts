@@ -11,7 +11,7 @@ export interface PreviewBillingInput {
   usage: Record<string, unknown>;
   request?: Record<string, unknown>;
   response?: Record<string, unknown>;
-  provider_id?: string;
+  protocol?: string;
   requested_at?: string;
   group_id?: string;
   fx_override?: BillingFxOverride;
@@ -79,6 +79,7 @@ export interface BillingCharge {
 }
 
 export interface BillingPreviewResponse {
+  protocol?: string;
   charge: BillingCharge;
   level_key?: string;
   schedule_rule_key?: string | null;
