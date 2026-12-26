@@ -248,7 +248,7 @@ it('价格新结构弹窗回显档位/时段/计量项并校验后提交 micro �
 
   expect(await screen.findByLabelText('档位键 1')).toHaveValue('base');
   expect(screen.getByLabelText('档位键 2')).toHaveValue('long');
-  expect(screen.getByLabelText('档位条件值 1')).toHaveValue('272000');
+  expect(screen.getByLabelText('档位条件值 1-1')).toHaveValue('272000');
   expect(screen.getByLabelText('时段规则键 1')).toHaveValue('peak');
   expect(screen.getByLabelText('时段规则星期 1')).toHaveValue('mon-fri');
   expect(screen.getByLabelText('时段规则时间 1')).toHaveValue(
@@ -302,6 +302,101 @@ it('价格新结构弹窗回显档位/时段/计量项并校验后提交 micro �
       }
     ]
   });
+}, 60000);
+
+it('价格弹窗往返保留 dimensions、多条件档位与数组时段', async () => {
+  const record: ModelPriceSummary = {
+    id: 'price-roundtrip',
+    alias_id: 'alias-1',
+    alias_name: 'qa-roundtrip',
+    currency: 'USD',
+    tier_scheme: {
+      dimensions: {
+        pixels: {
+          mode: 'product',
+          paths: ['response.width', 'response.height']
+        }
+      },
+      levels: [
+        {
+          key: 'combo',
+          when: { pixels: '<=1048576', resolution: '==1080P' }
+        },
+        { key: 'default', when: {} }
+      ]
+    },
+    schedule: {
+      rules: [
+        {
+          key: 'workdays',
+          multiplier_bp: 12000,
+          when: {
+            days: ['mon', 'tue'],
+            time: ['09:00-12:00', '14:00-18:00']
+          }
+        },
+        { key: 'flat', multiplier_bp: 10000, when: {} }
+      ],
+      timezone: 'Asia/Shanghai'
+    },
+    items: [
+      {
+        id: 'item-roundtrip',
+        item_code: 'text_input',
+        per_units: 1000000,
+        prices: { combo: 100, default: 200 },
+        cost_prices: { combo: 0, default: 0 },
+        cost_mode: 'computed',
+        cost_mapping: {},
+        status: 'active'
+      }
+    ],
+    created_at: '2026-12-25T01:00:00Z',
+    updated_at: '2026-12-25T01:00:00Z'
+  };
+  const onSubmit = vi.fn().mockResolvedValue(undefined);
+
+  renderWithProviders(
+    <PriceFormModal
+      open
+      record={record}
+      models={[alias]}
+      billingItems={[billingItem]}
+      submitting={false}
+      onCancel={() => undefined}
+      onSubmit={onSubmit}
+    />
+  );
+
+  expect(await screen.findByLabelText('档位键 1')).toHaveValue('combo');
+  expect(screen.getByLabelText('档位键 2')).toHaveValue('default');
+  expect(screen.getByLabelText('档位条件值 1-1')).toHaveValue('1048576');
+  expect(screen.getByLabelText('档位条件值 1-2')).toHaveValue('1080P');
+  expect(screen.getByLabelText('时段规则星期 1')).toHaveValue('mon,tue');
+  expect(screen.getByLabelText('时段规则时间 1')).toHaveValue(
+    '09:00-12:00,14:00-18:00'
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
+  await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+  const payload = onSubmit.mock.calls[0][0] as {
+    tier_scheme: ModelPriceSummary['tier_scheme'];
+    schedule: ModelPriceSummary['schedule'];
+    items: unknown[];
+  };
+  expect(payload.tier_scheme).toEqual(record.tier_scheme);
+  expect(payload.schedule).toEqual(record.schedule);
+  expect(payload.items).toEqual([
+    {
+      item_code: 'text_input',
+      per_units: 1000000,
+      prices: { combo: 100, default: 200 },
+      cost_prices: { combo: 0, default: 0 },
+      cost_mode: 'computed',
+      cost_mapping: {},
+      status: 'active'
+    }
+  ]);
 }, 60000);
 
 it('计量项 Tab 支持新增校验、启停与删除', async () => {
@@ -547,6 +642,47 @@ it('用量映射 Tab 支持配置校验、新增与应用内置模板', async ()
     provider_code: 'openai',
     provider_id: 'provider-1'
   });
+
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  );
+  fireEvent.click(screen.getByRole('button', { name: '应用内置模板' }));
+  let templateDialog = within(await screen.findByRole('dialog'));
+  await waitFor(() =>
+    expect(templateDialog.getByRole('radio', { name: '供应商' })).toBeChecked()
+  );
+  fireEvent.click(templateDialog.getByRole('radio', { name: '模型别名' }));
+  expect(await templateDialog.findByText('目标模型别名')).toBeInTheDocument();
+  fireEvent.click(templateDialog.getByRole('button', { name: /^取\s*消$/ }));
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: '应用内置模板' }));
+  templateDialog = within(await screen.findByRole('dialog'));
+  await waitFor(() =>
+    expect(templateDialog.getByRole('radio', { name: '供应商' })).toBeChecked()
+  );
+  expect(
+    templateDialog.getByRole('radio', { name: '模型别名' })
+  ).not.toBeChecked();
+  expect(templateDialog.getByText('目标供应商')).toBeInTheDocument();
+  expect(templateDialog.queryByText('目标模型别名')).not.toBeInTheDocument();
+  expect(templateDialog.getByText('选择供应商')).toBeInTheDocument();
+  expect(templateDialog.queryByText('选择模型别名')).not.toBeInTheDocument();
+
+  fireEvent.click(templateDialog.getByRole('radio', { name: '模型别名' }));
+  expect(await templateDialog.findByText('目标模型别名')).toBeInTheDocument();
+  expect(templateDialog.getByText('选择模型别名')).toBeInTheDocument();
+  await chooseOption('模板协议', 'openai（OpenAI，1 项）');
+  await chooseOption('模板目标对象', 'gpt-4o');
+  fireEvent.click(templateDialog.getByRole('button', { name: '应用模板' }));
+  await waitFor(() => expect(applyBodies).toHaveLength(2));
+  expect(applyBodies[1]).toEqual({
+    provider_code: 'openai',
+    alias_id: 'alias-1'
+  });
+  expect(applyBodies[1]).not.toHaveProperty('provider_id');
 }, 60000);
 
 it('汇率与计费 Tab 校验 fx 设置、保存并增删节假日，普通管理员只读', async () => {

@@ -152,7 +152,7 @@ npm run dev:portal
 | `/recharges` | 需要登录（任意 active 管理员） | 充值审核：状态/租户/关键字筛选与分页列表（金额格式化为 `1,234.56` 元、状态 Tag），详情抽屉展示订单与凭证并可下载凭证；待审核订单可通过（确认弹窗，提交 JSON 对象）或驳回（备注 1~500 字必填） |
 | `/admin-users` | 需要登录且 `role=super_admin`；普通 `admin` 显示 403「仅超级管理员可访问」且不请求账号列表 | 管理员账号管理（列表、搜索、分页、新增、编辑、启停、重置密码） |
 | `/channels` | 需要登录（任意 active 管理员） | 渠道管理：Tabs 切换「渠道」与「供应商」；渠道 Tab 支持供应商/状态/关键字筛选、分页列表（名称、供应商、Base URL、权重、状态、密钥数）、新建/编辑（供应商下拉、名称、Base URL（提示填写到 `/v1` 结束的上游地址，校验仅要求 http(s)://）、权重 0~1000、状态、备注与仅创建时可选「首个密钥」）与删除确认（有密钥返回 409 并提示），行内密钥入口在密钥数为 0 时显示「配置密钥」否则「密钥池」，并提供「连通性测试」占位提示；认证配置改为行内「认证配置」操作打开的独立弹窗（不受 auth_type=none 限制，未配置时默认 Bearer + `Authorization` + `Bearer `，保存 PATCH `auth_config` 并刷新，重新打开回显已保存值；字段仅认证类型 none/bearer/api_key_header、Header 名、值前缀与额外 Header，无 Query）；供应商 Tab 支持状态/关键字筛选、分页列表（标识、名称、状态、渠道数）与新建/编辑/删除确认（被渠道引用返回 409 并提示），新建/编辑含「认证模板预设」（OpenAI/Anthropic/Azure OpenAI/Gemini/通义/自定义；Anthropic 预填 `x-api-key` 与 `anthropic-version`，Bearer 预填 `Authorization`）与默认认证配置。密钥池抽屉展示标签、`••••`+末 4 位、权重、启停开关与过期时间，支持新建密钥（密钥为密码输入框，仅创建/轮换时提交，保存后不回显）与编辑（密钥留空不轮换），列表与详情永不显示明文或密文 |
-| `/models` | 需要登录（任意 active 管理员） | 模型与路由：Tabs 顺序「模型别名」「路由目标」「价格」「计费项」「用量映射」「分组」。模型别名 Tab 支持关键字/状态筛选、分页、新建/编辑/删除与行内路由目标抽屉；路由目标 Tab 可先选模型别名再维护路由目标（渠道、上游模型、优先级、权重、变换、能力覆盖）；价格 Tab 列表展示模型别名/币种/档位数/计量项数/更新时间，新建/编辑弹窗支持币种、档位 levels（key + 内置维度 context/pixels/resolution/service_tier 条件，末档为无条件默认档）、时段 rules（时区/节假日日历/星期/时间窗/节假日模式/倍率 bp/适用范围，最后一条须为默认规则）与动态计量项行（item_code 来自 active 计量项、per_units、各档位售价/成本 micro 整数输入、cost_mode 与 mapped 成本映射 JSON），保存提交新结构并保留搜索/分页/删除；计费项 Tab 维护计量项目录（code/name/unit/category/status/描述，新增校验 code 小写 snake_case、编辑、启停、删除确认）；用量映射 Tab 支持供应商/模型别名作用域切换与选择、列表（item_code/config 摘要/状态）、新增/编辑（item_code 下拉 + 简写路径或 JSON 校验）、删除与「应用内置模板」（选择协议模板 + 目标作用域）；分组 Tab 维护倍率分组；租户表单增加「分组」下拉（可空=默认 1.0×） |
+| `/models` | 需要登录（任意 active 管理员） | 模型与路由：Tabs 顺序「模型别名」「路由目标」「价格」「计费项」「用量映射」「分组」。模型别名 Tab 支持关键字/状态筛选、分页、新建/编辑/删除与行内路由目标抽屉；路由目标 Tab 可先选模型别名再维护路由目标（渠道、上游模型、优先级、权重、变换、能力覆盖）；价格 Tab 列表展示模型别名/币种/档位数/计量项数/更新时间，新建/编辑弹窗支持币种、档位 levels（key + 多条件行：内置维度 context/pixels/resolution/service_tier 条件，末档为无条件默认档，保留 `tier_scheme.dimensions`）、时段 rules（时区/节假日日历/星期/时间窗支持字符串或逗号分隔数组且往返保留原形式/节假日模式/倍率 bp/适用范围，最后一条须为默认规则）与动态计量项行（item_code 来自 active 计量项、per_units、各档位售价/成本 micro 整数输入、cost_mode 与 mapped 成本映射 JSON），保存提交新结构并保留搜索/分页/删除；计费项 Tab 维护计量项目录（code/name/unit/category/status/描述，新增校验 code 小写 snake_case、编辑、启停、删除确认）；用量映射 Tab 支持供应商/模型别名作用域切换与选择、列表（item_code/config 摘要/状态）、新增/编辑（item_code 下拉 + 简写路径或 JSON 校验）、删除与「应用内置模板」（选择协议模板 + 目标作用域）；分组 Tab 维护倍率分组；租户表单增加「分组」下拉（可空=默认 1.0×） |
 | `/usage-logs` | 需要登录（任意 active 管理员） | 用量日志：Tabs「请求日志」「账单报表」。请求日志支持关键字/模型/状态/租户/日期范围筛选与分页列表（请求 ID、Key、租户、模型、状态、Token、成本、耗时、创建时间），行点击或「详情」打开抽屉展示请求全字段、价格快照/原始用量与上游尝试（attempt_index/渠道/上游模型/状态/错误分类/HTTP/Token/成本/首包/耗时，空态「暂无上游尝试」）；账单报表支持按 Key/租户/模型/渠道切换维度、租户/日期范围筛选与分页，空态「暂无账单数据」 |
 | `/audit-logs` | 需要登录（任意 active 管理员，只读） | 审计日志：动作/对象类型/操作者类型/日期范围筛选与分页列表（时间、操作者 `actor_name` 或 `actor_type`、动作、对象 `target_type:target_id`、IP），行点击打开详情抽屉展示 detail JSON、请求 ID、IP 与创建时间，空态「暂无审计记录」 |
 | `/settings` | 需要登录；保存仅 `role=super_admin`，普通 `admin` 隐藏保存按钮并禁用表单 | 系统设置：Tabs「基础设置」「汇率与计费」「配置版本」。基础设置提供平台名称（≤64 字符）与门户注册/成员邀请开关；汇率与计费 Tab 仅 super_admin 可编辑（普通管理员只读禁用、无保存/新增按钮），维护 `fx_markup`（默认 bp + 分币种覆盖行）、`fx_provider_url`、`fx_refresh_seconds`、`fx_stale_seconds`、`fx_manual_rates`（币种→汇率行）与节假日日历（新增日期/名称、删除），保存调用 `PATCH /settings` 并校验 bp/币种/URL/刷新过期阈值/正数汇率，节假日走 `/holidays` API；配置版本展示最新 revision 卡片与版本分页列表（版本/配置表/操作/摘要/时间，可按配置表筛选），并固定展示「网关节点未接入（Phase 3）」说明 |
@@ -259,7 +259,7 @@ npm run preview:admin
 
 - `npm run typecheck`：严格的 TypeScript 检查，包含测试与 Vite 配置。
 - `npm run lint`：ESLint flat config，开启 typescript-eslint、react-hooks、`no-console`（禁止 `console.log`）、`no-debugger` 与未使用变量检查。
-- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 43 条测试（含 REQ-035 6 条）：
+- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 44 条测试（含 REQ-035 7 条）：
   1. 登录失败展示后端 message、错误码与 request_id，按钮恢复；随后成功写入 token 并进入仪表盘；
   2. 未登录守卫重定向 `/login`，已有 token 通过 `/auth/me` 恢复用户并离开登录页；
   3. 登出请求携带 Bearer，清理 token、用户与 React Query 缓存后回到登录页；
@@ -297,7 +297,7 @@ npm run preview:admin
   35. REQ-027 渠道新增/编辑弹窗无认证配置区与重置按钮，Base URL `/v1` 提示保留，新建不提交 `auth_config` 且携带 `initial_secret`，列表不渲染明文且 `key_count=1` 后显示「密钥池」；
   36. REQ-027 渠道列表「认证配置」：未配置默认 Bearer/`Authorization`/`Bearer `，保存 PATCH `auth_config` 并刷新，重新打开回显，可切回 Bearer 并删除额外 Header；
   37. REQ-027 渠道认证配置弹窗无 Query 选项，额外 Header 重名校验拦截。
-  38. REQ-035 计费配置面：micro-CNY 工具边界、价格新结构弹窗（档位/时段/动态计量项与校验）、计量项 CRUD/启停/删除、用量映射校验与内置模板、汇率与计费设置（校验/保存/节假日增删/普通管理员只读）、租户分组下拉提交。
+  38. REQ-035 计费配置面：micro-CNY 工具边界、价格新结构弹窗（档位/时段/动态计量项与校验）、dimensions/多条件档位/数组时段往返、计量项 CRUD/启停/删除、用量映射校验与内置模板（含模板弹窗取消重开作用域同步与 alias 提交）、汇率与计费设置（校验/保存/节假日增删/普通管理员只读）、租户分组下拉提交。
 - `npm run test:portal`：Vitest + jsdom + Testing Library 共 32 条测试（含 REQ-035 1 条）：
   1. 租户注册表单不展示公司信息、校验显示名/邮箱/验证码/密码与确认密码，并仅提交加密凭证信封（含 WebCrypto 往返解密）；
   2. 邀请链接有效时预填只读邮箱，无效时提示并隐藏表单；

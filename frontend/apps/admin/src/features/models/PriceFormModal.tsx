@@ -38,20 +38,27 @@ export interface PriceFormValues {
   items: ModelPriceItem[];
 }
 
-interface LevelDraft {
-  key: string;
+interface ConditionDraft {
   dimension: string;
   op: string;
   value: string;
+  plain: boolean;
+}
+
+interface LevelDraft {
+  key: string;
+  conditions: ConditionDraft[];
 }
 
 interface RuleDraft {
   key: string;
   days: string;
+  daysIsArray: boolean;
   time: string;
+  timeIsArray: boolean;
   holiday: '' | 'exclude' | 'only' | 'ignore';
   multiplier_bp: number | null;
-  applies_to: PriceRuleAppliesTo;
+  applies_to?: PriceRuleAppliesTo;
 }
 
 interface ItemDraft {
@@ -115,92 +122,84 @@ const ITEM_STATUS_OPTIONS = [
   { label: '停用', value: 'disabled' }
 ];
 
+const parseCondition = (
+  dimension: string,
+  raw: unknown
+): ConditionDraft => {
+  const condition = typeof raw === 'string' ? raw : String(raw ?? '');
+  const base = { dimension, plain: false };
+  if (condition.startsWith('<=')) {
+    return { ...base, op: '<=', value: condition.slice(2) };
+  }
+  if (condition.startsWith('>=')) {
+    return { ...base, op: '>=', value: condition.slice(2) };
+  }
+  if (condition.startsWith('==')) {
+    return { ...base, op: '==', value: condition.slice(2) };
+  }
+  if (condition.startsWith('<')) {
+    return { ...base, op: '<', value: condition.slice(1) };
+  }
+  if (condition.startsWith('>')) {
+    return { ...base, op: '>', value: condition.slice(1) };
+  }
+  if (condition.startsWith('in[') && condition.endsWith(']')) {
+    return { ...base, op: 'in', value: condition.slice(3, -1) };
+  }
+  return {
+    dimension,
+    op: '==',
+    value: condition,
+    plain: typeof raw === 'string'
+  };
+};
+
 const parseLevelDrafts = (scheme: PriceTierScheme | undefined): LevelDraft[] => {
   const levels = scheme?.levels ?? [];
   return levels.map((level, index) => {
     const isLast = index === levels.length - 1;
     const entries = Object.entries(level.when ?? {});
-    if (isLast && entries.length === 0) {
-      return { key: level.key, dimension: '', op: '<=', value: '' };
-    }
-    const [dimension, raw] = entries[0] ?? ['', ''];
-    const condition = typeof raw === 'string' ? raw : String(raw ?? '');
-    if (!dimension || !condition) {
-      return { key: level.key, dimension: '', op: '<=', value: '' };
-    }
-    if (condition.startsWith('<=')) {
-      return {
-        key: level.key,
-        dimension,
-        op: '<=',
-        value: condition.slice(2)
-      };
-    }
-    if (condition.startsWith('>=')) {
-      return {
-        key: level.key,
-        dimension,
-        op: '>=',
-        value: condition.slice(2)
-      };
-    }
-    if (condition.startsWith('==')) {
-      return {
-        key: level.key,
-        dimension,
-        op: '==',
-        value: condition.slice(2)
-      };
-    }
-    if (condition.startsWith('<')) {
-      return {
-        key: level.key,
-        dimension,
-        op: '<',
-        value: condition.slice(1)
-      };
-    }
-    if (condition.startsWith('>')) {
-      return {
-        key: level.key,
-        dimension,
-        op: '>',
-        value: condition.slice(1)
-      };
-    }
-    if (condition.startsWith('in[') && condition.endsWith(']')) {
-      return {
-        key: level.key,
-        dimension,
-        op: 'in',
-        value: condition.slice(3, -1)
-      };
-    }
-    return { key: level.key, dimension, op: '==', value: condition };
+    return {
+      key: level.key,
+      conditions: isLast
+        ? []
+        : entries.map(([dimension, raw]) => parseCondition(dimension, raw))
+    };
   });
+};
+
+const parseRuleListField = (
+  value: unknown
+): { text: string; isArray: boolean } => {
+  if (Array.isArray(value)) {
+    return {
+      text: value.map((item) => String(item)).join(','),
+      isArray: true
+    };
+  }
+  if (value === undefined || value === null) {
+    return { text: '', isArray: false };
+  }
+  return { text: String(value), isArray: false };
 };
 
 const parseRuleDrafts = (schedule: PriceSchedule | undefined): RuleDraft[] => {
   const rules: PriceScheduleRule[] = schedule?.rules ?? [];
-  return rules.map((rule) => ({
-    key: rule.key ?? '',
-    days:
-      rule.when?.days === undefined
-        ? ''
-        : typeof rule.when.days === 'string'
-          ? rule.when.days
-          : JSON.stringify(rule.when.days),
-    time:
-      rule.when?.time === undefined
-        ? ''
-        : typeof rule.when.time === 'string'
-          ? rule.when.time
-          : JSON.stringify(rule.when.time),
-    holiday:
-      (rule.when?.holiday as RuleDraft['holiday'] | undefined) ?? '',
-    multiplier_bp: rule.multiplier_bp ?? 10000,
-    applies_to: rule.applies_to ?? 'both'
-  }));
+  return rules.map((rule) => {
+    const days = parseRuleListField(rule.when?.days);
+    const time = parseRuleListField(rule.when?.time);
+    return {
+      key: rule.key ?? '',
+      days: days.text,
+      daysIsArray: days.isArray,
+      time: time.text,
+      timeIsArray: time.isArray,
+      holiday:
+        (rule.when?.holiday as RuleDraft['holiday'] | undefined) ?? '',
+      multiplier_bp: rule.multiplier_bp ?? 10000,
+      applies_to: rule.applies_to
+    };
+  });
 };
 
 const priceKeysFor = (levels: LevelDraft[]): string[] =>
@@ -243,24 +242,42 @@ const parseItemDrafts = (
 const emptyRule = (): RuleDraft => ({
   key: '',
   days: '',
+  daysIsArray: false,
   time: '',
+  timeIsArray: false,
   holiday: '',
   multiplier_bp: 10000,
   applies_to: 'both'
 });
 
-const buildWhen = (level: LevelDraft): Record<string, unknown> | null => {
-  if (!level.dimension) {
-    return {};
-  }
-  const value = level.value.trim();
-  if (!value) {
+const DAY_TOKENS: Record<string, true> = {
+  '*': true,
+  'mon-fri': true,
+  'sat-sun': true,
+  mon: true,
+  tue: true,
+  wed: true,
+  thu: true,
+  fri: true,
+  sat: true,
+  sun: true
+};
+
+const TIME_PATTERN = /^\d{2}:\d{2}-\d{2}:\d{2}$/;
+
+const splitListField = (
+  text: string,
+  keepArray: boolean
+): string[] | null => {
+  const trimmed = text.trim();
+  if (!trimmed) {
     return null;
   }
-  if (level.op === 'in') {
-    return { [level.dimension]: `in[${value}]` };
-  }
-  return { [level.dimension]: `${level.op}${value}` };
+  const parts = trimmed
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  return keepArray || parts.length > 1 ? parts : [trimmed];
 };
 
 export function PriceFormModal({
@@ -276,6 +293,9 @@ export function PriceFormModal({
   const [aliasId, setAliasId] = useState<string | undefined>(undefined);
   const [currency, setCurrency] = useState('USD');
   const [levels, setLevels] = useState<LevelDraft[]>([]);
+  const [dimensions, setDimensions] = useState<
+    PriceTierScheme['dimensions'] | undefined
+  >(undefined);
   const [timezone, setTimezone] = useState('Asia/Shanghai');
   const [holidayCalendar, setHolidayCalendar] = useState('CN');
   const [rules, setRules] = useState<RuleDraft[]>([]);
@@ -290,8 +310,13 @@ export function PriceFormModal({
     setAliasId(record?.alias_id ?? undefined);
     setCurrency(record?.currency ?? 'USD');
     setLevels(nextLevels);
-    setTimezone(record?.schedule?.timezone ?? 'Asia/Shanghai');
-    setHolidayCalendar(record?.schedule?.holiday_calendar ?? 'CN');
+    setDimensions(record?.tier_scheme?.dimensions);
+    setTimezone(
+      record ? record.schedule?.timezone ?? '' : 'Asia/Shanghai'
+    );
+    setHolidayCalendar(
+      record ? record.schedule?.holiday_calendar ?? '' : 'CN'
+    );
     setRules(parseRuleDrafts(record?.schedule));
     setItems(parseItemDrafts(record?.items, nextLevels));
     setError(null);
@@ -322,7 +347,12 @@ export function PriceFormModal({
   const addLevel = () => {
     setLevels((current) => [
       ...current,
-      { key: '', dimension: '', op: '<=', value: '' }
+      {
+        key: '',
+        conditions: [
+          { dimension: '', op: '<=', value: '', plain: false }
+        ]
+      }
     ]);
     setItems((current) =>
       current.map((item) => {
@@ -362,6 +392,58 @@ export function PriceFormModal({
     setLevels((current) =>
       current.map((level, idx) =>
         idx === index ? { ...level, ...patch } : level
+      )
+    );
+  };
+
+  const addCondition = (levelIndex: number) => {
+    setLevels((current) =>
+      current.map((level, idx) =>
+        idx === levelIndex
+          ? {
+              ...level,
+              conditions: [
+                ...level.conditions,
+                { dimension: '', op: '<=', value: '', plain: false }
+              ]
+            }
+          : level
+      )
+    );
+  };
+
+  const removeCondition = (levelIndex: number, conditionIndex: number) => {
+    setLevels((current) =>
+      current.map((level, idx) =>
+        idx === levelIndex
+          ? {
+              ...level,
+              conditions: level.conditions.filter(
+                (_, condIdx) => condIdx !== conditionIndex
+              )
+            }
+          : level
+      )
+    );
+  };
+
+  const updateCondition = (
+    levelIndex: number,
+    conditionIndex: number,
+    patch: Partial<ConditionDraft>
+  ) => {
+    setLevels((current) =>
+      current.map((level, idx) =>
+        idx === levelIndex
+          ? {
+              ...level,
+              conditions: level.conditions.map((condition, condIdx) =>
+                condIdx === conditionIndex
+                  ? { ...condition, ...patch }
+                  : condition
+              )
+            }
+          : level
       )
     );
   };
@@ -445,12 +527,29 @@ export function PriceFormModal({
         builtLevels.push({ key, when: {} });
         continue;
       }
-      const when = buildWhen(level);
-      if (when === null) {
-        return `请填写档位 ${index + 1} 的条件值`;
+      const when: Record<string, unknown> = {};
+      if (level.conditions.length === 0) {
+        return `档位 ${index + 1} 需添加至少一个条件`;
       }
-      if (Object.keys(when).length === 0) {
-        return `档位 ${index + 1} 需选择条件维度`;
+      for (const condition of level.conditions) {
+        const dimension = condition.dimension;
+        if (!dimension) {
+          return `请选择档位 ${index + 1} 的条件维度`;
+        }
+        if (Object.prototype.hasOwnProperty.call(when, dimension)) {
+          return `档位 ${index + 1} 的条件维度不能重复：${dimension}`;
+        }
+        const value = condition.value.trim();
+        if (!value) {
+          return `请填写档位 ${index + 1} 的条件值`;
+        }
+        if (condition.op === 'in') {
+          when[dimension] = `in[${value}]`;
+        } else if (condition.op === '==' && condition.plain) {
+          when[dimension] = value;
+        } else {
+          when[dimension] = `${condition.op}${value}`;
+        }
       }
       builtLevels.push({ key, when });
     }
@@ -459,14 +558,26 @@ export function PriceFormModal({
     for (let index = 0; index < rules.length; index += 1) {
       const rule = rules[index];
       const when: PriceScheduleRule['when'] = {};
-      if (rule.days.trim()) {
-        when.days = rule.days.trim();
-      }
-      if (rule.time.trim()) {
-        if (!/^\d{2}:\d{2}-\d{2}:\d{2}$/.test(rule.time.trim())) {
-          return `时段规则 ${index + 1} 的时间格式需为 HH:MM-HH:MM`;
+      const days = splitListField(rule.days, rule.daysIsArray);
+      if (days) {
+        for (const day of days) {
+          if (!DAY_TOKENS[day]) {
+            return `时段规则 ${index + 1} 的星期格式不正确（*、mon-fri、sat-sun 或 mon..sun）`;
+          }
         }
-        when.time = rule.time.trim();
+        when.days = days.length > 1 || rule.daysIsArray ? days : days[0];
+      }
+      const timeParts = splitListField(rule.time, rule.timeIsArray);
+      if (timeParts) {
+        for (const windowText of timeParts) {
+          if (!TIME_PATTERN.test(windowText)) {
+            return `时段规则 ${index + 1} 的时间格式需为 HH:MM-HH:MM`;
+          }
+        }
+        when.time =
+          timeParts.length > 1 || rule.timeIsArray
+            ? timeParts
+            : timeParts[0];
       }
       if (rule.holiday) {
         when.holiday = rule.holiday;
@@ -480,17 +591,14 @@ export function PriceFormModal({
       ) {
         return `时段规则 ${index + 1} 的倍率 bp 需为 0 到 1000000 的整数`;
       }
-      if (
-        index === rules.length - 1 &&
-        Object.keys(when).length > 0
-      ) {
+      if (index === rules.length - 1 && Object.keys(when).length > 0) {
         return '最后一条时段规则必须为无条件默认规则（星期/时间/节假日留空）';
       }
       builtRules.push({
         ...(rule.key.trim() ? { key: rule.key.trim() } : {}),
         when,
         multiplier_bp: multiplier,
-        applies_to: rule.applies_to
+        ...(rule.applies_to ? { applies_to: rule.applies_to } : {})
       });
     }
 
@@ -569,17 +677,18 @@ export function PriceFormModal({
     }
 
     const schedule: PriceSchedule = {
-      timezone: timezone.trim() || 'Asia/Shanghai',
+      ...(timezone.trim() ? { timezone: timezone.trim() } : {}),
       ...(holidayCalendar.trim()
         ? { holiday_calendar: holidayCalendar.trim() }
         : {}),
-      rules: builtRules
+      ...(builtRules.length > 0 ? { rules: builtRules } : {})
     };
 
     return {
       alias_id: aliasId,
       currency: normalizedCurrency,
       tier_scheme: {
+        ...(dimensions !== undefined ? { dimensions } : {}),
         levels: builtLevels
       },
       schedule,
@@ -662,69 +771,102 @@ export function PriceFormModal({
         {levels.map((level, index) => {
           const isLast = index === levels.length - 1;
           return (
-            <Row gutter={8} key={index} align="middle" style={{ marginBottom: 8 }}>
-              <Col span={5}>
-                <Input
-                  value={level.key}
-                  onChange={(event) =>
-                    updateLevel(index, { key: event.target.value })
-                  }
-                  placeholder={`档位 key（如 base）`}
-                  aria-label={`档位键 ${index + 1}`}
-                />
-              </Col>
-              {isLast ? (
-                <Col span={15}>
-                  <Typography.Text type="secondary">
-                    默认档（无条件）
-                  </Typography.Text>
+            <div key={index} style={{ marginBottom: 8 }}>
+              <Row gutter={8} align="middle">
+                <Col span={8}>
+                  <Input
+                    value={level.key}
+                    onChange={(event) =>
+                      updateLevel(index, { key: event.target.value })
+                    }
+                    placeholder="档位 key（如 base）"
+                    aria-label={`档位键 ${index + 1}`}
+                  />
                 </Col>
-              ) : (
-                <>
-                  <Col span={5}>
-                    <Select
-                      style={{ width: '100%' }}
-                      value={level.dimension || undefined}
-                      options={LEVEL_DIMENSION_OPTIONS}
-                      onChange={(value) =>
-                        updateLevel(index, { dimension: value })
-                      }
-                      aria-label={`档位维度 ${index + 1}`}
-                      placeholder="条件维度"
-                    />
-                  </Col>
-                  <Col span={4}>
-                    <Select
-                      style={{ width: '100%' }}
-                      value={level.op}
-                      options={LEVEL_OP_OPTIONS}
-                      onChange={(value) => updateLevel(index, { op: value })}
-                      aria-label={`档位运算符 ${index + 1}`}
-                    />
-                  </Col>
-                  <Col span={6}>
-                    <Input
-                      value={level.value}
-                      onChange={(event) =>
-                        updateLevel(index, { value: event.target.value })
-                      }
-                      placeholder="条件值（in 用逗号分隔）"
-                      aria-label={`档位条件值 ${index + 1}`}
-                    />
-                  </Col>
-                </>
-              )}
-              <Col span={4}>
-                <Button
-                  size="small"
-                  danger
-                  onClick={() => removeLevel(index)}
-                  aria-label={`删除档位 ${index + 1}`}
-                >
-                  删除档位
-                </Button>
-              </Col>
-            </Row>
+                <Col span={12}>
+                  {isLast ? (
+                    <Typography.Text type="secondary">
+                      默认档（无条件）
+                    </Typography.Text>
+                  ) : (
+                    <Button
+                      size="small"
+                      onClick={() => addCondition(index)}
+                      aria-label={`添加档位条件 ${index + 1}`}
+                    >
+                      添加条件
+                    </Button>
+                  )}
+                </Col>
+                <Col span={4}>
+                  <Button
+                    size="small"
+                    danger
+                    onClick={() => removeLevel(index)}
+                    aria-label={`删除档位 ${index + 1}`}
+                  >
+                    删除档位
+                  </Button>
+                </Col>
+              </Row>
+              {!isLast &&
+                level.conditions.map((condition, conditionIndex) => (
+                  <Row
+                    gutter={8}
+                    key={conditionIndex}
+                    align="middle"
+                    style={{ marginTop: 4, paddingLeft: 16 }}
+                  >
+                    <Col span={5}>
+                      <Select
+                        style={{ width: '100%' }}
+                        value={condition.dimension || undefined}
+                        options={LEVEL_DIMENSION_OPTIONS}
+                        onChange={(value) =>
+                          updateCondition(index, conditionIndex, {
+                            dimension: value
+                          })
+                        }
+                        aria-label={`档位维度 ${index + 1}-${conditionIndex + 1}`}
+                        placeholder="条件维度"
+                      />
+                    </Col>
+                    <Col span={4}>
+                      <Select
+                        style={{ width: '100%' }}
+                        value={condition.op}
+                        options={LEVEL_OP_OPTIONS}
+                        onChange={(value) =>
+                          updateCondition(index, conditionIndex, { op: value })
+                        }
+                        aria-label={`档位运算符 ${index + 1}-${conditionIndex + 1}`}
+                      />
+                    </Col>
+                    <Col span={8}>
+                      <Input
+                        value={condition.value}
+                        onChange={(event) =>
+                          updateCondition(index, conditionIndex, {
+                            value: event.target.value
+                          })
+                        }
+                        placeholder="条件值（in 用逗号分隔）"
+                        aria-label={`档位条件值 ${index + 1}-${conditionIndex + 1}`}
+                      />
+                    </Col>
+                    <Col span={7}>
+                      <Button
+                        size="small"
+                        danger
+                        onClick={() => removeCondition(index, conditionIndex)}
+                        aria-label={`删除档位条件 ${index + 1}-${conditionIndex + 1}`}
+                      >
+                        删除条件
+                      </Button>
+                    </Col>
+                  </Row>
+                ))}
+            </div>
           );
         })}
         <Button size="small" onClick={addLevel}>
@@ -789,7 +931,7 @@ export function PriceFormModal({
                     onChange={(event) =>
                       updateRule(index, { days: event.target.value })
                     }
-                    placeholder="* / mon-fri / sat-sun"
+                    placeholder="* / mon-fri / sat-sun；多个用逗号分隔"
                     aria-label={`时段规则星期 ${index + 1}`}
                   />
                 </Col>
@@ -800,7 +942,7 @@ export function PriceFormModal({
                     onChange={(event) =>
                       updateRule(index, { time: event.target.value })
                     }
-                    placeholder="HH:MM-HH:MM"
+                    placeholder="HH:MM-HH:MM；多个用逗号分隔"
                     aria-label={`时段规则时间 ${index + 1}`}
                   />
                 </Col>
@@ -834,7 +976,7 @@ export function PriceFormModal({
                   <div className="mf-field-label">适用范围</div>
                   <Select
                     style={{ width: '100%' }}
-                    value={rule.applies_to}
+                    value={rule.applies_to ?? 'both'}
                     options={APPLIES_TO_OPTIONS}
                     onChange={(value) =>
                       updateRule(index, {

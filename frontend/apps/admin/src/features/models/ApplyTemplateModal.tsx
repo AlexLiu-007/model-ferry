@@ -1,5 +1,5 @@
 import { Form, Modal, Radio, Select } from 'antd';
-import { useState } from 'react';
+import { useEffect } from 'react';
 import type { ModelAliasSummary } from '../../api/models';
 import type { ProviderSummary } from '../../api/providers';
 import type { UsageMappingTemplate } from '../../api/usageMappings';
@@ -32,7 +32,17 @@ export function ApplyTemplateModal({
   onSubmit
 }: ApplyTemplateModalProps) {
   const [form] = Form.useForm<ApplyTemplateFormValues>();
-  const [scope, setScope] = useState<'provider' | 'alias'>('provider');
+  const watchedScope = Form.useWatch('scope', form);
+  const scope: 'provider' | 'alias' =
+    watchedScope === 'alias' ? 'alias' : 'provider';
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    form.resetFields();
+    form.setFieldsValue({ scope: 'provider' });
+  }, [form, open]);
 
   return (
     <Modal
@@ -53,12 +63,6 @@ export function ApplyTemplateModal({
         initialValues={{ scope: 'provider' }}
         onFinish={(values) => {
           void onSubmit(values);
-        }}
-        onValuesChange={(changed: Partial<ApplyTemplateFormValues>) => {
-          if (changed.scope) {
-            setScope(changed.scope);
-            form.setFieldValue('scope_id', undefined);
-          }
         }}
       >
         <Form.Item
@@ -82,7 +86,7 @@ export function ApplyTemplateModal({
         <Form.Item label="目标作用域" name="scope">
           <Radio.Group
             aria-label="模板作用域"
-            onChange={(event) => setScope(event.target.value)}
+            onChange={() => form.setFieldValue('scope_id', undefined)}
             options={[
               { label: '供应商', value: 'provider' },
               { label: '模型别名', value: 'alias' }
