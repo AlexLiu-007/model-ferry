@@ -30,6 +30,7 @@ import {
   type ModelAliasFormValues
 } from './ModelAliasFormModal';
 import { PriceConfigDrawer } from './PriceConfigDrawer';
+import { VersionManagerDrawer } from './VersionManagerDrawer';
 import {
   MODALITY_LABELS,
   PAGE_SIZE_OPTIONS,
@@ -96,6 +97,9 @@ export function ModelAliasesTab() {
   const [pricingAlias, setPricingAlias] = useState<ModelAliasSummary | null>(
     null
   );
+  const [versionAlias, setVersionAlias] = useState<ModelAliasSummary | null>(
+    null
+  );
 
   const listQuery = useQuery({
     queryKey: ['model-aliases', page, pageSize, keyword, status],
@@ -111,7 +115,6 @@ export function ModelAliasesTab() {
       values: ModelAliasFormValues;
     }) => {
       const input = {
-        name: values.name.trim(),
         provider_id: values.provider_id,
         description: (values.description ?? '').trim(),
         status: values.status,
@@ -124,7 +127,10 @@ export function ModelAliasesTab() {
       };
       return record
         ? updateModelAlias(record.id, input)
-        : createModelAlias(input);
+        : createModelAlias({
+            name: values.name.trim().toLowerCase(),
+            ...input
+          });
     }
   });
 
@@ -201,6 +207,14 @@ export function ModelAliasesTab() {
       key: 'capabilities',
       render: (_, record) => <CapabilitySummary record={record} />
     },
+    {
+      title: '当前版本',
+      key: 'version',
+      render: (_, record) =>
+        record.active_version
+          ? `${record.active_version}（${record.version_count ?? 0} 个版本）`
+          : `—（${record.version_count ?? 0} 个版本）`
+    },
     { title: '路由目标数', dataIndex: 'target_count', key: 'target_count' },
     {
       title: '更新时间',
@@ -213,6 +227,13 @@ export function ModelAliasesTab() {
       key: 'actions',
       render: (_, record) => (
         <Space size="small">
+          <Button
+            type="link"
+            size="small"
+            onClick={() => setVersionAlias(record)}
+          >
+            版本管理
+          </Button>
           <Button
             type="link"
             size="small"
@@ -341,6 +362,10 @@ export function ModelAliasesTab() {
       <PriceConfigDrawer
         alias={pricingAlias}
         onClose={() => setPricingAlias(null)}
+      />
+      <VersionManagerDrawer
+        alias={versionAlias}
+        onClose={() => setVersionAlias(null)}
       />
     </div>
   );

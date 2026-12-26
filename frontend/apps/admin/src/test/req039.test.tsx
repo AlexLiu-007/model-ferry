@@ -82,6 +82,9 @@ const alias = {
   status: 'active',
   target_count: 0,
   is_listed: false,
+  active_version_id: 'ver-1',
+  active_version: 'v1',
+  version_count: 1,
   input_modalities: ['text'] as ('text' | 'image' | 'audio' | 'video')[],
   output_modalities: ['text'] as ('text' | 'image' | 'audio' | 'video')[],
   supports_structured_output: false,
@@ -223,7 +226,7 @@ it('模型别名表单使用供应商下拉并提交 provider_id，编辑回显�
   fireEvent.change(
     await screen.findByRole('textbox', { name: '模型别名' }),
     {
-      target: { value: 'claude-3-5' }
+      target: { value: 'Claude-3-5' }
     }
   );
   expect(screen.queryByLabelText('归属方（owned_by）')).not.toBeInTheDocument();
@@ -243,8 +246,8 @@ it('模型别名表单使用供应商下拉并提交 provider_id，编辑回显�
     output_modalities: ['text'],
     supports_structured_output: false,
     supports_tools: false,
-    max_context_tokens: null,
-    max_output_tokens: null
+    max_context_tokens: 1000000,
+    max_output_tokens: 128000
   });
   expect(createBodies[0]).not.toHaveProperty('owned_by');
   await waitFor(() =>
@@ -258,6 +261,8 @@ it('模型别名表单使用供应商下拉并提交 provider_id，编辑回显�
   fireEvent.click(within(row).getByRole('button', { name: '编辑' }));
   const dialog = within(await screen.findByRole('dialog'));
   expect(await dialog.findByText('OpenAI（openai）')).toBeInTheDocument();
+  expect(dialog.getByLabelText('模型别名')).toBeDisabled();
+  expect(dialog.getByText('创建后不可修改')).toBeInTheDocument();
   fireEvent.change(dialog.getByLabelText('模型描述'), {
     target: { value: 'updated' }
   });
@@ -265,7 +270,6 @@ it('模型别名表单使用供应商下拉并提交 provider_id，编辑回显�
 
   await waitFor(() => expect(patchBodies).toHaveLength(1));
   expect(patchBodies[0]).toEqual({
-    name: 'gpt-4o',
     provider_id: 'provider-openai',
     description: 'updated',
     status: 'active',
@@ -273,10 +277,11 @@ it('模型别名表单使用供应商下拉并提交 provider_id，编辑回显�
     output_modalities: ['text'],
     supports_structured_output: false,
     supports_tools: false,
-    max_context_tokens: null,
-    max_output_tokens: null
+    max_context_tokens: 1000000,
+    max_output_tokens: 128000
   });
   expect(patchBodies[0]).not.toHaveProperty('owned_by');
+  expect(patchBodies[0]).not.toHaveProperty('name');
 }, 60000);
 
 it('渠道表单无供应商与认证配置，创建不提交 auth_config', async () => {
@@ -323,6 +328,28 @@ it('渠道表单无供应商与认证配置，创建不提交 auth_config', asyn
   expect(screen.queryByLabelText('认证类型')).not.toBeInTheDocument();
   expect(screen.queryByLabelText('认证 Header 名')).not.toBeInTheDocument();
   expect(screen.queryByLabelText('认证值前缀')).not.toBeInTheDocument();
+  const channelFormLabels = Array.from(
+    document.querySelectorAll('.ant-modal .ant-form-item-label label')
+  ).map((element) => element.textContent?.trim());
+  expect(channelFormLabels).toEqual([
+    '渠道名称',
+    'Base URL',
+    '各协议 Base URL（可选覆盖）',
+    '首个密钥',
+    '权重',
+    '状态',
+    '备注'
+  ]);
+  const weightColumn = screen
+    .getByLabelText('渠道权重')
+    .closest('.ant-col-12');
+  const statusColumn = screen
+    .getByRole('combobox', { name: '渠道状态' })
+    .closest('.ant-col-12');
+  expect(weightColumn).not.toBeNull();
+  expect(statusColumn).not.toBeNull();
+  expect(weightColumn?.parentElement).toBe(statusColumn?.parentElement);
+  expect(weightColumn?.parentElement).toHaveClass('ant-row');
 
   fireEvent.change(screen.getByLabelText('渠道名称'), {
     target: { value: 'new-channel' }
@@ -425,6 +452,27 @@ it('路由目标渠道下拉列出全部 active 渠道且不显示供应商', as
           page_size: 20
         });
       }
+      if (
+        url === '/api/admin/v1/models/alias-1/versions' &&
+        method === 'GET'
+      ) {
+        return jsonResponse({
+          items: [
+            {
+              id: 'ver-1',
+              alias_id: 'alias-1',
+              version: 'v1',
+              description: '',
+              status: 'active',
+              activated_at: '2026-12-25T01:00:00Z',
+              route_count: 0,
+              price_summary: { has_price: false, currency: null, item_count: 0 },
+              created_at: '2026-12-25T01:00:00Z',
+              updated_at: '2026-12-25T01:00:00Z'
+            }
+          ]
+        });
+      }
       if (url.startsWith('/api/admin/v1/channels?')) {
         return jsonResponse({
           items: channels,
@@ -485,6 +533,9 @@ it('路由目标渠道下拉列出全部 active 渠道且不显示供应商', as
   const routeDialog = within(await screen.findByRole('dialog'));
   expect(routeDialog.getByTitle('gpt-4o（OpenAI）')).toBeInTheDocument();
 
+  await waitFor(() =>
+    expect(routeDialog.getByTitle('v1（生效）')).toBeInTheDocument()
+  );
   fireEvent.change(routeDialog.getByLabelText('上游模型名'), {
     target: { value: 'gpt-4o-2024-08-06' }
   });
@@ -508,6 +559,7 @@ it('路由目标渠道下拉列出全部 active 渠道且不显示供应商', as
 
   await waitFor(() => expect(createBodies).toHaveLength(1));
   expect(createBodies[0]).toEqual({
+    version_id: 'ver-1',
     channel_id: 'channel-b',
     upstream_model: 'gpt-4o-2024-08-06',
     priority: 100,

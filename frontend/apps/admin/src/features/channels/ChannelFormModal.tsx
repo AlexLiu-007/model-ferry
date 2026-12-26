@@ -1,4 +1,13 @@
-import { Button, Form, Input, InputNumber, Modal, Select } from 'antd';
+import {
+  Button,
+  Col,
+  Form,
+  Input,
+  InputNumber,
+  Modal,
+  Row,
+  Select
+} from 'antd';
 import { useEffect } from 'react';
 import type { ChannelStatus, ChannelSummary } from '../../api/channels';
 import { PROTOCOL_OPTIONS } from '../../utils/protocols';
@@ -196,36 +205,6 @@ export function ChannelFormModal({
             )}
           </Form.List>
         </Form.Item>
-        <Form.Item
-          label="权重"
-          name="weight"
-          rules={[
-            { required: true, message: '请输入权重' },
-            {
-              type: 'number',
-              min: 0,
-              max: 1000,
-              message: '权重需在 0 到 1000 之间'
-            }
-          ]}
-        >
-          <InputNumber
-            precision={0}
-            style={{ width: '100%' }}
-            aria-label="渠道权重"
-            placeholder="0-1000"
-          />
-        </Form.Item>
-        <Form.Item label="状态" name="status" rules={[{ required: true }]}>
-          <Select options={STATUS_OPTIONS} aria-label="渠道状态" />
-        </Form.Item>
-        <Form.Item
-          label="备注"
-          name="remark"
-          rules={[{ max: 500, message: '备注不能超过 500 个字符' }]}
-        >
-          <Input.TextArea maxLength={500} rows={3} aria-label="渠道备注" />
-        </Form.Item>
         {!isEdit && (
           <Form.Item
             label="首个密钥"
@@ -255,6 +234,42 @@ export function ChannelFormModal({
             />
           </Form.Item>
         )}
+        <Row gutter={16}>
+          <Col span={12}>
+            <Form.Item
+              label="权重"
+              name="weight"
+              rules={[
+                { required: true, message: '请输入权重' },
+                {
+                  type: 'number',
+                  min: 0,
+                  max: 1000,
+                  message: '权重需在 0 到 1000 之间'
+                }
+              ]}
+            >
+              <InputNumber
+                precision={0}
+                style={{ width: '100%' }}
+                aria-label="渠道权重"
+                placeholder="0-1000"
+              />
+            </Form.Item>
+          </Col>
+          <Col span={12}>
+            <Form.Item label="状态" name="status" rules={[{ required: true }]}>
+              <Select options={STATUS_OPTIONS} aria-label="渠道状态" />
+            </Form.Item>
+          </Col>
+        </Row>
+        <Form.Item
+          label="备注"
+          name="remark"
+          rules={[{ max: 500, message: '备注不能超过 500 个字符' }]}
+        >
+          <Input.TextArea maxLength={500} rows={3} aria-label="渠道备注" />
+        </Form.Item>
       </Form>
     </Modal>
   );

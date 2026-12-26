@@ -46,6 +46,9 @@ export interface ModelPriceSummary {
   id: string;
   alias_id: string;
   alias_name: string;
+  version_id: string;
+  version: string;
+  is_active_version: boolean;
   currency: string;
   tier_scheme: PriceTierScheme;
   schedule_id: string | null;
@@ -68,10 +71,12 @@ export interface ModelPriceListParams {
   pageSize?: number;
   keyword?: string;
   aliasId?: string;
+  versionId?: string;
 }
 
 export interface CreateModelPriceInput {
   alias_id: string;
+  version_id?: string;
   currency?: string;
   tier_scheme?: PriceTierScheme;
   schedule_id?: string | null;
@@ -79,6 +84,7 @@ export interface CreateModelPriceInput {
 }
 
 export interface UpdateModelPriceInput {
+  version_id?: string;
   currency?: string;
   tier_scheme?: PriceTierScheme;
   schedule_id?: string | null;
@@ -94,7 +100,8 @@ export const listPrices = ({
   page = 1,
   pageSize = 20,
   keyword,
-  aliasId
+  aliasId,
+  versionId
 }: ModelPriceListParams = {}): Promise<ModelPriceListResponse> => {
   const query = new URLSearchParams({
     page: String(page),
@@ -105,6 +112,9 @@ export const listPrices = ({
   }
   if (aliasId) {
     query.set('alias_id', aliasId);
+  }
+  if (versionId) {
+    query.set('version_id', versionId);
   }
   return httpClient.request<ModelPriceListResponse>(
     `${PRICES_PATH}?${query.toString()}`

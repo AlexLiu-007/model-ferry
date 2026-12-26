@@ -88,6 +88,9 @@ const alias: ModelAliasSummary = {
   status: 'active',
   target_count: 1,
   is_listed: true,
+  active_version_id: 'ver-1',
+  active_version: 'v1',
+  version_count: 1,
   input_modalities: ['text'],
   output_modalities: ['text'],
   supports_structured_output: false,
@@ -122,6 +125,8 @@ const channel: ChannelSummary = {
 const target: RouteTargetSummary = {
   id: 'target-1',
   alias_id: 'alias-1',
+  version_id: 'ver-1',
+  version: 'v1',
   channel_id: 'channel-a',
   channel_name: 'channel-a',
   provider_code: 'deepseek',
@@ -152,6 +157,9 @@ const price: ModelPriceSummary = {
   id: 'price-1',
   alias_id: 'alias-1',
   alias_name: 'gpt-4o',
+  version_id: 'ver-1',
+  version: 'v1',
+  is_active_version: true,
   currency: 'USD',
   tier_scheme: { levels: [] },
   schedule_id: null,
@@ -177,6 +185,31 @@ it('路由目标支持上游协议多选（默认 openai_chat）并在列表展�
           page_size: 100
         });
       }
+      if (
+        url === '/api/admin/v1/models/alias-1/versions' &&
+        method === 'GET'
+      ) {
+        return jsonResponse({
+          items: [
+            {
+              id: 'ver-1',
+              alias_id: 'alias-1',
+              version: 'v1',
+              description: '',
+              status: 'active',
+              activated_at: '2026-12-25T01:00:00Z',
+              route_count: 1,
+              price_summary: {
+                has_price: true,
+                currency: 'USD',
+                item_count: 1
+              },
+              created_at: '2026-12-25T01:00:00Z',
+              updated_at: '2026-12-25T01:00:00Z'
+            }
+          ]
+        });
+      }
       if (url.startsWith('/api/admin/v1/channels?')) {
         return jsonResponse({
           items: [channel],
@@ -195,6 +228,9 @@ it('路由目标支持上游协议多选（默认 openai_chat）并在列表展�
               id: 'target-1',
               alias_id: 'alias-1',
               alias_name: 'gpt-4o',
+              version_id: 'ver-1',
+              version: 'v1',
+              is_active_version: true,
               channel_id: 'channel-a',
               channel_name: 'channel-a',
               channel_base_url: 'https://api.deepseek.com',
@@ -220,6 +256,7 @@ it('路由目标支持上游协议多选（默认 openai_chat）并在列表展�
           {
             ...target,
             id: 'target-created',
+            version_id: String(body.version_id),
             upstream_model: body.upstream_model,
             protocols: body.protocols
           },
@@ -240,6 +277,9 @@ it('路由目标支持上游协议多选（默认 openai_chat）并在列表展�
   await chooseOption('模型别名', 'gpt-4o（OpenAI）');
   await chooseOption('上游协议', 'Anthropic Messages');
   await chooseOption('路由渠道', 'channel-a（api.deepseek.com）');
+  await waitFor(() =>
+    expect(dialog.getByTitle('v1（生效）')).toBeInTheDocument()
+  );
   fireEvent.change(dialog.getByLabelText('上游模型名'), {
     target: { value: 'deepseek-chat' }
   });
@@ -247,6 +287,7 @@ it('路由目标支持上游协议多选（默认 openai_chat）并在列表展�
 
   await waitFor(() => expect(createBodies).toHaveLength(1));
   expect(createBodies[0]).toMatchObject({
+    version_id: 'ver-1',
     channel_id: 'channel-a',
     upstream_model: 'deepseek-chat',
     protocols: ['openai_chat', 'anthropic_messages']
@@ -507,6 +548,28 @@ it('计费试算可选协议并提交 protocol、结果展示响应协议', asyn
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? 'GET';
+      if (url === '/api/admin/v1/models/alias-1/versions' && method === 'GET') {
+        return jsonResponse({
+          items: [
+            {
+              id: 'ver-1',
+              alias_id: 'alias-1',
+              version: 'v1',
+              description: '',
+              status: 'active',
+              activated_at: '2026-12-25T01:00:00Z',
+              route_count: 1,
+              price_summary: {
+                has_price: true,
+                currency: 'USD',
+                item_count: 0
+              },
+              created_at: '2026-12-25T01:00:00Z',
+              updated_at: '2026-12-25T01:00:00Z'
+            }
+          ]
+        });
+      }
       if (url === '/api/admin/v1/billing/preview' && method === 'POST') {
         previewRequests.push(JSON.parse(String(init?.body)));
         return jsonResponse(previewResponse);
@@ -527,6 +590,10 @@ it('计费试算可选协议并提交 protocol、结果展示响应协议', asyn
   fireEvent.click(dialog.getByRole('button', { name: /^开始试算$/ }));
   await waitFor(() => expect(previewRequests).toHaveLength(1));
   expect(previewRequests[0]).not.toHaveProperty('protocol');
+  expect(previewRequests[0]).toMatchObject({
+    alias_id: 'alias-1',
+    version_id: 'ver-1'
+  });
   expect(
     await dialog.findByText('Anthropic Messages（anthropic_messages）')
   ).toBeInTheDocument();
@@ -536,6 +603,7 @@ it('计费试算可选协议并提交 protocol、结果展示响应协议', asyn
   await waitFor(() => expect(previewRequests).toHaveLength(2));
   expect(previewRequests[1]).toMatchObject({
     alias_id: 'alias-1',
+    version_id: 'ver-1',
     protocol: 'anthropic_messages'
   });
 }, 60000);

@@ -70,7 +70,44 @@ interface PriceFormProps {
   onCancel?: () => void;
 }
 
-const PRICE_ERROR_MESSAGE = `金额需为 0 到 ${MAX_PRICE_VALUE} 之间的整数（micro）`;
+const YUAN_TO_MICRO = 1_000_000;
+const MAX_PRICE_YUAN = MAX_PRICE_VALUE / YUAN_TO_MICRO;
+const PRICE_ERROR_MESSAGE = `金额需为 0 到 ${MAX_PRICE_YUAN} 元之间（最多 6 位小数）`;
+
+const yuanToMicro = (yuan: number | null | undefined): number | null => {
+  const value = yuan ?? 0;
+  if (!Number.isFinite(value) || value < 0 || value > MAX_PRICE_YUAN) {
+    return null;
+  }
+  const micro = Math.round(value * YUAN_TO_MICRO);
+  if (micro < 0 || micro > MAX_PRICE_VALUE) {
+    return null;
+  }
+  if (Math.abs(value * YUAN_TO_MICRO - micro) > 1e-3) {
+    return null;
+  }
+  return micro;
+};
+
+const microToYuan = (micro: number | null | undefined): number =>
+  (micro ?? 0) / YUAN_TO_MICRO;
+
+const formatYuanInput = (
+  value: string | number | null | undefined,
+  info: { userTyping: boolean; input: string }
+): string => {
+  if (value === null || value === undefined) {
+    return '';
+  }
+  const text = String(value);
+  if (info.userTyping) {
+    return text;
+  }
+  if (!text.includes('.') || !/^-?\d+(\.\d+)?$/.test(text)) {
+    return text;
+  }
+  return text.replace(/0+$/, '').replace(/\.$/, '');
+};
 
 const LEVEL_DIMENSION_OPTIONS = [
   { label: 'context', value: 'context' },
@@ -127,28 +164,39 @@ const parseCondition = (dimension: string, raw: unknown): ConditionDraft => {
   };
 };
 
-const parseLevelDrafts = (scheme: PriceTierScheme | undefined): LevelDraft[] => {
+const parseTierDrafts = (
+  scheme: PriceTierScheme | undefined
+): { conditional: LevelDraft[]; defaultKey: string } => {
   const levels = scheme?.levels ?? [];
-  return levels.map((level, index) => {
-    const isLast = index === levels.length - 1;
-    const entries = Object.entries(level.when ?? {});
-    return {
-      key: level.key,
-      conditions: isLast
-        ? []
-        : entries.map(([dimension, raw]) => parseCondition(dimension, raw))
-    };
-  });
+  if (levels.length === 0) {
+    return { conditional: [], defaultKey: 'default' };
+  }
+  const conditional = levels.slice(0, -1).map((level) => ({
+    key: level.key,
+    conditions: Object.entries(level.when ?? {}).map(([dimension, raw]) =>
+      parseCondition(dimension, raw)
+    )
+  }));
+  return {
+    conditional,
+    defaultKey: levels[levels.length - 1]?.key || 'default'
+  };
 };
 
-const priceKeysFor = (levels: LevelDraft[]): string[] =>
-  levels.length > 0 ? levels.map((level) => level.key) : ['default'];
+const priceKeysFor = (
+  conditional: LevelDraft[],
+  defaultKey: string
+): string[] => [
+  ...conditional.map((level) => level.key),
+  defaultKey || 'default'
+];
 
 const parseItemDrafts = (
   items: ModelPriceItem[] | undefined,
-  levels: LevelDraft[]
+  conditional: LevelDraft[],
+  defaultKey: string
 ): ItemDraft[] => {
-  const keys = priceKeysFor(levels);
+  const keys = priceKeysFor(conditional, defaultKey);
   const source: ModelPriceItem[] =
     items && items.length > 0
       ? items
@@ -166,11 +214,11 @@ const parseItemDrafts = (
   return source.map((item) => ({
     item_code: item.item_code,
     per_units: item.per_units ?? 1_000_000,
-    sale: keys.map(
-      (key) => item.prices?.[key] ?? item.prices?.default ?? 0
+    sale: keys.map((key) =>
+      microToYuan(item.prices?.[key] ?? item.prices?.default ?? 0)
     ),
-    cost: keys.map(
-      (key) => item.cost_prices?.[key] ?? item.cost_prices?.default ?? 0
+    cost: keys.map((key) =>
+      microToYuan(item.cost_prices?.[key] ?? item.cost_prices?.default ?? 0)
     ),
     cost_mode: item.cost_mode ?? 'computed',
     cost_mapping_text: JSON.stringify(item.cost_mapping ?? {}, null, 2),
@@ -189,7 +237,8 @@ export function PriceForm({
 }: PriceFormProps) {
   const isEdit = record !== null;
   const [currency, setCurrency] = useState('CNY');
-  const [levels, setLevels] = useState<LevelDraft[]>([]);
+  const [conditionalLevels, setConditionalLevels] = useState<LevelDraft[]>([]);
+  const [defaultKey, setDefaultKey] = useState('default');
   const [dimensions, setDimensions] = useState<
     PriceTierScheme['dimensions'] | undefined
   >(undefined);
@@ -199,7 +248,7 @@ export function PriceForm({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const nextLevels = parseLevelDrafts(record?.tier_scheme);
+    const nextTier = parseTierDrafts(record?.tier_scheme);
     const recordCurrency = record?.currency;
     setCurrency(
       recordCurrency &&
@@ -207,11 +256,14 @@ export function PriceForm({
         ? recordCurrency
         : 'CNY'
     );
-    setLevels(nextLevels);
+    setConditionalLevels(nextTier.conditional);
+    setDefaultKey(nextTier.defaultKey);
     setDimensions(record?.tier_scheme?.dimensions);
     setScheduleEnabled(Boolean(record?.schedule_id));
     setScheduleId(record?.schedule_id ?? undefined);
-    setItems(parseItemDrafts(record?.items, nextLevels));
+    setItems(
+      parseItemDrafts(record?.items, nextTier.conditional, nextTier.defaultKey)
+    );
     setError(null);
   }, [record]);
 
@@ -243,10 +295,11 @@ export function PriceForm({
     });
   }
 
-  const priceKeys = priceKeysFor(levels);
+  const priceKeys = priceKeysFor(conditionalLevels, defaultKey);
 
   const addLevel = () => {
-    setLevels((current) => [
+    const insertIndex = conditionalLevels.length;
+    setConditionalLevels((current) => [
       ...current,
       {
         key: '',
@@ -255,40 +308,51 @@ export function PriceForm({
     ]);
     setItems((current) =>
       current.map((item) => {
-        if (levels.length === 0) {
-          return item;
-        }
-        return {
-          ...item,
-          sale: [...item.sale, 0],
-          cost: [...item.cost, 0]
-        };
+        const sale = [...item.sale];
+        const cost = [...item.cost];
+        sale.splice(insertIndex, 0, 0);
+        cost.splice(insertIndex, 0, 0);
+        return { ...item, sale, cost };
       })
     );
   };
 
   const removeLevel = (index: number) => {
-    setLevels((current) => current.filter((_, idx) => idx !== index));
+    setConditionalLevels((current) =>
+      current.filter((_, idx) => idx !== index)
+    );
+    setItems((current) =>
+      current.map((item) => ({
+        ...item,
+        sale: item.sale.filter((_, idx) => idx !== index),
+        cost: item.cost.filter((_, idx) => idx !== index)
+      }))
+    );
+  };
+
+  const moveLevel = (index: number, offset: -1 | 1) => {
+    const targetIndex = index + offset;
+    if (targetIndex < 0 || targetIndex >= conditionalLevels.length) {
+      return;
+    }
+    setConditionalLevels((current) => {
+      const next = [...current];
+      [next[index], next[targetIndex]] = [next[targetIndex], next[index]];
+      return next;
+    });
     setItems((current) =>
       current.map((item) => {
-        if (levels.length <= 1) {
-          return {
-            ...item,
-            sale: [item.sale[0] ?? 0],
-            cost: [item.cost[0] ?? 0]
-          };
-        }
-        return {
-          ...item,
-          sale: item.sale.filter((_, idx) => idx !== index),
-          cost: item.cost.filter((_, idx) => idx !== index)
-        };
+        const sale = [...item.sale];
+        const cost = [...item.cost];
+        [sale[index], sale[targetIndex]] = [sale[targetIndex], sale[index]];
+        [cost[index], cost[targetIndex]] = [cost[targetIndex], cost[index]];
+        return { ...item, sale, cost };
       })
     );
   };
 
   const updateLevel = (index: number, patch: Partial<LevelDraft>) => {
-    setLevels((current) =>
+    setConditionalLevels((current) =>
       current.map((level, idx) =>
         idx === index ? { ...level, ...patch } : level
       )
@@ -296,7 +360,7 @@ export function PriceForm({
   };
 
   const addCondition = (levelIndex: number) => {
-    setLevels((current) =>
+    setConditionalLevels((current) =>
       current.map((level, idx) =>
         idx === levelIndex
           ? {
@@ -312,7 +376,7 @@ export function PriceForm({
   };
 
   const removeCondition = (levelIndex: number, conditionIndex: number) => {
-    setLevels((current) =>
+    setConditionalLevels((current) =>
       current.map((level, idx) =>
         idx === levelIndex
           ? {
@@ -331,7 +395,7 @@ export function PriceForm({
     conditionIndex: number,
     patch: Partial<ConditionDraft>
   ) => {
-    setLevels((current) =>
+    setConditionalLevels((current) =>
       current.map((level, idx) =>
         idx === levelIndex
           ? {
@@ -396,36 +460,31 @@ export function PriceForm({
 
     const builtLevels: PriceTierScheme['levels'] = [];
     const levelKeys = new Set<string>();
-    for (let index = 0; index < levels.length; index += 1) {
-      const level = levels[index];
+    for (let index = 0; index < conditionalLevels.length; index += 1) {
+      const level = conditionalLevels[index];
       const key = level.key.trim();
       if (!key) {
-        return `请填写档位 ${index + 1} 的 key`;
+        return `请填写条件档位 ${index + 1} 的 key`;
       }
       if (levelKeys.has(key)) {
         return `档位 key 不能重复：${key}`;
       }
       levelKeys.add(key);
-      const isLast = index === levels.length - 1;
-      if (isLast) {
-        builtLevels.push({ key, when: {} });
-        continue;
-      }
       const when: Record<string, unknown> = {};
       if (level.conditions.length === 0) {
-        return `档位 ${index + 1} 需添加至少一个条件`;
+        return `条件档位 ${index + 1} 需添加至少一个条件`;
       }
       for (const condition of level.conditions) {
         const dimension = condition.dimension;
         if (!dimension) {
-          return `请选择档位 ${index + 1} 的条件维度`;
+          return `请选择条件档位 ${index + 1} 的条件维度`;
         }
         if (Object.prototype.hasOwnProperty.call(when, dimension)) {
-          return `档位 ${index + 1} 的条件维度不能重复：${dimension}`;
+          return `条件档位 ${index + 1} 的条件维度不能重复：${dimension}`;
         }
         const value = condition.value.trim();
         if (!value) {
-          return `请填写档位 ${index + 1} 的条件值`;
+          return `请填写条件档位 ${index + 1} 的条件值`;
         }
         if (condition.op === 'in') {
           when[dimension] = `in[${value}]`;
@@ -437,6 +496,23 @@ export function PriceForm({
       }
       builtLevels.push({ key, when });
     }
+    const defaultKeyTrimmed = defaultKey.trim();
+    if (!defaultKeyTrimmed) {
+      return '请填写默认档 key';
+    }
+    if (levelKeys.has(defaultKeyTrimmed)) {
+      return `档位 key 不能重复：${defaultKeyTrimmed}`;
+    }
+    levelKeys.add(defaultKeyTrimmed);
+    if (
+      !(conditionalLevels.length === 0 && defaultKeyTrimmed === 'default')
+    ) {
+      builtLevels.push({ key: defaultKeyTrimmed, when: {} });
+    }
+    const normalizedPriceKeys = [
+      ...conditionalLevels.map((level) => level.key.trim()),
+      defaultKeyTrimmed
+    ];
 
     if (scheduleEnabled && !scheduleId) {
       return '请选择时段规则';
@@ -468,26 +544,22 @@ export function PriceForm({
       }
       const prices: Record<string, number> = {};
       const costPrices: Record<string, number> = {};
-      for (let valueIndex = 0; valueIndex < priceKeys.length; valueIndex += 1) {
-        const key = priceKeys[valueIndex];
-        const saleValue = item.sale[valueIndex] ?? 0;
-        const costValue = item.cost[valueIndex] ?? 0;
-        if (
-          !Number.isInteger(saleValue) ||
-          saleValue < 0 ||
-          saleValue > MAX_PRICE_VALUE
-        ) {
+      for (
+        let valueIndex = 0;
+        valueIndex < normalizedPriceKeys.length;
+        valueIndex += 1
+      ) {
+        const key = normalizedPriceKeys[valueIndex];
+        const saleMicro = yuanToMicro(item.sale[valueIndex] ?? 0);
+        const costMicro = yuanToMicro(item.cost[valueIndex] ?? 0);
+        if (saleMicro === null) {
           return `第 ${index + 1} 行售价：${PRICE_ERROR_MESSAGE}`;
         }
-        if (
-          !Number.isInteger(costValue) ||
-          costValue < 0 ||
-          costValue > MAX_PRICE_VALUE
-        ) {
+        if (costMicro === null) {
           return `第 ${index + 1} 行成本：${PRICE_ERROR_MESSAGE}`;
         }
-        prices[key] = saleValue;
-        costPrices[key] = costValue;
+        prices[key] = saleMicro;
+        costPrices[key] = costMicro;
       }
       let costMapping: Record<string, unknown> = {};
       if (item.cost_mode === 'mapped') {
@@ -575,115 +647,155 @@ export function PriceForm({
         title="档位（tier_scheme）"
         style={{ marginTop: 16 }}
       >
-        {levels.length === 0 && (
-          <Typography.Paragraph type="secondary">
-            未配置档位时，各计量项使用 default 价格。
+        <Typography.Paragraph type="secondary">
+          档位按从上到下匹配，命中第一个条件即用该档价格；未命中任何条件用默认档（无条件，放最后）
+        </Typography.Paragraph>
+        <Typography.Text strong>条件档位</Typography.Text>
+        {conditionalLevels.length === 0 && (
+          <Typography.Paragraph type="secondary" style={{ marginTop: 4 }}>
+            暂无条件档位；未命中条件时将使用下方默认档。
           </Typography.Paragraph>
         )}
-        {levels.map((level, index) => {
-          const isLast = index === levels.length - 1;
-          return (
-            <div key={index} style={{ marginBottom: 8 }}>
-              <Row gutter={8} align="middle">
-                <Col span={8}>
-                  <Input
-                    value={level.key}
-                    onChange={(event) =>
-                      updateLevel(index, { key: event.target.value })
+        {conditionalLevels.map((level, index) => (
+          <div key={index} style={{ marginTop: 8, marginBottom: 8 }}>
+            <Row gutter={8} align="middle">
+              <Col span={8}>
+                <Input
+                  value={level.key}
+                  onChange={(event) =>
+                    updateLevel(index, { key: event.target.value })
+                  }
+                  placeholder="条件档位 key（如 long-context）"
+                  aria-label={`档位键 ${index + 1}`}
+                />
+              </Col>
+              <Col span={6}>
+                <Button
+                  size="small"
+                  onClick={() => addCondition(index)}
+                  aria-label={`添加档位条件 ${index + 1}`}
+                >
+                  添加条件
+                </Button>
+              </Col>
+              <Col span={5}>
+                <Space size="small">
+                  <Button
+                    size="small"
+                    disabled={index === 0}
+                    onClick={() => moveLevel(index, -1)}
+                    aria-label={`上移档位 ${index + 1}`}
+                  >
+                    上移
+                  </Button>
+                  <Button
+                    size="small"
+                    disabled={index === conditionalLevels.length - 1}
+                    onClick={() => moveLevel(index, 1)}
+                    aria-label={`下移档位 ${index + 1}`}
+                  >
+                    下移
+                  </Button>
+                </Space>
+              </Col>
+              <Col span={5}>
+                <Button
+                  size="small"
+                  danger
+                  onClick={() => removeLevel(index)}
+                  aria-label={`删除档位 ${index + 1}`}
+                >
+                  删除档位
+                </Button>
+              </Col>
+            </Row>
+            {level.conditions.map((condition, conditionIndex) => (
+              <Row
+                gutter={8}
+                key={conditionIndex}
+                align="middle"
+                style={{ marginTop: 4, paddingLeft: 16 }}
+              >
+                <Col span={5}>
+                  <Select
+                    style={{ width: '100%' }}
+                    value={condition.dimension || undefined}
+                    options={LEVEL_DIMENSION_OPTIONS}
+                    onChange={(value) =>
+                      updateCondition(index, conditionIndex, {
+                        dimension: value
+                      })
                     }
-                    placeholder="档位 key（如 base）"
-                    aria-label={`档位键 ${index + 1}`}
+                    aria-label={`档位维度 ${index + 1}-${conditionIndex + 1}`}
+                    placeholder="条件维度"
                   />
                 </Col>
-                <Col span={12}>
-                  {isLast ? (
-                    <Typography.Text type="secondary">
-                      默认档（无条件）
-                    </Typography.Text>
-                  ) : (
-                    <Button
-                      size="small"
-                      onClick={() => addCondition(index)}
-                      aria-label={`添加档位条件 ${index + 1}`}
-                    >
-                      添加条件
-                    </Button>
-                  )}
-                </Col>
                 <Col span={4}>
+                  <Select
+                    style={{ width: '100%' }}
+                    value={condition.op}
+                    options={LEVEL_OP_OPTIONS}
+                    onChange={(value) =>
+                      updateCondition(index, conditionIndex, { op: value })
+                    }
+                    aria-label={`档位运算符 ${index + 1}-${conditionIndex + 1}`}
+                  />
+                </Col>
+                <Col span={8}>
+                  <Input
+                    value={condition.value}
+                    onChange={(event) =>
+                      updateCondition(index, conditionIndex, {
+                        value: event.target.value
+                      })
+                    }
+                    placeholder="条件值（in 用逗号分隔）"
+                    aria-label={`档位条件值 ${index + 1}-${conditionIndex + 1}`}
+                  />
+                </Col>
+                <Col span={7}>
                   <Button
                     size="small"
                     danger
-                    onClick={() => removeLevel(index)}
-                    aria-label={`删除档位 ${index + 1}`}
+                    disabled={level.conditions.length <= 1}
+                    onClick={() => removeCondition(index, conditionIndex)}
+                    aria-label={`删除档位条件 ${index + 1}-${conditionIndex + 1}`}
                   >
-                    删除档位
+                    删除条件
                   </Button>
                 </Col>
               </Row>
-              {!isLast &&
-                level.conditions.map((condition, conditionIndex) => (
-                  <Row
-                    gutter={8}
-                    key={conditionIndex}
-                    align="middle"
-                    style={{ marginTop: 4, paddingLeft: 16 }}
-                  >
-                    <Col span={5}>
-                      <Select
-                        style={{ width: '100%' }}
-                        value={condition.dimension || undefined}
-                        options={LEVEL_DIMENSION_OPTIONS}
-                        onChange={(value) =>
-                          updateCondition(index, conditionIndex, {
-                            dimension: value
-                          })
-                        }
-                        aria-label={`档位维度 ${index + 1}-${conditionIndex + 1}`}
-                        placeholder="条件维度"
-                      />
-                    </Col>
-                    <Col span={4}>
-                      <Select
-                        style={{ width: '100%' }}
-                        value={condition.op}
-                        options={LEVEL_OP_OPTIONS}
-                        onChange={(value) =>
-                          updateCondition(index, conditionIndex, { op: value })
-                        }
-                        aria-label={`档位运算符 ${index + 1}-${conditionIndex + 1}`}
-                      />
-                    </Col>
-                    <Col span={8}>
-                      <Input
-                        value={condition.value}
-                        onChange={(event) =>
-                          updateCondition(index, conditionIndex, {
-                            value: event.target.value
-                          })
-                        }
-                        placeholder="条件值（in 用逗号分隔）"
-                        aria-label={`档位条件值 ${index + 1}-${conditionIndex + 1}`}
-                      />
-                    </Col>
-                    <Col span={7}>
-                      <Button
-                        size="small"
-                        danger
-                        onClick={() => removeCondition(index, conditionIndex)}
-                        aria-label={`删除档位条件 ${index + 1}-${conditionIndex + 1}`}
-                      >
-                        删除条件
-                      </Button>
-                    </Col>
-                  </Row>
-                ))}
-            </div>
-          );
-        })}
+            ))}
+          </div>
+        ))}
         <Button size="small" onClick={addLevel}>
           添加档位
         </Button>
+        <div
+          style={{
+            marginTop: 16,
+            padding: 12,
+            border: '1px solid #E3ECF7',
+            borderRadius: 8
+          }}
+        >
+          <Typography.Text strong>默认档（无条件，最后匹配）</Typography.Text>
+          <div className="mf-field-label" style={{ marginTop: 8 }}>
+            默认档 key
+          </div>
+          <Input
+            value={defaultKey}
+            onChange={(event) => setDefaultKey(event.target.value)}
+            placeholder="default"
+            aria-label="默认档键"
+          />
+          <Typography.Paragraph
+            type="secondary"
+            style={{ marginTop: 4, marginBottom: 0 }}
+          >
+            无条件（未命中条件档位时使用；不可添加条件、不可删除）
+          </Typography.Paragraph>
+        </div>
       </Card>
 
       <Card size="small" title="时段规则" style={{ marginTop: 16 }}>
@@ -799,11 +911,15 @@ export function PriceForm({
                 <Col span={12} key={`${priceKey}-${valueIndex}`}>
                   <Space style={{ width: '100%' }} direction="vertical" size={4}>
                     <div className="mf-field-label">
-                      售价（{priceKey}）· micro
+                      售价（{priceKey}）· 元
                     </div>
                     <InputNumber
                       style={{ width: '100%' }}
-                      precision={0}
+                      precision={6}
+                      step={0.000001}
+                      min={0}
+                      max={MAX_PRICE_YUAN}
+                      formatter={formatYuanInput}
                       value={item.sale[valueIndex] ?? 0}
                       onChange={(value) =>
                         updateItemPrice(index, 'sale', valueIndex, value)
@@ -811,11 +927,15 @@ export function PriceForm({
                       aria-label={`售价 ${priceKey} ${index + 1}`}
                     />
                     <div className="mf-field-label">
-                      成本（{priceKey}）· micro
+                      成本（{priceKey}）· 元
                     </div>
                     <InputNumber
                       style={{ width: '100%' }}
-                      precision={0}
+                      precision={6}
+                      step={0.000001}
+                      min={0}
+                      max={MAX_PRICE_YUAN}
+                      formatter={formatYuanInput}
                       value={item.cost[valueIndex] ?? 0}
                       onChange={(value) =>
                         updateItemPrice(index, 'cost', valueIndex, value)

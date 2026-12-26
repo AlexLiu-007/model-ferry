@@ -23,6 +23,9 @@ export interface ModelAliasSummary extends ModelCapabilityFields {
   status: ModelAliasStatus;
   target_count: number;
   is_listed: boolean;
+  active_version_id: string | null;
+  active_version: string | null;
+  version_count: number;
   created_at: string;
   updated_at: string;
 }
@@ -49,7 +52,6 @@ export interface CreateModelAliasInput extends Partial<ModelCapabilityFields> {
 }
 
 export interface UpdateModelAliasInput extends Partial<ModelCapabilityFields> {
-  name?: string;
   provider_id?: string;
   description?: string;
   status?: ModelAliasStatus;

@@ -13,6 +13,7 @@ import {
 import { useEffect, useState } from 'react';
 import { listBillingItems } from '../../api/billingItems';
 import { listBillingSchedules } from '../../api/billingSchedules';
+import { listModelVersions } from '../../api/modelVersions';
 import type { ModelAliasSummary } from '../../api/models';
 import {
   createPrice,
@@ -36,17 +37,64 @@ export function PriceConfigDrawer({
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
   const [selectedPriceId, setSelectedPriceId] = useState<string | null>(null);
+  const [selectedVersionId, setSelectedVersionId] = useState<string | null>(
+    null
+  );
   const [previewing, setPreviewing] = useState<ModelPriceSummary | null>(null);
   const aliasId = alias?.id ?? '';
 
   useEffect(() => {
     setSelectedPriceId(null);
+    setSelectedVersionId(null);
     setPreviewing(null);
   }, [aliasId]);
 
+  const versionsQuery = useQuery({
+    queryKey: ['model-versions', aliasId],
+    queryFn: () => listModelVersions(aliasId),
+    enabled: alias !== null
+  });
+
+  const versions = versionsQuery.data?.items ?? [];
+  const activeVersion =
+    versions.find((version) => version.status === 'active') ?? null;
+  const effectiveVersionId =
+    selectedVersionId ??
+    alias?.active_version_id ??
+    activeVersion?.id ??
+    undefined;
+  const selectedVersion =
+    versions.find((version) => version.id === effectiveVersionId) ?? null;
+  const isInactiveVersion = selectedVersion
+    ? selectedVersion.status !== 'active'
+    : false;
+
+  const versionOptions = versions.map((version) => ({
+    label: `${version.version}（${version.status === 'active' ? '生效' : '停用'}）`,
+    value: version.id
+  }));
+  if (
+    effectiveVersionId &&
+    !versionOptions.some((option) => option.value === effectiveVersionId)
+  ) {
+    const fallbackVersion = selectedVersion?.version ?? alias?.active_version;
+    if (fallbackVersion) {
+      versionOptions.unshift({
+        label: `${fallbackVersion}（生效）`,
+        value: effectiveVersionId
+      });
+    }
+  }
+
   const pricesQuery = useQuery({
-    queryKey: ['model-prices', 'alias', aliasId],
-    queryFn: () => listPrices({ aliasId, page: 1, pageSize: 100 }),
+    queryKey: ['model-prices', 'alias', aliasId, effectiveVersionId],
+    queryFn: () =>
+      listPrices({
+        aliasId,
+        versionId: effectiveVersionId,
+        page: 1,
+        pageSize: 100
+      }),
     enabled: alias !== null
   });
 
@@ -70,6 +118,7 @@ export function PriceConfigDrawer({
   const saveMutation = useMutation({
     mutationFn: (values: PriceFormValues) => {
       const body = {
+        version_id: effectiveVersionId,
         currency: values.currency,
         tier_scheme: values.tier_scheme,
         schedule_id: values.schedule_id,
@@ -87,8 +136,13 @@ export function PriceConfigDrawer({
       notification.success({
         message: selectedPrice ? '模型价格已更新' : '模型价格已创建'
       });
-      await queryClient.invalidateQueries({ queryKey: ['model-prices'] });
-      await queryClient.invalidateQueries({ queryKey: ['model-aliases'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['model-prices'] }),
+        queryClient.invalidateQueries({ queryKey: ['model-aliases'] }),
+        queryClient.invalidateQueries({
+          queryKey: ['model-versions', aliasId]
+        })
+      ]);
     } catch (error) {
       showApiError(
         notification,
@@ -100,6 +154,9 @@ export function PriceConfigDrawer({
 
   const pricesError = pricesQuery.isError
     ? describeApiError(pricesQuery.error, '加载模型价格失败')
+    : null;
+  const versionsError = versionsQuery.isError
+    ? describeApiError(versionsQuery.error, '加载模型版本失败')
     : null;
 
   return (
@@ -120,6 +177,15 @@ export function PriceConfigDrawer({
           </Button>
         }
       >
+        {versionsError && (
+          <Alert
+            type="error"
+            showIcon
+            message={versionsError.message}
+            description={versionsError.description}
+            style={{ marginBottom: 12 }}
+          />
+        )}
         {pricesError && (
           <Alert
             type="error"
@@ -130,53 +196,79 @@ export function PriceConfigDrawer({
           />
         )}
         {alias && (
-          <Spin spinning={pricesQuery.isLoading}>
-            {pricesQuery.isSuccess && prices.length === 0 && (
-              <div style={{ marginBottom: 16 }}>
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description="暂无模型价格"
-                />
-                <Typography.Paragraph
-                  type="secondary"
-                  style={{ textAlign: 'center' }}
-                >
-                  填写下方表单为该模型创建价格
-                </Typography.Paragraph>
-              </div>
-            )}
-            {prices.length > 1 && (
-              <Space style={{ marginBottom: 12 }}>
-                <Typography.Text strong>选择价格</Typography.Text>
-                <Select
-                  style={{ width: 280 }}
-                  aria-label="选择价格"
-                  value={selectedPrice?.id}
-                  options={prices.map((price) => ({
-                    label: `${price.currency} · ${price.updated_at}`,
-                    value: price.id
-                  }))}
-                  onChange={setSelectedPriceId}
-                />
-              </Space>
-            )}
-            {pricesQuery.isSuccess && (
-              <PriceForm
-                key={selectedPrice?.id ?? 'new-price'}
-                record={selectedPrice}
-                alias={alias}
-                billingItems={billingItemsQuery.data?.items ?? []}
-                schedules={schedulesQuery.data ?? []}
-                submitting={saveMutation.isPending}
-                onSubmit={handleSubmit}
+          <>
+            <Space style={{ marginBottom: 12 }} wrap>
+              <Typography.Text strong>版本</Typography.Text>
+              <Select
+                style={{ width: 260 }}
+                aria-label="选择版本"
+                value={effectiveVersionId}
+                loading={versionsQuery.isLoading}
+                options={versionOptions}
+                onChange={(value: string) => {
+                  setSelectedVersionId(value);
+                  setSelectedPriceId(null);
+                  setPreviewing(null);
+                }}
+              />
+            </Space>
+            {isInactiveVersion && (
+              <Alert
+                type="warning"
+                showIcon
+                message="非生效版本，不影响线上"
+                style={{ marginBottom: 12 }}
               />
             )}
-          </Spin>
+            <Spin spinning={pricesQuery.isLoading}>
+              {pricesQuery.isSuccess && prices.length === 0 && (
+                <div style={{ marginBottom: 16 }}>
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description="暂无模型价格"
+                  />
+                  <Typography.Paragraph
+                    type="secondary"
+                    style={{ textAlign: 'center' }}
+                  >
+                    填写下方表单为该版本创建价格
+                  </Typography.Paragraph>
+                </div>
+              )}
+              {prices.length > 1 && (
+                <Space style={{ marginBottom: 12 }}>
+                  <Typography.Text strong>选择价格</Typography.Text>
+                  <Select
+                    style={{ width: 280 }}
+                    aria-label="选择价格"
+                    value={selectedPrice?.id}
+                    options={prices.map((price) => ({
+                      label: `${price.version ?? ''} ${price.currency} · ${price.updated_at}`,
+                      value: price.id
+                    }))}
+                    onChange={setSelectedPriceId}
+                  />
+                </Space>
+              )}
+              {pricesQuery.isSuccess && (
+                <PriceForm
+                  key={`${effectiveVersionId ?? 'all'}-${selectedPrice?.id ?? 'new-price'}`}
+                  record={selectedPrice}
+                  alias={alias}
+                  billingItems={billingItemsQuery.data?.items ?? []}
+                  schedules={schedulesQuery.data ?? []}
+                  submitting={saveMutation.isPending}
+                  onSubmit={handleSubmit}
+                />
+              )}
+            </Spin>
+          </>
         )}
       </Drawer>
       {previewing && (
         <BillingPreviewDrawer
           record={previewing}
+          versionId={previewing.version_id ?? effectiveVersionId}
           onClose={() => setPreviewing(null)}
         />
       )}

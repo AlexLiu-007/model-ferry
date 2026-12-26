@@ -34,6 +34,9 @@ const alias: ModelAliasSummary = {
   status: 'active',
   target_count: 1,
   is_listed: true,
+  active_version_id: 'ver-1',
+  active_version: 'v1',
+  version_count: 1,
   input_modalities: ['text'],
   output_modalities: ['text'],
   supports_structured_output: false,
@@ -48,11 +51,14 @@ const price: ModelPriceSummary = {
   id: 'price-1',
   alias_id: 'alias-1',
   alias_name: 'gpt-4o',
+  version_id: 'ver-1',
+  version: 'v1',
+  is_active_version: true,
   currency: 'USD',
   tier_scheme: {
     levels: [
-      { key: 'base', when: { context: '<=272000' } },
-      { key: 'long', when: {} }
+      { key: 'long-context', when: { context: '>272000' } },
+      { key: 'short-context', when: {} }
     ]
   },
   schedule_id: 'sched-1',
@@ -74,8 +80,8 @@ const price: ModelPriceSummary = {
       id: 'item-1',
       item_code: 'text_input',
       per_units: 1000000,
-      prices: { base: 1500000, long: 3000000 },
-      cost_prices: { base: 1000000, long: 2000000 },
+      prices: { 'long-context': 3000000, 'short-context': 1500000 },
+      cost_prices: { 'long-context': 2000000, 'short-context': 1000000 },
       cost_mode: 'computed',
       cost_mapping: {},
       status: 'active'
@@ -103,14 +109,14 @@ const previewResponse: BillingPreviewResponse = {
     cost_cny_micro: 7000000,
     margin_cny_micro: 14420000,
     flags: ['estimated'],
-    level_key: 'base',
+    level_key: 'short-context',
     schedule_rule_key: 'peak',
     lines: [
       {
         item_code: 'text_input',
         qty_micro: 2000000,
         unit: 'token',
-        level_key: 'base',
+        level_key: 'short-context',
         unit_price_micro: 1500000,
         per_units: 1000000,
         amount_pricing_micro: 3000000,
@@ -133,7 +139,7 @@ const previewResponse: BillingPreviewResponse = {
       }
     ]
   },
-  level_key: 'base',
+  level_key: 'short-context',
   schedule_rule_key: 'peak',
   mapping_misses: ['text_output 未命中映射 usage.completion_tokens'],
   warnings: ['未提供 response，部分维度使用默认值']
@@ -166,6 +172,24 @@ const stubApi = (options: {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? 'GET';
+      if (url === '/api/admin/v1/models/alias-1/versions' && method === 'GET') {
+        return jsonResponse({
+          items: [
+            {
+              id: 'ver-1',
+              alias_id: 'alias-1',
+              version: 'v1',
+              description: '',
+              status: 'active',
+              activated_at: '2026-12-25T01:00:00Z',
+              route_count: 1,
+              price_summary: { has_price: true, currency: 'USD', item_count: 1 },
+              created_at: '2026-12-25T01:00:00Z',
+              updated_at: '2026-12-25T01:00:00Z'
+            }
+          ]
+        });
+      }
       if (url.startsWith('/api/admin/v1/models/prices?')) {
         return jsonResponse({
           items: [price],
@@ -274,6 +298,7 @@ it('价格配置抽屉试算提交 usage 并展示明细、合计、汇率与档
   await waitFor(() => expect(previewRequests).toHaveLength(1));
   expect(previewRequests[0]).toEqual({
     alias_id: 'alias-1',
+    version_id: 'ver-1',
     usage: { prompt_tokens: 1000, completion_tokens: 500 },
     request: { stream: false },
     response: { width: 512 },
@@ -292,7 +317,7 @@ it('价格配置抽屉试算提交 usage 并展示明细、合计、汇率与档
   }
   expect(within(lineRow).getByText('token')).toBeInTheDocument();
   expect(within(lineRow).getByText('2')).toBeInTheDocument();
-  expect(within(lineRow).getByText('base')).toBeInTheDocument();
+  expect(within(lineRow).getByText('short-context')).toBeInTheDocument();
   expect(
     within(lineRow).getByText('1500000 / 1000000')
   ).toBeInTheDocument();
@@ -311,7 +336,9 @@ it('价格配置抽屉试算提交 usage 并展示明细、合计、汇率与档
   expect(
     within(dialog).getByText('市场 7 · 有效 7.14 · 加价 200 bp')
   ).toBeInTheDocument();
-  expect(within(dialog).getAllByText('base').length).toBeGreaterThanOrEqual(2);
+  expect(
+    within(dialog).getAllByText('short-context').length
+  ).toBeGreaterThanOrEqual(2);
   expect(within(dialog).getByText('peak')).toBeInTheDocument();
   expect(within(dialog).getByText('estimated（预估）')).toBeInTheDocument();
   expect(

@@ -92,6 +92,9 @@ const alias: ModelAliasSummary = {
   status: 'active',
   target_count: 0,
   is_listed: false,
+  active_version_id: 'ver-1',
+  active_version: 'v1',
+  version_count: 1,
   input_modalities: ['text'],
   output_modalities: ['text'],
   supports_structured_output: false,
@@ -497,6 +500,9 @@ it('价格表单编辑回显 schedule_id，关闭开关提交 null', async () =>
     id: 'price-1',
     alias_id: 'alias-1',
     alias_name: 'gpt-4o',
+    version_id: 'ver-1',
+    version: 'v1',
+    is_active_version: true,
     currency: 'USD',
     tier_scheme: { levels: [] },
     schedule_id: 'sched-seed',
@@ -559,6 +565,9 @@ it('价格配置抽屉回显时段规则名称，未关联时不启用', async (
     id: 'price-1',
     alias_id: 'alias-1',
     alias_name: 'gpt-4o',
+    version_id: 'ver-1',
+    version: 'v1',
+    is_active_version: true,
     currency: 'USD',
     tier_scheme: { levels: [] },
     schedule_id: 'sched-seed',
@@ -589,6 +598,24 @@ it('价格配置抽屉回显时段规则名称，未关联时不启用', async (
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url === '/api/admin/v1/models/alias-1/versions') {
+        return jsonResponse({
+          items: [
+            {
+              id: 'ver-1',
+              alias_id: 'alias-1',
+              version: 'v1',
+              description: '',
+              status: 'active',
+              activated_at: '2026-12-25T01:00:00Z',
+              route_count: 0,
+              price_summary: { has_price: true, currency: 'USD', item_count: 1 },
+              created_at: '2026-12-25T01:00:00Z',
+              updated_at: '2026-12-25T01:00:00Z'
+            }
+          ]
+        });
+      }
       if (url.startsWith('/api/admin/v1/models/prices?')) {
         return jsonResponse({
           items: currentPrices,

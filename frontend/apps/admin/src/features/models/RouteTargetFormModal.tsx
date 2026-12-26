@@ -1,6 +1,8 @@
+import { useQuery } from '@tanstack/react-query';
 import { Form, Input, InputNumber, Modal, Select } from 'antd';
 import { useEffect } from 'react';
 import type { ChannelSummary } from '../../api/channels';
+import { listModelVersions } from '../../api/modelVersions';
 import type { ModelAliasSummary } from '../../api/models';
 import type { RouteTargetTransform } from '../../api/route-targets';
 import { DEFAULT_PROTOCOL, PROTOCOL_OPTIONS } from '../../utils/protocols';
@@ -10,6 +12,9 @@ export interface RouteTargetFormRecord {
   id: string;
   alias_id: string;
   alias_name?: string;
+  version_id?: string;
+  version?: string;
+  is_active_version?: boolean;
   channel_id: string;
   upstream_model: string;
   priority: number;
@@ -21,6 +26,7 @@ export interface RouteTargetFormRecord {
 
 export interface RouteTargetFormValues {
   alias_id: string;
+  version_id?: string;
   channel_id: string;
   upstream_model: string;
   priority: number;
@@ -69,6 +75,18 @@ export function RouteTargetFormModal({
 }: RouteTargetFormModalProps) {
   const [form] = Form.useForm<RouteTargetFormValues>();
   const isEdit = record !== null;
+  const selectedAliasId = Form.useWatch('alias_id', form);
+
+  const versionsQuery = useQuery({
+    queryKey: ['model-versions', selectedAliasId ?? ''],
+    queryFn: () => listModelVersions(selectedAliasId as string),
+    enabled: open && !isEdit && Boolean(selectedAliasId)
+  });
+  const aliasVersions = versionsQuery.data?.items;
+  const versionOptions = (aliasVersions ?? []).map((version) => ({
+    label: `${version.version}（${version.status === 'active' ? '生效' : '停用'}）`,
+    value: version.id
+  }));
 
   useEffect(() => {
     if (!open) {
@@ -76,6 +94,7 @@ export function RouteTargetFormModal({
     }
     form.setFieldsValue({
       alias_id: record?.alias_id ?? defaultAliasId ?? undefined,
+      version_id: record?.version_id ?? undefined,
       channel_id: record?.channel_id ?? undefined,
       upstream_model: record?.upstream_model ?? '',
       priority: record?.priority ?? 100,
@@ -85,6 +104,26 @@ export function RouteTargetFormModal({
       protocols: record?.protocols ?? [DEFAULT_PROTOCOL]
     });
   }, [defaultAliasId, form, open, record]);
+
+  useEffect(() => {
+    if (!open || isEdit) {
+      return;
+    }
+    form.setFieldsValue({ version_id: undefined });
+  }, [form, isEdit, open, selectedAliasId]);
+
+  useEffect(() => {
+    if (!open || isEdit || !aliasVersions || aliasVersions.length === 0) {
+      return;
+    }
+    const activeVersion =
+      aliasVersions.find((version) => version.status === 'active') ??
+      aliasVersions[0];
+    const current = form.getFieldValue('version_id') as string | undefined;
+    if (!current || !aliasVersions.some((version) => version.id === current)) {
+      form.setFieldsValue({ version_id: activeVersion.id });
+    }
+  }, [aliasVersions, form, isEdit, open]);
   const aliasOptions: { label: string; value: string }[] = aliases.map(
     (alias) => ({
       label: alias.owned_by ? `${alias.name}（${alias.owned_by}）` : alias.name,
@@ -143,6 +182,7 @@ export function RouteTargetFormModal({
         requiredMark={false}
         initialValues={{
           alias_id: record?.alias_id ?? defaultAliasId ?? undefined,
+          version_id: record?.version_id ?? undefined,
           channel_id: record?.channel_id ?? undefined,
           upstream_model: record?.upstream_model ?? '',
           priority: record?.priority ?? 100,
@@ -169,6 +209,31 @@ export function RouteTargetFormModal({
             placeholder="选择模型别名"
           />
         </Form.Item>
+        {isEdit ? (
+          <Form.Item label="版本">
+            <Input
+              disabled
+              aria-label="版本"
+              value={record?.version ?? '—'}
+            />
+          </Form.Item>
+        ) : (
+          <Form.Item
+            label="版本"
+            name="version_id"
+            rules={[{ required: true, message: '请选择版本' }]}
+          >
+            <Select
+              options={versionOptions}
+              loading={versionsQuery.isLoading}
+              disabled={!selectedAliasId}
+              aria-label="版本"
+              placeholder={
+                selectedAliasId ? '选择版本（默认生效版本）' : '请先选择模型别名'
+              }
+            />
+          </Form.Item>
+        )}
         <Form.Item
           label="渠道"
           name="channel_id"
