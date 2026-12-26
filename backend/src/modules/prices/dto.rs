@@ -1,7 +1,15 @@
 use crate::modules::prices::repository::ModelPriceSummary;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
+
+/// 将显式 `null` 反序列化为 `Some(None)`，字段缺省保持 `None`（用于 PATCH 区分「清除」与「不修改」）。
+fn deserialize_some_schedule_id<'de, D>(deserializer: D) -> Result<Option<Option<Uuid>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<Uuid>::deserialize(deserializer).map(Some)
+}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,6 +38,9 @@ pub struct CreateModelPriceRequest {
     #[serde(default)]
     pub tier_scheme: Option<Value>,
     #[serde(default)]
+    pub schedule_id: Option<Uuid>,
+    /// 仅用于拒绝旧的内嵌时段规则请求（非空即返回 400 invalid_request）。
+    #[serde(default)]
     pub schedule: Option<Value>,
     pub items: Vec<ModelPriceItemInput>,
 }
@@ -41,6 +52,9 @@ pub struct UpdateModelPriceRequest {
     pub currency: Option<String>,
     #[serde(default)]
     pub tier_scheme: Option<Value>,
+    #[serde(default, deserialize_with = "deserialize_some_schedule_id")]
+    pub schedule_id: Option<Option<Uuid>>,
+    /// 仅用于拒绝旧的内嵌时段规则请求（非空即返回 400 invalid_request）。
     #[serde(default)]
     pub schedule: Option<Value>,
     #[serde(default)]
@@ -51,6 +65,7 @@ impl UpdateModelPriceRequest {
     pub fn has_fields(&self) -> bool {
         self.currency.is_some()
             || self.tier_scheme.is_some()
+            || self.schedule_id.is_some()
             || self.schedule.is_some()
             || self.items.is_some()
     }

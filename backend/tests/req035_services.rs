@@ -8,6 +8,8 @@ use mf_admin::modules::billing_items::dto::{
     CreateBillingItemRequest, ListBillingItemsQuery, UpdateBillingItemRequest,
 };
 use mf_admin::modules::billing_items::service::BillingItemsService;
+use mf_admin::modules::billing_schedules::dto::CreateBillingScheduleRequest;
+use mf_admin::modules::billing_schedules::service::BillingSchedulesService;
 use mf_admin::modules::common::DomainError;
 use mf_admin::modules::fx::service::FxService;
 use mf_admin::modules::holidays::dto::CreateHolidayRequest;
@@ -645,6 +647,42 @@ async fn req035_services_crud_validation_audit_and_units() {
     assert_eq!(audit_count(&pool, "usage_mapping.delete").await, 2);
 
     // ---------- prices ----------
+    let schedules = BillingSchedulesService::new(&state);
+    let schedule_a = schedules
+        .create(
+            admin_id,
+            serde_json::from_value::<CreateBillingScheduleRequest>(json!({
+                "name": "REQ-035 时段规则 A",
+                "description": "测试时段规则",
+                "timezone": "Asia/Shanghai",
+                "holiday_calendar": "CN",
+                "rules": [
+                    {"key": "peak", "when": {"days": "mon-fri", "time": "09:00-18:00"}, "multiplier_bp": 10000},
+                    {"key": "offpeak", "when": {}, "multiplier_bp": 5000}
+                ]
+            }))
+            .expect("schedule a request"),
+            "req-sc-1",
+            ip(),
+        )
+        .await
+        .expect("create schedule a");
+    let schedule_b = schedules
+        .create(
+            admin_id,
+            serde_json::from_value::<CreateBillingScheduleRequest>(json!({
+                "name": "REQ-035 时段规则 B",
+                "timezone": "Asia/Shanghai",
+                "rules": [
+                    {"key": "all-day", "when": {}, "multiplier_bp": 8000}
+                ]
+            }))
+            .expect("schedule b request"),
+            "req-sc-2",
+            ip(),
+        )
+        .await
+        .expect("create schedule b");
     let prices = PricesService::new(&state);
     let create_request: CreateModelPriceRequest = serde_json::from_value(json!({
         "alias_id": alias_id,
@@ -653,10 +691,7 @@ async fn req035_services_crud_validation_audit_and_units() {
             {"key": "base", "when": {"context": "<=200000"}},
             {"key": "long", "when": {}}
         ]},
-        "schedule": {"timezone": "Asia/Shanghai", "rules": [
-            {"key": "peak", "when": {"days": "mon-fri", "time": "09:00-18:00"}, "multiplier_bp": 10000},
-            {"key": "offpeak", "when": {}, "multiplier_bp": 5000}
-        ]},
+        "schedule_id": schedule_a.id,
         "items": [
             {"item_code": "text_input", "per_units": 1000000,
              "prices": {"base": 1000000, "long": 2000000},
@@ -671,6 +706,15 @@ async fn req035_services_crud_validation_audit_and_units() {
         .await
         .expect("create price");
     assert_eq!(created_price.items.len(), 2);
+    assert_eq!(created_price.schedule_id, Some(schedule_a.id));
+    assert_eq!(
+        created_price.schedule_name.as_deref(),
+        Some("REQ-035 时段规则 A")
+    );
+    assert_eq!(created_price.schedule["timezone"], "Asia/Shanghai");
+    assert_eq!(created_price.schedule["holiday_calendar"], "CN");
+    assert_eq!(created_price.schedule["rules"][0]["key"], json!("peak"));
+    assert_eq!(created_price.schedule["rules"].as_array().unwrap().len(), 2);
     assert_eq!(
         created_price.tier_scheme["levels"]
             .as_array()
@@ -725,10 +769,6 @@ async fn req035_services_crud_validation_audit_and_units() {
             json!({"alias_id": alias_id, "tier_scheme": {"levels": [{"key": "base", "when": {"context": "<=1"}}]}, "items": [{"item_code": "text_input", "prices": {"default": 1}}]}),
         ),
         (
-            "schedule_default",
-            json!({"alias_id": alias_id, "schedule": {"rules": [{"when": {"days": "mon-fri"}, "multiplier_bp": 10000}]}, "items": [{"item_code": "text_input", "prices": {"default": 1}}]}),
-        ),
-        (
             "unknown_item",
             json!({"alias_id": alias_id, "items": [{"item_code": "nope", "prices": {"default": 1}}]}),
         ),
@@ -761,6 +801,38 @@ async fn req035_services_crud_validation_audit_and_units() {
             other => panic!("{label} should be invalid: {other:?}"),
         }
     }
+    // 内嵌 schedule 请求体被拒绝（invalid_request + 提示 migration）
+    let embedded_schedule: CreateModelPriceRequest = serde_json::from_value(json!({
+        "alias_id": alias_id,
+        "schedule": {"rules": [{"when": {}, "multiplier_bp": 5000}]},
+        "items": [{"item_code": "text_input", "prices": {"default": 1}}]
+    }))
+    .expect("embedded schedule request");
+    assert!(matches!(
+        prices
+            .create(admin_id, embedded_schedule, "req-pr-embedded", ip())
+            .await,
+        Err(DomainError::InvalidRequestMessage(_))
+    ));
+    // 引用的时段规则不存在 → schedule_not_found
+    let other_alias: Uuid = sqlx::query_scalar(
+        "INSERT INTO model_aliases (name) VALUES ('gpt-4o-missing-schedule') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("other alias");
+    let missing_schedule: CreateModelPriceRequest = serde_json::from_value(json!({
+        "alias_id": other_alias,
+        "schedule_id": Uuid::new_v4(),
+        "items": [{"item_code": "text_input", "prices": {"default": 1}}]
+    }))
+    .expect("missing schedule request");
+    assert!(matches!(
+        prices
+            .create(admin_id, missing_schedule, "req-pr-missing", ip())
+            .await,
+        Err(DomainError::ScheduleNotFound)
+    ));
     // BUG-037：PATCH 仅改 tier_scheme 移除 levels 时，现有 prices 仅含 base/long -> 400 且原数据不变
     let orphan_tier: UpdateModelPriceRequest =
         serde_json::from_value(json!({"tier_scheme": {"levels": []}})).expect("orphan tier patch");
@@ -809,9 +881,53 @@ async fn req035_services_crud_validation_audit_and_units() {
     assert_eq!(replaced.items[0].item_code, "text_input");
     assert_eq!(replaced.items[0].prices, json!({"default": 100}));
 
+    // 切换到规则 B
+    let switch_schedule: UpdateModelPriceRequest =
+        serde_json::from_value(json!({"schedule_id": schedule_b.id})).expect("switch schedule");
+    let switched = prices
+        .update(
+            admin_id,
+            created_price.id,
+            switch_schedule,
+            "req-pr-2c",
+            ip(),
+        )
+        .await
+        .expect("switch schedule");
+    assert_eq!(switched.schedule_id, Some(schedule_b.id));
+    assert_eq!(
+        switched.schedule_name.as_deref(),
+        Some("REQ-035 时段规则 B")
+    );
+    assert_eq!(switched.schedule["rules"][0]["key"], json!("all-day"));
+    // 不存在的规则 → 400 schedule_not_found
+    let missing_patch: UpdateModelPriceRequest =
+        serde_json::from_value(json!({"schedule_id": Uuid::new_v4()}))
+            .expect("missing schedule patch");
+    assert!(matches!(
+        prices
+            .update(admin_id, created_price.id, missing_patch, "req-pr-2d", ip())
+            .await,
+        Err(DomainError::ScheduleNotFound)
+    ));
+    // 内嵌 schedule PATCH → 400
+    let embedded_patch: UpdateModelPriceRequest =
+        serde_json::from_value(json!({"schedule": {}})).expect("embedded patch");
+    assert!(matches!(
+        prices
+            .update(
+                admin_id,
+                created_price.id,
+                embedded_patch,
+                "req-pr-2e",
+                ip()
+            )
+            .await,
+        Err(DomainError::InvalidRequestMessage(_))
+    ));
     let patch: UpdateModelPriceRequest = serde_json::from_value(json!({
         "items": [{"item_code": "request", "per_units": 1, "prices": {"default": 200}, "cost_prices": {"default": 0}}],
-        "schedule": {}
+        "schedule_id": null
     }))
     .expect("patch price");
     let updated_price = prices
@@ -820,6 +936,8 @@ async fn req035_services_crud_validation_audit_and_units() {
         .expect("update price");
     assert_eq!(updated_price.items.len(), 1);
     assert_eq!(updated_price.items[0].item_code, "request");
+    assert_eq!(updated_price.schedule_id, None);
+    assert_eq!(updated_price.schedule_name, None);
     assert_eq!(updated_price.schedule, json!({}));
     let keep_items: UpdateModelPriceRequest =
         serde_json::from_value(json!({"currency": "CNY"})).expect("patch currency");
@@ -829,8 +947,9 @@ async fn req035_services_crud_validation_audit_and_units() {
         .expect("update currency only");
     assert_eq!(kept.currency, "CNY");
     assert_eq!(kept.items.len(), 1);
+    assert_eq!(kept.schedule_id, None);
     assert_eq!(audit_count(&pool, "model_price_created").await, 1);
-    assert_eq!(audit_count(&pool, "model_price_updated").await, 3);
+    assert_eq!(audit_count(&pool, "model_price_updated").await, 4);
 
     // 被价格明细引用的计量项不能删除（request 仍在当前价格明细中）
     let referenced = billing

@@ -1,5 +1,5 @@
 use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
-use crate::modules::common::{is_unique_violation, DomainError};
+use crate::modules::common::{is_foreign_key_violation, is_unique_violation, DomainError};
 use crate::modules::prices::dto::{
     CreateModelPriceRequest, ListModelPricesQuery, ModelPriceItemInput, ModelPriceListResponse,
     UpdateModelPriceRequest,
@@ -139,9 +139,10 @@ impl PricesService {
         if !validation::tier_scheme_is_valid(&tier_scheme) {
             return Err(DomainError::InvalidRequest);
         }
-        let schedule = request.schedule.unwrap_or_else(|| json!({}));
-        if !validation::schedule_is_valid(&schedule) {
-            return Err(DomainError::InvalidRequest);
+        if request.schedule.is_some() {
+            return Err(DomainError::InvalidRequestMessage(
+                "schedule 已迁移为 schedule_id，请在系统设置中维护时段规则",
+            ));
         }
         let levels = validation::level_keys(&tier_scheme);
         let items = validate_items_shape(&request.items, &levels)?;
@@ -159,17 +160,28 @@ impl PricesService {
         {
             return Err(DomainError::Conflict);
         }
+        if let Some(schedule_id) = request.schedule_id {
+            if !repository::schedule_exists(&mut transaction, schedule_id)
+                .await
+                .map_err(DomainError::internal)?
+            {
+                return Err(DomainError::ScheduleNotFound);
+            }
+        }
         let price_id = match repository::insert_model_price(
             &mut transaction,
             request.alias_id,
             &currency,
             &tier_scheme,
-            &schedule,
+            request.schedule_id,
         )
         .await
         {
             Ok(id) => id,
             Err(error) if is_unique_violation(&error) => return Err(DomainError::Conflict),
+            Err(error) if is_foreign_key_violation(&error) => {
+                return Err(DomainError::ScheduleNotFound)
+            }
             Err(error) => return Err(DomainError::internal(error)),
         };
         for item in &items {
@@ -190,6 +202,8 @@ impl PricesService {
                 "currency": &created.currency,
                 "item_count": created.items.len(),
                 "levels": levels,
+                "schedule_id": created.schedule_id,
+                "schedule_name": &created.schedule_name,
             }),
             request_id: Some(request_id),
             ip_address: client_ip,
@@ -222,10 +236,10 @@ impl PricesService {
                 return Err(DomainError::InvalidRequest);
             }
         }
-        if let Some(schedule) = &request.schedule {
-            if !validation::schedule_is_valid(schedule) {
-                return Err(DomainError::InvalidRequest);
-            }
+        if request.schedule.is_some() {
+            return Err(DomainError::InvalidRequestMessage(
+                "schedule 已迁移为 schedule_id，请在系统设置中维护时段规则",
+            ));
         }
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
         if !repository::lock_model_price(&mut transaction, price_id)
@@ -238,6 +252,14 @@ impl PricesService {
             .await
             .map_err(DomainError::internal)?
             .ok_or(DomainError::NotFound)?;
+        if let Some(Some(schedule_id)) = request.schedule_id {
+            if !repository::schedule_exists(&mut transaction, schedule_id)
+                .await
+                .map_err(DomainError::internal)?
+            {
+                return Err(DomainError::ScheduleNotFound);
+            }
+        }
         let effective_tier_scheme: &Value =
             request.tier_scheme.as_ref().unwrap_or(&current.tier_scheme);
         let levels = validation::level_keys(effective_tier_scheme);
@@ -271,10 +293,16 @@ impl PricesService {
             price_id,
             request.currency.as_deref(),
             request.tier_scheme.as_ref(),
-            request.schedule.as_ref(),
+            request.schedule_id,
         )
         .await
-        .map_err(DomainError::internal)?;
+        .map_err(|error| {
+            if is_foreign_key_violation(&error) {
+                DomainError::ScheduleNotFound
+            } else {
+                DomainError::internal(error)
+            }
+        })?;
         if let Some(items) = &items {
             repository::delete_items_for_price(&mut transaction, price_id)
                 .await
@@ -293,8 +321,8 @@ impl PricesService {
         if request.tier_scheme.is_some() {
             changed_fields.push("tier_scheme");
         }
-        if request.schedule.is_some() {
-            changed_fields.push("schedule");
+        if request.schedule_id.is_some() {
+            changed_fields.push("schedule_id");
         }
         if request.items.is_some() {
             changed_fields.push("items");
@@ -311,6 +339,8 @@ impl PricesService {
                 "currency": &updated.currency,
                 "item_count": updated.items.len(),
                 "changed_fields": changed_fields,
+                "schedule_id": updated.schedule_id,
+                "schedule_name": &updated.schedule_name,
             }),
             request_id: Some(request_id),
             ip_address: client_ip,

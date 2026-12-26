@@ -200,25 +200,32 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
     .await
     .expect("route target");
 
+    let schedule_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO billing_schedules (name, timezone, holiday_calendar, rules) \
+         VALUES ('REQ-036 分时规则', 'Asia/Shanghai', 'CN', $1::jsonb) RETURNING id",
+    )
+    .bind(json!([
+        {"key": "peak", "when": {"days": "mon-fri", "time": "09:00-12:00", "holiday": "exclude"}, "multiplier_bp": 10000},
+        {"key": "offpeak", "when": {}, "multiplier_bp": 5000}
+    ]).to_string())
+    .fetch_one(&pool)
+    .await
+    .expect("billing schedule");
     let price_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO model_prices (alias_id, currency, tier_scheme, schedule) \
-         VALUES ($1, 'USD', $2::jsonb, $3::jsonb) RETURNING id",
+        "INSERT INTO model_prices (alias_id, currency, tier_scheme, schedule_id) \
+         VALUES ($1, 'USD', $2::jsonb, $3) RETURNING id",
     )
     .bind(alias)
-    .bind(json!({
-        "levels": [
-            {"key": "base", "when": {"context": "<=1000"}},
-            {"key": "long", "when": {}}
-        ]
-    }).to_string())
-    .bind(json!({
-        "timezone": "Asia/Shanghai",
-        "holiday_calendar": "CN",
-        "rules": [
-            {"key": "peak", "when": {"days": "mon-fri", "time": "09:00-12:00", "holiday": "exclude"}, "multiplier_bp": 10000},
-            {"key": "offpeak", "when": {}, "multiplier_bp": 5000}
-        ]
-    }).to_string())
+    .bind(
+        json!({
+            "levels": [
+                {"key": "base", "when": {"context": "<=1000"}},
+                {"key": "long", "when": {}}
+            ]
+        })
+        .to_string(),
+    )
+    .bind(schedule_id)
     .fetch_one(&pool)
     .await
     .expect("model price");

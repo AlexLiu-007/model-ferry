@@ -2,32 +2,37 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Serialize;
+use std::borrow::Cow;
 
 #[derive(Debug, Serialize)]
-struct ErrorEnvelope {
-    error: ErrorDetail,
+struct ErrorEnvelope<'a> {
+    error: ErrorDetail<'a>,
 }
 
 #[derive(Debug, Serialize)]
-struct ErrorDetail {
+struct ErrorDetail<'a> {
     code: &'static str,
-    message: &'static str,
+    message: &'a str,
     request_id: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ApiError {
     status: StatusCode,
     code: &'static str,
-    message: &'static str,
+    message: Cow<'static, str>,
 }
 
 impl ApiError {
-    pub fn new(status: StatusCode, code: &'static str, message: &'static str) -> Self {
+    pub fn new(
+        status: StatusCode,
+        code: &'static str,
+        message: impl Into<Cow<'static, str>>,
+    ) -> Self {
         Self {
             status,
             code,
-            message,
+            message: message.into(),
         }
     }
 
@@ -57,6 +62,10 @@ impl ApiError {
             "invalid_request",
             "invalid request",
         )
+    }
+
+    pub fn invalid_request_with_message(message: impl Into<Cow<'static, str>>) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, "invalid_request", message)
     }
 
     pub fn forbidden() -> Self {
@@ -127,7 +136,7 @@ impl ApiError {
         let body = ErrorEnvelope {
             error: ErrorDetail {
                 code: self.code,
-                message: self.message,
+                message: &self.message,
                 request_id: request_id.to_owned(),
             },
         };

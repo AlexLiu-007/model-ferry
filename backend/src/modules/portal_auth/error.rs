@@ -48,7 +48,9 @@ impl From<CredentialError> for PortalError {
 impl From<DomainError> for PortalError {
     fn from(error: DomainError) -> Self {
         match error {
-            DomainError::InvalidRequest => Self::InvalidRequest,
+            DomainError::InvalidRequest
+            | DomainError::InvalidRequestMessage(_)
+            | DomainError::ScheduleNotFound => Self::InvalidRequest,
             DomainError::Conflict => Self::Conflict,
             DomainError::ProviderNotFound => Self::InvalidRequest,
             DomainError::NotFound => Self::NotFound,

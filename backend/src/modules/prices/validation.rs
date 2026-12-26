@@ -305,6 +305,68 @@ fn rule_when_is_valid(value: &Value) -> bool {
     true
 }
 
+pub const MAX_SCHEDULE_RULES: usize = 20;
+
+fn rule_when_is_empty(rule: &Map<String, Value>) -> bool {
+    match rule.get("when") {
+        Some(when) => when.as_object().is_some_and(Map::is_empty),
+        None => true,
+    }
+}
+
+fn rule_is_valid(rule: &Value) -> bool {
+    let Some(rule) = rule.as_object() else {
+        return false;
+    };
+    if !keys_allowed(rule, &RULE_KEYS) {
+        return false;
+    }
+    if let Some(key) = rule.get("key") {
+        let Some(key) = key.as_str() else {
+            return false;
+        };
+        let trimmed = key.trim();
+        if trimmed.is_empty() || trimmed.len() > 64 {
+            return false;
+        }
+    }
+    let Some(multiplier) = rule.get("multiplier_bp").and_then(Value::as_i64) else {
+        return false;
+    };
+    if !(0..=MAX_MULTIPLIER_BP).contains(&multiplier) {
+        return false;
+    }
+    if let Some(applies_to) = rule.get("applies_to") {
+        if !applies_to
+            .as_str()
+            .is_some_and(|value| matches!(value, "sale" | "cost" | "both"))
+        {
+            return false;
+        }
+    }
+    if let Some(when) = rule.get("when") {
+        if !rule_when_is_valid(when) {
+            return false;
+        }
+    }
+    true
+}
+
+/// 时段规则数组校验（billing_schedules.rules）：至少 1 条、至多 20 条，
+/// 每条规则合法且最后一条必须为无条件兜底规则。
+pub fn schedule_rules_are_valid(value: &Value) -> bool {
+    let Some(rules) = value.as_array() else {
+        return false;
+    };
+    if rules.is_empty() || rules.len() > MAX_SCHEDULE_RULES {
+        return false;
+    }
+    let Some(last) = rules.last().and_then(Value::as_object) else {
+        return false;
+    };
+    rule_when_is_empty(last) && rules.iter().all(rule_is_valid)
+}
+
 pub fn schedule_is_valid(value: &Value) -> bool {
     let Some(object) = value.as_object() else {
         return false;
@@ -331,51 +393,8 @@ pub fn schedule_is_valid(value: &Value) -> bool {
         }
     }
     if let Some(rules) = object.get("rules") {
-        let Some(rules) = rules.as_array() else {
+        if !schedule_rules_are_valid(rules) {
             return false;
-        };
-        for (index, rule) in rules.iter().enumerate() {
-            let Some(rule) = rule.as_object() else {
-                return false;
-            };
-            if !keys_allowed(rule, &RULE_KEYS) {
-                return false;
-            }
-            if let Some(key) = rule.get("key") {
-                let Some(key) = key.as_str() else {
-                    return false;
-                };
-                let trimmed = key.trim();
-                if trimmed.is_empty() || trimmed.len() > 64 {
-                    return false;
-                }
-            }
-            let Some(multiplier) = rule.get("multiplier_bp").and_then(Value::as_i64) else {
-                return false;
-            };
-            if !(0..=MAX_MULTIPLIER_BP).contains(&multiplier) {
-                return false;
-            }
-            if let Some(applies_to) = rule.get("applies_to") {
-                if !applies_to
-                    .as_str()
-                    .is_some_and(|value| matches!(value, "sale" | "cost" | "both"))
-                {
-                    return false;
-                }
-            }
-            let when_empty = match rule.get("when") {
-                Some(when) => {
-                    if !rule_when_is_valid(when) {
-                        return false;
-                    }
-                    when.as_object().is_some_and(Map::is_empty)
-                }
-                None => true,
-            };
-            if index + 1 == rules.len() && !when_empty {
-                return false;
-            }
         }
     }
     true

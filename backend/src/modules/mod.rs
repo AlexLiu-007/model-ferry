@@ -8,6 +8,7 @@ pub mod audit;
 pub mod auth;
 pub mod billing;
 pub mod billing_items;
+pub mod billing_schedules;
 pub mod channel_expiry;
 pub mod channels;
 pub mod common;

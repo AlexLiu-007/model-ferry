@@ -26,6 +26,8 @@ pub struct ModelPriceSummary {
     pub currency: String,
     pub tier_scheme: Value,
     pub schedule: Value,
+    pub schedule_id: Option<Uuid>,
+    pub schedule_name: Option<String>,
     pub items: Vec<ModelPriceItemSummary>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -39,6 +41,8 @@ pub struct ModelPriceRow {
     pub currency: String,
     pub tier_scheme: Value,
     pub schedule: Value,
+    pub schedule_id: Option<Uuid>,
+    pub schedule_name: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -52,6 +56,8 @@ impl ModelPriceRow {
             currency: self.currency,
             tier_scheme: self.tier_scheme,
             schedule: self.schedule,
+            schedule_id: self.schedule_id,
+            schedule_name: self.schedule_name,
             items,
             created_at: self.created_at,
             updated_at: self.updated_at,
@@ -91,8 +97,13 @@ impl ItemRow {
 }
 
 const SUMMARY_SELECT: &str = "SELECT p.id, p.alias_id, a.name AS alias_name, p.currency, \
-     p.tier_scheme, p.schedule, p.created_at, p.updated_at \
-     FROM model_prices p JOIN model_aliases a ON a.id = p.alias_id";
+     p.tier_scheme, p.schedule_id, s.name AS schedule_name, \
+     CASE WHEN s.id IS NULL THEN '{}'::jsonb ELSE jsonb_build_object( \
+         'timezone', s.timezone, 'holiday_calendar', s.holiday_calendar, 'rules', s.rules \
+     ) END AS schedule, \
+     p.created_at, p.updated_at \
+     FROM model_prices p JOIN model_aliases a ON a.id = p.alias_id \
+     LEFT JOIN billing_schedules s ON s.id = p.schedule_id";
 
 const ITEM_COLUMNS: &str = "id, price_id, item_code, per_units, prices, cost_prices, \
      cost_mode, cost_mapping, status";
@@ -200,21 +211,28 @@ pub async fn existing_item_codes(
         .await
 }
 
+pub async fn schedule_exists(connection: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM billing_schedules WHERE id = $1)")
+        .bind(id)
+        .fetch_one(connection)
+        .await
+}
+
 pub async fn insert_model_price(
     connection: &mut PgConnection,
     alias_id: Uuid,
     currency: &str,
     tier_scheme: &Value,
-    schedule: &Value,
+    schedule_id: Option<Uuid>,
 ) -> Result<Uuid, sqlx::Error> {
     sqlx::query_scalar(
-        "INSERT INTO model_prices (alias_id, currency, tier_scheme, schedule) \
+        "INSERT INTO model_prices (alias_id, currency, tier_scheme, schedule_id) \
          VALUES ($1, $2, $3, $4) RETURNING id",
     )
     .bind(alias_id)
     .bind(currency)
     .bind(tier_scheme)
-    .bind(schedule)
+    .bind(schedule_id)
     .fetch_one(connection)
     .await
 }
@@ -224,20 +242,21 @@ pub async fn update_model_price(
     id: Uuid,
     currency: Option<&str>,
     tier_scheme: Option<&Value>,
-    schedule: Option<&Value>,
+    schedule_id: Option<Option<Uuid>>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE model_prices SET \
             currency = COALESCE($2, currency), \
             tier_scheme = COALESCE($3, tier_scheme), \
-            schedule = COALESCE($4, schedule), \
+            schedule_id = CASE WHEN $4::boolean THEN $5::uuid ELSE schedule_id END, \
             updated_at = now() \
          WHERE id = $1",
     )
     .bind(id)
     .bind(currency)
     .bind(tier_scheme)
-    .bind(schedule)
+    .bind(schedule_id.is_some())
+    .bind(schedule_id.flatten())
     .execute(connection)
     .await?;
     Ok(())
