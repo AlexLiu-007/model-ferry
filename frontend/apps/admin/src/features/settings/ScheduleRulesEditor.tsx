@@ -18,17 +18,9 @@ export interface RuleDraft {
   daysIsArray: boolean;
   time: string;
   timeIsArray: boolean;
-  holiday: '' | 'exclude' | 'only' | 'ignore';
-  multiplier_bp: number | null;
+  multiplier: number | null;
   applies_to?: PriceRuleAppliesTo;
 }
-
-const HOLIDAY_OPTIONS = [
-  { label: '不限制', value: '' },
-  { label: '排除节假日（exclude）', value: 'exclude' },
-  { label: '仅节假日（only）', value: 'only' },
-  { label: '忽略节假日（ignore）', value: 'ignore' }
-];
 
 const APPLIES_TO_OPTIONS = [
   { label: '售价与成本', value: 'both' },
@@ -87,8 +79,7 @@ export const emptyRule = (): RuleDraft => ({
   daysIsArray: false,
   time: '',
   timeIsArray: false,
-  holiday: '',
-  multiplier_bp: 10000,
+  multiplier: 1,
   applies_to: 'both'
 });
 
@@ -104,9 +95,7 @@ export const parseRuleDrafts = (
       daysIsArray: days.isArray,
       time: time.text,
       timeIsArray: time.isArray,
-      holiday:
-        (rule.when?.holiday as RuleDraft['holiday'] | undefined) ?? '',
-      multiplier_bp: rule.multiplier_bp ?? 10000,
+      multiplier: (rule.multiplier_bp ?? 10000) / 10000,
       applies_to: rule.applies_to
     };
   });
@@ -143,25 +132,19 @@ export const buildScheduleRules = (
           ? timeParts
           : timeParts[0];
     }
-    if (rule.holiday) {
-      when.holiday = rule.holiday;
-    }
-    const multiplier = rule.multiplier_bp;
+    const multiplier = rule.multiplier;
     if (
       multiplier === null ||
-      !Number.isInteger(multiplier) ||
+      !Number.isFinite(multiplier) ||
       multiplier < 0 ||
-      multiplier > 1_000_000
+      multiplier > 100
     ) {
-      return `时段规则 ${index + 1} 的倍率 bp 需为 0 到 1000000 的整数`;
-    }
-    if (index === rules.length - 1 && Object.keys(when).length > 0) {
-      return '最后一条时段规则必须为无条件默认规则（星期/时间/节假日留空）';
+      return `时段规则 ${index + 1} 的倍率需为 0 到 100 的数字`;
     }
     builtRules.push({
       ...(rule.key.trim() ? { key: rule.key.trim() } : {}),
       when,
-      multiplier_bp: multiplier,
+      multiplier_bp: Math.round(multiplier * 10000),
       ...(rule.applies_to ? { applies_to: rule.applies_to } : {})
     });
   }
@@ -251,31 +234,38 @@ export function ScheduleRulesEditor({
               />
             </Col>
             <Col span={8} style={{ marginTop: 8 }}>
-              <div className="mf-field-label">节假日（holiday）</div>
-              <Select
-                style={{ width: '100%' }}
-                disabled={disabled}
-                value={rule.holiday}
-                options={HOLIDAY_OPTIONS}
-                onChange={(value) =>
-                  updateRule(index, {
-                    holiday: value as RuleDraft['holiday']
-                  })
-                }
-                aria-label={`时段规则节假日 ${index + 1}`}
-              />
-            </Col>
-            <Col span={8} style={{ marginTop: 8 }}>
-              <div className="mf-field-label">倍率（bp）</div>
+              <div className="mf-field-label">倍率（1=原价，2=2 倍）</div>
               <InputNumber
                 style={{ width: '100%' }}
-                precision={0}
+                min={0}
+                max={100}
+                step={0.1}
                 disabled={disabled}
-                value={rule.multiplier_bp}
+                value={rule.multiplier}
+                formatter={(value, info) => {
+                  if (info.userTyping) {
+                    return info.input;
+                  }
+                  if (value === null || value === undefined) {
+                    return '';
+                  }
+                  const numeric = Number(value);
+                  if (!Number.isFinite(numeric)) {
+                    return '';
+                  }
+                  return String(numeric)
+                    .replace(/(\.\d*?)0+$/, '$1')
+                    .replace(/\.$/, '');
+                }}
                 onChange={(value) =>
-                  updateRule(index, { multiplier_bp: value })
+                  updateRule(index, {
+                    multiplier:
+                      typeof value === 'number' && Number.isFinite(value)
+                        ? value
+                        : null
+                  })
                 }
-                aria-label={`时段规则倍率bp ${index + 1}`}
+                aria-label={`时段规则倍率 ${index + 1}`}
               />
             </Col>
             <Col span={8} style={{ marginTop: 8 }}>

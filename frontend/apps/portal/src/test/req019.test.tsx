@@ -86,6 +86,7 @@ const ownerKey: KeySummary = {
   reviewed_at: null,
   created_by: 'u-owner',
   created_by_name: 'Owner',
+  created_by_role: 'owner',
   assigned_user_id: 'u-member',
   assigned_user_name: 'Member',
   allowed_models: [],
@@ -106,6 +107,7 @@ const memberKey: KeySummary = {
   reviewed_at: null,
   created_by: 'u-member',
   created_by_name: 'Member',
+  created_by_role: 'member',
   assigned_user_id: null,
   assigned_user_name: null,
   allowed_models: [],
@@ -300,6 +302,21 @@ it('owner 拥有全部操作，member 仅自己创建的 Key 可操作且创建�
       actions.getByRole('button', { name: /删\s*除/ })
     ).toBeInTheDocument();
   }
+  expect(
+    ownerActions.getByRole('button', { name: /分\s*配/ })
+  ).toBeEnabled();
+  const memberAssignButton = memberActions.getByRole('button', {
+    name: /分\s*配/
+  });
+  expect(memberAssignButton).toBeDisabled();
+  const tooltipTrigger = memberAssignButton.parentElement;
+  if (!tooltipTrigger) {
+    throw new Error('assign tooltip trigger missing');
+  }
+  fireEvent.mouseEnter(tooltipTrigger);
+  expect(
+    await screen.findByText('成员创建的 Key 不支持分配')
+  ).toBeInTheDocument();
   expect(
     within(ownerRow as HTMLElement).getByText('Member')
   ).toBeInTheDocument();

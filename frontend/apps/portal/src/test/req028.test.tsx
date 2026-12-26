@@ -70,7 +70,7 @@ it('owner 顶栏直接渲染全部 6 个菜单项且顺序为 仪表盘/模型�
   stubFetch(owner);
   window.localStorage.setItem('mf_portal_token', 'owner-token');
 
-  renderPortal('/');
+  renderPortal('/profile');
 
   expect(await screen.findByRole('menuitem', { name: '个人中心' })).toBeInTheDocument();
   const labels = screen
@@ -93,7 +93,7 @@ it('member 顶栏直接渲染全部 4 个菜单项且顺序为 仪表盘/模型�
   stubFetch(member);
   window.localStorage.setItem('mf_portal_token', 'member-token');
 
-  renderPortal('/');
+  renderPortal('/profile');
 
   expect(await screen.findByRole('menuitem', { name: '个人中心' })).toBeInTheDocument();
   const labels = screen

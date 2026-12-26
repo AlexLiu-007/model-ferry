@@ -54,7 +54,7 @@ frontend/
 │           ├── auth/                AuthContext、token 存储、useAuth
 │           ├── components/          路由守卫与加载态
 │           ├── layouts/             PortalLayout
-│           ├── pages/               登录、注册（租户/成员邀请）、个人中心、仪表盘（/usage）、模型广场（/models）、成员管理、充值、404
+│           ├── pages/               登录、注册（租户/成员邀请）、仪表盘（/usage，登录后默认）、个人中心（/profile）、模型广场（/models）、成员管理、充值、404
 │           ├── utils/               金额 micro-CNY 严格转换工具（money.ts：1 元 = 1,000,000 micro）
 │           └── test/                Vitest setup 与组件测试
 └── packages/

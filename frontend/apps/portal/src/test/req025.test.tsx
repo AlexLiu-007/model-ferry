@@ -88,6 +88,7 @@ const makeKey = (overrides: Partial<KeySummary> = {}): KeySummary => ({
   reviewed_at: null,
   created_by: 'u-owner',
   created_by_name: 'Owner',
+  created_by_role: 'owner',
   assigned_user_id: null,
   assigned_user_name: null,
   allowed_models: [],
@@ -324,6 +325,7 @@ it('列表展示不限额与 RPM/TPM，owner 创建携带限额，member 创建/
       name: 'member-key',
       created_by: 'u-member',
       created_by_name: 'Member',
+      created_by_role: 'member',
       rpm_limit: 20,
       tpm_limit: null
     })

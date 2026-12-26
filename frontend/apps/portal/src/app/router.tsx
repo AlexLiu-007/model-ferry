@@ -1,4 +1,4 @@
-import { Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router-dom';
 import { PublicOnlyRoute, RequireAuth } from '../components/RouteGuards';
 import { PortalLayout } from '../layouts/PortalLayout';
 import { ProfilePage } from '../pages/ProfilePage';
@@ -20,7 +20,8 @@ export function AppRoutes() {
       </Route>
       <Route element={<RequireAuth />}>
         <Route element={<PortalLayout />}>
-          <Route index element={<ProfilePage />} />
+          <Route index element={<Navigate to="/usage" replace />} />
+          <Route path="/profile" element={<ProfilePage />} />
           <Route path="/members" element={<MembersPage />} />
           <Route path="/models" element={<ModelPlazaPage />} />
           <Route path="/keys" element={<KeysPage />} />

@@ -867,15 +867,24 @@ export function KeysPage() {
             >
               编辑
             </Button>
-            {isOwner && (
-              <Button
-                type="link"
-                size="small"
-                onClick={() => setAssigning(record)}
-              >
-                分配
-              </Button>
-            )}
+            {isOwner &&
+              (record.created_by_role === 'owner' ? (
+                <Button
+                  type="link"
+                  size="small"
+                  onClick={() => setAssigning(record)}
+                >
+                  分配
+                </Button>
+              ) : (
+                <Tooltip title="成员创建的 Key 不支持分配">
+                  <span>
+                    <Button type="link" size="small" disabled>
+                      分配
+                    </Button>
+                  </span>
+                </Tooltip>
+              ))}
             <Popconfirm
               title="确认删除该 Key？"
               description="删除后使用该密钥的调用将立即失效，且不可恢复"

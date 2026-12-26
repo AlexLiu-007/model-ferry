@@ -700,18 +700,8 @@ it('用量字段映射 Tab 支持说明、配置校验、新增与应用内置�
   expect(applyBodies[1]).not.toHaveProperty('provider_id');
 }, 60000);
 
-it('汇率与计费 Tab 校验 fx 设置、保存并增删节假日，普通管理员只读', async () => {
+it('汇率与计费 Tab 校验 fx 设置并保存，无节假日日历且普通管理员只读', async () => {
   const patchBodies: unknown[] = [];
-  const holidayPosts: unknown[] = [];
-  const holidayDeletes: string[] = [];
-  let holidays = [
-    {
-      date: '2026-01-01',
-      name: '元旦',
-      timezone: 'Asia/Shanghai',
-      created_at: '2026-12-25T01:00:00Z'
-    }
-  ];
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -722,30 +712,6 @@ it('汇率与计费 Tab 校验 fx 设置、保存并增删节假日，普通管�
       if (url === '/api/admin/v1/settings' && method === 'PATCH') {
         patchBodies.push(JSON.parse(String(init?.body)));
         return jsonResponse(settingsResponse);
-      }
-      if (url.startsWith('/api/admin/v1/holidays?') && method === 'GET') {
-        return jsonResponse({
-          items: holidays,
-          total: holidays.length,
-          page: 1,
-          page_size: 100
-        });
-      }
-      if (url === '/api/admin/v1/holidays' && method === 'POST') {
-        const body = JSON.parse(String(init?.body));
-        holidayPosts.push(body);
-        const created = {
-          ...body,
-          timezone: 'Asia/Shanghai',
-          created_at: '2026-12-25T01:00:00Z'
-        };
-        holidays = [...holidays, created];
-        return jsonResponse(created, 201);
-      }
-      if (url.startsWith('/api/admin/v1/holidays/') && method === 'DELETE') {
-        holidayDeletes.push(url);
-        holidays = holidays.filter((item) => !url.endsWith(item.date));
-        return new Response(null, { status: 204 });
       }
       throw new Error(`unexpected fetch ${method} ${url}`);
     }
@@ -771,6 +737,12 @@ it('汇率与计费 Tab 校验 fx 设置、保存并增删节假日，普通管�
   ).toBeInTheDocument();
   expect(screen.getByLabelText('手动汇率币种 1')).toHaveValue('USD');
   expect(screen.getByLabelText('手动汇率值 1')).toHaveValue('7.1');
+  expect(screen.queryByText('节假日日历')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('节假日日期')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('节假日名称')).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: '新增节假日' })
+  ).not.toBeInTheDocument();
 
   fireEvent.change(screen.getByLabelText('刷新周期（秒）'), {
     target: { value: '30' }
@@ -807,41 +779,15 @@ it('汇率与计费 Tab 校验 fx 设置、保存并增删节假日，普通管�
     }
   });
 
-  fireEvent.change(screen.getByLabelText('节假日日期'), {
-    target: { value: '2026-10-01' }
-  });
-  fireEvent.change(screen.getByLabelText('节假日名称'), {
-    target: { value: '国庆节' }
-  });
-  fireEvent.click(screen.getByRole('button', { name: '新增节假日' }));
-  await waitFor(() => expect(holidayPosts).toHaveLength(1));
-  expect(holidayPosts[0]).toEqual({
-    date: '2026-10-01',
-    name: '国庆节'
-  });
-  expect(await screen.findByText('国庆节')).toBeInTheDocument();
-
-  const newRow = screen.getByText('国庆节').closest('tr');
-  if (!newRow) {
-    throw new Error('holiday row missing');
-  }
-  fireEvent.click(within(newRow).getByRole('button', { name: '删除' }));
-  await confirmPopover('确认删除节假日 2026-10-01？');
-  await waitFor(() =>
-    expect(holidayDeletes).toEqual(['/api/admin/v1/holidays/2026-10-01'])
-  );
   first.unmount();
 
   renderWithProviders(<FxSettingsTab />, adminUser);
   expect(await screen.findByLabelText('加价默认 bp')).toBeDisabled();
   expect(screen.getByLabelText('汇率源 URL')).toBeDisabled();
-  expect(screen.getByLabelText('节假日日期')).toBeDisabled();
   expect(
     screen.queryByRole('button', { name: '保存汇率设置' })
   ).not.toBeInTheDocument();
-  expect(
-    screen.getByRole('button', { name: '新增节假日' })
-  ).toBeDisabled();
+  expect(screen.queryByText('节假日日历')).not.toBeInTheDocument();
 }, 60000);
 
 it('租户编辑表单可选择分组提交 group_id', async () => {

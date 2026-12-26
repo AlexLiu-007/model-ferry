@@ -124,16 +124,15 @@ const seedSchedule: BillingSchedule = {
     {
       key: 'peak-am',
       when: { days: 'mon-fri', time: ['09:00-12:00'] },
-      multiplier_bp: 10000,
+      multiplier_bp: 20000,
       applies_to: 'both'
     },
     {
       key: 'peak-pm',
       when: { days: 'mon-fri', time: ['14:00-18:00'] },
-      multiplier_bp: 10000,
+      multiplier_bp: 20000,
       applies_to: 'both'
-    },
-    { key: 'off-peak', when: {}, multiplier_bp: 5000, applies_to: 'both' }
+    }
   ],
   used_by_count: 2,
   created_at: '2026-12-25T01:00:00Z',
@@ -160,7 +159,7 @@ it('系统设置含时段规则 Tab：列表、DeepSeek 预设新建、编辑与
     .spyOn(console, 'error')
     .mockImplementation(() => undefined);
   const postBodies: unknown[] = [];
-  const patchBodies: unknown[] = [];
+  const patchBodies: Record<string, unknown>[] = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -250,9 +249,9 @@ it('系统设置含时段规则 Tab：列表、DeepSeek 预设新建、编辑与
     throw new Error('schedule row missing');
   }
   expect(within(seedRow).getByText('Asia/Shanghai')).toBeInTheDocument();
-  expect(within(seedRow).getByText('3 条规则')).toBeInTheDocument();
+  expect(within(seedRow).getByText('2 条规则')).toBeInTheDocument();
   expect(
-    within(seedRow).getByText('peak-am 1× / peak-pm 1× / off-peak 0.5×')
+    within(seedRow).getByText('peak-am ×2 / peak-pm ×2')
   ).toBeInTheDocument();
   expect(within(seedRow).getByText('2')).toBeInTheDocument();
   expect(within(seedRow).getByText('2026-12-25 10:00:00')).toBeInTheDocument();
@@ -262,9 +261,13 @@ it('系统设置含时段规则 Tab：列表、DeepSeek 预设新建、编辑与
   const nameInput = dialog.getByLabelText('时段规则名称');
   expect(nameInput).toHaveValue('');
   expect(dialog.getByLabelText('时段规则时区')).toHaveValue('Asia/Shanghai');
-  expect(dialog.getByLabelText('时段规则节假日日历')).toHaveValue('');
   expect(
-    dialog.getByText('节假日暂不单独处理，周末/其他时段为空闲')
+    dialog.queryByLabelText('时段规则节假日日历')
+  ).not.toBeInTheDocument();
+  expect(
+    dialog.getByText(
+      '高峰 2 倍，其余时段按基础价（空闲价）1×；节假日暂不单独处理'
+    )
   ).toBeInTheDocument();
 
   fireEvent.click(dialog.getByRole('button', { name: 'DeepSeek 分时预设' }));
@@ -275,9 +278,10 @@ it('系统设置含时段规则 Tab：列表、DeepSeek 预设新建、编辑与
   expect(dialog.getByLabelText('时段规则键 1')).toHaveValue('peak-am');
   expect(dialog.getByLabelText('时段规则星期 1')).toHaveValue('mon-fri');
   expect(dialog.getByLabelText('时段规则时间 1')).toHaveValue('09:00-12:00');
+  expect(dialog.getByLabelText('时段规则倍率 1')).toHaveValue('2');
   expect(dialog.getByLabelText('时段规则键 2')).toHaveValue('peak-pm');
-  expect(dialog.getByLabelText('时段规则键 3')).toHaveValue('off-peak');
-  expect(dialog.getByLabelText('时段规则倍率bp 3')).toHaveValue('5000');
+  expect(dialog.getByLabelText('时段规则倍率 2')).toHaveValue('2');
+  expect(dialog.queryByLabelText('时段规则键 3')).not.toBeInTheDocument();
 
   fireEvent.click(dialog.getByRole('button', { name: /^创\s*建$/ }));
   expect(
@@ -300,19 +304,13 @@ it('系统设置含时段规则 Tab：列表、DeepSeek 预设新建、编辑与
       {
         key: 'peak-am',
         when: { days: 'mon-fri', time: ['09:00-12:00'] },
-        multiplier_bp: 10000,
+        multiplier_bp: 20000,
         applies_to: 'both'
       },
       {
         key: 'peak-pm',
         when: { days: 'mon-fri', time: ['14:00-18:00'] },
-        multiplier_bp: 10000,
-        applies_to: 'both'
-      },
-      {
-        key: 'off-peak',
-        when: {},
-        multiplier_bp: 5000,
+        multiplier_bp: 20000,
         applies_to: 'both'
       }
     ]
@@ -353,15 +351,45 @@ it('系统设置含时段规则 Tab：列表、DeepSeek 预设新建、编辑与
   }
   fireEvent.click(within(refreshedSeedRow).getByRole('button', { name: '编辑' }));
   dialog = within(await screen.findByRole('dialog'));
+  expect(dialog.getByLabelText('时段规则倍率 1')).toHaveValue('2');
+  expect(dialog.getByLabelText('时段规则倍率 2')).toHaveValue('2');
   fireEvent.change(dialog.getByLabelText('时段规则名称'), {
     target: { value: 'DeepSeek 分时（改）' }
+  });
+  fireEvent.change(dialog.getByLabelText('时段规则倍率 2'), {
+    target: { value: '0.5' }
   });
   fireEvent.click(dialog.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
   await waitFor(() => expect(patchBodies).toHaveLength(1));
   expect(patchBodies[0]).toMatchObject({
     name: 'DeepSeek 分时（改）',
-    timezone: 'Asia/Shanghai'
+    timezone: 'Asia/Shanghai',
+    holiday_calendar: '',
+    rules: [
+      {
+        key: 'peak-am',
+        when: { days: 'mon-fri', time: ['09:00-12:00'] },
+        multiplier_bp: 20000,
+        applies_to: 'both'
+      },
+      {
+        key: 'peak-pm',
+        when: { days: 'mon-fri', time: ['14:00-18:00'] },
+        multiplier_bp: 5000,
+        applies_to: 'both'
+      }
+    ]
   });
+  const savedRules = patchBodies[0].rules;
+  expect(Array.isArray(savedRules)).toBe(true);
+  if (Array.isArray(savedRules)) {
+    expect(savedRules).toHaveLength(2);
+    for (const rule of savedRules) {
+      if (rule && typeof rule === 'object' && 'when' in rule) {
+        expect(rule.when).not.toHaveProperty('holiday');
+      }
+    }
+  }
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   );

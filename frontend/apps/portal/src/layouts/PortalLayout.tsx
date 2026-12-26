@@ -105,7 +105,7 @@ export function PortalLayout() {
           }
         ]
       : []),
-    { key: '/', icon: <UserOutlined aria-hidden="true" />, label: '个人中心' }
+    { key: '/profile', icon: <UserOutlined aria-hidden="true" />, label: '个人中心' }
   ];
 
   return (

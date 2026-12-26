@@ -6,7 +6,7 @@ import {
 } from '@ant-design/icons';
 import { App, Button, Form, Input, Typography } from 'antd';
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AppLogo } from '@model-ferry/shared-ui';
 import { showApiError } from '../app/feedback';
 import { useAuth } from '../auth/useAuth';
@@ -22,13 +22,24 @@ export function LoginPage() {
   const { login } = useAuth();
   const { notification } = App.useApp();
   const navigate = useNavigate();
+  const location = useLocation();
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (values: LoginFormValues) => {
     setSubmitting(true);
     try {
       await login(values.email.trim(), values.password);
-      navigate('/', { replace: true });
+      const state = location.state;
+      const from =
+        state &&
+        typeof state === 'object' &&
+        'from' in state &&
+        typeof state.from === 'string'
+          ? state.from
+          : null;
+      navigate(from && from !== '/' && from !== '/login' ? from : '/usage', {
+        replace: true
+      });
     } catch (error) {
       showApiError(notification, error, '登录失败，请稍后重试');
     } finally {

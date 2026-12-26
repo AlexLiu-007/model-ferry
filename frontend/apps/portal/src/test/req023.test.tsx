@@ -78,14 +78,14 @@ it('owner 与 member 登录后顶栏与个人中心均展示 ¥123.45', async ()
   );
   window.localStorage.setItem('mf_portal_token', 'owner-token');
 
-  const first = renderPortal('/');
+  const first = renderPortal('/profile');
   expect(await screen.findByText('钱包余额')).toBeInTheDocument();
   await waitFor(() => expect(screen.getAllByText('¥123.45')).toHaveLength(2));
   first.unmount();
 
   currentUser = member;
   window.localStorage.setItem('mf_portal_token', 'member-token');
-  renderPortal('/');
+  renderPortal('/profile');
   expect(await screen.findByText('钱包余额')).toBeInTheDocument();
   await waitFor(() => expect(screen.getAllByText('¥123.45')).toHaveLength(2));
   expect(screen.getByRole('menuitem', { name: '个人中心' })).toBeInTheDocument();
@@ -111,7 +111,7 @@ it('零余额显示 ¥0.00 且个人中心展示格式化后的更新时间', as
   );
   window.localStorage.setItem('mf_portal_token', 'owner-token');
 
-  renderPortal('/');
+  renderPortal('/profile');
   expect(await screen.findByText('钱包余额')).toBeInTheDocument();
   await waitFor(() => expect(screen.getAllByText('¥0.00')).toHaveLength(2));
   expect(screen.getByText('2026-12-25 06:00:00')).toBeInTheDocument();
@@ -140,7 +140,7 @@ it('窗口重新聚焦时重新请求钱包并更新顶栏与个人中心余额'
   );
   window.localStorage.setItem('mf_portal_token', 'member-token');
 
-  renderPortal('/');
+  renderPortal('/profile');
   expect(await screen.findByText('钱包余额')).toBeInTheDocument();
   await waitFor(() => expect(screen.getAllByText('¥123.45')).toHaveLength(2));
   expect(walletRequests).toHaveLength(1);
@@ -176,7 +176,7 @@ it('钱包接口 500 时顶栏与个人中心降级为 — 且共享查询只请
 
   const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   try {
-    renderPortal('/');
+    renderPortal('/profile');
     expect(await screen.findByText('钱包余额')).toBeInTheDocument();
     await waitFor(() => expect(walletRequests).toHaveLength(1));
     await new Promise((resolve) => setTimeout(resolve, 20));

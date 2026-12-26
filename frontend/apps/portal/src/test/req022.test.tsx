@@ -66,7 +66,7 @@ it('成员导航不显示充值，仅保留仪表盘/API Key/个人中心', asyn
   );
   window.localStorage.setItem('mf_portal_token', 'member-token');
 
-  renderPortal('/');
+  renderPortal('/profile');
   expect(await screen.findByRole('menuitem', { name: '个人中心' })).toBeInTheDocument();
   expect(screen.getByRole('menuitem', { name: '仪表盘' })).toBeInTheDocument();
   expect(screen.getByRole('menuitem', { name: '模型广场' })).toBeInTheDocument();

@@ -1,4 +1,4 @@
-import { configure, render, screen } from '@testing-library/react';
+import { configure, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import type { PortalModel } from '../api/models';
@@ -62,6 +62,59 @@ const meAndWallet = async (url: string): Promise<Response | null> => {
   }
   return null;
 };
+
+it('已登录访问 / 重定向仪表盘，个人中心菜单进入 /profile', async () => {
+  const errorSpy = vi
+    .spyOn(console, 'error')
+    .mockImplementation(() => undefined);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const base = await meAndWallet(url);
+      if (base) {
+        return base;
+      }
+      if (url.startsWith('/api/portal/v1/usage/overview')) {
+        return jsonResponse({
+          requests: 0,
+          success_count: 0,
+          error_count: 0,
+          canceled_count: 0,
+          success_rate: 0,
+          prompt_tokens: 0,
+          completion_tokens: 0,
+          total_tokens: 0,
+          cost_micro: 0,
+          upstream_cost_micro: 0,
+          profit_micro: 0,
+          avg_ttft_ms: 0,
+          avg_duration_ms: 0,
+          days: []
+        });
+      }
+      if (url.startsWith('/api/portal/v1/usage/requests?')) {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+      }
+      if (url.startsWith('/api/portal/v1/usage/report?')) {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    })
+  );
+  window.localStorage.setItem('mf_portal_token', 'member-token');
+
+  renderPortal('/');
+  expect(
+    await screen.findByRole('heading', { name: '仪表盘' })
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('menuitem', { name: '个人中心' }));
+  expect(
+    await screen.findByRole('heading', { name: '个人中心' })
+  ).toBeInTheDocument();
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 60000);
 
 it('模型广场展示已上架模型及能力信息，成员菜单含模型广场', async () => {
   const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
