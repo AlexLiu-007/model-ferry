@@ -551,6 +551,9 @@ it('系统设置 Tabs 顺序含计费项与供应商，渠道页无供应商 Tab
       if (url.startsWith('/api/admin/v1/channels?')) {
         return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
       }
+      if (url === '/api/admin/v1/billing-schedules') {
+        return jsonResponse({ items: [] });
+      }
       throw new Error(`unexpected fetch ${url}`);
     })
   );
@@ -566,6 +569,7 @@ it('系统设置 Tabs 顺序含计费项与供应商，渠道页无供应商 Tab
     '计费项',
     '供应商',
     '汇率与计费',
+    '时段规则',
     '配置版本'
   ]);
   settingsView.unmount();

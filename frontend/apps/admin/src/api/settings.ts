@@ -86,7 +86,8 @@ export const CONFIG_TABLE_OPTIONS = [
   { value: 'model_price_items', label: 'model_price_items' },
   { value: 'billing_items', label: 'billing_items' },
   { value: 'usage_mappings', label: 'usage_mappings' },
-  { value: 'groups', label: 'groups' }
+  { value: 'groups', label: 'groups' },
+  { value: 'billing_schedules', label: 'billing_schedules' }
 ];
 
 export const getSettings = (): Promise<SettingsResponse> =>

@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 pub mod billing;
 pub mod billing_items;
+pub mod billing_schedules;
 pub mod channels;
 pub mod config_revisions;
 pub mod fx;
@@ -66,6 +67,7 @@ pub fn router() -> Router<AppState> {
         .nest("/admin-users", admin_users::router())
         .nest("/billing", billing::router())
         .nest("/billing-items", billing_items::router())
+        .nest("/billing-schedules", billing_schedules::router())
         .nest("/channels", channels::router())
         .nest("/fx", fx::router())
         .nest("/groups", groups::router())

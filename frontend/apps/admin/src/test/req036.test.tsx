@@ -48,6 +48,8 @@ const price: ModelPriceSummary = {
       { key: 'long', when: {} }
     ]
   },
+  schedule_id: 'sched-1',
+  schedule_name: 'DeepSeek 分时（工作日高峰）',
   schedule: {
     timezone: 'Asia/Shanghai',
     rules: [
@@ -175,6 +177,23 @@ const stubApi = (options: {
       }
       if (url.startsWith('/api/admin/v1/billing-items?')) {
         return jsonResponse({ items: [], total: 0, page: 1, page_size: 100 });
+      }
+      if (url === '/api/admin/v1/billing-schedules' && method === 'GET') {
+        return jsonResponse({
+          items: [
+            {
+              id: 'sched-1',
+              name: 'DeepSeek 分时（工作日高峰）',
+              description: '',
+              timezone: 'Asia/Shanghai',
+              holiday_calendar: '',
+              rules: price.schedule.rules ?? [],
+              used_by_count: 1,
+              created_at: '2026-12-25T01:00:00Z',
+              updated_at: '2026-12-25T01:00:00Z'
+            }
+          ]
+        });
       }
       if (url === '/api/admin/v1/billing/preview' && method === 'POST') {
         const body = JSON.parse(String(init?.body));

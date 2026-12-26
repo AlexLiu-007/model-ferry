@@ -142,6 +142,8 @@ const price: ModelPriceSummary = {
   alias_name: 'gpt-4o',
   currency: 'USD',
   tier_scheme: { levels: [] },
+  schedule_id: null,
+  schedule_name: null,
   schedule: {},
   items: [],
   created_at: '2026-12-25T01:00:00Z',

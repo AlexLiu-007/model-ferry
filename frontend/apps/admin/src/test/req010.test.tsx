@@ -114,6 +114,8 @@ const price: ModelPriceSummary = {
   alias_name: 'gpt-4o',
   currency: 'USD',
   tier_scheme: { levels: [] },
+  schedule_id: null,
+  schedule_name: null,
   schedule: {},
   items: [
     {
@@ -228,6 +230,9 @@ const handleFetch = async (
       page: 1,
       page_size: 100
     });
+  }
+  if (url === '/api/admin/v1/billing-schedules') {
+    return jsonResponse({ items: [] });
   }
   if (url.startsWith('/api/admin/v1/groups?')) {
     return jsonResponse({

@@ -12,6 +12,7 @@ import {
 import dayjs from 'dayjs';
 import { useState } from 'react';
 import { listBillingItems } from '../../api/billingItems';
+import { listBillingSchedules } from '../../api/billingSchedules';
 import { listModelAliases } from '../../api/models';
 import {
   createPrice,
@@ -52,6 +53,11 @@ export function PricesTab() {
       listBillingItems({ page: 1, pageSize: 100, status: 'active' })
   });
 
+  const schedulesQuery = useQuery({
+    queryKey: ['billing-schedules'],
+    queryFn: listBillingSchedules
+  });
+
   const saveMutation = useMutation({
     mutationFn: ({
       record,
@@ -63,7 +69,7 @@ export function PricesTab() {
       const body = {
         currency: values.currency,
         tier_scheme: values.tier_scheme,
-        schedule: values.schedule,
+        schedule_id: values.schedule_id,
         items: values.items
       };
       return record
@@ -111,6 +117,11 @@ export function PricesTab() {
   const columns: TableProps<ModelPriceSummary>['columns'] = [
     { title: '模型别名', dataIndex: 'alias_name', key: 'alias_name' },
     { title: '币种', dataIndex: 'currency', key: 'currency' },
+    {
+      title: '时段规则',
+      key: 'schedule_name',
+      render: (_, record) => record.schedule_name ?? '不使用'
+    },
     {
       title: '档位数',
       key: 'tier_count',
@@ -232,6 +243,7 @@ export function PricesTab() {
         record={editing}
         models={modelsQuery.data?.items ?? []}
         billingItems={billingItemsQuery.data?.items ?? []}
+        schedules={schedulesQuery.data ?? []}
         submitting={saveMutation.isPending}
         onCancel={() => {
           setFormOpen(false);

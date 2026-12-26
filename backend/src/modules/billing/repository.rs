@@ -52,7 +52,16 @@ pub async fn find_price_for_alias(
     alias_id: Uuid,
 ) -> Result<Option<PriceRow>, sqlx::Error> {
     sqlx::query_as::<_, PriceRow>(
-        "SELECT id, currency, tier_scheme, schedule FROM model_prices WHERE alias_id = $1",
+        "SELECT p.id, p.currency, p.tier_scheme, \
+                CASE WHEN s.id IS NULL THEN '{}'::jsonb ELSE \
+                    jsonb_build_object('timezone', s.timezone, 'rules', s.rules) || \
+                    CASE WHEN s.holiday_calendar <> '' \
+                         THEN jsonb_build_object('holiday_calendar', s.holiday_calendar) \
+                         ELSE '{}'::jsonb END \
+                END AS schedule \
+         FROM model_prices p \
+         LEFT JOIN billing_schedules s ON s.id = p.schedule_id \
+         WHERE p.alias_id = $1",
     )
     .bind(alias_id)
     .fetch_optional(pool)

@@ -7,6 +7,10 @@ use thiserror::Error;
 pub enum DomainError {
     #[error("invalid request")]
     InvalidRequest,
+    #[error("{0}")]
+    InvalidRequestMessage(&'static str),
+    #[error("billing schedule not found")]
+    ScheduleNotFound,
     #[error("conflict")]
     Conflict,
     #[error("provider not found")]
@@ -25,6 +29,14 @@ impl DomainError {
     pub fn api_error(&self) -> ApiError {
         match self {
             Self::InvalidRequest => ApiError::invalid_request(),
+            Self::InvalidRequestMessage(message) => {
+                ApiError::invalid_request_with_message(*message)
+            }
+            Self::ScheduleNotFound => ApiError::new(
+                axum::http::StatusCode::BAD_REQUEST,
+                "schedule_not_found",
+                "billing schedule not found",
+            ),
             Self::Conflict => ApiError::conflict(),
             Self::ProviderNotFound => ApiError::provider_not_found(),
             Self::NotFound => ApiError::not_found(),

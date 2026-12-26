@@ -194,7 +194,7 @@ it('micro-CNY 金额工具边界：1 元=1,000,000 micro、两位小数与上限
   expect(parseYuanToMicroCny('abc')).toBeNull();
 });
 
-it('价格新结构弹窗回显档位/时段/计量项并校验后提交 micro 价格', async () => {
+it('价格新结构弹窗回显档位/时段规则/计量项并校验后提交 micro 价格', async () => {
   const record: ModelPriceSummary = {
     id: 'price-1',
     alias_id: 'alias-1',
@@ -206,9 +206,11 @@ it('价格新结构弹窗回显档位/时段/计量项并校验后提交 micro �
         { key: 'long', when: {} }
       ]
     },
+    schedule_id: 'sched-1',
+    schedule_name: 'DeepSeek 分时（工作日高峰）',
     schedule: {
       timezone: 'Asia/Shanghai',
-      holiday_calendar: 'CN',
+      holiday_calendar: '',
       rules: [
         {
           key: 'peak',
@@ -242,6 +244,19 @@ it('价格新结构弹窗回显档位/时段/计量项并校验后提交 micro �
       record={record}
       models={[alias]}
       billingItems={[billingItem]}
+      schedules={[
+        {
+          id: 'sched-1',
+          name: 'DeepSeek 分时（工作日高峰）',
+          description: '',
+          timezone: 'Asia/Shanghai',
+          holiday_calendar: '',
+          rules: [],
+          used_by_count: 1,
+          created_at: '2026-12-25T01:00:00Z',
+          updated_at: '2026-12-25T01:00:00Z'
+        }
+      ]}
       submitting={false}
       onCancel={() => undefined}
       onSubmit={onSubmit}
@@ -251,11 +266,12 @@ it('价格新结构弹窗回显档位/时段/计量项并校验后提交 micro �
   expect(await screen.findByLabelText('档位键 1')).toHaveValue('base');
   expect(screen.getByLabelText('档位键 2')).toHaveValue('long');
   expect(screen.getByLabelText('档位条件值 1-1')).toHaveValue('272000');
-  expect(screen.getByLabelText('时段规则键 1')).toHaveValue('peak');
-  expect(screen.getByLabelText('时段规则星期 1')).toHaveValue('mon-fri');
-  expect(screen.getByLabelText('时段规则时间 1')).toHaveValue(
-    '09:00-18:00'
-  );
+  expect(screen.getByRole('switch', { name: '启用时段规则' })).toBeChecked();
+  expect(
+    screen.getByRole('combobox', { name: '时段规则' })
+  ).toBeInTheDocument();
+  expect(screen.getByTitle('DeepSeek 分时（工作日高峰）')).toBeInTheDocument();
+  expect(screen.queryByLabelText('时段规则键 1')).not.toBeInTheDocument();
 
   const saleBase = screen.getByLabelText('售价 base 1');
   fireEvent.change(saleBase, { target: { value: '-5' } });
@@ -279,19 +295,7 @@ it('价格新结构弹窗回显档位/时段/计量项并校验后提交 micro �
         { key: 'long', when: {} }
       ]
     },
-    schedule: {
-      timezone: 'Asia/Shanghai',
-      holiday_calendar: 'CN',
-      rules: [
-        {
-          key: 'peak',
-          when: { days: 'mon-fri', time: '09:00-18:00' },
-          multiplier_bp: 12000,
-          applies_to: 'both'
-        },
-        { when: {}, multiplier_bp: 10000, applies_to: 'both' }
-      ]
-    },
+    schedule_id: 'sched-1',
     items: [
       {
         item_code: 'text_input',
@@ -306,7 +310,7 @@ it('价格新结构弹窗回显档位/时段/计量项并校验后提交 micro �
   });
 }, 60000);
 
-it('价格弹窗往返保留 dimensions、多条件档位与数组时段', async () => {
+it('价格弹窗往返保留 dimensions、多条件档位与关联时段规则', async () => {
   const record: ModelPriceSummary = {
     id: 'price-roundtrip',
     alias_id: 'alias-1',
@@ -327,6 +331,8 @@ it('价格弹窗往返保留 dimensions、多条件档位与数组时段', async
         { key: 'default', when: {} }
       ]
     },
+    schedule_id: 'sched-roundtrip',
+    schedule_name: '工作日规则',
     schedule: {
       rules: [
         {
@@ -364,6 +370,7 @@ it('价格弹窗往返保留 dimensions、多条件档位与数组时段', async
       record={record}
       models={[alias]}
       billingItems={[billingItem]}
+      schedules={[]}
       submitting={false}
       onCancel={() => undefined}
       onSubmit={onSubmit}
@@ -374,20 +381,20 @@ it('价格弹窗往返保留 dimensions、多条件档位与数组时段', async
   expect(screen.getByLabelText('档位键 2')).toHaveValue('default');
   expect(screen.getByLabelText('档位条件值 1-1')).toHaveValue('1048576');
   expect(screen.getByLabelText('档位条件值 1-2')).toHaveValue('1080P');
-  expect(screen.getByLabelText('时段规则星期 1')).toHaveValue('mon,tue');
-  expect(screen.getByLabelText('时段规则时间 1')).toHaveValue(
-    '09:00-12:00,14:00-18:00'
-  );
+  expect(screen.getByRole('switch', { name: '启用时段规则' })).toBeChecked();
+  expect(screen.getByTitle('工作日规则')).toBeInTheDocument();
+  expect(screen.queryByLabelText('时段规则星期 1')).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
   await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
   const payload = onSubmit.mock.calls[0][0] as {
     tier_scheme: ModelPriceSummary['tier_scheme'];
-    schedule: ModelPriceSummary['schedule'];
+    schedule_id: ModelPriceSummary['schedule_id'];
     items: unknown[];
   };
   expect(payload.tier_scheme).toEqual(record.tier_scheme);
-  expect(payload.schedule).toEqual(record.schedule);
+  expect(payload.schedule_id).toBe('sched-roundtrip');
+  expect(payload).not.toHaveProperty('schedule');
   expect(payload.items).toEqual([
     {
       item_code: 'text_input',

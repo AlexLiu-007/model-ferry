@@ -9,19 +9,18 @@ import {
   Row,
   Select,
   Space,
+  Switch,
   Typography
 } from 'antd';
 import { useEffect, useState } from 'react';
 import type { BillingItemSummary } from '../../api/billingItems';
+import type { BillingSchedule } from '../../api/billingSchedules';
 import type { ModelAliasSummary } from '../../api/models';
 import type {
   ModelPriceItem,
   ModelPriceSummary,
   PriceItemCostMode,
   PriceItemStatus,
-  PriceRuleAppliesTo,
-  PriceSchedule,
-  PriceScheduleRule,
   PriceTierScheme
 } from '../../api/prices';
 import {
@@ -34,7 +33,7 @@ export interface PriceFormValues {
   alias_id: string;
   currency: string;
   tier_scheme: PriceTierScheme;
-  schedule: PriceSchedule;
+  schedule_id: string | null;
   items: ModelPriceItem[];
 }
 
@@ -48,17 +47,6 @@ interface ConditionDraft {
 interface LevelDraft {
   key: string;
   conditions: ConditionDraft[];
-}
-
-interface RuleDraft {
-  key: string;
-  days: string;
-  daysIsArray: boolean;
-  time: string;
-  timeIsArray: boolean;
-  holiday: '' | 'exclude' | 'only' | 'ignore';
-  multiplier_bp: number | null;
-  applies_to?: PriceRuleAppliesTo;
 }
 
 interface ItemDraft {
@@ -76,6 +64,7 @@ interface PriceFormModalProps {
   record: ModelPriceSummary | null;
   models: ModelAliasSummary[];
   billingItems: BillingItemSummary[];
+  schedules: BillingSchedule[];
   submitting: boolean;
   onCancel: () => void;
   onSubmit: (values: PriceFormValues) => Promise<void>;
@@ -97,19 +86,6 @@ const LEVEL_OP_OPTIONS = [
   { label: '>', value: '>' },
   { label: '==', value: '==' },
   { label: 'in', value: 'in' }
-];
-
-const HOLIDAY_OPTIONS = [
-  { label: '不限制', value: '' },
-  { label: '排除节假日（exclude）', value: 'exclude' },
-  { label: '仅节假日（only）', value: 'only' },
-  { label: '忽略节假日（ignore）', value: 'ignore' }
-];
-
-const APPLIES_TO_OPTIONS = [
-  { label: '售价与成本', value: 'both' },
-  { label: '仅售价', value: 'sale' },
-  { label: '仅成本', value: 'cost' }
 ];
 
 const COST_MODE_OPTIONS = [
@@ -168,40 +144,6 @@ const parseLevelDrafts = (scheme: PriceTierScheme | undefined): LevelDraft[] => 
   });
 };
 
-const parseRuleListField = (
-  value: unknown
-): { text: string; isArray: boolean } => {
-  if (Array.isArray(value)) {
-    return {
-      text: value.map((item) => String(item)).join(','),
-      isArray: true
-    };
-  }
-  if (value === undefined || value === null) {
-    return { text: '', isArray: false };
-  }
-  return { text: String(value), isArray: false };
-};
-
-const parseRuleDrafts = (schedule: PriceSchedule | undefined): RuleDraft[] => {
-  const rules: PriceScheduleRule[] = schedule?.rules ?? [];
-  return rules.map((rule) => {
-    const days = parseRuleListField(rule.when?.days);
-    const time = parseRuleListField(rule.when?.time);
-    return {
-      key: rule.key ?? '',
-      days: days.text,
-      daysIsArray: days.isArray,
-      time: time.text,
-      timeIsArray: time.isArray,
-      holiday:
-        (rule.when?.holiday as RuleDraft['holiday'] | undefined) ?? '',
-      multiplier_bp: rule.multiplier_bp ?? 10000,
-      applies_to: rule.applies_to
-    };
-  });
-};
-
 const priceKeysFor = (levels: LevelDraft[]): string[] =>
   levels.length > 0 ? levels.map((level) => level.key) : ['default'];
 
@@ -239,52 +181,12 @@ const parseItemDrafts = (
   }));
 };
 
-const emptyRule = (): RuleDraft => ({
-  key: '',
-  days: '',
-  daysIsArray: false,
-  time: '',
-  timeIsArray: false,
-  holiday: '',
-  multiplier_bp: 10000,
-  applies_to: 'both'
-});
-
-const DAY_TOKENS: Record<string, true> = {
-  '*': true,
-  'mon-fri': true,
-  'sat-sun': true,
-  mon: true,
-  tue: true,
-  wed: true,
-  thu: true,
-  fri: true,
-  sat: true,
-  sun: true
-};
-
-const TIME_PATTERN = /^\d{2}:\d{2}-\d{2}:\d{2}$/;
-
-const splitListField = (
-  text: string,
-  keepArray: boolean
-): string[] | null => {
-  const trimmed = text.trim();
-  if (!trimmed) {
-    return null;
-  }
-  const parts = trimmed
-    .split(',')
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0);
-  return keepArray || parts.length > 1 ? parts : [trimmed];
-};
-
 export function PriceFormModal({
   open,
   record,
   models,
   billingItems,
+  schedules,
   submitting,
   onCancel,
   onSubmit
@@ -296,9 +198,8 @@ export function PriceFormModal({
   const [dimensions, setDimensions] = useState<
     PriceTierScheme['dimensions'] | undefined
   >(undefined);
-  const [timezone, setTimezone] = useState('Asia/Shanghai');
-  const [holidayCalendar, setHolidayCalendar] = useState('CN');
-  const [rules, setRules] = useState<RuleDraft[]>([]);
+  const [scheduleEnabled, setScheduleEnabled] = useState(false);
+  const [scheduleId, setScheduleId] = useState<string | undefined>(undefined);
   const [items, setItems] = useState<ItemDraft[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -311,13 +212,8 @@ export function PriceFormModal({
     setCurrency(record?.currency ?? 'USD');
     setLevels(nextLevels);
     setDimensions(record?.tier_scheme?.dimensions);
-    setTimezone(
-      record ? record.schedule?.timezone ?? '' : 'Asia/Shanghai'
-    );
-    setHolidayCalendar(
-      record ? record.schedule?.holiday_calendar ?? '' : 'CN'
-    );
-    setRules(parseRuleDrafts(record?.schedule));
+    setScheduleEnabled(Boolean(record?.schedule_id));
+    setScheduleId(record?.schedule_id ?? undefined);
     setItems(parseItemDrafts(record?.items, nextLevels));
     setError(null);
   }, [open, record]);
@@ -340,6 +236,21 @@ export function PriceFormModal({
     ) {
       itemOptions.push({ label: item.item_code, value: item.item_code });
     }
+  }
+
+  const scheduleOptions = schedules.map((schedule) => ({
+    label: schedule.name,
+    value: schedule.id
+  }));
+  if (
+    record?.schedule_id &&
+    record.schedule_name &&
+    !scheduleOptions.some((option) => option.value === record.schedule_id)
+  ) {
+    scheduleOptions.unshift({
+      label: record.schedule_name,
+      value: record.schedule_id
+    });
   }
 
   const priceKeys = priceKeysFor(levels);
@@ -487,20 +398,6 @@ export function PriceFormModal({
     );
   };
 
-  const addRule = () => {
-    setRules((current) => [...current, emptyRule()]);
-  };
-
-  const updateRule = (index: number, patch: Partial<RuleDraft>) => {
-    setRules((current) =>
-      current.map((rule, idx) => (idx === index ? { ...rule, ...patch } : rule))
-    );
-  };
-
-  const removeRule = (index: number) => {
-    setRules((current) => current.filter((_, idx) => idx !== index));
-  };
-
   const validateAndBuild = (): PriceFormValues | string => {
     if (!aliasId) {
       return '请选择模型别名';
@@ -554,52 +451,8 @@ export function PriceFormModal({
       builtLevels.push({ key, when });
     }
 
-    const builtRules: PriceScheduleRule[] = [];
-    for (let index = 0; index < rules.length; index += 1) {
-      const rule = rules[index];
-      const when: PriceScheduleRule['when'] = {};
-      const days = splitListField(rule.days, rule.daysIsArray);
-      if (days) {
-        for (const day of days) {
-          if (!DAY_TOKENS[day]) {
-            return `时段规则 ${index + 1} 的星期格式不正确（*、mon-fri、sat-sun 或 mon..sun）`;
-          }
-        }
-        when.days = days.length > 1 || rule.daysIsArray ? days : days[0];
-      }
-      const timeParts = splitListField(rule.time, rule.timeIsArray);
-      if (timeParts) {
-        for (const windowText of timeParts) {
-          if (!TIME_PATTERN.test(windowText)) {
-            return `时段规则 ${index + 1} 的时间格式需为 HH:MM-HH:MM`;
-          }
-        }
-        when.time =
-          timeParts.length > 1 || rule.timeIsArray
-            ? timeParts
-            : timeParts[0];
-      }
-      if (rule.holiday) {
-        when.holiday = rule.holiday;
-      }
-      const multiplier = rule.multiplier_bp;
-      if (
-        multiplier === null ||
-        !Number.isInteger(multiplier) ||
-        multiplier < 0 ||
-        multiplier > 1_000_000
-      ) {
-        return `时段规则 ${index + 1} 的倍率 bp 需为 0 到 1000000 的整数`;
-      }
-      if (index === rules.length - 1 && Object.keys(when).length > 0) {
-        return '最后一条时段规则必须为无条件默认规则（星期/时间/节假日留空）';
-      }
-      builtRules.push({
-        ...(rule.key.trim() ? { key: rule.key.trim() } : {}),
-        when,
-        multiplier_bp: multiplier,
-        ...(rule.applies_to ? { applies_to: rule.applies_to } : {})
-      });
+    if (scheduleEnabled && !scheduleId) {
+      return '请选择时段规则';
     }
 
     if (items.length === 0) {
@@ -676,14 +529,6 @@ export function PriceFormModal({
       });
     }
 
-    const schedule: PriceSchedule = {
-      ...(timezone.trim() ? { timezone: timezone.trim() } : {}),
-      ...(holidayCalendar.trim()
-        ? { holiday_calendar: holidayCalendar.trim() }
-        : {}),
-      ...(builtRules.length > 0 ? { rules: builtRules } : {})
-    };
-
     return {
       alias_id: aliasId,
       currency: normalizedCurrency,
@@ -691,7 +536,7 @@ export function PriceFormModal({
         ...(dimensions !== undefined ? { dimensions } : {}),
         levels: builtLevels
       },
-      schedule,
+      schedule_id: scheduleEnabled ? scheduleId ?? null : null,
       items: builtItems
     };
   };
@@ -874,125 +719,37 @@ export function PriceFormModal({
         </Button>
       </Card>
 
-      <Card size="small" title="时段（schedule）" style={{ marginTop: 16 }}>
-        <Row gutter={12}>
-          <Col span={12}>
-            <div className="mf-field-label">时区</div>
-            <Input
-              value={timezone}
-              onChange={(event) => setTimezone(event.target.value)}
-              aria-label="时段时区"
-              placeholder="Asia/Shanghai"
+      <Card size="small" title="时段规则" style={{ marginTop: 16 }}>
+        <Space direction="vertical" style={{ width: '100%' }} size={8}>
+          <Space>
+            <Switch
+              aria-label="启用时段规则"
+              checked={scheduleEnabled}
+              onChange={(checked) => {
+                setScheduleEnabled(checked);
+                if (!checked) {
+                  setScheduleId(undefined);
+                }
+              }}
             />
-          </Col>
-          <Col span={12}>
-            <div className="mf-field-label">节假日日历</div>
-            <Input
-              value={holidayCalendar}
-              onChange={(event) => setHolidayCalendar(event.target.value)}
-              aria-label="节假日日历"
-              placeholder="CN"
+            <span>启用时段规则</span>
+          </Space>
+          {scheduleEnabled && (
+            <Select
+              showSearch
+              optionFilterProp="label"
+              style={{ width: '100%' }}
+              value={scheduleId}
+              options={scheduleOptions}
+              onChange={setScheduleId}
+              aria-label="时段规则"
+              placeholder="选择时段规则"
             />
-          </Col>
-        </Row>
-        <div style={{ marginTop: 12 }}>
-          {rules.map((rule, index) => (
-            <Card
-              key={index}
-              size="small"
-              title={`时段规则 ${index + 1}`}
-              style={{ marginBottom: 8 }}
-              extra={
-                <Button
-                  size="small"
-                  danger
-                  onClick={() => removeRule(index)}
-                  aria-label={`删除时段规则 ${index + 1}`}
-                >
-                  删除
-                </Button>
-              }
-            >
-              <Row gutter={8}>
-                <Col span={8}>
-                  <div className="mf-field-label">规则 key（可选）</div>
-                  <Input
-                    value={rule.key}
-                    onChange={(event) =>
-                      updateRule(index, { key: event.target.value })
-                    }
-                    aria-label={`时段规则键 ${index + 1}`}
-                  />
-                </Col>
-                <Col span={8}>
-                  <div className="mf-field-label">星期（days）</div>
-                  <Input
-                    value={rule.days}
-                    onChange={(event) =>
-                      updateRule(index, { days: event.target.value })
-                    }
-                    placeholder="* / mon-fri / sat-sun；多个用逗号分隔"
-                    aria-label={`时段规则星期 ${index + 1}`}
-                  />
-                </Col>
-                <Col span={8}>
-                  <div className="mf-field-label">时间窗（time）</div>
-                  <Input
-                    value={rule.time}
-                    onChange={(event) =>
-                      updateRule(index, { time: event.target.value })
-                    }
-                    placeholder="HH:MM-HH:MM；多个用逗号分隔"
-                    aria-label={`时段规则时间 ${index + 1}`}
-                  />
-                </Col>
-                <Col span={8} style={{ marginTop: 8 }}>
-                  <div className="mf-field-label">节假日（holiday）</div>
-                  <Select
-                    style={{ width: '100%' }}
-                    value={rule.holiday}
-                    options={HOLIDAY_OPTIONS}
-                    onChange={(value) =>
-                      updateRule(index, {
-                        holiday: value as RuleDraft['holiday']
-                      })
-                    }
-                    aria-label={`时段规则节假日 ${index + 1}`}
-                  />
-                </Col>
-                <Col span={8} style={{ marginTop: 8 }}>
-                  <div className="mf-field-label">倍率（bp）</div>
-                  <InputNumber
-                    style={{ width: '100%' }}
-                    precision={0}
-                    value={rule.multiplier_bp}
-                    onChange={(value) =>
-                      updateRule(index, { multiplier_bp: value })
-                    }
-                    aria-label={`时段规则倍率bp ${index + 1}`}
-                  />
-                </Col>
-                <Col span={8} style={{ marginTop: 8 }}>
-                  <div className="mf-field-label">适用范围</div>
-                  <Select
-                    style={{ width: '100%' }}
-                    value={rule.applies_to ?? 'both'}
-                    options={APPLIES_TO_OPTIONS}
-                    onChange={(value) =>
-                      updateRule(index, {
-                        applies_to: value as PriceRuleAppliesTo
-                      })
-                    }
-                    aria-label={`时段规则适用范围 ${index + 1}`}
-                  />
-                </Col>
-              </Row>
-            </Card>
-          ))}
-          <Button size="small" onClick={addRule}>
-            添加时段规则
-          </Button>
-        </div>
+          )}
+          <Typography.Text type="secondary">
+            时段规则在 系统设置 → 时段规则 维护
+          </Typography.Text>
+        </Space>
       </Card>
 
       <Card size="small" title="计量项价格（items）" style={{ marginTop: 16 }}>
