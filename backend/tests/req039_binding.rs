@@ -623,6 +623,56 @@ async fn req039_provider_channel_model_route_target_flows() {
         assert!(item.get("provider_name").is_some());
     }
 
+    // 供应商改名同步 model_aliases.owned_by，关键字过滤与门户查询返回新名。
+    let (status, renamed) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/admin/v1/providers/{anthropic_id}"),
+        &token,
+        Some(json!({"name": "Anthropic Renamed"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(renamed["name"], "Anthropic Renamed");
+
+    let (status, claude_after_rename) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/admin/v1/models/{claude_id}"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(claude_after_rename["provider_name"], "Anthropic Renamed");
+    assert_eq!(claude_after_rename["owned_by"], "Anthropic Renamed");
+
+    let (status, filtered) = send_json(
+        &app,
+        Method::GET,
+        "/api/admin/v1/models?keyword=Anthropic%20Renamed",
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(filtered["total"].as_i64().expect("filtered total") >= 2);
+    for item in filtered["items"].as_array().expect("filtered items") {
+        assert_eq!(item["provider_name"], "Anthropic Renamed");
+        assert_eq!(item["owned_by"], "Anthropic Renamed");
+    }
+
+    let mut connection = pool.acquire().await.expect("portal connection");
+    let portal_models =
+        mf_admin::modules::models::repository::list_active_portal_models(&mut connection)
+            .await
+            .expect("portal models");
+    let claude_portal = portal_models
+        .iter()
+        .find(|item| item.name == "claude-3")
+        .expect("claude portal model");
+    assert_eq!(claude_portal.owned_by, "Anthropic Renamed");
+
     // 路由目标不限供应商：模型（anthropic）指向任意渠道，同渠道多模型、多上游模型。
     let (status, target) = send_json(
         &app,

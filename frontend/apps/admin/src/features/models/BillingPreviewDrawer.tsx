@@ -363,7 +363,7 @@ export function BillingPreviewDrawer({
               optionFilterProp="label"
               style={{ width: 260, display: 'block' }}
               aria-label="试算供应商"
-              placeholder="默认按别名路由推断"
+              placeholder="默认按模型绑定供应商"
               loading={providersQuery.isFetching}
               value={providerId}
               onChange={(value?: string) => setProviderId(value)}

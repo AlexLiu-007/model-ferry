@@ -57,7 +57,8 @@ pub async fn count_model_aliases(
     let pattern = keyword.map(like_pattern);
     sqlx::query_scalar(
         "SELECT count(*) FROM model_aliases a \
-         WHERE ($1::text IS NULL OR a.name ILIKE $1 OR a.owned_by ILIKE $1) \
+         LEFT JOIN providers p ON p.id = a.provider_id \
+         WHERE ($1::text IS NULL OR a.name ILIKE $1 OR a.owned_by ILIKE $1 OR p.name ILIKE $1) \
            AND ($2::text IS NULL OR a.status = $2)",
     )
     .bind(pattern)
@@ -76,7 +77,7 @@ pub async fn list_model_aliases(
     let pattern = keyword.map(like_pattern);
     let query = format!(
         "SELECT {SUMMARY_COLUMNS} {SUMMARY_FROM} \
-         WHERE ($1::text IS NULL OR a.name ILIKE $1 OR a.owned_by ILIKE $1) \
+         WHERE ($1::text IS NULL OR a.name ILIKE $1 OR a.owned_by ILIKE $1 OR p.name ILIKE $1) \
            AND ($2::text IS NULL OR a.status = $2) \
          ORDER BY a.created_at DESC, a.id DESC \
          LIMIT $3 OFFSET $4"
@@ -94,8 +95,9 @@ pub async fn list_active_portal_models(
     connection: &mut PgConnection,
 ) -> Result<Vec<PortalModelSummary>, sqlx::Error> {
     sqlx::query_as::<_, PortalModelSummary>(
-        "SELECT a.id, a.name, a.owned_by, a.description \
+        "SELECT a.id, a.name, COALESCE(p.name, a.owned_by) AS owned_by, a.description \
          FROM model_aliases a \
+         LEFT JOIN providers p ON p.id = a.provider_id \
          WHERE a.status = 'active' \
          ORDER BY a.name ASC, a.id ASC",
     )

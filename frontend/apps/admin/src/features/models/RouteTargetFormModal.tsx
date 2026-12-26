@@ -24,6 +24,22 @@ interface RouteTargetFormModalProps {
   onSubmit: (values: RouteTargetFormValues) => Promise<void>;
 }
 
+function channelOptionLabel(channel: ChannelSummary): string {
+  const baseHost = channelBaseHost(channel.base_url);
+  return baseHost ? `${channel.name}（${baseHost}）` : channel.name;
+}
+
+function channelBaseHost(baseUrl: string): string {
+  if (!baseUrl) {
+    return '';
+  }
+  try {
+    return new URL(baseUrl).host;
+  } catch {
+    return baseUrl;
+  }
+}
+
 export function RouteTargetFormModal({
   open,
   record,
@@ -39,10 +55,14 @@ export function RouteTargetFormModal({
       (channel) =>
         channel.status === 'active' || channel.id === record?.channel_id
     )
-    .map((channel) => ({
-      label: channel.name,
-      value: channel.id
-    }));
+    .map((channel) => {
+      const label = channelOptionLabel(channel);
+      return {
+        label,
+        value: channel.id,
+        title: label
+      };
+    });
 
   return (
     <Modal

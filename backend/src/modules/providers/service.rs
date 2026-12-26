@@ -177,6 +177,11 @@ impl ProvidersService {
         {
             return Err(DomainError::NotFound);
         }
+        let previous_name = repository::find_provider(&mut transaction, target_id)
+            .await
+            .map_err(DomainError::internal)?
+            .ok_or(DomainError::NotFound)?
+            .name;
         repository::update_provider(
             &mut transaction,
             target_id,
@@ -192,6 +197,11 @@ impl ProvidersService {
             .await
             .map_err(DomainError::internal)?
             .ok_or(DomainError::NotFound)?;
+        if updated.name != previous_name {
+            repository::sync_model_alias_owned_by(&mut transaction, target_id, &updated.name)
+                .await
+                .map_err(DomainError::internal)?;
+        }
         let mut changed_fields = Vec::new();
         if request.name.is_some() {
             changed_fields.push("name");

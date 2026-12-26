@@ -172,6 +172,21 @@ pub async fn update_provider(
     Ok(())
 }
 
+pub async fn sync_model_alias_owned_by(
+    connection: &mut PgConnection,
+    id: Uuid,
+    name: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE model_aliases SET owned_by = $2, updated_at = now() WHERE provider_id = $1",
+    )
+    .bind(id)
+    .bind(name)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
 pub async fn model_alias_count_for_provider(
     connection: &mut PgConnection,
     id: Uuid,

@@ -121,6 +121,23 @@ const channels = [
     updated_at: '2026-12-25T01:00:00Z'
   },
   {
+    id: 'channel-b2',
+    name: 'channel-b',
+    base_url: 'https://b2.example.com/v1',
+    weight: 1,
+    status: 'active',
+    remark: '',
+    key_count: 0,
+    auth_config: {
+      auth_type: 'bearer',
+      auth_header_name: 'Authorization',
+      auth_value_prefix: 'Bearer ',
+      extra_headers: []
+    },
+    created_at: '2026-12-25T01:00:00Z',
+    updated_at: '2026-12-25T01:00:00Z'
+  },
+  {
     id: 'channel-disabled',
     name: 'channel-disabled',
     base_url: 'https://disabled.example.com/v1',
@@ -445,11 +462,16 @@ it('路由目标渠道下拉列出全部 active 渠道且不显示供应商', as
     target: { value: 'gpt-4o-2024-08-06' }
   });
   fireEvent.mouseDown(screen.getByRole('combobox', { name: '路由渠道' }));
-  expect(await screen.findByTitle('channel-a')).toBeInTheDocument();
-  expect(screen.getByTitle('channel-b')).toBeInTheDocument();
-  expect(screen.queryByTitle('channel-disabled')).not.toBeInTheDocument();
+  expect(
+    await screen.findByTitle('channel-a（a.example.com）')
+  ).toBeInTheDocument();
+  expect(screen.getByTitle('channel-b（b.example.com）')).toBeInTheDocument();
+  expect(screen.getByTitle('channel-b（b2.example.com）')).toBeInTheDocument();
+  expect(
+    screen.queryByTitle('channel-disabled（disabled.example.com）')
+  ).not.toBeInTheDocument();
   expect(screen.queryByTitle(/openai|anthropic/i)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByTitle('channel-b'));
+  fireEvent.click(screen.getByTitle('channel-b（b.example.com）'));
   fireEvent.click(screen.getByRole('button', { name: /^创\s*建$/ }));
 
   await waitFor(() => expect(createBodies).toHaveLength(1));
