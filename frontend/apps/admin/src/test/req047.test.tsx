@@ -516,3 +516,147 @@ it('零版本版本管理抽屉显示空态并可新建首个版本，首个版�
   expect(errorSpy).not.toHaveBeenCalled();
   errorSpy.mockRestore();
 }, 60000);
+
+it('删除最后一个版本后不关闭抽屉直接新建版本，不携带已删除 copy_from_version_id 且首版本自动生效', async () => {
+  const errorSpy = vi
+    .spyOn(console, 'error')
+    .mockImplementation(() => undefined);
+  let versions: ModelVersionSummary[] = [versionV1];
+  const deleteUrls: string[] = [];
+  const createBodies: unknown[] = [];
+  let staleCopyAttempts = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url === '/api/admin/v1/auth/me') {
+        return jsonResponse(adminUser);
+      }
+      if (url.startsWith('/api/admin/v1/models?')) {
+        return jsonResponse({
+          items: [aliasFromVersions(versions)],
+          total: 1,
+          page: 1,
+          page_size: 20
+        });
+      }
+      if (url === '/api/admin/v1/models/alias-1/versions' && method === 'GET') {
+        return jsonResponse({ items: versions });
+      }
+      if (
+        url === '/api/admin/v1/models/alias-1/versions/ver-1' &&
+        method === 'DELETE'
+      ) {
+        deleteUrls.push(url);
+        versions = [];
+        return new Response(null, {
+          status: 204,
+          headers: { 'x-request-id': 'req-047' }
+        });
+      }
+      if (url === '/api/admin/v1/models/alias-1/versions' && method === 'POST') {
+        const body = JSON.parse(String(init?.body)) as {
+          version: string;
+          description?: string;
+          copy_from_version_id?: string | null;
+        };
+        if (body.copy_from_version_id === 'ver-1') {
+          staleCopyAttempts += 1;
+          return jsonResponse(
+            {
+              error: {
+                code: 'not_found',
+                message: 'resource not found',
+                request_id: 'req-047'
+              }
+            },
+            404
+          );
+        }
+        createBodies.push(body);
+        const created: ModelVersionSummary = {
+          id: 'ver-recreated',
+          alias_id: 'alias-1',
+          version: body.version,
+          description: body.description ?? '',
+          status: 'active',
+          activated_at: '2026-12-27T03:00:00Z',
+          route_count: 0,
+          price_summary: { has_price: false, currency: null, item_count: 0 },
+          created_at: '2026-12-27T03:00:00Z',
+          updated_at: '2026-12-27T03:00:00Z'
+        };
+        versions = [created];
+        return jsonResponse(created, 201);
+      }
+      throw new Error(`unexpected fetch ${method} ${url}`);
+    })
+  );
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  renderAdmin('/models');
+  expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
+  expect(await screen.findByText('v1（1 个版本）')).toBeInTheDocument();
+  const aliasRow = screen.getByText('gpt-4o').closest('tr');
+  if (!aliasRow) {
+    throw new Error('alias row missing');
+  }
+  fireEvent.click(within(aliasRow).getByRole('button', { name: '版本管理' }));
+  const drawerTitle = await screen.findByText('版本管理 · gpt-4o');
+  const drawer = within(
+    drawerTitle.closest('.ant-drawer') as HTMLElement
+  );
+  expect(await drawer.findByText('初始版本')).toBeInTheDocument();
+
+  const v1Row = drawer.getByText('v1').closest('tr');
+  if (!v1Row) {
+    throw new Error('v1 row missing');
+  }
+  fireEvent.click(within(v1Row).getByRole('button', { name: '删除' }));
+  expect(
+    await screen.findByText('删除最后一个版本 v1？')
+  ).toBeInTheDocument();
+  await confirmPopover('删除最后一个版本 v1？');
+  await waitFor(() =>
+    expect(deleteUrls).toEqual([
+      '/api/admin/v1/models/alias-1/versions/ver-1'
+    ])
+  );
+  expect(await drawer.findByText('暂无版本')).toBeInTheDocument();
+  expect(await screen.findByText('未设置（0 个版本）')).toBeInTheDocument();
+
+  fireEvent.click(drawer.getByRole('button', { name: '新建版本' }));
+  const modal = await findModal();
+  const copyCheckbox = modal.getByRole('checkbox', {
+    name: '复制当前生效版本路由与价格'
+  });
+  expect(copyCheckbox).toBeDisabled();
+  expect(copyCheckbox).not.toBeChecked();
+  fireEvent.change(modal.getByLabelText('版本号'), {
+    target: { value: 'v1' }
+  });
+  fireEvent.change(modal.getByLabelText('版本描述'), {
+    target: { value: '删除后立即新建' }
+  });
+  fireEvent.click(modal.getByRole('button', { name: /^创\s*建$/ }));
+  await waitFor(() => expect(createBodies).toHaveLength(1));
+  expect(createBodies[0]).toEqual({
+    version: 'v1',
+    description: '删除后立即新建',
+    copy_from_version_id: null
+  });
+  expect(staleCopyAttempts).toBe(0);
+  await waitFor(() =>
+    expect(document.querySelector('.ant-modal-content')).toBeNull()
+  );
+  expect(await drawer.findByText('v1')).toBeInTheDocument();
+  const recreatedRow = drawer.getByText('v1').closest('tr');
+  if (!recreatedRow) {
+    throw new Error('recreated version row missing');
+  }
+  expect(within(recreatedRow).getByText('生效')).toBeInTheDocument();
+  expect(await screen.findByText('v1（1 个版本）')).toBeInTheDocument();
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 60000);

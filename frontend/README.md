@@ -265,7 +265,7 @@ npm run preview:admin
 
 - `npm run typecheck`：严格的 TypeScript 检查，包含测试与 Vite 配置。
 - `npm run lint`：ESLint flat config，开启 typescript-eslint、react-hooks、`no-console`（禁止 `console.log`）、`no-debugger` 与未使用变量检查。
-- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 84 条测试（含 REQ-035 7 条、REQ-036 5 条、REQ-039 6 条、REQ-040 5 条、REQ-042 6 条、REQ-044 6 条、REQ-045 7 条、REQ-047 3 条、REQ-048 2 条）：
+- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 85 条测试（含 REQ-035 7 条、REQ-036 5 条、REQ-039 6 条、REQ-040 5 条、REQ-042 6 条、REQ-044 6 条、REQ-045 7 条、REQ-047 4 条、REQ-048 2 条）：
   1. 登录失败展示后端 message、错误码与 request_id，按钮恢复；随后成功写入 token 并进入仪表盘；
   2. 未登录守卫重定向 `/login`，已有 token 通过 `/auth/me` 恢复用户并离开登录页；
   3. 登出请求携带 Bearer，清理 token、用户与 React Query 缓存后回到登录页；
@@ -313,7 +313,7 @@ npm run preview:admin
   45. REQ-042 模型版本管理：模型列表「当前版本/版本数」、版本管理抽屉列表（含创建时间/激活时间）/新建版本复制（默认勾选，取消提交 `copy_from_version_id: null`）/切换生效 Popconfirm 确认与历史保留提示/编辑描述且弹窗操作 0 console error；价格配置抽屉版本切换、非生效版本提示、历史版本价格查看编辑（PATCH 不含 `version_id`）与按版本试算（请求带 `version_id`、响应展示版本）；路由目标列表版本列（version + 生效/停用 Tag）、版本筛选、新建选版本（默认生效，可切换）与编辑版本只读及 subtitle「生效版本存在路由目标即视为已上架」；模型别名创建强提示/前端转小写、编辑名称禁用且 PATCH 不含 `name`、弹窗 `width=760`/能力区三行两列/思考模式区（默认开+high、关闭禁用并提示、映射说明）/描述最后/新建默认 tokens（1000000/128000）与编辑回显默认；价格表单档位编辑器（顶部匹配说明、条件档位 key+添加/删除条件+上移/下移/删除档位、固定默认档无添加条件/条件行/删除键、条件档位 long-context(context>272000)+默认档 short-context 保存提交正确 `tier_scheme` 与价格键）与元单位价格输入（元回显去尾零、输入 3→3000000 micro、0.5→500000 micro、1.6→1600000 micro、最多 6 位小数校验与前缀「售价（default）· 元/成本（default）· 元」、试算展示 short-context 档位）；渠道弹窗字段顺序（首个密钥在权重前、权重与状态同行、备注最后）；菜单分组「租户与财务」「用量计费」（用量日志+计费项）、`/billing-items` 独立页、系统设置无计费项 Tab。
   46. REQ-046 模型推理强度多选：模型弹窗推理强度为 `Select mode="multiple"`（5 档 low/medium/high/xhigh/max，创建默认全选、编辑回显所选、多选切换/取消、空选阻止提交并提示、关闭思考模式禁用并提示「关闭后不启用推理」、映射与回退说明）；创建按所选集合提交 `reasoning_efforts`（不含 `reasoning_effort`），编辑 PATCH 保留所选集合；列表摘要与门户模型广场展示多选推理强度（`思考:开·low/high/max`/`思考:关`、`推理强度：low/high/max`）；相关测试与 API 类型同步。
   47. REQ-048 用量映射标准协议与模型管理 Tab 移除：`/billing-items` 计费项列表展示 `video_output_tokens`（视频输出）、映射抽屉仅展示 7 个标准协议行并忽略厂商协议模板、映射配置/启用状态按 API 映射显示、新增/编辑弹窗协议下拉仅 7 个标准协议；`/models` Tabs 仅「模型别名」「分组」且无「用量映射」入口；相关测试 0 console.error。
-  48. REQ-047 模型版本删除与零版本兼容：版本管理抽屉每行「删除」按钮（危险色）+ Popconfirm（非生效版本「删除版本 X？该版本下路由与价格将一并删除」、生效版本且有剩余版本「删除生效版本 X？将自动切换到剩余最新版本」、最后一个版本「删除最后一个版本 X？删除后模型将变为无版本（未上架，门户不可见）」），确认后调用 `DELETE /api/admin/v1/models/{alias_id}/versions/{version_id}` 并刷新版本/模型别名/路由目标/价格缓存；零版本时版本抽屉显示 Empty 空态并可新建首个版本（复制复选框禁用，`copy_from_version_id: null`，首个版本自动生效并刷新列表）；模型列表当前版本为空显示「未设置（0 个版本）」；价格配置抽屉与路由目标页在无版本时显示「该模型暂无版本，请先在版本管理中创建版本」，不请求价格列表、禁用新建路由目标/版本选择；相关测试 0 console.error。
+  48. REQ-047 模型版本删除与零版本兼容：版本管理抽屉每行「删除」按钮（危险色）+ Popconfirm（非生效版本「删除版本 X？该版本下路由与价格将一并删除」、生效版本且有剩余版本「删除生效版本 X？将自动切换到剩余最新版本」、最后一个版本「删除最后一个版本 X？删除后模型将变为无版本（未上架，门户不可见）」），确认后调用 `DELETE /api/admin/v1/models/{alias_id}/versions/{version_id}`、立即从版本缓存移除并刷新版本/模型别名/路由目标/价格缓存；零版本时版本抽屉显示 Empty 空态并可新建首个版本（复制复选框禁用且默认不勾选，不引用已删除版本/过期 `alias` 快照，`copy_from_version_id: null`，首个版本自动生效并刷新列表）；删除最后一个版本后不关闭抽屉直接新建版本同样不携带已删除 id（BUG-052 回归）；模型列表当前版本为空显示「未设置（0 个版本）」；价格配置抽屉与路由目标页在无版本时显示「该模型暂无版本，请先在版本管理中创建版本」，不请求价格列表、禁用新建路由目标/版本选择；相关测试 0 console.error。
 - `npm run test:portal`：Vitest + jsdom + Testing Library 共 37 条测试（含 REQ-035 1 条、REQ-045 4 条）：
   1. 租户注册表单不展示公司信息、校验显示名/邮箱/验证码/密码与确认密码，并仅提交加密凭证信封（含 WebCrypto 往返解密）；
   2. 邀请链接有效时预填只读邮箱，无效时提示并隐藏表单；

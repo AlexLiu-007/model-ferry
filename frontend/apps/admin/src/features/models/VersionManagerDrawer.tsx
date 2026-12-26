@@ -55,6 +55,7 @@ export function VersionManagerDrawer({
   const queryClient = useQueryClient();
   const aliasId = alias?.id ?? '';
   const [createOpen, setCreateOpen] = useState(false);
+  const [createCopyDefault, setCreateCopyDefault] = useState(true);
   const [editing, setEditing] = useState<ModelVersionSummary | null>(null);
   const [createForm] = Form.useForm<CreateVersionFormValues>();
   const [editForm] = Form.useForm<EditVersionFormValues>();
@@ -90,9 +91,8 @@ export function VersionManagerDrawer({
 
   const createMutation = useMutation({
     mutationFn: (values: CreateVersionFormValues) => {
-      const copyFromId = values.copy
-        ? activeVersion?.id ?? alias?.active_version_id ?? null
-        : null;
+      const copyFromId =
+        values.copy && versions.length > 0 ? activeVersion?.id ?? null : null;
       return createModelVersion(aliasId, {
         version: values.version.trim(),
         description: (values.description ?? '').trim(),
@@ -166,6 +166,15 @@ export function VersionManagerDrawer({
   const handleDelete = async (version: ModelVersionSummary) => {
     try {
       await deleteMutation.mutateAsync(version);
+      queryClient.setQueryData<{ items: ModelVersionSummary[] }>(
+        ['model-versions', aliasId],
+        (current) =>
+          current
+            ? {
+                items: current.items.filter((item) => item.id !== version.id)
+              }
+            : current
+      );
       notification.success({ message: `版本 ${version.version} 已删除` });
       await invalidate();
     } catch (error) {
@@ -296,7 +305,10 @@ export function VersionManagerDrawer({
         extra={
           <Button
             type="primary"
-            onClick={() => setCreateOpen(true)}
+            onClick={() => {
+              setCreateCopyDefault(versions.length > 0);
+              setCreateOpen(true);
+            }}
           >
             新建版本
           </Button>
@@ -348,7 +360,11 @@ export function VersionManagerDrawer({
           layout="vertical"
           preserve={false}
           requiredMark={false}
-          initialValues={{ version: '', description: '', copy: true }}
+          initialValues={{
+            version: '',
+            description: '',
+            copy: createCopyDefault && versions.length > 0
+          }}
           onFinish={(values) => void handleCreate(values)}
         >
           <Form.Item
