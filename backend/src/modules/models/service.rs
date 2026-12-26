@@ -76,9 +76,12 @@ impl ModelsService {
         })
     }
 
-    pub async fn list_portal(&self) -> Result<PortalModelListResponse, DomainError> {
+    pub async fn list_portal(
+        &self,
+        provider_id: Option<Uuid>,
+    ) -> Result<PortalModelListResponse, DomainError> {
         let mut connection = self.pool.acquire().await.map_err(DomainError::internal)?;
-        let items = repository::list_active_portal_models(&mut connection)
+        let items = repository::list_active_portal_models(&mut connection, provider_id)
             .await
             .map_err(DomainError::internal)?;
         Ok(PortalModelListResponse { items })

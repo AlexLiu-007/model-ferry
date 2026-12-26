@@ -110,6 +110,11 @@ pub struct ModelAliasListResponse {
     pub page_size: i64,
 }
 
+#[derive(Deserialize)]
+pub struct PortalModelListQuery {
+    pub provider_id: Option<Uuid>,
+}
+
 #[derive(Serialize)]
 pub struct PortalModelListResponse {
     pub items: Vec<PortalModelSummary>,

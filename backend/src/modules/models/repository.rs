@@ -1,4 +1,5 @@
 use crate::modules::common::like_pattern;
+use crate::modules::protocols::PROTOCOL_CODES;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::{FromRow, PgConnection};
@@ -35,6 +36,8 @@ pub struct PortalModelSummary {
     pub id: Uuid,
     pub name: String,
     pub owned_by: String,
+    pub provider_id: Uuid,
+    pub provider_name: String,
     pub description: String,
     pub input_modalities: Vec<String>,
     pub output_modalities: Vec<String>,
@@ -44,6 +47,7 @@ pub struct PortalModelSummary {
     pub max_output_tokens: Option<i32>,
     pub thinking_enabled: bool,
     pub reasoning_efforts: Vec<String>,
+    pub protocols: Vec<String>,
 }
 
 pub struct NewModelAlias<'a> {
@@ -135,16 +139,27 @@ pub async fn list_model_aliases(
 
 pub async fn list_active_portal_models(
     connection: &mut PgConnection,
+    provider_id: Option<Uuid>,
 ) -> Result<Vec<PortalModelSummary>, sqlx::Error> {
     // REQ-042 上架派生：status=active 且 active 版本存在路由目标；无 active 版本或 active 版本无路由则不可见。
-    sqlx::query_as::<_, PortalModelSummary>(
-        "SELECT a.id, a.name, COALESCE(p.name, a.owned_by) AS owned_by, a.description, \
+    // REQ-049：关联供应商输出 provider_id/provider_name；protocols 取 active 版本全部路由目标协议并集（白名单顺序在 Rust 排序）。
+    let mut items = sqlx::query_as::<_, PortalModelSummary>(
+        "SELECT a.id, a.name, COALESCE(p.name, a.owned_by) AS owned_by, \
+                a.provider_id, p.name AS provider_name, a.description, \
                 a.input_modalities, a.output_modalities, a.supports_structured_output, \
                 a.supports_tools, a.max_context_tokens, a.max_output_tokens, \
-                a.thinking_enabled, a.reasoning_efforts \
+                a.thinking_enabled, a.reasoning_efforts, \
+                ARRAY( \
+                    SELECT DISTINCT protocol_entry.protocol \
+                    FROM route_targets rt \
+                    JOIN model_versions mv ON mv.id = rt.version_id \
+                    CROSS JOIN LATERAL unnest(rt.protocols) AS protocol_entry(protocol) \
+                    WHERE mv.alias_id = a.id AND mv.status = 'active' \
+                ) AS protocols \
          FROM model_aliases a \
-         LEFT JOIN providers p ON p.id = a.provider_id \
+         JOIN providers p ON p.id = a.provider_id \
          WHERE a.status = 'active' \
+           AND ($1::uuid IS NULL OR a.provider_id = $1) \
            AND EXISTS ( \
                SELECT 1 FROM route_targets rt \
                JOIN model_versions v ON v.id = rt.version_id \
@@ -152,8 +167,24 @@ pub async fn list_active_portal_models(
            ) \
          ORDER BY a.name ASC, a.id ASC",
     )
+    .bind(provider_id)
     .fetch_all(connection)
-    .await
+    .await?;
+    for item in &mut items {
+        item.protocols.sort_by(|left, right| {
+            protocol_order(left)
+                .cmp(&protocol_order(right))
+                .then_with(|| left.cmp(right))
+        });
+    }
+    Ok(items)
+}
+
+fn protocol_order(code: &str) -> usize {
+    PROTOCOL_CODES
+        .iter()
+        .position(|known| *known == code)
+        .unwrap_or(PROTOCOL_CODES.len())
 }
 
 pub async fn find_model_alias(

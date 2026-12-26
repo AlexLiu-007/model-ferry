@@ -687,7 +687,7 @@ async fn req039_provider_channel_model_route_target_flows() {
     // 门户可见性：存在路由目标后可见，归属方取供应商最新名称（REQ-039 COALESCE）。
     let mut connection = pool.acquire().await.expect("portal connection");
     let portal_models =
-        mf_admin::modules::models::repository::list_active_portal_models(&mut connection)
+        mf_admin::modules::models::repository::list_active_portal_models(&mut connection, None)
             .await
             .expect("portal models");
     let claude_portal = portal_models
