@@ -79,9 +79,41 @@ mod tests {
         assert!(!deletion_allowed(1, 0));
         assert!(!deletion_allowed(0, 1));
     }
+
+    #[test]
+    fn model_modalities_and_token_limits() {
+        assert_eq!(
+            normalize_modalities(&["text".to_owned()]),
+            Some(vec!["text".to_owned()])
+        );
+        assert_eq!(
+            normalize_modalities(&[
+                "image".to_owned(),
+                "text".to_owned(),
+                "image".to_owned(),
+                "video".to_owned(),
+            ]),
             Some(vec![
                 "image".to_owned(),
                 "text".to_owned(),
                 "video".to_owned()
             ])
+        );
+        assert_eq!(normalize_modalities(&[]), None);
+        assert_eq!(normalize_modalities(&["pdf".to_owned()]), None);
+        assert_eq!(normalize_modalities(&[" text ".to_owned()]), None);
+        assert_eq!(normalize_modalities(&["".to_owned()]), None);
+
+        assert!(token_limit_is_valid(1));
+        assert!(token_limit_is_valid(MAX_TOKEN_LIMIT));
+        assert!(!token_limit_is_valid(0));
+        assert!(!token_limit_is_valid(-1));
+        assert!(!token_limit_is_valid(MAX_TOKEN_LIMIT + 1));
+
+        assert!(token_limits_are_valid(None, None));
+        assert!(token_limits_are_valid(Some(1000), None));
+        assert!(token_limits_are_valid(None, Some(1000)));
+        assert!(token_limits_are_valid(Some(1000), Some(1000)));
+        assert!(!token_limits_are_valid(Some(1000), Some(1001)));
+    }
 }

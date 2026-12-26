@@ -236,12 +236,28 @@ impl ModelsService {
                 return Err(DomainError::InvalidRequest);
             }
         }
+        let input_modalities = match request.input_modalities.as_deref() {
             Some(values) => {
                 Some(validation::normalize_modalities(values).ok_or(DomainError::InvalidRequest)?)
             }
+            None => None,
+        };
+        let output_modalities = match request.output_modalities.as_deref() {
             Some(values) => {
                 Some(validation::normalize_modalities(values).ok_or(DomainError::InvalidRequest)?)
             }
+            None => None,
+        };
+        if let Some(value) = request.max_context_tokens.flatten() {
+            if !validation::token_limit_is_valid(value) {
+                return Err(DomainError::InvalidRequest);
+            }
+        }
+        if let Some(value) = request.max_output_tokens.flatten() {
+            if !validation::token_limit_is_valid(value) {
+                return Err(DomainError::InvalidRequest);
+            }
+        }
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
         if !repository::lock_model_alias(&mut transaction, target_id)
             .await
