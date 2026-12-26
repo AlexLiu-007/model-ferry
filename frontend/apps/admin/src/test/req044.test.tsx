@@ -171,7 +171,25 @@ it('系统设置含时段规则 Tab：列表、DeepSeek 预设新建、编辑与
       if (url === '/api/admin/v1/billing-schedules' && method === 'POST') {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         postBodies.push(body);
-        return jsonResponse({ ...seedSchedule, ...body }, 201);
+        if (
+          String(body.name).trim().toLowerCase() ===
+          seedSchedule.name.toLowerCase()
+        ) {
+          return jsonResponse(
+            {
+              error: {
+                code: 'schedule_name_exists',
+                message: '时段规则名称已存在',
+                request_id: 'req-044-dup'
+              }
+            },
+            409
+          );
+        }
+        return jsonResponse(
+          { ...seedSchedule, ...body, id: 'sched-created' },
+          201
+        );
       }
       if (
         url === '/api/admin/v1/billing-schedules/sched-seed' &&
@@ -243,7 +261,10 @@ it('系统设置含时段规则 Tab：列表、DeepSeek 预设新建、编辑与
   ).toBeInTheDocument();
 
   fireEvent.click(dialog.getByRole('button', { name: 'DeepSeek 分时预设' }));
-  expect(nameInput).toHaveValue('DeepSeek 分时（工作日高峰）');
+  expect(nameInput).toHaveValue('');
+  expect(
+    dialog.getByText('已填充预设规则，请填写规则名称')
+  ).toBeInTheDocument();
   expect(dialog.getByLabelText('时段规则键 1')).toHaveValue('peak-am');
   expect(dialog.getByLabelText('时段规则星期 1')).toHaveValue('mon-fri');
   expect(dialog.getByLabelText('时段规则时间 1')).toHaveValue('09:00-12:00');
@@ -252,9 +273,19 @@ it('系统设置含时段规则 Tab：列表、DeepSeek 预设新建、编辑与
   expect(dialog.getByLabelText('时段规则倍率bp 3')).toHaveValue('5000');
 
   fireEvent.click(dialog.getByRole('button', { name: /^创\s*建$/ }));
+  expect(
+    await dialog.findByText('请输入时段规则名称')
+  ).toBeInTheDocument();
+  expect(postBodies).toHaveLength(0);
+
+  fireEvent.change(nameInput, { target: { value: 'QA 分时（工作日高峰）' } });
+  expect(
+    dialog.queryByText('已填充预设规则，请填写规则名称')
+  ).not.toBeInTheDocument();
+  fireEvent.click(dialog.getByRole('button', { name: /^创\s*建$/ }));
   await waitFor(() => expect(postBodies).toHaveLength(1));
   expect(postBodies[0]).toEqual({
-    name: 'DeepSeek 分时（工作日高峰）',
+    name: 'QA 分时（工作日高峰）',
     description: '',
     timezone: 'Asia/Shanghai',
     holiday_calendar: '',
@@ -280,6 +311,29 @@ it('系统设置含时段规则 Tab：列表、DeepSeek 预设新建、编辑与
     ]
   });
   expect(await screen.findByText('时段规则已创建')).toBeInTheDocument();
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: '新建时段规则' }));
+  dialog = within(await screen.findByRole('dialog'));
+  fireEvent.change(dialog.getByLabelText('时段规则名称'), {
+    target: { value: 'DeepSeek 分时（工作日高峰）' }
+  });
+  fireEvent.click(dialog.getByRole('button', { name: 'DeepSeek 分时预设' }));
+  expect(dialog.getByLabelText('时段规则名称')).toHaveValue(
+    'DeepSeek 分时（工作日高峰）'
+  );
+  expect(
+    dialog.queryByText('已填充预设规则，请填写规则名称')
+  ).not.toBeInTheDocument();
+  fireEvent.click(dialog.getByRole('button', { name: /^创\s*建$/ }));
+  await waitFor(() => expect(postBodies).toHaveLength(2));
+  expect(
+    await screen.findByText('时段规则名称已存在')
+  ).toBeInTheDocument();
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  fireEvent.click(dialog.getByRole('button', { name: /^取\s*消$/ }));
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   );
@@ -530,4 +584,65 @@ it('价格列表展示时段规则列（规则名或不使用）', async () => {
     within(withRow).getByText('DeepSeek 分时（工作日高峰）')
   ).toBeInTheDocument();
   expect(within(withoutRow).getByText('不使用')).toBeInTheDocument();
+}, 60000);
+
+it('配置版本筛选包含 billing_schedules 并按该表过滤', async () => {
+  const revisionUrls: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/admin/v1/settings') {
+        return jsonResponse({ items: [] });
+      }
+      if (url === '/api/admin/v1/config/revisions/latest') {
+        return jsonResponse({
+          revision: 3,
+          table_name: 'billing_schedules',
+          op: 'insert',
+          summary: 'billing_schedules created',
+          created_at: '2026-12-26T08:00:00Z'
+        });
+      }
+      if (url.startsWith('/api/admin/v1/config/revisions?')) {
+        revisionUrls.push(url);
+        return jsonResponse({
+          items: [],
+          total: 0,
+          page: 1,
+          page_size: 20
+        });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    })
+  );
+
+  renderWithProviders(<SettingsPage />);
+  await screen.findByRole('heading', { name: '系统设置' });
+  fireEvent.click(screen.getByRole('tab', { name: '配置版本' }));
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: '筛选配置表' }));
+  const dropdown = await waitFor(() => {
+    const element = document.querySelector(
+      '.ant-select-dropdown:not(.ant-select-dropdown-hidden)'
+    );
+    if (!element) {
+      throw new Error('config table dropdown missing');
+    }
+    return element as HTMLElement;
+  });
+  const holder = dropdown.querySelector('.rc-virtual-list-holder');
+  if (!(holder instanceof HTMLElement)) {
+    throw new Error('config table dropdown holder missing');
+  }
+  fireEvent.scroll(holder, { target: { scrollTop: 9999 } });
+  const option = await screen.findByTitle('billing_schedules');
+  fireEvent.click(option);
+  await waitFor(() =>
+    expect(
+      revisionUrls.some(
+        (url) => url ===
+          '/api/admin/v1/config/revisions?page=1&page_size=20&table_name=billing_schedules'
+      )
+    ).toBe(true)
+  );
 }, 60000);

@@ -36,7 +36,7 @@ interface ScheduleFormModalProps {
 }
 
 const DEFAULT_TIMEZONE = 'Asia/Shanghai';
-const DEEPSEEK_PRESET_NAME = 'DeepSeek 分时（工作日高峰）';
+const PRESET_FILLED_NOTICE = '已填充预设规则，请填写规则名称';
 const HOLIDAY_HINT = '节假日暂不单独处理，周末/其他时段为空闲';
 const TIMEZONE_PATTERN = /^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*$/;
 
@@ -71,6 +71,7 @@ export function ScheduleFormModal({
   const [holidayCalendar, setHolidayCalendar] = useState('');
   const [rules, setRules] = useState<RuleDraft[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [presetNotice, setPresetNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -82,6 +83,7 @@ export function ScheduleFormModal({
     setHolidayCalendar(record?.holiday_calendar ?? '');
     setRules(parseRuleDrafts(record?.rules));
     setError(null);
+    setPresetNotice(null);
   }, [open, record]);
 
   const applyDeepSeekPreset = () => {
@@ -101,9 +103,7 @@ export function ScheduleFormModal({
         applies_to: 'both'
       }
     ]);
-    if (!name.trim()) {
-      setName(DEEPSEEK_PRESET_NAME);
-    }
+    setPresetNotice(name.trim() ? null : PRESET_FILLED_NOTICE);
   };
 
   const handleSubmit = () => {
@@ -159,6 +159,14 @@ export function ScheduleFormModal({
       destroyOnHidden
       styles={{ body: { maxHeight: '65vh', overflowY: 'auto' } }}
     >
+      {presetNotice && (
+        <Alert
+          type="info"
+          showIcon
+          message={presetNotice}
+          style={{ marginBottom: 12 }}
+        />
+      )}
       {error && (
         <Alert
           type="error"
@@ -175,7 +183,12 @@ export function ScheduleFormModal({
             showCount
             value={name}
             disabled={disabled}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              setName(event.target.value);
+              if (event.target.value.trim()) {
+                setPresetNotice(null);
+              }
+            }}
             autoComplete="off"
             aria-label="时段规则名称"
             placeholder="如 DeepSeek 分时（工作日高峰）"
