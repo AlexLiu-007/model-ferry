@@ -29,7 +29,7 @@ import {
   PAGE_SIZE_OPTIONS,
   STATUS_LABELS,
   STATUS_OPTIONS
-} from './constants';
+} from '../models/constants';
 
 export function BillingItemsTab() {
   const { notification } = App.useApp();

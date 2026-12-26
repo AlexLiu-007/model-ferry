@@ -14,7 +14,7 @@ import type { SettingsResponse } from '../api/settings';
 import type { TenantRecord } from '../api/tenants';
 import { AppProviders, createAppQueryClient } from '../app/providers';
 import { AuthContext } from '../auth/AuthContext';
-import { BillingItemsTab } from '../features/models/BillingItemsTab';
+import { BillingItemsPage } from '../features/billing/BillingItemsPage';
 import { PriceFormModal } from '../features/models/PriceFormModal';
 import { TenantFormModal } from '../features/tenants/TenantFormModal';
 import { UsageMappingsTab } from '../features/models/UsageMappingsTab';
@@ -449,7 +449,10 @@ it('计量项 Tab 支持新增校验、启停与删除', async () => {
     })
   );
 
-  renderWithProviders(<BillingItemsTab />);
+  renderWithProviders(<BillingItemsPage />);
+  expect(
+    await screen.findByRole('heading', { name: '计费项' })
+  ).toBeInTheDocument();
   expect(await screen.findByText('text_input')).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: '新建计量项' }));
