@@ -498,6 +498,7 @@ fn schedule_applies_to_sale_or_cost() {
     .unwrap();
     assert_eq!(charge.lines[0].amount_pricing_micro, 2000);
     assert_eq!(charge.lines[0].cost_amount_pricing_micro, 400);
+    assert_eq!(charge.lines[0].time_multiplier_bp, 20_000);
 
     let cost_only = book(
         "CNY",
@@ -516,6 +517,9 @@ fn schedule_applies_to_sale_or_cost() {
     .unwrap();
     assert_eq!(charge.lines[0].amount_pricing_micro, 1000);
     assert_eq!(charge.lines[0].cost_amount_pricing_micro, 800);
+    // applies_to=cost：售价行未应用时段倍率，行上记录 10000
+    assert_eq!(charge.lines[0].time_multiplier_bp, 10_000);
+    assert_eq!(charge.schedule_rule_key.as_deref(), Some("cost_x2"));
 }
 
 #[test]

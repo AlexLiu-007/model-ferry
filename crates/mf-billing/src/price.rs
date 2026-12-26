@@ -205,7 +205,8 @@ pub fn price(input: &PriceInput<'_>) -> Result<Charge, PriceError> {
             amount_pricing_micro,
             cost_amount_pricing_micro,
             time_rule_key: schedule_match.rule_key.clone(),
-            time_multiplier_bp: schedule_match.multiplier_bp,
+            // 行上记录实际作用于售价行的时段倍率（applies_to=cost 时售价行为 10000）
+            time_multiplier_bp: schedule_match.sale_multiplier_bp(),
             group_multiplier_bp: group_bp,
             mapping_miss,
             fx_rate_id: sale_rate.rate_id.clone(),

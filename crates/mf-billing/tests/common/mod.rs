@@ -324,11 +324,14 @@ pub fn template(provider: &str) -> BTreeMap<String, Value> {
             map.insert(
                 "text_input".into(),
                 linear(vec![
+                    source(1, &["usage.prompt_tokens"]),
                     source(
-                        1,
-                        &["usage.prompt_cache_miss_tokens", "usage.prompt_tokens"],
+                        -1,
+                        &[
+                            "usage.prompt_cache_hit_tokens",
+                            "usage.prompt_tokens_details.cached_tokens",
+                        ],
                     ),
-                    source(-1, &["usage.prompt_tokens_details.cached_tokens"]),
                 ]),
             );
             map.insert("text_output".into(), path("usage.completion_tokens"));

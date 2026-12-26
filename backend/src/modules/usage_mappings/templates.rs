@@ -263,11 +263,14 @@ pub fn builtin_templates() -> Vec<ProviderTemplate> {
                 item(
                     "text_input",
                     linear(vec![
+                        source(1, &["usage.prompt_tokens"]),
                         source(
-                            1,
-                            &["usage.prompt_cache_miss_tokens", "usage.prompt_tokens"],
+                            -1,
+                            &[
+                                "usage.prompt_cache_hit_tokens",
+                                "usage.prompt_tokens_details.cached_tokens",
+                            ],
                         ),
-                        source(-1, &["usage.prompt_tokens_details.cached_tokens"]),
                     ]),
                 ),
                 item("text_output", path("usage.completion_tokens")),
