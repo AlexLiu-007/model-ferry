@@ -145,7 +145,7 @@ npm run dev:portal
 | 路由 | 访问控制 | 页面 |
 |---|---|---|
 | `/login` | 仅未登录；已有有效会话自动回 `/` | 管理员登录 |
-| `/` | 需要登录 | 仪表盘：真实欢迎/角色、会话与账号状态、近 7 天用量 KPI（请求数/总 Token/成本/毛利/成功率/平均首包，空数据为 0 并显示「暂无用量数据」）、快捷入口（修改密码；超管另有管理员账号管理）与最近活动空态 |
+| `/` | 需要登录 | 仪表盘：真实欢迎/角色、会话与账号状态、近 7 天用量 KPI（请求数/总 Token/成本/毛利/成功率/平均首包，空数据为 0 并显示「暂无用量数据」；显式传最近 7 个 UTC 自然日的 `from/today-6d 00:00:00.000Z ~ to/today 23:59:59.999999Z`，标题保持「用量概览（近 7 天）」）、快捷入口（修改密码；超管另有管理员账号管理）与最近活动空态 |
 | `/tenants` | 需要登录（任意 active 管理员） | 租户管理（列表、keyword/status 筛选、分页、编辑、启停、删除、只读成员抽屉与 API Key 抽屉；API Key 抽屉只读展示租户全部 Key（名称/前缀/状态/创建者/分配对象/最近使用/创建时间）并仅提供启用/停用开关（状态筛选、分页），无创建/删除/分配/改名入口；停用前确认会连带禁用启用中成员，启用弹窗列出被禁用成员并按默认勾选规则选择恢复；无新建入口，删除冲突展示后端原因） |
 | `/users` | 需要登录（任意 active 管理员） | 用户管理（只读列表、租户/状态/关键词筛选、分页、启停开关；展示角色、注册时间与禁用原因标签（手动禁用/租户禁用连带/—），无新建/编辑/删除入口；PATCH 仅提交 `status`） |
 | `/wallets` | 需要登录（任意 active 管理员） | 钱包列表（余额/冻结/信用额度/版本，余额展示为元）与账本只读抽屉；操作列「调账」打开调账弹窗（金额元可正可负、原因必填、可选 8~128 字符幂等键），成功后刷新钱包与账本 |
@@ -221,7 +221,7 @@ API Key 相关：`POST /keys` 请求体 `{name, assigned_user_id?, allowed_model
 
 API Key 审批（REQ-026）：owner 创建 Key 为 `approval_status='approved'`，member 创建为 `pending`；`POST /keys/{id}/approve`（pending→approved）与 `POST /keys/{id}/reject`（pending→rejected）仅 owner 可调用，成功返回更新后的 KeySummary（含 `reviewed_by`/`reviewed_at`），非 owner 403、跨租户 404、非 pending 409。门户 `/keys` 新增「审批」列：`pending` 显示橙色「待审批」、`approved` 绿色「已通过」、`rejected` 红色「已拒绝」；仅 owner 对 `pending` 行在该列 Tag 旁显示紧凑「通过」「拒绝」操作（点击通过直接调用 approve；拒绝经 Popconfirm「确认拒绝该 Key？」确认后调用 reject；请求中 loading 防重复，成功提示并刷新 `['portal-keys']`，失败展示后端错误），member 永不显示审批按钮；「操作」列保持启用/停用、编辑、分配/取消分配、删除，不再承载审批操作；member 创建成功的弹窗额外提示「已提交租户管理员审批，审批通过后方可使用」，owner 创建不显示该提示。
 
-门户用量（REQ-043）：`GET /usage/overview?from&to` 响应含 `prompt_tokens`/`completion_tokens`/`cache_write_tokens`/`cached_input_tokens`/`total_tokens` 等聚合；未传 from/to 时后端默认 Asia/Shanghai 今天，门户前端 `shanghaiTodayRange()` 固定 UTC+8 计算今天 00:00:00.000~23:59:59.999 UTC ISO（`from`/`to`）与 DatePicker 回显用 `dayjsStart`/`dayjsEnd`，不依赖本机时区。请求日志与账单默认日期范围为今天，可修改或清空；日期筛选按 Asia/Shanghai 日界转 UTC 传入。门户 KPI、请求日志、账单与详情均不展示「成本」「上游成本」「利润」；账单与详情的消费金额列/标签取 `cost_micro`。成员/管理员数据范围由后端按 Key scope 保证，前端仅渲染后端返回结果。
+门户用量（REQ-043）：`GET /usage/overview?from&to` 响应含 `prompt_tokens`/`completion_tokens`/`cache_write_tokens`/`cached_input_tokens`/`total_tokens` 等聚合；未传 from/to 时后端默认 Asia/Shanghai 今天，门户前端 `shanghaiTodayRange()` 固定 UTC+8 计算今天 00:00:00.000~23:59:59.999999 UTC ISO（`from`/`to`，微秒级闭区间末端）与 DatePicker 回显用 `dayjsStart`/`dayjsEnd`，不依赖本机时区。请求日志与账单默认日期范围为今天，可修改或清空；日期筛选按 Asia/Shanghai 日界转 UTC 传入。门户 KPI、请求日志、账单与详情均不展示「成本」「上游成本」「利润」；账单与详情的消费金额列/标签取 `cost_micro`。成员/管理员数据范围由后端按 Key scope 保证，前端仅渲染后端返回结果。
 
 门户模型列表（REQ-049）：`GET /models` 支持可选查询参数 `provider_id=<uuid>`（非法 UUID 返回 400 `invalid_request`，不存在的供应商返回空列表 200）；响应每项在既有字段外新增 `provider_id`、`provider_name` 与 `protocols`（当前生效版本 route_targets.protocols 并集去重、稳定顺序），并保留既有 `owned_by` 等字段。仅 `status='active'` 且当前生效版本存在路由目标的模型会出现在门户列表，无路由/无生效版本/停用模型不返回；`protocols` 为空数组仅表示已上架但无协议（前端抽屉展示「暂无支持协议」空提示）。前端模型广场点击供应商以 `provider_id` 重新请求并展示筛选 Tag/清除按钮，点击卡片打开右侧 720px 详情抽屉按 `protocols` 展示协议 curl 示例（占位网关 `https://api.example.com` 与 `sk-mf-...`）。
 
@@ -298,7 +298,7 @@ npm run preview:admin
   25. REQ-010 价格配置抽屉：模型列表「价格配置」打开抽屉后拦截负值并展示微单位辅助文案 `1000000 = 1 单位/百万 token`；
   26. REQ-010 分组列表展示倍率 `1.2×`/`0.8×`，新建分组提交时换算为万分比整数（1.5 → 15000，0.8 → 8000）；
   27. REQ-010 模型行「路由目标」跳转 `/route-targets` 独立页并按 URL `alias_id` 预选模型，展示渠道名/上游模型/协议与空态。
-  28. REQ-011 仪表盘用量 KPI：空数据渲染 0 与「暂无用量数据」；
+  28. REQ-011 仪表盘用量 KPI：空数据渲染 0 与「暂无用量数据」，卡片标题保持「用量概览（近 7 天）」/「UTC 日界」且 overview 请求显式携带最近 7 个 UTC 自然日 `from/to`（非今天默认）；
   29. REQ-011 `/usage-logs`：Tabs 渲染、关键字筛选发送查询参数、请求与账单空态；
   30. REQ-011 请求详情抽屉：展示请求字段与上游尝试。
   31. REQ-012 审计日志页：空态、动作/对象类型筛选发送查询参数；
@@ -357,7 +357,7 @@ npm run preview:admin
   35. REQ-049 模型广场卡片展示供应商与支持协议，点击供应商仅请求 `provider_id` 过滤且不打开抽屉，再次点击同供应商或「清除筛选」恢复全部；
   36. REQ-049 点击卡片打开详情抽屉展示模型详情与三种官方协议 curl 示例（端点/请求头/模型名/复制），复制提示出现后可立即关闭抽屉、关闭后恢复列表且 0 console.error；
   37. REQ-049 详情抽屉对未内置模板的协议提示「该协议请求示例待补充」，对空协议展示「暂无支持协议」。
-  38. REQ-043 `shanghaiTodayRange` 固定 UTC+8 计算今天并覆盖 UTC 15:59:59.999/16:00:00 跨日边界（上海次日 00:00）；
+  38. REQ-043 `shanghaiTodayRange` 固定 UTC+8 计算今天并覆盖 UTC 15:59:59.999999/16:00:00 跨日边界（上海次日 00:00）；
   39. REQ-043 仪表盘「今日用量」8 卡片顺序与布局（`xs=12 md=6 xl=3`）、无成本卡片与上游成本/利润、overview 与请求列表默认带今天 from/to、DatePicker 默认 [今天, 今天]、请求日志无成本列且 0 console.error；
   40. REQ-043 账单与请求详情展示「消费金额」（`cost_micro`）且不渲染上游成本/利润，账单默认今天范围；
   41. REQ-043 成员与管理员分别只渲染后端返回的可见范围数据且 0 console.error。

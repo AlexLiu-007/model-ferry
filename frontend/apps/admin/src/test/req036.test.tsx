@@ -480,7 +480,7 @@ it('/settings 无计费项 Tab 且 /billing-items 为独立页面', async () => 
       if (url === '/api/admin/v1/settings') {
         return jsonResponse({ items: [] });
       }
-      if (url === '/api/admin/v1/usage/overview') {
+      if (url.startsWith('/api/admin/v1/usage/overview')) {
         return jsonResponse({
           requests: 0,
           success_count: 0,

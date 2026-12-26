@@ -75,8 +75,12 @@ const shanghaiDayStartMs = (value: Dayjs): number =>
 export const toShanghaiStart = (value: Dayjs): string =>
   new Date(shanghaiDayStartMs(value)).toISOString();
 
-export const toShanghaiEnd = (value: Dayjs): string =>
-  new Date(shanghaiDayStartMs(value) + DAY_MS - 1).toISOString();
+export const toShanghaiEnd = (value: Dayjs): string => {
+  const endIso = new Date(
+    shanghaiDayStartMs(value) + DAY_MS - 1
+  ).toISOString();
+  return `${endIso.slice(0, -1)}999Z`;
+};
 
 export interface ShanghaiTodayRange {
   from: string;
@@ -86,8 +90,8 @@ export interface ShanghaiTodayRange {
 }
 
 /**
- * 返回 Asia/Shanghai（固定 UTC+8）今天 00:00:00.000 ~ 23:59:59.999 的 UTC ISO，
- * 以及用于 DatePicker 回显的本地日历 Date 对象；不依赖运行环境时区。
+ * 返回 Asia/Shanghai（固定 UTC+8）今天 00:00:00.000 ~ 23:59:59.999999 的 UTC ISO
+ * （微秒级闭区间末端），以及用于 DatePicker 回显的本地日历 Date 对象；不依赖运行环境时区。
  */
 export const shanghaiTodayRange = (
   now: Date = new Date()
@@ -102,9 +106,10 @@ export const shanghaiTodayRange = (
       shifted.getUTCMonth(),
       shifted.getUTCDate()
     ) - SHANGHAI_OFFSET_MS;
+  const endIso = new Date(startMs + DAY_MS - 1).toISOString();
   return {
     from: new Date(startMs).toISOString(),
-    to: new Date(startMs + DAY_MS - 1).toISOString(),
+    to: `${endIso.slice(0, -1)}999Z`,
     dayjsStart: dayjs(todayText),
     dayjsEnd: dayjs(todayText)
   };

@@ -230,7 +230,7 @@ it('登录失败提示后端错误，随后成功写入 token 并进入仪表盘
         user: adminUser
       });
     }
-    if (url === '/api/admin/v1/usage/overview') {
+    if (url.startsWith('/api/admin/v1/usage/overview')) {
       return jsonResponse(emptyUsageOverview);
     }
     if (url === '/api/admin/v1/settings') {
@@ -264,14 +264,24 @@ it('登录失败提示后端错误，随后成功写入 token 并进入仪表盘
   );
   expect(screen.getByText('运营管理端建设中')).toBeInTheDocument();
   expect(fetchMock).toHaveBeenCalledTimes(6);
-  expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+  const calledUrls = fetchMock.mock.calls.map(([url]) => String(url));
+  expect(calledUrls.slice(0, 4)).toEqual([
     '/api/admin/v1/auth/credential-challenge?purpose=login',
     '/api/admin/v1/auth/login',
     '/api/admin/v1/auth/credential-challenge?purpose=login',
-    '/api/admin/v1/auth/login',
-    '/api/admin/v1/usage/overview',
-    '/api/admin/v1/settings'
+    '/api/admin/v1/auth/login'
   ]);
+  expect(calledUrls[4]).toMatch(
+    /^\/api\/admin\/v1\/usage\/overview\?from=.+&to=.+$/
+  );
+  const overviewParams = new URL(calledUrls[4], 'http://localhost').searchParams;
+  expect(overviewParams.get('from')).toBeTruthy();
+  expect(overviewParams.get('to')).toBeTruthy();
+  expect(
+    new Date(overviewParams.get('to') as string).getTime() -
+      new Date(overviewParams.get('from') as string).getTime()
+  ).toBeGreaterThan(6 * 24 * 60 * 60 * 1000);
+  expect(calledUrls[5]).toBe('/api/admin/v1/settings');
 
   expect(loginBodies).toHaveLength(2);
   expect(loginBodies[0].identifier).toBe('admin');
@@ -422,7 +432,7 @@ it('管理员账号菜单仅超级管理员可见，普通管理员直访显示 
     if (url === '/api/admin/v1/auth/me') {
       return jsonResponse(regularAdminUser);
     }
-    if (url === '/api/admin/v1/usage/overview') {
+    if (url.startsWith('/api/admin/v1/usage/overview')) {
       return jsonResponse(emptyUsageOverview);
     }
     throw new Error(`unexpected fetch ${url}`);
@@ -465,7 +475,7 @@ it('管理员账号菜单仅超级管理员可见，普通管理员直访显示 
         page_size: 20
       });
     }
-    if (url === '/api/admin/v1/usage/overview') {
+    if (url.startsWith('/api/admin/v1/usage/overview')) {
       return jsonResponse(emptyUsageOverview);
     }
     throw new Error(`unexpected fetch ${url}`);
@@ -589,7 +599,7 @@ it('普通管理员可从顶栏修改密码并保持当前登录会话', async (
       );
       return new Response(null, { status: 204 });
     }
-    if (url === '/api/admin/v1/usage/overview') {
+    if (url.startsWith('/api/admin/v1/usage/overview')) {
       return jsonResponse(emptyUsageOverview);
     }
     throw new Error(`unexpected fetch ${method} ${url}`);
@@ -697,7 +707,7 @@ it('超级管理员侧栏分组、面包屑、页面搜索与通知空态', asyn
         page_size: 20
       });
     }
-    if (url === '/api/admin/v1/usage/overview') {
+    if (url.startsWith('/api/admin/v1/usage/overview')) {
       return jsonResponse(emptyUsageOverview);
     }
     throw new Error(`unexpected fetch ${url}`);
@@ -771,7 +781,7 @@ it('普通管理员 Dashboard 展示真实会话与空态，搜索不暴露超�
     if (url === '/api/admin/v1/auth/me') {
       return jsonResponse(regularAdminUser);
     }
-    if (url === '/api/admin/v1/usage/overview') {
+    if (url.startsWith('/api/admin/v1/usage/overview')) {
       return jsonResponse(emptyUsageOverview);
     }
     throw new Error(`unexpected fetch ${url}`);

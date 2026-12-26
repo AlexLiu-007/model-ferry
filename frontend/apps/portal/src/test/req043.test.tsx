@@ -44,7 +44,7 @@ const renderPortal = (initialEntry: string) =>
 
 const FIXED_NOW = new Date('2026-12-26T16:30:00.000Z');
 const TODAY_FROM = '2026-12-26T16:00:00.000Z';
-const TODAY_TO = '2026-12-27T15:59:59.999Z';
+const TODAY_TO = '2026-12-27T15:59:59.999999Z';
 const TODAY_DATE = '2026-12-27';
 
 const member = {
@@ -241,7 +241,7 @@ it('shanghaiTodayRange 固定 UTC+8 计算今天并覆盖 UTC 跨日边界', () 
     new Date('2026-12-26T15:59:59.999Z')
   );
   expect(beforeShanghaiMidnight.from).toBe('2026-12-25T16:00:00.000Z');
-  expect(beforeShanghaiMidnight.to).toBe('2026-12-26T15:59:59.999Z');
+  expect(beforeShanghaiMidnight.to).toBe('2026-12-26T15:59:59.999999Z');
   expect(beforeShanghaiMidnight.dayjsStart.format('YYYY-MM-DD')).toBe(
     '2026-12-26'
   );
@@ -251,7 +251,7 @@ it('shanghaiTodayRange 固定 UTC+8 计算今天并覆盖 UTC 跨日边界', () 
     new Date('2026-12-26T16:00:00.000Z')
   );
   expect(atShanghaiMidnight.from).toBe('2026-12-26T16:00:00.000Z');
-  expect(atShanghaiMidnight.to).toBe('2026-12-27T15:59:59.999Z');
+  expect(atShanghaiMidnight.to).toBe('2026-12-27T15:59:59.999999Z');
   expect(atShanghaiMidnight.dayjsStart.format('YYYY-MM-DD')).toBe('2026-12-27');
   expect(atShanghaiMidnight.dayjsEnd.format('YYYY-MM-DD')).toBe('2026-12-27');
 });
