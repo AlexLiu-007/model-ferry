@@ -5,6 +5,7 @@ members = [
     "crates/mf-billing",
     "crates/mf-config",
     "crates/mf-obs",
+    "crates/mf-proto",
     "crates/mf-store",
     "gateway",
 ]
@@ -24,7 +25,8 @@ edition = "2021"
  lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "rustls-tls"] }
 mf-billing = { path = "crates/mf-billing" }
  mf-config = { path = "crates/mf-config" }
-mf-obs = { path = "crates/mf-obs" }
+ mf-obs = { path = "crates/mf-obs" }
+ mf-proto = { path = "crates/mf-proto" }
  mf-store = { path = "crates/mf-store" }
  rand = "0.8"
  ring = { version = "0.17", default-features = false, features = ["std"] }

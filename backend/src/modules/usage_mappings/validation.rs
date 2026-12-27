@@ -22,14 +22,45 @@ const ALLOWED_ARRAY_KEYS: [&str; 4] = ["path", "where", "value_field", "agg"];
 const ALLOWED_AGGS: [&str; 4] = ["sum", "first", "last", "count"];
 
 pub fn path_is_valid(path: &str) -> bool {
-    if path.is_empty() || path.len() > 256 {
+    if path.is_empty() || path.len() > 256 || path.trim() != path {
         return false;
     }
-    path.split('.').all(|segment| {
-        !segment.is_empty()
-            && segment
-                .chars()
-                .all(|value| value.is_ascii_alphanumeric() || value == '_' || value == '-')
+    let (scope, rest) = match path.split_once('.') {
+        Some((scope, rest)) => (scope, Some(rest)),
+        None => (path, None),
+    };
+    if !matches!(scope, "usage" | "request" | "response" | "meta") {
+        return false;
+    }
+    let Some(rest) = rest else {
+        return true;
+    };
+    rest.split('.').all(|segment| {
+        if segment.is_empty() {
+            return false;
+        }
+        let bracket = segment.find('[').unwrap_or(segment.len());
+        let key = &segment[..bracket];
+        if !key
+            .chars()
+            .all(|value| value.is_ascii_alphanumeric() || value == '_' || value == '-')
+        {
+            return false;
+        }
+        let mut tail = &segment[bracket..];
+        while !tail.is_empty() {
+            let Some(inner) = tail.strip_prefix('[') else {
+                return false;
+            };
+            let Some(end) = inner.find(']') else {
+                return false;
+            };
+            if inner[..end].parse::<usize>().is_err() {
+                return false;
+            }
+            tail = &inner[end + 1..];
+        }
+        true
     })
 }
 
@@ -324,6 +355,23 @@ mod tests {
         assert!(!config_is_valid(
             &json!({"sources": [{"paths": ["usage.a"]}], "optional": 1})
         ));
+    }
+
+    #[test]
+    fn path_validator_supports_array_indexes() {
+        assert!(path_is_valid("usage.a"));
+        assert!(path_is_valid(
+            "response.candidates[0].groundingMetadata.webSearchQueries"
+        ));
+        assert!(path_is_valid("usage.items[0][1].value"));
+        assert!(!path_is_valid("[0].value"));
+        assert!(!path_is_valid("usage[0]"));
+        assert!(!path_is_valid("usage.items[]"));
+        assert!(!path_is_valid("usage.items[abc]"));
+        assert!(!path_is_valid("usage.items[0"));
+        assert!(!path_is_valid("usage.items[0]tail"));
+        assert!(!path_is_valid("usage..items"));
+        assert!(!path_is_valid("usage.items[-1]"));
     }
 
     #[test]

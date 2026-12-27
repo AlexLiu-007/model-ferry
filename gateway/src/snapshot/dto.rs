@@ -29,6 +29,20 @@ pub(crate) fn default_true() -> bool {
 pub(crate) fn default_openai_protocols() -> Vec<String> {
     vec!["openai_chat".to_owned()]
 }
+pub(crate) fn default_entry_protocols() -> Vec<String> {
+    vec![
+        "openai_chat".to_owned(),
+        "openai_responses".to_owned(),
+        "anthropic_messages".to_owned(),
+    ]
+}
+/// 模型支持的推理强度集合（ADR-008 §2.2.2；旧快照缺字段时默认全选）。
+pub(crate) fn default_reasoning_efforts() -> Vec<String> {
+    ["low", "medium", "high", "xhigh", "max"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
 pub(crate) fn default_priority() -> i32 {
     100
 }
@@ -104,6 +118,10 @@ pub struct SnapshotAlias {
     pub thinking_enabled: bool,
     #[serde(default)]
     pub reasoning_effort: String,
+    #[serde(default = "default_reasoning_efforts")]
+    pub reasoning_efforts: Vec<String>,
+    #[serde(default = "default_entry_protocols")]
+    pub entry_protocols: Vec<String>,
     #[serde(default)]
     pub currency: String,
     #[serde(default)]

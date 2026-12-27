@@ -31,11 +31,14 @@ import {
 import { PriceConfigDrawer } from './PriceConfigDrawer';
 import { VersionManagerDrawer } from './VersionManagerDrawer';
 import {
+  DEFAULT_ENTRY_PROTOCOLS,
+  ENTRY_PROTOCOL_LABELS,
   MODALITY_LABELS,
   PAGE_SIZE_OPTIONS,
   STATUS_LABELS,
   STATUS_OPTIONS,
   formatTokenCount,
+  normalizeEntryProtocols,
   normalizeReasoningEfforts
 } from './constants';
 
@@ -52,6 +55,9 @@ function CapabilitySummary({ record }: { record: ModelAliasSummary }) {
     record.max_output_tokens !== undefined;
   const thinkingEnabled = record.thinking_enabled ?? true;
   const reasoningEfforts = normalizeReasoningEfforts(record.reasoning_efforts);
+  const entryProtocols = normalizeEntryProtocols(
+    record.entry_protocols ?? DEFAULT_ENTRY_PROTOCOLS
+  );
   return (
     <Space direction="vertical" size={2}>
       <Space size={[4, 4]} wrap>
@@ -64,6 +70,13 @@ function CapabilitySummary({ record }: { record: ModelAliasSummary }) {
         {outputModalities.map((modality) => (
           <Tag key={`out-${modality}`} color="cyan">
             {MODALITY_LABELS[modality] ?? modality}
+          </Tag>
+        ))}
+      </Space>
+      <Space size={[4, 4]} wrap>
+        {entryProtocols.map((protocol) => (
+          <Tag key={protocol} color="geekblue">
+            {ENTRY_PROTOCOL_LABELS[protocol] ?? protocol}
           </Tag>
         ))}
       </Space>
@@ -131,7 +144,8 @@ export function ModelAliasesTab() {
         max_context_tokens: values.max_context_tokens,
         max_output_tokens: values.max_output_tokens,
         thinking_enabled: values.thinking_enabled,
-        reasoning_efforts: values.reasoning_efforts
+        reasoning_efforts: values.reasoning_efforts,
+        entry_protocols: values.entry_protocols
       };
       return record
         ? updateModelAlias(record.id, input)

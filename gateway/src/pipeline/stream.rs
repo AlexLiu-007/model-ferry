@@ -1,4 +1,4 @@
-//! 流式 SSE 响应任务：逐 chunk 转发、客户端断开取消上游、usage/性能采集、结算与事件。
+//! 流式 SSE 响应任务：逐事件转换/转发、客户端断开取消上游、usage/性能采集、结算与事件。
 
 use super::chat::{compute_and_commit_success, elapsed_ms, since_ms};
 use super::guards::{InFlightGuard, ReservationGuard};
@@ -12,11 +12,15 @@ use crate::ledger::{self, LedgerContext, LedgerReservation};
 use crate::observability::event::emit_usage_event;
 use crate::snapshot::CompiledSnapshot;
 use crate::state::AppState;
-use crate::upstream::{build_upstream_error, resolve_usage, SseParser, StreamAggregate};
+use crate::upstream::{
+    build_upstream_error, resolve_usage_for_protocol, SseParser, StreamAggregate,
+};
 use bytes::Bytes;
 use chrono::{DateTime, FixedOffset, Utc};
 use futures_util::StreamExt;
 use mf_billing::Meta;
+use mf_proto::ir::StreamEvent;
+use mf_proto::ProtocolError;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Instant;
@@ -26,6 +30,9 @@ pub(crate) struct StreamTask {
     pub(crate) state: Arc<AppState>,
     pub(crate) snapshot: Arc<CompiledSnapshot>,
     pub(crate) alias_name: String,
+    pub(crate) entry_protocol: String,
+    pub(crate) upstream_protocol: String,
+    pub(crate) passthrough: bool,
     pub(crate) group_bp: i32,
     pub(crate) meta_base: Meta,
     pub(crate) tenant_id: String,
@@ -69,11 +76,44 @@ pub(crate) struct StreamTask {
     pub(crate) reservation_guard: ReservationGuard,
 }
 
+/// 协议级流式错误事件 → 事件 `upstream_error`（保留上游 code/type/message 并脱敏）。
+fn stream_event_upstream_error(status: u16, error: &ProtocolError) -> Value {
+    let body = json!({
+        "error": {
+            "code": error.code,
+            "type": error.error_type,
+            "message": error.message
+        }
+    })
+    .to_string();
+    build_upstream_error(Some(status), &body, None)
+}
+
+fn record_gap(last_chunk_at: &mut Option<Instant>, max_chunk_gap_ms: &mut i64, now: Instant) {
+    if let Some(previous) = *last_chunk_at {
+        let gap = since_ms(previous, now);
+        if gap > *max_chunk_gap_ms {
+            *max_chunk_gap_ms = gap;
+        }
+    }
+    *last_chunk_at = Some(now);
+}
+
 impl StreamTask {
     pub(crate) async fn run(mut self) {
         let mut upstream = self.response.bytes_stream();
         let mut parser = SseParser::new();
         let mut aggregate = StreamAggregate::default();
+        let mut decoder = mf_proto::upstream::build_decoder(&self.upstream_protocol)
+            .expect("validated upstream protocol");
+        let mut encoder = if self.passthrough {
+            None
+        } else {
+            Some(
+                mf_proto::entry::build_encoder(&self.entry_protocol, &self.alias_name)
+                    .expect("validated entry protocol"),
+            )
+        };
         let mut first_chunk_at: Option<Instant> = None;
         let mut first_forward_at: Option<Instant> = None;
         let mut last_chunk_at: Option<Instant> = None;
@@ -83,6 +123,7 @@ impl StreamTask {
         let mut bytes_out: u64 = 0;
         let mut client_abort = false;
         let mut stream_error: Option<String> = None;
+        let mut stream_event_error: Option<ProtocolError> = None;
         let tx_closed = self.tx.clone();
 
         loop {
@@ -105,25 +146,58 @@ impl StreamTask {
                                 first_chunk_at = Some(now);
                             }
                             bytes_in += chunk.len() as u64;
-                            if self.tx.send(Ok(chunk.clone())).await.is_err() {
-                                // 客户端已断开：丢弃本 chunk（不计入输出），取消上游
-                                client_abort = true;
-                                break;
-                            }
-                            if let Some(previous) = last_chunk_at {
-                                let gap = since_ms(previous, now);
-                                if gap > max_chunk_gap_ms {
-                                    max_chunk_gap_ms = gap;
+                            if let Some(encoder) = encoder.as_mut() {
+                                // 翻译路径：上游 SSE → IR → 入口协议 SSE，逐事件转换不整包缓冲。
+                                let mut rendered: Vec<u8> = Vec::new();
+                                for sse_event in parser.push_chunk(&chunk) {
+                                    if serde_json::from_str::<Value>(&sse_event.data).is_ok() {
+                                        aggregate.chunk_count += 1;
+                                    }
+                                    for ir_event in decoder.decode(&sse_event.data) {
+                                        if let StreamEvent::Error(error) = &ir_event {
+                                            if stream_event_error.is_none() {
+                                                stream_event_error = Some(error.clone());
+                                            }
+                                        }
+                                        aggregate.ingest_ir_event(&ir_event);
+                                        rendered.extend_from_slice(encoder.encode(&ir_event).as_bytes());
+                                    }
                                 }
-                            }
-                            last_chunk_at = Some(now);
-                            raw_chunks += 1;
-                            bytes_out += chunk.len() as u64;
-                            if first_forward_at.is_none() {
-                                first_forward_at = Some(Instant::now());
-                            }
-                            for event in parser.push_chunk(&chunk) {
-                                aggregate.ingest(&event);
+                                if !rendered.is_empty() {
+                                    let bytes = Bytes::from(rendered);
+                                    if self.tx.send(Ok(bytes.clone())).await.is_err() {
+                                        client_abort = true;
+                                        break;
+                                    }
+                                    let forward_now = Instant::now();
+                                    record_gap(&mut last_chunk_at, &mut max_chunk_gap_ms, forward_now);
+                                    raw_chunks += 1;
+                                    bytes_out += bytes.len() as u64;
+                                    if first_forward_at.is_none() {
+                                        first_forward_at = Some(Instant::now());
+                                    }
+                                }
+                            } else {
+                                // 透传路径：原样转发上游 chunk。
+                                if self.tx.send(Ok(chunk.clone())).await.is_err() {
+                                    client_abort = true;
+                                    break;
+                                }
+                                let forward_now = Instant::now();
+                                record_gap(&mut last_chunk_at, &mut max_chunk_gap_ms, forward_now);
+                                raw_chunks += 1;
+                                bytes_out += chunk.len() as u64;
+                                if first_forward_at.is_none() {
+                                    first_forward_at = Some(Instant::now());
+                                }
+                                for sse_event in parser.push_chunk(&chunk) {
+                                    if serde_json::from_str::<Value>(&sse_event.data).is_ok() {
+                                        aggregate.chunk_count += 1;
+                                    }
+                                    for ir_event in decoder.decode(&sse_event.data) {
+                                        aggregate.ingest_ir_event(&ir_event);
+                                    }
+                                }
                             }
                         }
                     }
@@ -131,8 +205,44 @@ impl StreamTask {
             }
         }
         if !client_abort && stream_error.is_none() {
-            for event in parser.finish() {
-                aggregate.ingest(&event);
+            let mut final_events = Vec::new();
+            for sse_event in parser.finish() {
+                if serde_json::from_str::<Value>(&sse_event.data).is_ok() {
+                    aggregate.chunk_count += 1;
+                }
+                final_events.extend(decoder.decode(&sse_event.data));
+            }
+            final_events.extend(decoder.finish());
+            if let Some(encoder) = encoder.as_mut() {
+                let mut rendered = String::new();
+                for ir_event in &final_events {
+                    if let StreamEvent::Error(error) = ir_event {
+                        if stream_event_error.is_none() {
+                            stream_event_error = Some(error.clone());
+                        }
+                    }
+                    aggregate.ingest_ir_event(ir_event);
+                    rendered.push_str(&encoder.encode(ir_event));
+                }
+                rendered.push_str(&encoder.finish());
+                if !rendered.is_empty() {
+                    let bytes = Bytes::from(rendered);
+                    if self.tx.send(Ok(bytes.clone())).await.is_err() {
+                        client_abort = true;
+                    } else {
+                        let forward_now = Instant::now();
+                        record_gap(&mut last_chunk_at, &mut max_chunk_gap_ms, forward_now);
+                        raw_chunks += 1;
+                        bytes_out += bytes.len() as u64;
+                        if first_forward_at.is_none() {
+                            first_forward_at = Some(Instant::now());
+                        }
+                    }
+                }
+            } else {
+                for ir_event in &final_events {
+                    aggregate.ingest_ir_event(ir_event);
+                }
             }
         }
         drop(upstream);
@@ -158,6 +268,12 @@ impl StreamTask {
                     Some("client_canceled".to_owned()),
                     build_upstream_error(None, "", Some("client disconnected")),
                 )
+            } else if let Some(error) = &stream_event_error {
+                (
+                    "error",
+                    Some("upstream_stream_error".to_owned()),
+                    stream_event_upstream_error(self.upstream_status, error),
+                )
             } else if let Some(err) = &stream_error {
                 (
                     "error",
@@ -170,8 +286,12 @@ impl StreamTask {
 
         let billable = outcome == "success" || (outcome != "success" && has_output);
         let (effective_usage, estimated, charge_json, actual_micro, overdraft) = if billable {
-            let (usage, estimated) =
-                resolve_usage(raw_usage.clone(), self.prompt_estimate, &output_text);
+            let (usage, estimated) = resolve_usage_for_protocol(
+                &self.upstream_protocol,
+                raw_usage.clone(),
+                self.prompt_estimate,
+                &output_text,
+            );
             let mut meta = self.meta_base.clone();
             meta.requested_at = Some(self.requested_at);
             meta.completed_at = Some(completed_at);
@@ -194,6 +314,7 @@ impl StreamTask {
                     alias,
                     &self.snapshot,
                     self.group_bp,
+                    &self.upstream_protocol,
                     usage.clone(),
                     self.request_facts.clone(),
                     response_facts,
@@ -386,6 +507,8 @@ impl StreamTask {
             config_revision: self.config_revision,
             fx_revision: self.fx_revision,
             snapshot_hash: self.snapshot_hash.clone(),
+            entry_protocol: self.entry_protocol.clone(),
+            protocol: self.upstream_protocol.clone(),
             model_version: self.model_version.clone(),
             version_id: self.version_id.clone(),
         };

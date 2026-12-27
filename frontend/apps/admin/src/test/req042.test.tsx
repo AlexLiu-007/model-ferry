@@ -124,6 +124,7 @@ const baseAlias = {
   max_output_tokens: null,
   thinking_enabled: true,
   reasoning_efforts: ['low', 'max'] as ModelAliasSummary['reasoning_efforts'],
+  entry_protocols: ['openai_chat', 'anthropic_messages'] as ModelAliasSummary['entry_protocols'],
   active_version_id: 'ver-1',
   active_version: 'v1',
   version_count: 2,
@@ -816,6 +817,12 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
           reasoning_efforts:
             (body.reasoning_efforts as ModelAliasSummary['reasoning_efforts']) ??
             ['low', 'medium', 'high', 'xhigh', 'max'],
+          entry_protocols:
+            (body.entry_protocols as ModelAliasSummary['entry_protocols']) ?? [
+              'openai_chat',
+              'openai_responses',
+              'anthropic_messages'
+            ],
           active_version_id: 'ver-created-1',
           active_version: 'v1',
           version_count: 1
@@ -896,6 +903,9 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
   for (const effort of ['low', 'medium', 'high', 'xhigh', 'max']) {
     expect(dialog.getByTitle(effort)).toBeInTheDocument();
   }
+  expect(dialog.getByTitle('OpenAI Chat')).toBeInTheDocument();
+  expect(dialog.getByTitle('OpenAI Responses')).toBeInTheDocument();
+  expect(dialog.getByTitle('Anthropic Messages')).toBeInTheDocument();
   expect(dialog.getByText(/minimal→low/)).toBeInTheDocument();
   expect(
     dialog.getByText(/未传 effort 默认 high（若未支持则取所选最高档）/)
@@ -920,7 +930,8 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
     name: 'deepseek-flash',
     provider_id: 'provider-1',
     thinking_enabled: true,
-    reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max']
+    reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    entry_protocols: ['openai_chat', 'openai_responses', 'anthropic_messages']
   });
   expect(createBodies[0]).not.toHaveProperty('reasoning_effort');
   await waitFor(() =>
@@ -946,6 +957,9 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
   expect(dialog.queryByTitle('medium')).not.toBeInTheDocument();
   expect(dialog.queryByTitle('high')).not.toBeInTheDocument();
   expect(dialog.queryByTitle('xhigh')).not.toBeInTheDocument();
+  expect(dialog.getByTitle('OpenAI Chat')).toBeInTheDocument();
+  expect(dialog.getByTitle('Anthropic Messages')).toBeInTheDocument();
+  expect(dialog.queryByTitle('OpenAI Responses')).not.toBeInTheDocument();
   fireEvent.click(dialog.getByRole('switch', { name: '思考模式' }));
   expect(
     dialog.getByRole('combobox', { name: '推理强度' })
@@ -962,7 +976,8 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
     max_context_tokens: 1000000,
     max_output_tokens: 128000,
     thinking_enabled: false,
-    reasoning_efforts: ['low', 'max']
+    reasoning_efforts: ['low', 'max'],
+    entry_protocols: ['openai_chat', 'anthropic_messages']
   });
   expect(patchBodies[0]).not.toHaveProperty('reasoning_effort');
   expect(patchBodies[0]).not.toHaveProperty('name');
@@ -1122,5 +1137,87 @@ it('REQ-046 推理强度多选：切换取消、空选阻止提交并规范化�
     provider_id: 'provider-1',
     thinking_enabled: true,
     reasoning_efforts: ['low', 'high', 'max']
+  });
+}, 60000);
+
+it('REQ-041 对外协议多选：默认全选、清空阻止提交、收窄回传并规范化顺序', async () => {
+  const onSubmit = vi.fn(async (_values: ModelAliasFormValues) => undefined);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('/api/admin/v1/providers?')) {
+        return jsonResponse({
+          items: [
+            {
+              id: 'provider-1',
+              code: 'openai',
+              name: 'OpenAI',
+              status: 'active',
+              remark: '',
+              created_at: '2026-12-25T01:00:00Z',
+              updated_at: '2026-12-25T01:00:00Z'
+            }
+          ],
+          total: 1,
+          page: 1,
+          page_size: 100
+        });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    })
+  );
+  render(
+    <AppProviders queryClient={createAppQueryClient()}>
+      <ModelAliasFormModal
+        open
+        record={null}
+        submitting={false}
+        onCancel={() => undefined}
+        onSubmit={onSubmit}
+      />
+    </AppProviders>
+  );
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(dialog.getByTitle('OpenAI Chat')).toBeInTheDocument();
+  expect(dialog.getByTitle('OpenAI Responses')).toBeInTheDocument();
+  expect(dialog.getByTitle('Anthropic Messages')).toBeInTheDocument();
+  fireEvent.change(dialog.getByLabelText('模型别名'), {
+    target: { value: 'Protocol-Model' }
+  });
+  await chooseOption('归属方', 'OpenAI（openai）');
+
+  const protocolSelect = dialog
+    .getByRole('combobox', { name: '对外协议' })
+    .closest('.ant-select') as HTMLElement;
+  const clearButton = protocolSelect.querySelector('.ant-select-clear');
+  if (!clearButton) {
+    throw new Error('protocol clear button missing');
+  }
+  fireEvent.mouseDown(clearButton);
+  expect(dialog.queryByTitle('OpenAI Chat')).not.toBeInTheDocument();
+  expect(dialog.queryByTitle('OpenAI Responses')).not.toBeInTheDocument();
+  expect(dialog.queryByTitle('Anthropic Messages')).not.toBeInTheDocument();
+  fireEvent.click(dialog.getByRole('button', { name: /^创\s*建$/ }));
+  expect(
+    await dialog.findByText('请至少选择一种对外协议')
+  ).toBeInTheDocument();
+  expect(onSubmit).not.toHaveBeenCalled();
+
+  await toggleOption('对外协议', 'Anthropic Messages');
+  await toggleOption('对外协议', 'OpenAI Chat');
+  fireEvent.keyDown(dialog.getByRole('combobox', { name: '对外协议' }), {
+    key: 'Escape'
+  });
+  expect(dialog.getByTitle('OpenAI Chat')).toBeInTheDocument();
+  expect(dialog.getByTitle('Anthropic Messages')).toBeInTheDocument();
+  expect(dialog.queryByTitle('OpenAI Responses')).not.toBeInTheDocument();
+
+  fireEvent.click(dialog.getByRole('button', { name: /^创\s*建$/ }));
+  await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+  expect(onSubmit.mock.calls[0][0]).toMatchObject({
+    name: 'protocol-model',
+    provider_id: 'provider-1',
+    entry_protocols: ['openai_chat', 'anthropic_messages']
   });
 }, 60000);

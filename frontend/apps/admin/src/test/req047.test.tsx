@@ -84,6 +84,7 @@ const baseAlias: ModelAliasSummary = {
   max_output_tokens: null,
   thinking_enabled: true,
   reasoning_efforts: ['low', 'max'],
+  entry_protocols: ['openai_chat', 'openai_responses', 'anthropic_messages'],
   active_version_id: 'ver-1',
   active_version: 'v1',
   version_count: 3,

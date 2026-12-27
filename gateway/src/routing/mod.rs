@@ -11,8 +11,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
 pub const ENTRY_PROTOCOL: &str = "openai_chat";
-/// REQ-037 MVP 仅实现 openai_chat 上游适配器。
-pub const IMPLEMENTED_UPSTREAM_PROTOCOLS: [&str; 1] = [ENTRY_PROTOCOL];
+/// REQ-041 已实现的上游协议适配器（与 `mf-proto` 对齐）。
+pub const IMPLEMENTED_UPSTREAM_PROTOCOLS: [&str; 3] =
+    ["openai_chat", "openai_responses", "anthropic_messages"];
 
 /// 路由变换方式由入口协议与路由声明的上游协议自动推导（REQ-052）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +22,23 @@ pub enum RouteTransform {
     Passthrough,
     /// 入口协议不在路由 `protocols` 中：选择首个已实现的上游协议做协议翻译。
     Canonical { upstream_protocol: &'static str },
+}
+
+impl RouteTransform {
+    /// 该变换实际使用的上游协议（透传 = 入口协议；翻译 = 选中的上游协议）。
+    pub fn upstream_protocol<'a>(&'a self, entry_protocol: &'a str) -> &'a str {
+        match self {
+            RouteTransform::Passthrough => entry_protocol,
+            RouteTransform::Canonical { upstream_protocol } => upstream_protocol,
+        }
+    }
+}
+
+fn implemented_protocol(protocol: &str) -> Option<&'static str> {
+    IMPLEMENTED_UPSTREAM_PROTOCOLS
+        .iter()
+        .copied()
+        .find(|implemented| *implemented == protocol)
 }
 
 /// 按「入口协议 ∈ route.protocols → passthrough；否则选首个已实现上游协议翻译」推导变换方式；
@@ -33,19 +51,46 @@ pub fn resolve_route_transform(
     if protocols.iter().any(|protocol| protocol == entry_protocol) {
         return Some(RouteTransform::Passthrough);
     }
-    protocols.iter().find_map(|protocol| {
-        IMPLEMENTED_UPSTREAM_PROTOCOLS
-            .iter()
-            .find(|implemented| **implemented == protocol.as_str())
-            .map(|implemented| RouteTransform::Canonical {
+    protocols
+        .iter()
+        .find_map(|protocol| implemented_protocol(protocol))
+        .map(|upstream_protocol| RouteTransform::Canonical { upstream_protocol })
+}
+
+/// 能力感知协议选择（ADR-008 §2.1）：入口在 `protocols` 中走 passthrough；否则按
+/// `route.protocols` 顺序遍历已实现上游协议，选首个通过 `check_request` 的协议做 canonical 翻译。
+/// 全部已实现协议都不满足能力时仍返回首个已实现协议作为回退（由管线记录 `unsupported_capability`
+/// 并以 400 返回）；路由不含任何已实现协议时返回 `None`（跳过该路由）。
+pub fn resolve_route_transform_for_request(
+    route: &RouteTarget,
+    entry_protocol: &str,
+    request: &mf_proto::ir::ChatRequest,
+) -> Option<RouteTransform> {
+    let protocols = route.effective_protocols();
+    if protocols.iter().any(|protocol| protocol == entry_protocol) {
+        return Some(RouteTransform::Passthrough);
+    }
+    let mut fallback: Option<&'static str> = None;
+    for protocol in &protocols {
+        let Some(implemented) = implemented_protocol(protocol) else {
+            continue;
+        };
+        if fallback.is_none() {
+            fallback = Some(implemented);
+        }
+        if mf_proto::capabilities::check_request(request, entry_protocol, implemented).is_ok() {
+            return Some(RouteTransform::Canonical {
                 upstream_protocol: implemented,
-            })
-    })
+            });
+        }
+    }
+    fallback.map(|upstream_protocol| RouteTransform::Canonical { upstream_protocol })
 }
 
 pub struct RouteCandidate<'a> {
     pub route: &'a RouteTarget,
     pub channel: &'a ChannelCfg,
+    pub transform: RouteTransform,
 }
 
 /// 同优先级内按权重随机无放回排序；weight <= 0 跳过。
@@ -95,14 +140,16 @@ pub fn select_channel_key<'a>(
         .next()
 }
 
-pub fn route_supports_openai_chat(route: &RouteTarget) -> bool {
-    resolve_route_transform(route, ENTRY_PROTOCOL).is_some()
+pub fn route_supports_entry(route: &RouteTarget, entry_protocol: &str) -> bool {
+    resolve_route_transform(route, entry_protocol).is_some()
 }
 
-/// 构造候选路由列表（已按 priority + 权重随机排序、过滤不可用渠道/密钥）。
+/// 构造候选路由列表（已按 priority + 权重随机排序、过滤不可用渠道/密钥/协议）。
 pub fn build_candidates<'a>(
     snapshot: &'a CompiledSnapshot,
     alias: &'a CompiledAlias,
+    entry_protocol: &str,
+    request: &mf_proto::ir::ChatRequest,
     now: DateTime<FixedOffset>,
     rng: &mut impl Rng,
 ) -> Result<Vec<RouteCandidate<'a>>, ApiError> {
@@ -131,18 +178,18 @@ pub fn build_candidates<'a>(
     }
     if !active_routes
         .iter()
-        .any(|route| route_supports_openai_chat(route) && route.weight > 0)
+        .any(|route| route_supports_entry(route, entry_protocol) && route.weight > 0)
     {
         return Err(ApiError::new(
             axum::http::StatusCode::NOT_IMPLEMENTED,
             "protocol_not_supported",
-            "No route supports the openai_chat upstream protocol.",
+            "No route supports the requested protocol.",
         ));
     }
 
     let mut by_priority: BTreeMap<i32, Vec<&RouteTarget>> = BTreeMap::new();
     for route in active_routes {
-        if route.weight <= 0 || !route_supports_openai_chat(route) {
+        if route.weight <= 0 || !route_supports_entry(route, entry_protocol) {
             continue;
         }
         let channel_usable = snapshot
@@ -160,8 +207,15 @@ pub fn build_candidates<'a>(
     for routes in by_priority.values() {
         let ordered = weighted_order(routes, |route| route.weight as i64, rng);
         for route in ordered {
-            if let Some(channel) = snapshot.channels.get(&route.channel_id) {
-                candidates.push(RouteCandidate { route, channel });
+            if let (Some(channel), Some(transform)) = (
+                snapshot.channels.get(&route.channel_id),
+                resolve_route_transform_for_request(route, entry_protocol, request),
+            ) {
+                candidates.push(RouteCandidate {
+                    route,
+                    channel,
+                    transform,
+                });
             }
         }
     }
@@ -318,7 +372,7 @@ mod tests {
             resolve_route_transform(&route_with_protocols(&[]), ENTRY_PROTOCOL),
             Some(RouteTransform::Passthrough)
         );
-        // 非 openai_chat 入口，但路由声明了 openai_chat → 翻译。
+        // 入口不在 protocols：按顺序选首个已实现上游协议翻译。
         assert_eq!(
             resolve_route_transform(
                 &route_with_protocols(&["openai_chat", "openai_responses"]),
@@ -328,16 +382,93 @@ mod tests {
                 upstream_protocol: "openai_chat"
             })
         );
-        // MVP 仅实现 openai_chat：路由不含 openai_chat 时跳过。
         assert_eq!(
             resolve_route_transform(
                 &route_with_protocols(&["anthropic_messages", "openai_responses"]),
                 ENTRY_PROTOCOL
             ),
+            Some(RouteTransform::Canonical {
+                upstream_protocol: "anthropic_messages"
+            })
+        );
+        // 同协议入口 → passthrough（即使 protocols 还有其他协议）。
+        assert_eq!(
+            resolve_route_transform(
+                &route_with_protocols(&["anthropic_messages", "openai_responses"]),
+                "anthropic_messages"
+            ),
+            Some(RouteTransform::Passthrough)
+        );
+        // 路由不含任何已实现上游协议 → 跳过。
+        assert_eq!(
+            resolve_route_transform(
+                &route_with_protocols(&["gemini_generate_content", "openai_images"]),
+                ENTRY_PROTOCOL
+            ),
             None
         );
-        assert!(!route_supports_openai_chat(&route_with_protocols(&[
+        // 首项未实现、次项已实现 → 选次项翻译。
+        assert_eq!(
+            resolve_route_transform(
+                &route_with_protocols(&["gemini_generate_content", "openai_responses"]),
+                ENTRY_PROTOCOL
+            ),
+            Some(RouteTransform::Canonical {
+                upstream_protocol: "openai_responses"
+            })
+        );
+        assert!(!route_supports_entry(
+            &route_with_protocols(&["gemini_generate_content"]),
+            ENTRY_PROTOCOL
+        ));
+        assert_eq!(
+            RouteTransform::Canonical {
+                upstream_protocol: "openai_responses"
+            }
+            .upstream_protocol("anthropic_messages"),
+            "openai_responses"
+        );
+        assert_eq!(
+            RouteTransform::Passthrough.upstream_protocol("anthropic_messages"),
             "anthropic_messages"
-        ])));
+        );
+    }
+
+    #[test]
+    fn route_transform_selects_first_capable_upstream_protocol() {
+        use mf_proto::ir::{ChatRequest, Message, Role};
+        let request = ChatRequest {
+            model: "m".to_owned(),
+            messages: vec![Message::text(Role::User, "hi")],
+            stop: vec!["END".to_owned()],
+            ..ChatRequest::default()
+        };
+        let route = route_with_protocols(&["openai_responses", "anthropic_messages"]);
+        assert_eq!(
+            resolve_route_transform_for_request(&route, ENTRY_PROTOCOL, &request),
+            Some(RouteTransform::Canonical {
+                upstream_protocol: "anthropic_messages"
+            })
+        );
+        // 全部不满足能力时保留首个已实现协议作为回退（管线据此返回 unsupported_capability）。
+        let only_responses = route_with_protocols(&["openai_responses"]);
+        assert_eq!(
+            resolve_route_transform_for_request(&only_responses, ENTRY_PROTOCOL, &request),
+            Some(RouteTransform::Canonical {
+                upstream_protocol: "openai_responses"
+            })
+        );
+        // 入口在 protocols 中始终 passthrough。
+        let passthrough_route = route_with_protocols(&["anthropic_messages", ENTRY_PROTOCOL]);
+        assert_eq!(
+            resolve_route_transform_for_request(&passthrough_route, ENTRY_PROTOCOL, &request),
+            Some(RouteTransform::Passthrough)
+        );
+        // 无已实现上游协议时跳过。
+        let unimplemented = route_with_protocols(&["gemini_generate_content"]);
+        assert_eq!(
+            resolve_route_transform_for_request(&unimplemented, ENTRY_PROTOCOL, &request),
+            None
+        );
     }
 }

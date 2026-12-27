@@ -2,7 +2,8 @@
 
 use super::request::{content_text, estimated_usage, non_empty_usage};
 use mf_billing::{merge_stream_usage, MergeStrategy};
-use serde_json::{Map, Value};
+use mf_proto::ir::StreamEvent;
+use serde_json::{json, Map, Value};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SseEvent {
@@ -122,13 +123,84 @@ impl StreamAggregate {
         }
         merge_stream_usage(MergeStrategy::LastNonNull, &self.usage_docs)
     }
+
+    /// 摄入 `mf-proto` IR 流式事件（三协议统一统计）。
+    pub fn ingest_ir_event(&mut self, event: &StreamEvent) {
+        match event {
+            StreamEvent::MessageStart { .. } => {
+                self.ok = true;
+            }
+            StreamEvent::ContentDelta { text } => {
+                self.ok = true;
+                self.output_text.push_str(text);
+            }
+            StreamEvent::ThinkingDelta { thinking } => {
+                self.ok = true;
+                self.output_text.push_str(thinking);
+            }
+            StreamEvent::ToolCallDelta { .. } => {
+                self.ok = true;
+            }
+            StreamEvent::Usage(raw) => {
+                self.ok = true;
+                if !mf_proto::ir::raw_usage_is_empty(raw) {
+                    self.usage_docs.push(raw.clone());
+                }
+            }
+            StreamEvent::MessageStop { finish_reason } => {
+                self.ok = true;
+                if self.finish_reason.is_none() {
+                    self.finish_reason = finish_reason
+                        .as_ref()
+                        .map(mf_proto::ir::FinishReason::to_openai);
+                }
+            }
+            StreamEvent::Error(_) => {}
+        }
+    }
+}
+
+/// 按上游协议估算 usage（无上游 usage 时形状与协议模板匹配）。
+pub fn estimated_usage_for_protocol(
+    protocol: &str,
+    prompt_tokens: i64,
+    output_text: &str,
+) -> Value {
+    let completion_tokens = super::request::estimate_completion_tokens(output_text);
+    match protocol {
+        "openai_responses" => json!({
+            "input_tokens": prompt_tokens,
+            "output_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+            "estimated": true
+        }),
+        "anthropic_messages" => json!({
+            "input_tokens": prompt_tokens,
+            "output_tokens": completion_tokens,
+            "estimated": true
+        }),
+        _ => estimated_usage(prompt_tokens, output_text),
+    }
+}
+
+/// 按上游协议解析有效 usage（原始 usage 非空优先；否则按协议形状估算）。
+pub fn resolve_usage_for_protocol(
+    protocol: &str,
+    raw_usage: Value,
+    prompt_tokens: i64,
+    output_text: &str,
+) -> (Value, bool) {
+    if let Some(usage) = non_empty_usage(&raw_usage) {
+        (usage, false)
+    } else {
+        (
+            estimated_usage_for_protocol(protocol, prompt_tokens, output_text),
+            true,
+        )
+    }
 }
 
 /// 提取 OpenAI Chat 协议下的 usage（非流式/流式统一：raw_usage 原始、effective 有效）。
 pub fn resolve_usage(raw_usage: Value, prompt_tokens: i64, output_text: &str) -> (Value, bool) {
-    if let Some(usage) = non_empty_usage(&raw_usage) {
-        (usage, false)
-    } else {
-        (estimated_usage(prompt_tokens, output_text), true)
-    }
+    resolve_usage_for_protocol("openai_chat", raw_usage, prompt_tokens, output_text)
 }

@@ -3,7 +3,7 @@
 //! 入口链：`main.rs` 启动 → `app::build_app` 装配路由 → `api::routes::*` 处理器
 //! → `pipeline`（鉴权/限流/路由/转发/结算）与 `observability` 等业务模块。
 
-use crate::api::routes::{chat_completions, docs, health, metrics, models};
+use crate::api::routes::{chat_completions, docs, health, messages, metrics, models, responses};
 use crate::state::AppState;
 use axum::routing::{get, post};
 use axum::Router;
@@ -23,5 +23,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
             "/v1/chat/completions",
             post(chat_completions::chat_completions),
         )
+        .route("/v1/responses", post(responses::responses))
+        .route("/v1/messages", post(messages::messages))
         .with_state(state)
 }

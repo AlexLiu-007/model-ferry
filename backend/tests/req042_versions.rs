@@ -332,7 +332,7 @@ async fn req042_migration_fresh_upgrade_backfill_indexes_and_constraints() {
     };
     let sql_0034 = migration_0034_sql();
 
-    // 迁移目录版本连续 1..40（0035 为 REQ-046、0039 为 REQ-052、0040 为 REQ-055 顺延，未改旧文件）。
+    // 迁移目录版本连续 1..41（0035 为 REQ-046、0039 为 REQ-052、0040 为 REQ-055、0041 为 REQ-041 顺延，未改旧文件）。
     let mut versions: Vec<u32> = std::fs::read_dir(migrations_dir())
         .expect("read migrations")
         .filter_map(Result::ok)
@@ -345,7 +345,7 @@ async fn req042_migration_fresh_upgrade_backfill_indexes_and_constraints() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=40).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=41).collect::<Vec<u32>>());
 
     // ---------- 场景 A：1..33 既有数据 → 0034 回填 + 约束 + 幂等 ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "upgrade").await;

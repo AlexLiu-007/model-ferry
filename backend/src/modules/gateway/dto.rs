@@ -143,6 +143,7 @@ pub struct SnapshotAlias {
     pub thinking_enabled: bool,
     pub reasoning_efforts: Vec<String>,
     pub reasoning_effort: String,
+    pub entry_protocols: Vec<String>,
     pub input_modalities: Vec<String>,
     pub output_modalities: Vec<String>,
     pub supports_structured_output: bool,

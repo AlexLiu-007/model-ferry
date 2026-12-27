@@ -44,6 +44,13 @@ pub(crate) fn build_request_facts(body: &Value, model: &str, stream: bool) -> Va
         .get("messages")
         .and_then(Value::as_array)
         .map(|messages| messages.len())
+        .or_else(|| {
+            body.get("input").map(|input| match input {
+                Value::Array(items) => items.len(),
+                Value::String(text) if !text.is_empty() => 1,
+                _ => 0,
+            })
+        })
         .unwrap_or(0);
     let tool_count = body
         .get("tools")
@@ -64,6 +71,8 @@ pub(crate) fn build_request_facts(body: &Value, model: &str, stream: bool) -> Va
     for field in [
         "max_tokens",
         "max_completion_tokens",
+        "max_output_tokens",
+        "stop_sequences",
         "temperature",
         "top_p",
         "n",
@@ -72,6 +81,8 @@ pub(crate) fn build_request_facts(body: &Value, model: &str, stream: bool) -> Va
         "stop",
         "response_format",
         "reasoning_effort",
+        "reasoning",
+        "thinking",
     ] {
         if let Some(value) = body.get(field) {
             facts.insert(field.to_owned(), value.clone());
@@ -217,6 +228,8 @@ pub(crate) struct EventFields {
     pub(crate) config_revision: i64,
     pub(crate) fx_revision: i64,
     pub(crate) snapshot_hash: String,
+    pub(crate) entry_protocol: String,
+    pub(crate) protocol: String,
     pub(crate) model_version: String,
     pub(crate) version_id: Option<String>,
 }
@@ -246,7 +259,9 @@ impl EventFields {
             "upstream_request_id": self.upstream_request_id,
             "error_class": self.error_class,
             "http_status": self.http_status,
-            "upstream_error": self.upstream_error
+            "upstream_error": self.upstream_error,
+            "entry_protocol": self.entry_protocol,
+            "protocol": self.protocol
         });
         json!({
             "schema_version": 1,
@@ -297,8 +312,8 @@ impl EventFields {
             "config_revision": self.config_revision,
             "fx_revision": self.fx_revision,
             "snapshot_hash": self.snapshot_hash,
-            "entry_protocol": "openai_chat",
-            "protocol": "openai_chat",
+            "entry_protocol": self.entry_protocol,
+            "protocol": self.protocol,
             "model_version": self.model_version,
             "version_id": self.version_id
         })

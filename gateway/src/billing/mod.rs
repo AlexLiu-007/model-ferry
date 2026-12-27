@@ -41,6 +41,7 @@ pub fn compute_reserve_micro(
     alias: &CompiledAlias,
     snapshot: &CompiledSnapshot,
     group_bp: i32,
+    upstream_protocol: &str,
     prompt_tokens: i64,
     max_tokens: i64,
     meta: &Meta,
@@ -65,14 +66,14 @@ pub fn compute_reserve_micro(
     };
     let charge = price(&PriceInput {
         doc: &doc,
-        book: &alias.book,
+        book: alias.book_for_protocol(upstream_protocol),
         fx: &snapshot.fx,
         group_bp,
         requested_at,
         holidays: &snapshot.holidays,
     })
     .map_err(|err| {
-        tracing::error!(error = %err, alias = %alias.name, "reserve pricing failed");
+        tracing::error!(error = %err, alias = %alias.name, protocol = upstream_protocol, "reserve pricing failed");
         ApiError::internal("Failed to price the request.")
     })?;
     Ok(charge.charge_cny_micro.max(0))
@@ -83,6 +84,7 @@ pub fn compute_charge(
     alias: &CompiledAlias,
     snapshot: &CompiledSnapshot,
     group_bp: i32,
+    upstream_protocol: &str,
     usage: Value,
     request_facts: Value,
     response_facts: Value,
@@ -97,7 +99,7 @@ pub fn compute_charge(
     };
     price(&PriceInput {
         doc: &doc,
-        book: &alias.book,
+        book: alias.book_for_protocol(upstream_protocol),
         fx: &snapshot.fx,
         group_bp,
         requested_at,

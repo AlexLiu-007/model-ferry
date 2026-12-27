@@ -1,6 +1,6 @@
 //! REQ-051 后端集成测试：迁移 0038（openai_chat / openai_responses 补齐
 //! cache_write_m / cache_write_h 并扣减 text_input 的 cache_write_tokens）。
-//! 覆盖 fresh 1..40、upgrade 1..37→38→40、0038/0040 原文重跑×2 幂等、DB 模板与
+//! 覆盖 fresh 1..41、upgrade 1..37→38→40、0038/0040 原文重跑×2 幂等、DB 模板与
 //! `builtin_templates()` 一致、alias 覆盖行保留。
 //! 需要 PostgreSQL：设置 `MF_TEST_DATABASE_URL` 指向可建库的维护库；未设置时跳过。
 
@@ -181,12 +181,12 @@ async fn migration_0038_fresh_1_to_38_matches_builtin_and_idempotent() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=40).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=41).collect::<Vec<u32>>());
     let latest_version: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 40);
+    assert_eq!(latest_version, 41);
 
     let db = db_protocol_map(&pool).await;
     assert_eq!(db, builtin_map());

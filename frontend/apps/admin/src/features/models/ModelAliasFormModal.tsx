@@ -15,6 +15,7 @@ import {
 import { useEffect } from 'react';
 import { listProviders } from '../../api/providers';
 import type {
+  EntryProtocol,
   ModelAliasStatus,
   ModelAliasSummary,
   ModelModality,
@@ -22,11 +23,13 @@ import type {
 } from '../../api/models';
 import {
   DEFAULT_CAPABILITIES,
+  ENTRY_PROTOCOL_OPTIONS,
   MAX_TOKEN_LIMIT,
   MODALITY_OPTIONS,
   MODEL_ALIAS_NAME_PATTERN,
   REASONING_EFFORT_OPTIONS,
   STATUS_OPTIONS,
+  normalizeEntryProtocols,
   normalizeReasoningEfforts
 } from './constants';
 
@@ -43,6 +46,7 @@ export interface ModelAliasFormValues {
   max_output_tokens: number | null;
   thinking_enabled: boolean;
   reasoning_efforts: ReasoningEffort[];
+  entry_protocols: EntryProtocol[];
 }
 
 interface ModelAliasFormModalProps {
@@ -99,6 +103,9 @@ export function ModelAliasFormModal({
         record?.thinking_enabled ?? DEFAULT_CAPABILITIES.thinking_enabled,
       reasoning_efforts: normalizeReasoningEfforts(
         record?.reasoning_efforts ?? DEFAULT_CAPABILITIES.reasoning_efforts
+      ),
+      entry_protocols: normalizeEntryProtocols(
+        record?.entry_protocols ?? DEFAULT_CAPABILITIES.entry_protocols
       )
     });
   }, [form, open, record]);
@@ -143,6 +150,9 @@ export function ModelAliasFormModal({
             record?.thinking_enabled ?? DEFAULT_CAPABILITIES.thinking_enabled,
           reasoning_efforts: normalizeReasoningEfforts(
             record?.reasoning_efforts ?? DEFAULT_CAPABILITIES.reasoning_efforts
+          ),
+          entry_protocols: normalizeEntryProtocols(
+            record?.entry_protocols ?? DEFAULT_CAPABILITIES.entry_protocols
           )
         }}
         onFinish={(values) => {
@@ -160,6 +170,9 @@ export function ModelAliasFormModal({
             thinking_enabled: values.thinking_enabled ?? true,
             reasoning_efforts: normalizeReasoningEfforts(
               values.reasoning_efforts ?? DEFAULT_CAPABILITIES.reasoning_efforts
+            ),
+            entry_protocols: normalizeEntryProtocols(
+              values.entry_protocols ?? DEFAULT_CAPABILITIES.entry_protocols
             )
           });
         }}
@@ -223,6 +236,27 @@ export function ModelAliasFormModal({
         </Form.Item>
         <Form.Item label="状态" name="status" rules={[{ required: true }]}>
           <Select options={STATUS_OPTIONS} aria-label="模型别名状态" />
+        </Form.Item>
+        <Form.Item
+          label="对外协议"
+          name="entry_protocols"
+          extra="可多选，至少选择一种；默认三种全开。未启用的入口协议请求将返回 403 protocol_not_enabled"
+          rules={[
+            {
+              validator: (_, value: EntryProtocol[] | undefined) =>
+                (value ?? []).length > 0
+                  ? Promise.resolve()
+                  : Promise.reject(new Error('请至少选择一种对外协议'))
+            }
+          ]}
+        >
+          <Select
+            mode="multiple"
+            allowClear
+            options={ENTRY_PROTOCOL_OPTIONS}
+            aria-label="对外协议"
+            placeholder="选择对外协议"
+          />
         </Form.Item>
         <Divider orientation="left" plain>
           模型能力

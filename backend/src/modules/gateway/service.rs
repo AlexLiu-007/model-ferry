@@ -338,6 +338,7 @@ impl GatewayService {
                 thinking_enabled: alias.thinking_enabled,
                 reasoning_efforts: alias.reasoning_efforts,
                 reasoning_effort: legacy_effort,
+                entry_protocols: alias.entry_protocols,
                 input_modalities: alias.input_modalities,
                 output_modalities: alias.output_modalities,
                 supports_structured_output: alias.supports_structured_output,
