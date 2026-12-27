@@ -1,6 +1,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::Value;
 use sqlx::{FromRow, PgPool};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 #[derive(Debug, FromRow)]
@@ -33,6 +34,8 @@ pub struct RouteRow {
     pub channel_id: Uuid,
     pub upstream_model: String,
     pub protocols: Vec<String>,
+    #[sqlx(json)]
+    pub normalize_targets: BTreeMap<String, String>,
     pub priority: i32,
     pub weight: i32,
 }
@@ -209,7 +212,8 @@ pub async fn list_routes_for_versions(
         return Ok(Vec::new());
     }
     sqlx::query_as::<_, RouteRow>(
-        "SELECT id, version_id, channel_id, upstream_model, protocols, priority, weight \
+        "SELECT id, version_id, channel_id, upstream_model, protocols, normalize_targets, \
+                priority, weight \
          FROM route_targets \
          WHERE version_id = ANY($1) \
          ORDER BY version_id ASC, priority ASC, created_at ASC, id ASC",

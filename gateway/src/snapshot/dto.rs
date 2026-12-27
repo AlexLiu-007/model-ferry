@@ -175,6 +175,8 @@ pub struct SnapshotRouteTarget {
     #[serde(default)]
     pub protocols: Vec<String>,
     #[serde(default)]
+    pub normalize_targets: BTreeMap<String, String>,
+    #[serde(default)]
     pub priority: Option<i32>,
     #[serde(default)]
     pub weight: Option<i32>,

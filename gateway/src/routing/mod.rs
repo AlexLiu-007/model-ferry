@@ -41,8 +41,22 @@ fn implemented_protocol(protocol: &str) -> Option<&'static str> {
         .find(|implemented| *implemented == protocol)
 }
 
-/// 按「入口协议 ∈ route.protocols → passthrough；否则选首个已实现上游协议翻译」推导变换方式；
-/// 无可用上游协议时返回 `None`（该路由会被跳过）。
+/// 入口不在 `protocols` 时优先取 `normalize_targets[entry_protocol]` 配置的目标上游协议
+/// （须在 `protocols` 中且已实现）；否则按 `route.protocols` 顺序选首个已实现上游协议。
+fn configured_normalize_target(
+    route: &RouteTarget,
+    protocols: &[String],
+    entry_protocol: &str,
+) -> Option<&'static str> {
+    route
+        .normalize_targets
+        .get(entry_protocol)
+        .filter(|target| protocols.iter().any(|protocol| protocol == *target))
+        .and_then(|target| implemented_protocol(target))
+}
+
+/// 按「入口协议 ∈ route.protocols → passthrough；否则优先归一化配置目标，再选首个已实现上游协议」
+/// 推导变换方式；无可用上游协议时返回 `None`（该路由会被跳过）。
 pub fn resolve_route_transform(
     route: &RouteTarget,
     entry_protocol: &str,
@@ -51,16 +65,22 @@ pub fn resolve_route_transform(
     if protocols.iter().any(|protocol| protocol == entry_protocol) {
         return Some(RouteTransform::Passthrough);
     }
+    if let Some(upstream_protocol) = configured_normalize_target(route, &protocols, entry_protocol)
+    {
+        return Some(RouteTransform::Canonical { upstream_protocol });
+    }
     protocols
         .iter()
         .find_map(|protocol| implemented_protocol(protocol))
         .map(|upstream_protocol| RouteTransform::Canonical { upstream_protocol })
 }
 
-/// 能力感知协议选择（ADR-008 §2.1）：入口在 `protocols` 中走 passthrough；否则按
-/// `route.protocols` 顺序遍历已实现上游协议，选首个通过 `check_request` 的协议做 canonical 翻译。
-/// 全部已实现协议都不满足能力时仍返回首个已实现协议作为回退（由管线记录 `unsupported_capability`
-/// 并以 400 返回）；路由不含任何已实现协议时返回 `None`（跳过该路由）。
+/// 能力感知协议选择（ADR-008 §2.1 / REQ-059）：入口在 `protocols` 中走 passthrough；否则
+/// 若 `normalize_targets[entry_protocol]` 配置的目标协议在 `protocols` 中、已实现且通过
+/// `check_request` 则优先选它；再按 `route.protocols` 顺序遍历已实现上游协议，选首个通过
+/// `check_request` 的协议做 canonical 翻译。全部已实现协议都不满足能力时仍返回首个已实现协议
+/// 作为回退（由管线记录 `unsupported_capability` 并以 400 返回）；路由不含任何已实现协议时
+/// 返回 `None`（跳过该路由）。
 pub fn resolve_route_transform_for_request(
     route: &RouteTarget,
     entry_protocol: &str,
@@ -69,6 +89,13 @@ pub fn resolve_route_transform_for_request(
     let protocols = route.effective_protocols();
     if protocols.iter().any(|protocol| protocol == entry_protocol) {
         return Some(RouteTransform::Passthrough);
+    }
+    if let Some(upstream_protocol) = configured_normalize_target(route, &protocols, entry_protocol)
+    {
+        if mf_proto::capabilities::check_request(request, entry_protocol, upstream_protocol).is_ok()
+        {
+            return Some(RouteTransform::Canonical { upstream_protocol });
+        }
     }
     let mut fallback: Option<&'static str> = None;
     for protocol in &protocols {
@@ -348,9 +375,21 @@ mod tests {
             channel_id: "ch".to_owned(),
             upstream_model: "up".to_owned(),
             protocols: protocols.iter().map(|value| (*value).to_owned()).collect(),
+            normalize_targets: BTreeMap::new(),
             priority: 10,
             weight: 1,
         }
+    }
+
+    fn with_normalize_targets(
+        mut route: RouteTarget,
+        entry_protocol: &str,
+        target_protocol: &str,
+    ) -> RouteTarget {
+        route
+            .normalize_targets
+            .insert(entry_protocol.to_owned(), target_protocol.to_owned());
+        route
     }
 
     #[test]
@@ -469,6 +508,89 @@ mod tests {
         assert_eq!(
             resolve_route_transform_for_request(&unimplemented, ENTRY_PROTOCOL, &request),
             None
+        );
+    }
+
+    #[test]
+    fn route_transform_honors_configured_normalize_target() {
+        use mf_proto::ir::{ChatRequest, Message, Role};
+        let request = ChatRequest {
+            model: "m".to_owned(),
+            messages: vec![Message::text(Role::User, "hi")],
+            ..ChatRequest::default()
+        };
+        let protocols = ["openai_chat", "openai_responses"];
+        // 配置目标在 protocols 中且能力满足 → 优先选 openai_responses（非首个 openai_chat）。
+        let configured = with_normalize_targets(
+            route_with_protocols(&protocols),
+            "anthropic_messages",
+            "openai_responses",
+        );
+        assert_eq!(
+            resolve_route_transform(&configured, "anthropic_messages"),
+            Some(RouteTransform::Canonical {
+                upstream_protocol: "openai_responses"
+            })
+        );
+        assert_eq!(
+            resolve_route_transform_for_request(&configured, "anthropic_messages", &request),
+            Some(RouteTransform::Canonical {
+                upstream_protocol: "openai_responses"
+            })
+        );
+        // 未配置 → 回退首个已实现协议。
+        assert_eq!(
+            resolve_route_transform_for_request(
+                &route_with_protocols(&protocols),
+                "anthropic_messages",
+                &request
+            ),
+            Some(RouteTransform::Canonical {
+                upstream_protocol: "openai_chat"
+            })
+        );
+        // 配置目标不在 protocols 中 → 回退首个可用协议。
+        let target_not_declared = with_normalize_targets(
+            route_with_protocols(&protocols),
+            "anthropic_messages",
+            "anthropic_messages",
+        );
+        assert_eq!(
+            resolve_route_transform_for_request(
+                &target_not_declared,
+                "anthropic_messages",
+                &request
+            ),
+            Some(RouteTransform::Canonical {
+                upstream_protocol: "openai_chat"
+            })
+        );
+        // 配置目标能力不满足（stop × openai_responses）→ 回退可用协议 openai_chat。
+        let stop_request = ChatRequest {
+            model: "m".to_owned(),
+            messages: vec![Message::text(Role::User, "hi")],
+            stop: vec!["END".to_owned()],
+            ..ChatRequest::default()
+        };
+        assert_eq!(
+            resolve_route_transform_for_request(&configured, "anthropic_messages", &stop_request),
+            Some(RouteTransform::Canonical {
+                upstream_protocol: "openai_chat"
+            })
+        );
+        // 透传入口即使配置了 normalize_targets 仍走 passthrough。
+        let passthrough = with_normalize_targets(
+            route_with_protocols(&protocols),
+            "openai_chat",
+            "openai_responses",
+        );
+        assert_eq!(
+            resolve_route_transform(&passthrough, "openai_chat"),
+            Some(RouteTransform::Passthrough)
+        );
+        assert_eq!(
+            resolve_route_transform_for_request(&passthrough, "openai_chat", &request),
+            Some(RouteTransform::Passthrough)
         );
     }
 }

@@ -18,6 +18,7 @@ pub struct RouteTarget {
     pub channel_id: String,
     pub upstream_model: String,
     pub protocols: Vec<String>,
+    pub normalize_targets: BTreeMap<String, String>,
     pub priority: i32,
     pub weight: i32,
 }
@@ -334,6 +335,7 @@ fn compile_alias(alias: &SnapshotAlias) -> Result<CompiledAlias, String> {
             channel_id: route.channel_id.clone(),
             upstream_model: route.upstream_model.clone(),
             protocols: route.protocols.clone(),
+            normalize_targets: route.normalize_targets.clone(),
             priority: route.priority.unwrap_or_else(default_priority),
             weight: route.weight.unwrap_or_else(default_weight),
         })

@@ -372,7 +372,7 @@ async fn req045_migration_fresh_upgrade_checks_comments_and_idempotence() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=43).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=44).collect::<Vec<u32>>());
 
     // ---------- 场景 A：全新库 1..34 + 默认值/CHECK 拒绝矩阵/注释/幂等 ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "fresh").await;
@@ -1343,6 +1343,7 @@ async fn req045_route_targets_global_list_and_portal_visibility() {
         "channel_base_url",
         "upstream_model",
         "protocols",
+        "normalize_targets",
         "priority",
         "weight",
         "created_at",

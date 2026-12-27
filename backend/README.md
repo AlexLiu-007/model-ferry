@@ -474,3 +474,10 @@ cargo test --workspace
 REQ-045/REQ-042 后端测试：`cargo test -p mf-admin -p mf-billing`（设置隔离维护库 `MF_TEST_DATABASE_URL`；运行 `req042_versions`/`req045_capabilities` 等集成测试）。
 
 环境变量、迁移与本地启动说明见仓库根 `README.md`。
+
+## 路由目标归一化目标上游协议（REQ-059）
+
+- 迁移 `0044_route_target_normalize_targets.sql`（`0001~0043` 未改动，可幂等重跑）：`route_targets` 新增 `normalize_targets jsonb NOT NULL DEFAULT '{}'::jsonb`，CHECK 约束要求为 JSON object（`route_targets_normalize_targets_object_check`），中文 COMMENT 说明 `{入口协议: 目标上游协议}`；既有行自动获得 `{}`。
+- 路由目标 API（`modules/route_targets/{dto,repository,service,validation}.rs`）：`Create/UpdateRouteTargetRequest` 新增 `normalize_targets: Option<BTreeMap<String, String>>`（`deny_unknown_fields` 保持；反序列化拒绝重复 key/非字符串/非对象，非法请求 `400 invalid_request`）。校验规则：key ∈ `openai_chat/openai_responses/anthropic_messages`，value 非空且属于该路由 `protocols`（create 省略或显式 `null` 默认 `{}`；update 省略保持原值，显式 `{}` 清空；PATCH 收窄 `protocols` 导致既有映射失效时需同时提交合法 `normalize_targets`，否则 `400`）。响应/嵌套列表/全局列表/审计 detail 与 `changed_fields` 均含 `normalize_targets`；`model_versions` 复制路由时同步复制该列。
+- 网关快照（`modules/gateway/{dto,repository,service}.rs`）：`aliases[].routes[]` 新增 `normalize_targets`（JSON object，缺省 `{}`），SQL 查询与 `SnapshotAliasRoute` 同步返回；`snapshot_hash` 随之覆盖该字段。
+- 测试：`tests/req059_route_target_normalize_targets.rs`（隔离库，设置 `MF_TEST_DATABASE_URL` 时运行）覆盖目录版本 1..44、fresh 1..44 ×2 幂等、upgrade 1..43→44 + 0044 原文重跑×2 幂等、列类型/非空/默认 `{}`/object CHECK/中文 COMMENT、create/update/list/global/快照返回 `normalize_targets`、省略默认 `{}`、PATCH 省略保留原值、非法 key/value/空值/非字符串/重复 key/非对象/收窄失配 400、审计 detail 与 `changed_fields`；`tests/req042_versions.rs` 断言版本复制保留 `normalize_targets`；各既有迁移版本断言同步为 44，`req037_gateway_snapshot` 断言快照路由默认 `normalize_targets={}`。

@@ -2604,3 +2604,192 @@ async fn bugh076_stream_error_event_marks_error_and_refunds_without_output() {
     assert_eq!(ctx.bal().await, Some(ctx.balance - charge));
     ctx.finish().await;
 }
+
+#[tokio::test]
+async fn route_normalize_targets_selects_configured_upstream_protocol() {
+    let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
+        return;
+    };
+    let _ = &ctx.state;
+    let mut expected_balance = ctx.balance;
+
+    let assert_last_protocol = |channel: &str, expected: &str| {
+        let protocols = ctx.mock.protocols(channel);
+        assert_eq!(
+            protocols.last().map(String::as_str),
+            Some(expected),
+            "channel={channel} protocols={protocols:?}"
+        );
+    };
+
+    // 1) 配置 normalize_targets={"anthropic_messages":"openai_responses"} → 走 /responses 而非默认 chat。
+    let configured_snapshot = ctx.with_routes(json!([{
+        "route_target_id": "rt-0",
+        "version_id": "ver-1",
+        "channel_id": "ch-chat",
+        "upstream_model": "up-multi",
+        "protocols": [OPENAI_CHAT, OPENAI_RESPONSES],
+        "normalize_targets": {"anthropic_messages": OPENAI_RESPONSES},
+        "priority": 10,
+        "weight": 1
+    }]));
+    ctx.apply_snapshot(configured_snapshot.clone());
+    let trace = format!("trace-norm-config-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_entry(
+            ANTHROPIC_MESSAGES,
+            entry_body(ANTHROPIC_MESSAGES, false, json!({})),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.unwrap();
+    assert_entry_response_text(ANTHROPIC_MESSAGES, &body, "hello from responses");
+    assert_last_protocol("chat", OPENAI_RESPONSES);
+    let last_request = ctx
+        .mock
+        .requests("chat")
+        .last()
+        .cloned()
+        .expect("upstream request");
+    assert_eq!(last_request["model"], "up-multi");
+    assert!(
+        last_request.get("input").is_some() && last_request.get("messages").is_none(),
+        "responses upstream body expected: {last_request}"
+    );
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["outcome"], "success");
+    assert_eq!(event["entry_protocol"], ANTHROPIC_MESSAGES);
+    assert_eq!(event["protocol"], OPENAI_RESPONSES);
+    let charge = expected_charge(OPENAI_RESPONSES);
+    assert_eq!(event["charge"]["charge_cny_micro"], charge);
+    expected_balance -= charge;
+    assert_eq!(ctx.bal().await, Some(expected_balance));
+
+    // 2) 未配置 normalize_targets → 回退首个可用协议 openai_chat。
+    let default_snapshot = ctx.with_routes(json!([{
+        "route_target_id": "rt-0",
+        "version_id": "ver-1",
+        "channel_id": "ch-chat",
+        "upstream_model": "up-multi",
+        "protocols": [OPENAI_CHAT, OPENAI_RESPONSES],
+        "priority": 10,
+        "weight": 1
+    }]));
+    ctx.apply_snapshot(default_snapshot);
+    let trace = format!("trace-norm-default-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_entry(
+            ANTHROPIC_MESSAGES,
+            entry_body(ANTHROPIC_MESSAGES, false, json!({})),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.unwrap();
+    assert_entry_response_text(ANTHROPIC_MESSAGES, &body, "hello from chat");
+    assert_last_protocol("chat", OPENAI_CHAT);
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["entry_protocol"], ANTHROPIC_MESSAGES);
+    assert_eq!(event["protocol"], OPENAI_CHAT);
+    let charge = expected_charge(OPENAI_CHAT);
+    assert_eq!(event["charge"]["charge_cny_micro"], charge);
+    expected_balance -= charge;
+    assert_eq!(ctx.bal().await, Some(expected_balance));
+
+    // 3) 配置目标不在 protocols 中 → 回退首个可用协议 openai_chat。
+    let target_not_declared = ctx.with_routes(json!([{
+        "route_target_id": "rt-0",
+        "version_id": "ver-1",
+        "channel_id": "ch-chat",
+        "upstream_model": "up-multi",
+        "protocols": [OPENAI_CHAT, OPENAI_RESPONSES],
+        "normalize_targets": {"anthropic_messages": ANTHROPIC_MESSAGES},
+        "priority": 10,
+        "weight": 1
+    }]));
+    ctx.apply_snapshot(target_not_declared);
+    let trace = format!("trace-norm-invalid-target-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_entry(
+            ANTHROPIC_MESSAGES,
+            entry_body(ANTHROPIC_MESSAGES, false, json!({})),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.unwrap();
+    assert_entry_response_text(ANTHROPIC_MESSAGES, &body, "hello from chat");
+    assert_last_protocol("chat", OPENAI_CHAT);
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["protocol"], OPENAI_CHAT);
+    expected_balance -= expected_charge(OPENAI_CHAT);
+
+    // 4) 配置目标 openai_responses 能力不满足（stop × responses）→ 回退可用协议 openai_chat。
+    ctx.apply_snapshot(configured_snapshot.clone());
+    let trace = format!("trace-norm-capability-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_entry(
+            ANTHROPIC_MESSAGES,
+            entry_body(
+                ANTHROPIC_MESSAGES,
+                false,
+                json!({"stop_sequences": ["END"]}),
+            ),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.unwrap();
+    assert_entry_response_text(ANTHROPIC_MESSAGES, &body, "hello from chat");
+    assert_last_protocol("chat", OPENAI_CHAT);
+    let last_request = ctx
+        .mock
+        .requests("chat")
+        .last()
+        .cloned()
+        .expect("upstream request");
+    assert_eq!(last_request["stop"], json!("END"));
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["protocol"], OPENAI_CHAT);
+    expected_balance -= expected_charge(OPENAI_CHAT);
+
+    // 5) 入口协议在 protocols 中仍透传（即使配置了 normalize_targets），未知字段保留。
+    let passthrough_snapshot = ctx.with_routes(json!([{
+        "route_target_id": "rt-0",
+        "version_id": "ver-1",
+        "channel_id": "ch-chat",
+        "upstream_model": "up-multi",
+        "protocols": [OPENAI_CHAT, OPENAI_RESPONSES],
+        "normalize_targets": {"openai_chat": OPENAI_RESPONSES},
+        "priority": 10,
+        "weight": 1
+    }]));
+    ctx.apply_snapshot(passthrough_snapshot);
+    let trace = format!("trace-norm-passthrough-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_entry(
+            OPENAI_CHAT,
+            entry_body(OPENAI_CHAT, false, json!({"unknown_field": {"keep": true}})),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.unwrap();
+    assert_entry_response_text(OPENAI_CHAT, &body, "hello from chat");
+    assert_last_protocol("chat", OPENAI_CHAT);
+    let last_request = ctx
+        .mock
+        .requests("chat")
+        .last()
+        .cloned()
+        .expect("upstream request");
+    assert_eq!(last_request["unknown_field"]["keep"], true);
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["entry_protocol"], OPENAI_CHAT);
+    assert_eq!(event["protocol"], OPENAI_CHAT);
+    expected_balance -= expected_charge(OPENAI_CHAT);
+
+    assert_eq!(ctx.bal().await, Some(expected_balance));
+    ctx.finish().await;
+}

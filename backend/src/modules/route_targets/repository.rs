@@ -1,7 +1,9 @@
 use crate::modules::common::like_pattern;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
+use sqlx::types::Json;
 use sqlx::{FromRow, PgConnection};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 #[derive(Clone, Debug, FromRow, Serialize)]
@@ -18,6 +20,8 @@ pub struct RouteTargetSummary {
     pub priority: i32,
     pub weight: i32,
     pub protocols: Vec<String>,
+    #[sqlx(json)]
+    pub normalize_targets: BTreeMap<String, String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -35,6 +39,8 @@ pub struct RouteTargetGlobalItem {
     pub channel_base_url: String,
     pub upstream_model: String,
     pub protocols: Vec<String>,
+    #[sqlx(json)]
+    pub normalize_targets: BTreeMap<String, String>,
     pub priority: i32,
     pub weight: i32,
     pub created_at: DateTime<Utc>,
@@ -49,6 +55,7 @@ pub struct NewRouteTarget<'a> {
     pub priority: i32,
     pub weight: i32,
     pub protocols: &'a [String],
+    pub normalize_targets: &'a BTreeMap<String, String>,
 }
 
 pub struct RouteTargetUpdate<'a> {
@@ -57,11 +64,12 @@ pub struct RouteTargetUpdate<'a> {
     pub priority: Option<i32>,
     pub weight: Option<i32>,
     pub protocols: Option<&'a [String]>,
+    pub normalize_targets: Option<&'a BTreeMap<String, String>>,
 }
 
 const SUMMARY_COLUMNS: &str = "rt.id, rt.alias_id, rt.version_id, v.version, rt.channel_id, \
      c.name AS channel_name, COALESCE(p.code, '') AS provider_code, c.status AS channel_status, \
-     rt.upstream_model, rt.priority, rt.weight, rt.protocols, \
+     rt.upstream_model, rt.priority, rt.weight, rt.protocols, rt.normalize_targets, \
      rt.created_at, rt.updated_at";
 
 const SUMMARY_JOINS: &str = "FROM route_targets rt \
@@ -87,7 +95,7 @@ pub async fn channel_exists(connection: &mut PgConnection, id: Uuid) -> Result<b
 const GLOBAL_SELECT: &str = "SELECT rt.id, rt.alias_id, a.name AS alias_name, \
      rt.version_id, v.version, (v.status = 'active') AS is_active_version, \
      rt.channel_id, c.name AS channel_name, c.base_url AS channel_base_url, \
-     rt.upstream_model, rt.protocols, rt.priority, rt.weight, \
+     rt.upstream_model, rt.protocols, rt.normalize_targets, rt.priority, rt.weight, \
      rt.created_at, rt.updated_at \
      FROM route_targets rt \
      JOIN model_aliases a ON a.id = rt.alias_id \
@@ -223,8 +231,9 @@ pub async fn insert_route_target(
 ) -> Result<Uuid, sqlx::Error> {
     sqlx::query_scalar(
         "INSERT INTO route_targets \
-         (alias_id, version_id, channel_id, upstream_model, priority, weight, protocols) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+         (alias_id, version_id, channel_id, upstream_model, priority, weight, protocols, \
+          normalize_targets) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
     )
     .bind(target.alias_id)
     .bind(target.version_id)
@@ -233,6 +242,7 @@ pub async fn insert_route_target(
     .bind(target.priority)
     .bind(target.weight)
     .bind(target.protocols)
+    .bind(Json(target.normalize_targets))
     .fetch_one(connection)
     .await
 }
@@ -244,6 +254,7 @@ pub async fn update_route_target(
     update: &RouteTargetUpdate<'_>,
 ) -> Result<(), sqlx::Error> {
     let protocols = update.protocols.map(<[String]>::to_vec);
+    let normalize_targets = update.normalize_targets.cloned().map(Json);
     sqlx::query(
         "UPDATE route_targets SET \
             channel_id = COALESCE($3, channel_id), \
@@ -251,6 +262,7 @@ pub async fn update_route_target(
             priority = COALESCE($5, priority), \
             weight = COALESCE($6, weight), \
             protocols = COALESCE($7, protocols), \
+            normalize_targets = COALESCE($8, normalize_targets), \
             updated_at = now() \
          WHERE alias_id = $1 AND id = $2",
     )
@@ -261,6 +273,7 @@ pub async fn update_route_target(
     .bind(update.priority)
     .bind(update.weight)
     .bind(protocols)
+    .bind(normalize_targets)
     .execute(connection)
     .await?;
     Ok(())
