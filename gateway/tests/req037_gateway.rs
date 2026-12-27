@@ -16,8 +16,8 @@ use bytes::Bytes;
 use futures_util::StreamExt;
 use gateway::build_app;
 use gateway::config::GatewayConfig;
+use gateway::infra::redis::RedisHandle;
 use gateway::ledger::{self, LedgerContext};
-use gateway::redis_client::RedisHandle;
 use gateway::snapshot::SnapshotPayload;
 use gateway::state::AppState;
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
@@ -2710,4 +2710,146 @@ async fn long_request_with_intervening_short_request_settles_without_overcredit(
         0
     );
     ctx.finish().await;
+}
+
+#[tokio::test]
+async fn docs_openapi_and_root_redirect_work_without_snapshot() {
+    // 文档端点不鉴权、不访问快照：即使快照未加载也应 200
+    let mut config = GatewayConfig::for_tests("redis://127.0.0.1:1/0".to_owned(), TEST_KEY);
+    config.heartbeat_interval = Duration::from_secs(60);
+    let state = AppState::new(config).await.expect("state");
+    let gateway_url = spawn_router(build_app(state)).await;
+    let client = test_client();
+
+    let docs = client
+        .get(format!("{gateway_url}/docs"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(docs.status(), 200);
+    let content_type = docs
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("");
+    assert!(
+        content_type.contains("text/html"),
+        "content-type={content_type}"
+    );
+    let html = docs.text().await.unwrap();
+    assert!(html.contains("swagger-ui"));
+    assert!(html.contains("/openapi.json"));
+    assert!(html.contains("ModelFerry Gateway Docs"));
+    assert!(html.contains("SwaggerUIBundle"));
+
+    let openapi_response = client
+        .get(format!("{gateway_url}/openapi.json"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(openapi_response.status(), 200);
+    let doc: Value = openapi_response.json().await.unwrap();
+    assert_eq!(doc["openapi"], "3.1.0");
+    assert_eq!(doc["info"]["title"], "ModelFerry Gateway API");
+    assert!(doc["info"]["version"].as_str().is_some());
+    assert_eq!(doc["servers"][0]["url"], "/");
+    for path in [
+        "/v1/chat/completions",
+        "/v1/models",
+        "/healthz",
+        "/livez",
+        "/readyz",
+        "/metrics",
+    ] {
+        assert!(doc["paths"].get(path).is_some(), "missing path {path}");
+    }
+    assert_eq!(
+        doc["components"]["securitySchemes"]["bearerAuth"]["type"],
+        "http"
+    );
+    assert_eq!(
+        doc["components"]["securitySchemes"]["bearerAuth"]["scheme"],
+        "bearer"
+    );
+    let chat_op = &doc["paths"]["/v1/chat/completions"]["post"];
+    assert!(
+        chat_op["security"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.get("bearerAuth").is_some()),
+        "chat completions must declare bearerAuth"
+    );
+    let responses = &chat_op["responses"];
+    for code in ["200", "400", "401", "403", "429", "500", "502", "503"] {
+        assert!(responses.get(code).is_some(), "missing response {code}");
+    }
+    assert!(responses["200"]["content"]
+        .get("application/json")
+        .is_some());
+    assert!(responses["200"]["content"]
+        .get("text/event-stream")
+        .is_some());
+    let request_schema = &doc["components"]["schemas"]["ChatCompletionRequest"];
+    assert_eq!(request_schema["required"], json!(["model", "messages"]));
+    assert_eq!(
+        request_schema["properties"]["stream_options"]["properties"]["include_usage"]["type"],
+        "boolean"
+    );
+    assert_eq!(request_schema["additionalProperties"], true);
+    for schema in [
+        "ChatCompletionRequest",
+        "ChatCompletionResponse",
+        "ModelList",
+        "Model",
+        "ErrorResponse",
+        "HealthResponse",
+    ] {
+        assert!(
+            doc["components"]["schemas"].get(schema).is_some(),
+            "missing schema {schema}"
+        );
+    }
+    let models_op = &doc["paths"]["/v1/models"]["get"];
+    assert!(models_op["security"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry.get("bearerAuth").is_some()));
+    assert!(doc["paths"]["/readyz"]["get"]["responses"]
+        .get("503")
+        .is_some());
+
+    // `/` 302 重定向到 `/docs`（测试客户端不跟随重定向）
+    let redirect_client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let root = redirect_client
+        .get(format!("{gateway_url}/"))
+        .send()
+        .await
+        .unwrap();
+    assert!(root.status().is_redirection(), "status={}", root.status());
+    assert_eq!(
+        root.headers()
+            .get("location")
+            .and_then(|value| value.to_str().ok()),
+        Some("/docs")
+    );
+
+    // 文档端点不影响既有行为：无快照 readyz 仍 503、/healthz 200
+    let readyz = client
+        .get(format!("{gateway_url}/readyz"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(readyz.status(), 503);
+    let healthz = client
+        .get(format!("{gateway_url}/healthz"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(healthz.status(), 200);
 }

@@ -1,7 +1,9 @@
-//! 路由选择：alias 路由按 priority 升序、同 priority 权重随机；过滤渠道/密钥可用性。
+//! 路由与准入控制：alias 路由按 priority 升序、同 priority 权重随机；过滤渠道/密钥可用性；RPM/TPM 限流。
 
-use crate::crypto::decrypt_secret;
-use crate::error::ApiError;
+pub mod ratelimit;
+
+use crate::api::error::ApiError;
+use crate::infra::crypto::decrypt_secret;
 use crate::snapshot::{ChannelCfg, ChannelKeyCfg, CompiledAlias, CompiledSnapshot, RouteTarget};
 use chrono::{DateTime, FixedOffset};
 use rand::Rng;

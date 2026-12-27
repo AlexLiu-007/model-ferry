@@ -1,6 +1,6 @@
 //! 定价集成：用 `mf_billing::price` 计算预留额与结算 Charge（请求级 pin 快照）。
 
-use crate::error::ApiError;
+use crate::api::error::ApiError;
 use crate::snapshot::{CompiledAlias, CompiledSnapshot, TenantCfg};
 use chrono::{DateTime, FixedOffset};
 use mf_billing::{price, Charge, Meta, PriceError, PriceInput, UsageDoc};

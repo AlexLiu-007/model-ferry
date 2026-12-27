@@ -1,0 +1,24 @@
+//! 请求管线模块：对外入口 `chat_completions`、`models_response`、`estimate_tpm_tokens`。
+//!
+//! - `chat`：`/v1/chat/completions` 主流程（鉴权/限流/预留/路由转发/流式/结算/事件）。
+//! - `telemetry`：`AttemptRecord`/`EventFields`/perf 裁剪/事实与 token 统计。
+//! - `models`：`/v1/models` 响应与 TPM 估算辅助。
+
+mod chat;
+mod guards;
+mod models;
+mod stream;
+mod telemetry;
+
+pub use chat::chat_completions;
+pub use models::{estimate_tpm_tokens, models_response};
+
+use axum::http::HeaderValue;
+use axum::response::Response;
+
+/// 安全设置响应头（忽略非法头值）。
+pub(crate) fn set_header(response: &mut Response, name: &'static str, value: &str) {
+    if let Ok(parsed) = HeaderValue::from_str(value) {
+        response.headers_mut().insert(name, parsed);
+    }
+}

@@ -22,9 +22,9 @@
 //! 默认 `GATEWAY_HOT_KEY_TTL_SECONDS=300`（覆盖默认上游超时 120s + 余量）；
 //! 即使热键或 `mf-rsv` TTL 被缩短为 1s，结算/退款数值仍正确。
 
+use crate::api::error::ApiError;
 use crate::config::GatewayConfig;
-use crate::error::ApiError;
-use crate::redis_client::RedisHandle;
+use crate::infra::redis::RedisHandle;
 use axum::http::StatusCode;
 use chrono::Utc;
 use redis::Script;

@@ -2,6 +2,61 @@
 
 ModelFerry 数据面 MVP（REQ-037）：OpenAI 兼容入口 + 虚拟 Key 鉴权/限流 + 路由 fallback + usage/性能采集 + `mf-billing` 定价 + Redis 热账本 + 计费事件 + 快照热加载。
 
+## 目录结构与模块职责
+
+```text
+gateway/src/
+├── main.rs                      # 唯一二进制入口：日志/配置/AppState 初始化/启动/优雅停机
+├── lib.rs                       # crate 根：模块声明 + `pub use app::build_app`
+├── app.rs                       # 对外 HTTP 入口：`build_app(state)` 路由装配
+├── api/
+│   ├── mod.rs
+│   ├── error.rs                 # ApiError（OpenAI 兼容错误体 / 上游错误体透传）
+│   ├── openapi.rs               # OpenAPI 3.1.0 文档构建（serde_json 手写）
+│   └── routes/
+│       ├── mod.rs
+│       ├── health.rs            # GET /healthz /livez /readyz
+│       ├── metrics.rs           # GET /metrics（Prometheus 文本）
+│       ├── models.rs            # GET /v1/models
+│       ├── chat_completions.rs  # POST /v1/chat/completions
+│       └── docs.rs              # GET /docs /openapi.json /（302 → /docs）
+├── auth/mod.rs                  # 虚拟 Key 鉴权矩阵（status/审批/过期/租户/用户/白名单）
+├── billing/mod.rs               # mf_billing::price 集成（预留估算/结算 Charge/零 charge）
+├── config/mod.rs                # GatewayConfig（env 解析与默认值）
+├── infra/
+│   ├── mod.rs
+│   ├── crypto.rs                # 渠道密钥 AES-256-GCM `v1:` 解密
+│   └── redis.rs                 # Redis 连接管理（惰性连接/失败快速返回/pubsub）
+├── ledger/mod.rs                # Redis 热账本 Lua reserve/commit/refund + 代际 + PG 冷启动
+├── observability/
+│   ├── mod.rs
+│   ├── metrics.rs               # Prometheus 计数器/直方图/渲染
+│   └── event.rs                 # usage 事件 XADD `mf-usage:stream` 与 spool
+├── pipeline/
+│   ├── mod.rs                   # 公开 chat_completions/models_response/estimate_tpm_tokens + 共享工具
+│   ├── chat.rs                  # 非流式主流程：解析→鉴权→限流→预留→路由转发→定价→结算→事件
+│   ├── stream.rs                # 流式 SSE 任务：逐 chunk 透传/取消上游/usage/结算/事件
+│   ├── telemetry.rs             # AttemptRecord/EventFields/perf 裁剪/事实与 token 统计
+│   ├── guards.rs                # InFlightGuard / ReservationGuard（Drop 异步退款）
+│   └── models.rs                # /v1/models 响应、estimate_tpm_tokens
+├── routing/
+│   ├── mod.rs                   # 路由选择（priority/权重/渠道与密钥过滤/缓存解密/上游头）
+│   └── ratelimit.rs             # RPM/TPM Redis Lua 滑动窗口限流
+├── snapshot/
+│   ├── mod.rs                   # 模块重导出（保持 `gateway::snapshot::SnapshotPayload` 等路径）
+│   ├── dto.rs                   # SnapshotPayload 与 DTO（与 mf-admin 快照端点对齐）
+│   ├── compile.rs               # compile_snapshot：校验并编译价格表/路由/渠道/密钥/FX/节假日
+│   └── client.rs                # fetch_snapshot（条件请求/304）与 send_heartbeat
+├── state/mod.rs                 # AppState：快照 RwLock、HTTP client、Redis、PG、指标、密钥缓存
+└── upstream/
+    ├── mod.rs                   # 重导出
+    ├── request.rs               # 请求体重写、prompt 估算、非流式响应提取
+    ├── sse.rs                   # SseParser/StreamAggregate/resolve_usage
+    └── error.rs                 # 上游错误摘要截断（≤2KB）与脱敏
+```
+
+**入口链**：`main.rs`（读取 env → `AppState::new` → 拉取快照 → 启动后台刷新/心跳 → `build_app(state)` → `axum::serve` + 优雅停机）→ `app.rs::build_app`（装配 `/docs`、`/openapi.json`、`/`、健康/指标、`/v1/models`、`/v1/chat/completions`）→ `api/routes/*` 处理器（薄封装）→ `pipeline`（`chat.rs`/`stream.rs`/`models.rs`/`telemetry.rs`/`guards.rs`）→ `auth`/`routing`/`upstream`/`billing`/`ledger`/`observability`/`snapshot`。`lib.rs` 只做模块声明与 `pub use app::build_app`。
+
 ## 运行
 
 ```bash
@@ -39,6 +94,16 @@ cargo run -p gateway --bin mf-gateway
 | `GET` | `/healthz` / `/livez` | 进程存活（200） |
 | `GET` | `/readyz` | 已加载快照 → 200；无快照 → 503（fail-closed） |
 | `GET` | `/metrics` | Prometheus 文本（`mf_gateway_requests_total`/`errors_total`/`ttft_ms`/`duration_ms`/`upstream_ttft_ms`/`queue_ms`/`inflight`/`queue_depth`/`tokens_total`） |
+| `GET` | `/docs` | Swagger UI 页面（FastAPI 风格；`text/html; charset=utf-8`；不鉴权、不访问快照） |
+| `GET` | `/openapi.json` | OpenAPI 3.1.0 文档 JSON（不鉴权、不访问快照） |
+| `GET` | `/` | 302 重定向到 `/docs` |
+
+### API 文档（Swagger UI / OpenAPI）
+
+- `GET /docs`：200 `text/html; charset=utf-8`，通过 CDN 引入 `swagger-ui-dist@5` CSS/JS，`SwaggerUIBundle({ url: '/openapi.json', dom_id: '#swagger-ui', deepLinking: true, persistAuthorization: true, ... })`，页面标题 `ModelFerry Gateway Docs`，风格干净类似 FastAPI（隐藏默认 topbar、精简页脚）。
+- `GET /openapi.json`：OpenAPI `3.1.0` JSON；`info.title = "ModelFerry Gateway API"`、`info.version = CARGO_PKG_VERSION`、`servers: [{"url": "/"}]`、tags；paths 覆盖 `POST /v1/chat/completions`（Bearer；ChatCompletionRequest schema 含 `model`/`messages` 必填及 `stream`/`max_tokens`/`temperature`/`top_p`/`tools`/`tool_choice`/`stream_options.include_usage`，`additionalProperties: true`；200 同时声明 `application/json` 与 `text/event-stream`；400/401/403/429/500/502/503 引用 ErrorResponse）、`GET /v1/models`、`/healthz`、`/livez`、`/readyz`（200/503）、`/metrics`（`text/plain`）以及 `/docs`、`/openapi.json`；`components.securitySchemes.bearerAuth`（`type: http`, `scheme: bearer`）；包含 `ChatCompletionRequest`/`ChatCompletionResponse`/`ModelList`/`Model`/`ErrorResponse`/`HealthResponse` 等 schema 与 request/response 示例。
+- `GET /`：302 `Location: /docs`。
+- 文档端点不鉴权、不访问快照；无快照时 `/docs`、`/openapi.json` 仍返回 200（`/readyz` 仍 503、业务仍 fail-closed）。
 
 ### 鉴权与错误体
 
@@ -111,7 +176,7 @@ cargo test -p gateway
 
 - 每个用例创建独立数据库 `mf_gw_req037_<uuid>` 并执行迁移 1..N（测试结束 `DROP DATABASE ... WITH (FORCE)`），租户/Key 使用随机 UUID 隔离 Redis 键与事件。
 - `MF_TEST_DATABASE_URL` 未设置或 Redis 不可达时集成用例打印 `skip` 并跳过，不阻塞无环境门禁。
-- 覆盖：非流式/流式成功（usage 原始 JSON、TTFT、`include_usage` 注入、model 重写、渠道密钥解密头）、429/500 fallback（仅最终成功计费、attempts 记录）、4xx 不 fallback + 错误脱敏、全失败退款与 `GATEWAY_MAX_ATTEMPTS` 上限、客户端断开（无输出 refund / 部分输出估算 commit + 上游取消）、余额不足 429 不调上游、RPM/TPM 429 + `Retry-After`、账本 reserve/commit/refund 数值与 PG 冷启动/孤儿 TTL、strict Redis 不可用 503 / soft spool、快照 pub/sub 热更新 + 在途请求 pin + 非法快照保持旧值 + 心跳、事件 XADD 字段与 `/metrics` 解析、`/v1/models` 与 HTTP 鉴权矩阵、并发 `inflight_at_start`/TTFT/计数、无快照 fail-closed、长请求热键 TTL=1s 过期后 commit/refund 数值正确、rsv TTL=1s 过期后 commit/refund 数值正确、两条并发长请求热键过期后结算、长请求在途热键被短请求重建后结算、soft 模式非流式/流式余额=initial-A、非流式 commit 失败仍写事件（XADD 失败落 spool，spool 用例使用基于 `MF_TEST_REDIS_URL` 派生的隔离 db）。
+- 覆盖：非流式/流式成功（usage 原始 JSON、TTFT、`include_usage` 注入、model 重写、渠道密钥解密头）、429/500 fallback（仅最终成功计费、attempts 记录）、4xx 不 fallback + 错误脱敏、全失败退款与 `GATEWAY_MAX_ATTEMPTS` 上限、客户端断开（无输出 refund / 部分输出估算 commit + 上游取消）、余额不足 429 不调上游、RPM/TPM 429 + `Retry-After`、账本 reserve/commit/refund 数值与 PG 冷启动/孤儿 TTL、strict Redis 不可用 503 / soft spool、快照 pub/sub 热更新 + 在途请求 pin + 非法快照保持旧值 + 心跳、事件 XADD 字段与 `/metrics` 解析、`/v1/models` 与 HTTP 鉴权矩阵、并发 `inflight_at_start`/TTFT/计数、无快照 fail-closed、长请求热键 TTL=1s 过期后 commit/refund 数值正确、rsv TTL=1s 过期后 commit/refund 数值正确、两条并发长请求热键过期后结算、长请求在途热键被短请求重建后结算、soft 模式非流式/流式余额=initial-A、非流式 commit 失败仍写事件（XADD 失败落 spool，spool 用例使用基于 `MF_TEST_REDIS_URL` 派生的隔离 db）、`/docs` Swagger UI 页面、`/openapi.json`（openapi 3.1.0/paths/securitySchemes/schemas）、`/` 302 重定向（无快照也可用）。
 
 ## 范围与限制（REQ-037 MVP）
 
