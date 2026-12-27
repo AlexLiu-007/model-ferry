@@ -101,7 +101,12 @@ const defaultCapabilities = {
     'high',
     'xhigh',
     'max'
-  ] as ModelAliasSummary['reasoning_efforts']
+  ] as ModelAliasSummary['reasoning_efforts'],
+  entry_protocols: [
+    'openai_chat',
+    'openai_responses',
+    'anthropic_messages'
+  ] as ModelAliasSummary['entry_protocols']
 };
 
 const aliasListed: ModelAliasSummary = {
@@ -125,6 +130,7 @@ const aliasListed: ModelAliasSummary = {
   max_output_tokens: 8192,
   thinking_enabled: true,
   reasoning_efforts: ['low', 'high', 'max'],
+  entry_protocols: ['openai_chat', 'anthropic_messages'],
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -283,6 +289,14 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
   expect(within(listedRow).getByText('图片')).toBeInTheDocument();
   expect(within(listedRow).getByText('工具')).toBeInTheDocument();
   expect(within(listedRow).getByText('结构化输出')).toBeInTheDocument();
+  expect(within(listedRow).getByText('OpenAI Chat')).toBeInTheDocument();
+  expect(within(listedRow).getByText('Anthropic Messages')).toBeInTheDocument();
+  expect(
+    within(listedRow).queryByText('OpenAI Responses')
+  ).not.toBeInTheDocument();
+  expect(within(unlistedRow).getByText('OpenAI Chat')).toBeInTheDocument();
+  expect(within(unlistedRow).getByText('OpenAI Responses')).toBeInTheDocument();
+  expect(within(unlistedRow).getByText('Anthropic Messages')).toBeInTheDocument();
   expect(within(listedRow).getByText('思考：开')).toBeInTheDocument();
   expect(
     within(listedRow).getByText('档位：low · high · max')
@@ -387,6 +401,9 @@ it('模型能力表单回显、校验并提交默认与完整能力字段', asyn
   let dialog = within(await screen.findByRole('dialog'));
   expect(dialog.getByText('模型能力')).toBeInTheDocument();
   expect(dialog.getByText('图片')).toBeInTheDocument();
+  expect(dialog.getByTitle('OpenAI Chat')).toBeInTheDocument();
+  expect(dialog.getByTitle('Anthropic Messages')).toBeInTheDocument();
+  expect(dialog.queryByTitle('OpenAI Responses')).not.toBeInTheDocument();
   expect(dialog.getByLabelText('模型别名')).toBeDisabled();
   expect(dialog.getByText('创建后不可修改')).toBeInTheDocument();
   const modalElement = document.querySelector('.ant-modal') as HTMLElement;
@@ -446,6 +463,7 @@ it('模型能力表单回显、校验并提交默认与完整能力字段', asyn
   fireEvent.click(dialog.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
   await waitFor(() => expect(patchBodies).toHaveLength(1));
   expect(patchBodies[0]).toMatchObject({
+    entry_protocols: ['openai_chat', 'anthropic_messages'],
     input_modalities: ['text', 'image'],
     output_modalities: ['text'],
     supports_structured_output: true,
@@ -476,6 +494,9 @@ it('模型能力表单回显、校验并提交默认与完整能力字段', asyn
   expect(dialog.getByTitle('high')).toBeInTheDocument();
   expect(dialog.getByTitle('xhigh')).toBeInTheDocument();
   expect(dialog.getByTitle('max')).toBeInTheDocument();
+  expect(dialog.getByTitle('OpenAI Chat')).toBeInTheDocument();
+  expect(dialog.getByTitle('OpenAI Responses')).toBeInTheDocument();
+  expect(dialog.getByTitle('Anthropic Messages')).toBeInTheDocument();
   expect(dialog.getByLabelText('最大上下文 tokens')).toHaveValue('1000000');
   expect(dialog.getByLabelText('最大输出 tokens')).toHaveValue('128000');
   fireEvent.change(dialog.getByLabelText('模型别名'), {
@@ -496,7 +517,8 @@ it('模型能力表单回显、校验并提交默认与完整能力字段', asyn
     max_context_tokens: 1000000,
     max_output_tokens: 128000,
     thinking_enabled: true,
-    reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max']
+    reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    entry_protocols: ['openai_chat', 'openai_responses', 'anthropic_messages']
   });
 }, 60000);
 

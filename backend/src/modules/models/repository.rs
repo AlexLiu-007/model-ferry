@@ -27,6 +27,7 @@ pub struct ModelAliasSummary {
     pub max_output_tokens: Option<i32>,
     pub thinking_enabled: bool,
     pub reasoning_efforts: Vec<String>,
+    pub entry_protocols: Vec<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -47,6 +48,7 @@ pub struct PortalModelSummary {
     pub max_output_tokens: Option<i32>,
     pub thinking_enabled: bool,
     pub reasoning_efforts: Vec<String>,
+    pub entry_protocols: Vec<String>,
     pub protocols: Vec<String>,
 }
 
@@ -64,6 +66,7 @@ pub struct NewModelAlias<'a> {
     pub max_output_tokens: Option<i32>,
     pub thinking_enabled: bool,
     pub reasoning_efforts: &'a [String],
+    pub entry_protocols: &'a [String],
 }
 
 pub struct ModelAliasUpdate<'a> {
@@ -79,12 +82,14 @@ pub struct ModelAliasUpdate<'a> {
     pub max_output_tokens: Option<Option<i32>>,
     pub thinking_enabled: Option<bool>,
     pub reasoning_efforts: Option<&'a [String]>,
+    pub entry_protocols: Option<&'a [String]>,
 }
 
 const SUMMARY_COLUMNS: &str = "a.id, a.name, a.owned_by, a.provider_id, \
      COALESCE(p.name, '') AS provider_name, a.description, a.status, \
      a.input_modalities, a.output_modalities, a.supports_structured_output, a.supports_tools, \
      a.max_context_tokens, a.max_output_tokens, a.thinking_enabled, a.reasoning_efforts, \
+     a.entry_protocols, \
      v.id AS active_version_id, v.version AS active_version, \
      (SELECT count(*) FROM model_versions mv WHERE mv.alias_id = a.id) AS version_count, \
      COALESCE((SELECT count(*) FROM route_targets t WHERE t.version_id = v.id), 0) AS target_count, \
@@ -148,7 +153,7 @@ pub async fn list_active_portal_models(
                 a.provider_id, p.name AS provider_name, a.description, \
                 a.input_modalities, a.output_modalities, a.supports_structured_output, \
                 a.supports_tools, a.max_context_tokens, a.max_output_tokens, \
-                a.thinking_enabled, a.reasoning_efforts, \
+                a.thinking_enabled, a.reasoning_efforts, a.entry_protocols, \
                 ARRAY( \
                     SELECT DISTINCT protocol_entry.protocol \
                     FROM route_targets rt \
@@ -241,8 +246,9 @@ pub async fn insert_model_alias(
     sqlx::query_scalar(
         "INSERT INTO model_aliases (name, provider_id, owned_by, description, status, \
             input_modalities, output_modalities, supports_structured_output, supports_tools, \
-            max_context_tokens, max_output_tokens, thinking_enabled, reasoning_efforts) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id",
+            max_context_tokens, max_output_tokens, thinking_enabled, reasoning_efforts, \
+            entry_protocols) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id",
     )
     .bind(alias.name)
     .bind(alias.provider_id)
@@ -257,6 +263,7 @@ pub async fn insert_model_alias(
     .bind(alias.max_output_tokens)
     .bind(alias.thinking_enabled)
     .bind(alias.reasoning_efforts)
+    .bind(alias.entry_protocols)
     .fetch_one(&mut *connection)
     .await
 }
@@ -280,6 +287,7 @@ pub async fn update_model_alias(
             max_output_tokens = CASE WHEN $14 THEN $15 ELSE max_output_tokens END, \
             thinking_enabled = COALESCE($16, thinking_enabled), \
             reasoning_efforts = COALESCE($17, reasoning_efforts), \
+            entry_protocols = COALESCE($18, entry_protocols), \
             updated_at = now() \
          WHERE id = $1",
     )
@@ -300,6 +308,7 @@ pub async fn update_model_alias(
     .bind(update.max_output_tokens.flatten())
     .bind(update.thinking_enabled)
     .bind(update.reasoning_efforts)
+    .bind(update.entry_protocols)
     .execute(connection)
     .await?;
     Ok(())

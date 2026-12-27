@@ -6,6 +6,8 @@ pub const DEFAULT_MAX_OUTPUT_TOKENS: i32 = 128_000;
 pub const DEFAULT_THINKING_ENABLED: bool = true;
 pub const ALLOWED_REASONING_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 pub const ALLOWED_MODALITIES: [&str; 4] = ["text", "image", "audio", "video"];
+pub const ALLOWED_ENTRY_PROTOCOLS: [&str; 3] =
+    ["openai_chat", "openai_responses", "anthropic_messages"];
 
 /// 模型别名规范化与校验：trim → lowercase，必须匹配 `^[a-z0-9][a-z0-9._/-]{0,63}$`。
 pub fn normalize_name(name: &str) -> Option<String> {
@@ -58,6 +60,30 @@ pub fn normalize_modalities(values: &[String]) -> Option<Vec<String>> {
 
 pub fn token_limit_is_valid(value: i32) -> bool {
     (1..=MAX_TOKEN_LIMIT).contains(&value)
+}
+
+/// 对外入口协议集合默认值：三协议全开，保持固定顺序 openai_chat/openai_responses/anthropic_messages。
+pub fn default_entry_protocols() -> Vec<String> {
+    ALLOWED_ENTRY_PROTOCOLS
+        .iter()
+        .map(|value| (*value).to_owned())
+        .collect()
+}
+
+/// 对外入口协议多选校验：非空、白名单 openai_chat/openai_responses/anthropic_messages、
+/// 不允许重复且保持原有顺序；重复值由应用层拒绝（PostgreSQL CHECK 不校验数组元素唯一性）。
+pub fn normalize_entry_protocols(values: &[String]) -> Option<Vec<String>> {
+    if values.is_empty() {
+        return None;
+    }
+    let mut normalized: Vec<String> = Vec::with_capacity(values.len());
+    for value in values {
+        if !ALLOWED_ENTRY_PROTOCOLS.contains(&value.as_str()) || normalized.contains(value) {
+            return None;
+        }
+        normalized.push(value.clone());
+    }
+    Some(normalized)
 }
 
 /// 推理强度集合默认值：全选 5 档，保持固定顺序 low/medium/high/xhigh/max。
@@ -206,6 +232,47 @@ mod tests {
                 normalize_reasoning_efforts(&[effort.to_owned()]),
                 None,
                 "{effort}"
+            );
+        }
+    }
+
+    #[test]
+    fn model_entry_protocols_default_and_normalization() {
+        assert_eq!(
+            default_entry_protocols(),
+            vec![
+                "openai_chat".to_owned(),
+                "openai_responses".to_owned(),
+                "anthropic_messages".to_owned()
+            ]
+        );
+        assert_eq!(
+            normalize_entry_protocols(&["anthropic_messages".to_owned()]),
+            Some(vec!["anthropic_messages".to_owned()])
+        );
+        assert_eq!(
+            normalize_entry_protocols(&["openai_responses".to_owned(), "openai_chat".to_owned()]),
+            Some(vec![
+                "openai_responses".to_owned(),
+                "openai_chat".to_owned()
+            ])
+        );
+        assert_eq!(normalize_entry_protocols(&[]), None);
+        assert_eq!(
+            normalize_entry_protocols(&["openai_chat".to_owned(), "openai_chat".to_owned()]),
+            None
+        );
+        for protocol in [
+            "openai_realtime",
+            "gemini_generate_content",
+            "OPENAI_CHAT",
+            " openai_chat",
+            "",
+        ] {
+            assert_eq!(
+                normalize_entry_protocols(&[protocol.to_owned()]),
+                None,
+                "{protocol}"
             );
         }
     }

@@ -98,6 +98,7 @@ const alias: ModelAliasSummary = {
   max_output_tokens: null,
   thinking_enabled: true,
   reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+  entry_protocols: ['openai_chat', 'openai_responses', 'anthropic_messages'],
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };

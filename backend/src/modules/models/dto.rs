@@ -46,6 +46,8 @@ pub struct CreateModelAliasRequest {
     pub thinking_enabled: Option<bool>,
     #[serde(default)]
     pub reasoning_efforts: Option<Vec<String>>,
+    #[serde(default)]
+    pub entry_protocols: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -75,6 +77,8 @@ pub struct UpdateModelAliasRequest {
     pub thinking_enabled: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_some_string_vec")]
     pub reasoning_efforts: Option<Option<Vec<String>>>,
+    #[serde(default, deserialize_with = "deserialize_some_string_vec")]
+    pub entry_protocols: Option<Option<Vec<String>>>,
 }
 
 impl UpdateModelAliasRequest {
@@ -91,6 +95,7 @@ impl UpdateModelAliasRequest {
             || self.max_output_tokens.is_some()
             || self.thinking_enabled.is_some()
             || self.reasoning_efforts.is_some()
+            || self.entry_protocols.is_some()
     }
 }
 
@@ -166,5 +171,29 @@ mod tests {
             serde_json::from_str::<UpdateModelAliasRequest>(r#"{"reasoning_efforts":"low"}"#)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn update_model_request_distinguishes_missing_null_and_values_for_entry_protocols() {
+        let missing: UpdateModelAliasRequest =
+            serde_json::from_str(r#"{"description":"x"}"#).expect("missing field");
+        assert!(missing.entry_protocols.is_none());
+
+        let explicit_null: UpdateModelAliasRequest =
+            serde_json::from_str(r#"{"entry_protocols":null}"#).expect("explicit null");
+        assert_eq!(explicit_null.entry_protocols, Some(None));
+        assert!(explicit_null.has_fields());
+
+        let values: UpdateModelAliasRequest =
+            serde_json::from_str(r#"{"entry_protocols":["openai_chat"]}"#).expect("values");
+        assert_eq!(
+            values.entry_protocols,
+            Some(Some(vec!["openai_chat".to_owned()]))
+        );
+
+        assert!(serde_json::from_str::<UpdateModelAliasRequest>(
+            r#"{"entry_protocols":"openai_chat"}"#
+        )
+        .is_err());
     }
 }

@@ -6,6 +6,11 @@ export type ModelModality = 'text' | 'image' | 'audio' | 'video';
 
 export type ReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
+export type EntryProtocol =
+  | 'openai_chat'
+  | 'openai_responses'
+  | 'anthropic_messages';
+
 export interface ModelCapabilityFields {
   input_modalities: ModelModality[];
   output_modalities: ModelModality[];
@@ -15,6 +20,7 @@ export interface ModelCapabilityFields {
   max_output_tokens: number | null;
   thinking_enabled: boolean;
   reasoning_efforts: ReasoningEffort[];
+  entry_protocols: EntryProtocol[];
 }
 
 export interface ModelAliasSummary extends ModelCapabilityFields {

@@ -482,6 +482,10 @@ async fn req049_portal_models_provider_protocols_and_filter() {
     );
     assert!(alpha_item.get("reasoning_effort").is_none());
     assert_eq!(
+        alpha_item["entry_protocols"],
+        json!(["openai_chat", "openai_responses", "anthropic_messages"])
+    );
+    assert_eq!(
         alpha_item["protocols"],
         json!(["openai_chat", "openai_responses", "anthropic_messages"])
     );

@@ -149,6 +149,12 @@ impl ModelsService {
                 .ok_or(DomainError::InvalidRequest)?,
             None => validation::default_reasoning_efforts(),
         };
+        let entry_protocols = match request.entry_protocols.as_deref() {
+            Some(values) => {
+                validation::normalize_entry_protocols(values).ok_or(DomainError::InvalidRequest)?
+            }
+            None => validation::default_entry_protocols(),
+        };
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
         let owned_by = repository::provider_name(&mut transaction, request.provider_id)
             .await
@@ -176,6 +182,7 @@ impl ModelsService {
                 max_output_tokens: Some(max_output_tokens),
                 thinking_enabled,
                 reasoning_efforts: &reasoning_efforts,
+                entry_protocols: &entry_protocols,
             },
         )
         .await
@@ -221,6 +228,7 @@ impl ModelsService {
                 "max_output_tokens": created.max_output_tokens,
                 "thinking_enabled": created.thinking_enabled,
                 "reasoning_efforts": &created.reasoning_efforts,
+                "entry_protocols": &created.entry_protocols,
                 "active_version_id": created.active_version_id,
                 "active_version": &created.active_version,
                 "version_count": created.version_count,
@@ -288,6 +296,14 @@ impl ModelsService {
             ),
             None => None,
         };
+        let entry_protocols = match request.entry_protocols.as_ref() {
+            // 显式 null 即清空入口协议集合：按校验失败整体 400，不更新任何字段。
+            Some(None) => return Err(DomainError::InvalidRequest),
+            Some(Some(values)) => Some(
+                validation::normalize_entry_protocols(values).ok_or(DomainError::InvalidRequest)?,
+            ),
+            None => None,
+        };
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
         if !repository::lock_model_alias(&mut transaction, target_id)
             .await
@@ -315,7 +331,8 @@ impl ModelsService {
             || request.max_context_tokens.is_some()
             || request.max_output_tokens.is_some()
             || request.thinking_enabled.is_some()
-            || request.reasoning_efforts.is_some();
+            || request.reasoning_efforts.is_some()
+            || request.entry_protocols.is_some();
         if !has_other_changes {
             // 仅传入与现有名称大小写相同的 name：视为无变更，直接返回当前模型。
             return Ok(current);
@@ -356,6 +373,7 @@ impl ModelsService {
                 max_output_tokens: request.max_output_tokens,
                 thinking_enabled: request.thinking_enabled,
                 reasoning_efforts: reasoning_efforts.as_deref(),
+                entry_protocols: entry_protocols.as_deref(),
             },
         )
         .await
@@ -402,6 +420,9 @@ impl ModelsService {
         if request.reasoning_efforts.is_some() {
             changed_fields.push("reasoning_efforts");
         }
+        if request.entry_protocols.is_some() {
+            changed_fields.push("entry_protocols");
+        }
         let audit = AuditEntry {
             actor_type: "admin",
             actor_id: Some(actor_id),
@@ -422,6 +443,7 @@ impl ModelsService {
                 "max_output_tokens": updated.max_output_tokens,
                 "thinking_enabled": updated.thinking_enabled,
                 "reasoning_efforts": &updated.reasoning_efforts,
+                "entry_protocols": &updated.entry_protocols,
                 "active_version_id": updated.active_version_id,
                 "active_version": &updated.active_version,
                 "version_count": updated.version_count,

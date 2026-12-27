@@ -93,6 +93,7 @@ const alias = {
   max_output_tokens: null,
   thinking_enabled: true,
   reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+  entry_protocols: ['openai_chat', 'openai_responses', 'anthropic_messages'],
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -251,7 +252,8 @@ it('模型别名表单使用供应商下拉并提交 provider_id，编辑回显�
     max_context_tokens: 1000000,
     max_output_tokens: 128000,
     thinking_enabled: true,
-    reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max']
+    reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    entry_protocols: ['openai_chat', 'openai_responses', 'anthropic_messages']
   });
   expect(createBodies[0]).not.toHaveProperty('owned_by');
   await waitFor(() =>
@@ -284,7 +286,8 @@ it('模型别名表单使用供应商下拉并提交 provider_id，编辑回显�
     max_context_tokens: 1000000,
     max_output_tokens: 128000,
     thinking_enabled: true,
-    reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max']
+    reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    entry_protocols: ['openai_chat', 'openai_responses', 'anthropic_messages']
   });
   expect(patchBodies[0]).not.toHaveProperty('owned_by');
   expect(patchBodies[0]).not.toHaveProperty('name');

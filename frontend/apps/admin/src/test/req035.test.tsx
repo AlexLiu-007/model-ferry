@@ -125,6 +125,11 @@ const alias = {
     'xhigh',
     'max'
   ] as ReasoningEffort[],
+  entry_protocols: [
+    'openai_chat',
+    'openai_responses',
+    'anthropic_messages'
+  ] as ('openai_chat' | 'openai_responses' | 'anthropic_messages')[],
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };

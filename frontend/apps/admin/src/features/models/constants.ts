@@ -1,5 +1,6 @@
 import type { GroupStatus } from '../../api/groups';
 import type {
+  EntryProtocol,
   ModelAliasStatus,
   ModelModality,
   ReasoningEffort
@@ -66,6 +67,37 @@ export const normalizeReasoningEfforts = (
   return REASONING_EFFORT_ORDER.filter((effort) => selected.has(effort));
 };
 
+export const ENTRY_PROTOCOL_LABELS: Record<EntryProtocol, string> = {
+  openai_chat: 'OpenAI Chat',
+  openai_responses: 'OpenAI Responses',
+  anthropic_messages: 'Anthropic Messages'
+};
+
+export const ENTRY_PROTOCOL_OPTIONS: {
+  label: string;
+  value: EntryProtocol;
+}[] = (Object.keys(ENTRY_PROTOCOL_LABELS) as EntryProtocol[]).map(
+  (value) => ({
+    label: ENTRY_PROTOCOL_LABELS[value],
+    value
+  })
+);
+
+const ENTRY_PROTOCOL_ORDER: EntryProtocol[] = ENTRY_PROTOCOL_OPTIONS.map(
+  (option) => option.value
+);
+
+export const DEFAULT_ENTRY_PROTOCOLS: EntryProtocol[] = [
+  ...ENTRY_PROTOCOL_ORDER
+];
+
+export const normalizeEntryProtocols = (
+  protocols: readonly EntryProtocol[] | null | undefined
+): EntryProtocol[] => {
+  const selected = new Set(protocols ?? []);
+  return ENTRY_PROTOCOL_ORDER.filter((protocol) => selected.has(protocol));
+};
+
 export const DEFAULT_CAPABILITIES = {
   input_modalities: ['text'] as ModelModality[],
   output_modalities: ['text'] as ModelModality[],
@@ -74,7 +106,8 @@ export const DEFAULT_CAPABILITIES = {
   max_context_tokens: 1_000_000 as number | null,
   max_output_tokens: 128_000 as number | null,
   thinking_enabled: true,
-  reasoning_efforts: [...DEFAULT_REASONING_EFFORTS]
+  reasoning_efforts: [...DEFAULT_REASONING_EFFORTS],
+  entry_protocols: [...DEFAULT_ENTRY_PROTOCOLS]
 };
 
 export const formatTokenCount = (

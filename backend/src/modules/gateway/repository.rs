@@ -15,6 +15,7 @@ pub struct AliasRow {
     pub status: String,
     pub thinking_enabled: bool,
     pub reasoning_efforts: Vec<String>,
+    pub entry_protocols: Vec<String>,
     pub input_modalities: Vec<String>,
     pub output_modalities: Vec<String>,
     pub supports_structured_output: bool,
@@ -186,6 +187,7 @@ pub async fn list_snapshot_aliases(pool: &PgPool) -> Result<Vec<AliasRow>, sqlx:
                 COALESCE(p.code, '') AS provider_code, \
                 COALESCE(p.name, '') AS provider_name, \
                 a.description, a.status, a.thinking_enabled, a.reasoning_efforts, \
+                a.entry_protocols, \
                 a.input_modalities, a.output_modalities, \
                 a.supports_structured_output, a.supports_tools, \
                 a.max_context_tokens, a.max_output_tokens, \

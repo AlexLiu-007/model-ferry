@@ -56,6 +56,7 @@ const defaultCapabilities: Pick<
   | 'max_output_tokens'
   | 'thinking_enabled'
   | 'reasoning_efforts'
+  | 'entry_protocols'
 > = {
   input_modalities: ['text'],
   output_modalities: ['text'],
@@ -64,7 +65,8 @@ const defaultCapabilities: Pick<
   max_context_tokens: null,
   max_output_tokens: null,
   thinking_enabled: true,
-  reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max']
+  reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+  entry_protocols: ['openai_chat', 'openai_responses', 'anthropic_messages']
 };
 
 const aliasGpt: ModelAliasSummary = {
