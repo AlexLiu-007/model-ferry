@@ -6,7 +6,7 @@ use super::{
 use crate::error::{ProtoError, ProtocolError};
 use crate::ir::{
     non_empty_usage, raw_usage_or_empty, ChatRequest, ChatResponse, ContentBlock, FinishReason,
-    Role, StreamEvent, ToolChoice,
+    Role, StreamEvent, ToolChoice, ANTHROPIC_MESSAGES,
 };
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -43,6 +43,9 @@ pub fn build_request(
     upstream_model: &str,
     stream: bool,
 ) -> Result<Value, ProtoError> {
+    if let Some((key, _)) = request.extra.iter().next() {
+        return Err(ProtoError::unsupported_capability(key, ANTHROPIC_MESSAGES));
+    }
     let mut object = Map::new();
     object.insert("model".to_owned(), json!(upstream_model));
 

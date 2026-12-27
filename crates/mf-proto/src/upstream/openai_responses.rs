@@ -19,6 +19,9 @@ pub fn build_request(
     if !request.stop.is_empty() {
         return Err(ProtoError::unsupported_capability("stop", OPENAI_RESPONSES));
     }
+    if let Some((key, _)) = request.extra.iter().next() {
+        return Err(ProtoError::unsupported_capability(key, OPENAI_RESPONSES));
+    }
     let mut instructions_parts: Vec<String> = Vec::new();
     if let Some(system) = request
         .system

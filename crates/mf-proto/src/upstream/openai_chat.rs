@@ -9,11 +9,101 @@ use crate::ir::{
 };
 use serde_json::{json, Map, Value};
 
+/// 累积一条 Chat 消息的文本/图片/工具调用/推理内容，必要时输出为单条消息。
+#[derive(Default)]
+struct MessageAccumulator {
+    text: String,
+    parts: Vec<Value>,
+    has_image: bool,
+    tool_calls: Vec<Value>,
+    reasoning: String,
+}
+
+impl MessageAccumulator {
+    fn push_block(&mut self, block: &ContentBlock) {
+        match block {
+            ContentBlock::Text { text: part } => {
+                self.text.push_str(part);
+                self.parts.push(json!({"type": "text", "text": part}));
+            }
+            ContentBlock::Image { url, detail } => {
+                self.has_image = true;
+                let mut image_url = json!({"url": url});
+                if let Some(detail) = detail {
+                    image_url["detail"] = json!(detail);
+                }
+                self.parts
+                    .push(json!({"type": "image_url", "image_url": image_url}));
+            }
+            ContentBlock::ToolUse { id, name, input } => {
+                self.tool_calls.push(json!({
+                    "id": id,
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "arguments": arguments_to_string(input)
+                    }
+                }));
+            }
+            ContentBlock::Thinking { thinking, .. } => self.reasoning.push_str(thinking),
+            ContentBlock::ToolResult { .. } => {}
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.text.is_empty()
+            && !self.has_image
+            && self.tool_calls.is_empty()
+            && self.reasoning.is_empty()
+    }
+
+    fn flush(&mut self, messages: &mut Vec<Value>, role: Role) {
+        if self.is_empty() {
+            return;
+        }
+        let mut message_object = Map::new();
+        message_object.insert("role".to_owned(), json!(role.as_str()));
+        if self.has_image {
+            message_object.insert(
+                "content".to_owned(),
+                Value::Array(std::mem::take(&mut self.parts)),
+            );
+        } else if self.tool_calls.is_empty() || !self.text.is_empty() {
+            message_object.insert("content".to_owned(), json!(std::mem::take(&mut self.text)));
+        } else {
+            message_object.insert("content".to_owned(), Value::Null);
+        }
+        if !self.tool_calls.is_empty() {
+            message_object.insert(
+                "tool_calls".to_owned(),
+                Value::Array(std::mem::take(&mut self.tool_calls)),
+            );
+        }
+        if !self.reasoning.is_empty() {
+            message_object.insert(
+                "reasoning_content".to_owned(),
+                json!(std::mem::take(&mut self.reasoning)),
+            );
+        }
+        self.text.clear();
+        self.parts.clear();
+        self.has_image = false;
+        messages.push(Value::Object(message_object));
+    }
+}
+
 pub fn build_request(
     request: &ChatRequest,
     upstream_model: &str,
     stream: bool,
 ) -> Result<Value, ProtoError> {
+    if let Some((key, _)) = request
+        .extra
+        .iter()
+        .find(|(key, _)| !(stream && key.as_str() == "stream_options"))
+    {
+        return Err(ProtoError::unsupported_capability(key, OPENAI_CHAT));
+    }
     let mut object = Map::new();
     object.insert("model".to_owned(), json!(upstream_model));
 
@@ -52,55 +142,26 @@ pub fn build_request(
                 }
             }
             Role::User | Role::Assistant => {
-                let mut message_object = Map::new();
-                message_object.insert("role".to_owned(), json!(message.role.as_str()));
-                let mut text = String::new();
-                let mut parts: Vec<Value> = Vec::new();
-                let mut has_image = false;
-                let mut tool_calls: Vec<Value> = Vec::new();
-                let mut reasoning = String::new();
+                let role = message.role;
+                let mut accumulator = MessageAccumulator::default();
                 for block in &message.content {
-                    match block {
-                        ContentBlock::Text { text: part } => {
-                            text.push_str(part);
-                            parts.push(json!({"type": "text", "text": part}));
-                        }
-                        ContentBlock::Image { url, detail } => {
-                            has_image = true;
-                            let mut image_url = json!({"url": url});
-                            if let Some(detail) = detail {
-                                image_url["detail"] = json!(detail);
-                            }
-                            parts.push(json!({"type": "image_url", "image_url": image_url}));
-                        }
-                        ContentBlock::ToolUse { id, name, input } => {
-                            tool_calls.push(json!({
-                                "id": id,
-                                "type": "function",
-                                "function": {
-                                    "name": name,
-                                    "arguments": arguments_to_string(input)
-                                }
-                            }));
-                        }
-                        ContentBlock::Thinking { thinking, .. } => reasoning.push_str(thinking),
-                        ContentBlock::ToolResult { .. } => {}
+                    if let ContentBlock::ToolResult {
+                        tool_use_id,
+                        content,
+                        ..
+                    } = block
+                    {
+                        accumulator.flush(&mut messages, role);
+                        messages.push(json!({
+                            "role": "tool",
+                            "tool_call_id": tool_use_id,
+                            "content": content
+                        }));
+                    } else {
+                        accumulator.push_block(block);
                     }
                 }
-                if has_image {
-                    message_object.insert("content".to_owned(), Value::Array(parts));
-                } else if tool_calls.is_empty() || !text.is_empty() {
-                    message_object.insert("content".to_owned(), json!(text));
-                } else {
-                    message_object.insert("content".to_owned(), Value::Null);
-                }
-                if !tool_calls.is_empty() {
-                    message_object.insert("tool_calls".to_owned(), Value::Array(tool_calls));
-                }
-                if !reasoning.is_empty() {
-                    message_object.insert("reasoning_content".to_owned(), json!(reasoning));
-                }
-                messages.push(Value::Object(message_object));
+                accumulator.flush(&mut messages, role);
             }
         }
     }
@@ -158,6 +219,14 @@ pub fn build_request(
         }
     }
     object.insert("stream".to_owned(), json!(stream));
+    if stream {
+        let mut options = match request.extra.get("stream_options") {
+            Some(Value::Object(map)) => map.clone(),
+            _ => Map::new(),
+        };
+        options.insert("include_usage".to_owned(), json!(true));
+        object.insert("stream_options".to_owned(), Value::Object(options));
+    }
     Ok(Value::Object(object))
 }
 

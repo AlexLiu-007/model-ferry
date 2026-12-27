@@ -877,7 +877,7 @@ fn endpoint_suffixes_and_protocol_labels() {
 
 #[test]
 fn thinking_round_trips_between_protocols() {
-    // Anthropic budget 2048 -> medium effort -> Responses reasoning.effort medium / Chat reasoning_effort medium
+    // Anthropic budget 2048（≤4096）→ high 档（ADR-008 §2.2.2：medium 档等价 high）。
     let request = entry::parse_request(
         ANTHROPIC_MESSAGES,
         &json!({
@@ -889,14 +889,83 @@ fn thinking_round_trips_between_protocols() {
     )
     .unwrap();
     let chat = upstream::build_request(OPENAI_CHAT, &request, "up", false).unwrap();
-    assert_eq!(chat["reasoning_effort"], "medium");
+    assert_eq!(chat["reasoning_effort"], "high");
     let responses = upstream::build_request(OPENAI_RESPONSES, &request, "up", false).unwrap();
-    assert_eq!(responses["reasoning"]["effort"], "medium");
+    assert_eq!(responses["reasoning"]["effort"], "high");
     let anthropic = upstream::build_request(ANTHROPIC_MESSAGES, &request, "up", false).unwrap();
     assert_eq!(
         anthropic["thinking"],
         json!({"type": "enabled", "budget_tokens": 2048})
     );
+
+    // 预算档位：≤1024→low、≤4096→high、>4096→max。
+    for (budget, expected_effort) in [(512, "low"), (1024, "low"), (4096, "high"), (8192, "max")] {
+        let request = entry::parse_request(
+            ANTHROPIC_MESSAGES,
+            &json!({
+                "model": "m",
+                "max_tokens": 20000,
+                "messages": [{"role": "user", "content": "hi"}],
+                "thinking": {"type": "enabled", "budget_tokens": budget}
+            }),
+        )
+        .unwrap();
+        let chat = upstream::build_request(OPENAI_CHAT, &request, "up", false).unwrap();
+        assert_eq!(chat["reasoning_effort"], expected_effort, "budget {budget}");
+        let responses = upstream::build_request(OPENAI_RESPONSES, &request, "up", false).unwrap();
+        assert_eq!(
+            responses["reasoning"]["effort"], expected_effort,
+            "budget {budget}"
+        );
+        let anthropic = upstream::build_request(ANTHROPIC_MESSAGES, &request, "up", false).unwrap();
+        assert_eq!(
+            anthropic["thinking"],
+            json!({"type": "enabled", "budget_tokens": budget})
+        );
+    }
+
+    // effort 映射：medium/xhigh → high（预算 4096）。
+    for raw in ["medium", "high", "xhigh"] {
+        let request = entry::parse_request(
+            OPENAI_CHAT,
+            &json!({
+                "model": "m",
+                "messages": [{"role": "user", "content": "hi"}],
+                "reasoning_effort": raw
+            }),
+        )
+        .unwrap();
+        let anthropic = upstream::build_request(ANTHROPIC_MESSAGES, &request, "up", false).unwrap();
+        assert_eq!(
+            anthropic["thinking"],
+            json!({"type": "enabled", "budget_tokens": 4096}),
+            "effort {raw}"
+        );
+    }
+    for (raw, expected_effort, expected_budget) in [
+        ("minimal", "low", 1024),
+        ("low", "low", 1024),
+        ("max", "max", 16384),
+        ("ultra", "max", 16384),
+    ] {
+        let request = entry::parse_request(
+            OPENAI_CHAT,
+            &json!({
+                "model": "m",
+                "messages": [{"role": "user", "content": "hi"}],
+                "reasoning_effort": raw
+            }),
+        )
+        .unwrap();
+        let chat = upstream::build_request(OPENAI_CHAT, &request, "up", false).unwrap();
+        assert_eq!(chat["reasoning_effort"], expected_effort, "effort {raw}");
+        let anthropic = upstream::build_request(ANTHROPIC_MESSAGES, &request, "up", false).unwrap();
+        assert_eq!(
+            anthropic["thinking"],
+            json!({"type": "enabled", "budget_tokens": expected_budget}),
+            "effort {raw}"
+        );
+    }
 
     // disabled thinking 不下发思考参数。
     let disabled = entry::parse_request(
@@ -928,6 +997,327 @@ fn anthropic_max_tokens_defaults_and_preserves_explicit_value() {
     with_max.max_tokens = Some(128);
     let body = upstream::build_request(ANTHROPIC_MESSAGES, &with_max, "up", false).unwrap();
     assert_eq!(body["max_tokens"], 128);
+}
+
+#[test]
+fn three_by_three_request_matrix_from_entry_parse_to_upstream_build() {
+    for entry_protocol in PROTOCOLS {
+        let body = entry_request_fixture(entry_protocol);
+        let ir = entry::parse_request(entry_protocol, &body)
+            .unwrap_or_else(|err| panic!("{entry_protocol} parse failed: {err}"));
+        assert_eq!(ir.system.as_deref(), Some("You are helpful."));
+        assert_eq!(ir.max_tokens, Some(2048));
+        assert!(ir.stream);
+        assert!(ir
+            .messages
+            .iter()
+            .all(|message| !message.content.is_empty()));
+
+        for upstream_protocol in PROTOCOLS {
+            if upstream_protocol == OPENAI_RESPONSES && !ir.stop.is_empty() {
+                let err = upstream::build_request(upstream_protocol, &ir, "up-model", true)
+                    .expect_err("responses upstream must reject stop");
+                assert_eq!(
+                    err,
+                    ProtoError::UnsupportedCapability {
+                        field: "stop".to_owned(),
+                        protocol: OPENAI_RESPONSES.to_owned()
+                    },
+                    "{entry_protocol} -> {upstream_protocol}"
+                );
+                continue;
+            }
+            let built = upstream::build_request(upstream_protocol, &ir, "up-model", true)
+                .unwrap_or_else(|err| {
+                    panic!("{entry_protocol} -> {upstream_protocol} build failed: {err}")
+                });
+            assert_eq!(built["model"], "up-model");
+            assert_eq!(built["stream"], true);
+            match upstream_protocol {
+                OPENAI_CHAT => {
+                    assert_eq!(built["messages"][0]["role"], "system");
+                    assert_eq!(built["messages"][0]["content"], "You are helpful.");
+                    let messages = built["messages"].as_array().unwrap();
+                    assert!(messages.iter().any(|message| {
+                        message["role"] == "user" && message["content"] == "hello"
+                    }));
+                    let assistant = messages
+                        .iter()
+                        .find(|message| message["role"] == "assistant")
+                        .expect("assistant message");
+                    assert_eq!(assistant["tool_calls"][0]["id"], "call_1");
+                    assert_eq!(
+                        assistant["tool_calls"][0]["function"]["name"],
+                        "get_weather"
+                    );
+                    let tool = messages
+                        .iter()
+                        .find(|message| message["role"] == "tool")
+                        .unwrap_or_else(|| {
+                            panic!("{entry_protocol} -> chat: missing role=tool message")
+                        });
+                    assert_eq!(tool["tool_call_id"], "call_1");
+                    assert_eq!(tool["content"], "sunny");
+                    assert!(
+                        !messages.iter().any(|message| {
+                            message["role"] == "user" && message["content"] == ""
+                        }),
+                        "{entry_protocol} -> chat: empty user message"
+                    );
+                    assert_eq!(built["max_tokens"], 2048);
+                    assert_eq!(
+                        built["stream_options"]["include_usage"], true,
+                        "{entry_protocol} -> chat: stream_options"
+                    );
+                    if ir.stop.is_empty() {
+                        assert!(built.get("stop").is_none());
+                    } else {
+                        assert_eq!(built["stop"], "END");
+                    }
+                    assert_eq!(built["reasoning_effort"], "low");
+                    assert_eq!(built["tools"][0]["function"]["name"], "get_weather");
+                }
+                OPENAI_RESPONSES => {
+                    assert_eq!(built["instructions"], "You are helpful.");
+                    let input = built["input"].as_array().unwrap();
+                    assert!(input.iter().any(|item| {
+                        item["type"] == "message"
+                            && item["role"] == "user"
+                            && item["content"][0]["text"] == "hello"
+                    }));
+                    assert!(input.iter().any(|item| {
+                        item["type"] == "function_call"
+                            && item["call_id"] == "call_1"
+                            && item["name"] == "get_weather"
+                    }));
+                    assert!(input.iter().any(|item| {
+                        item["type"] == "function_call_output"
+                            && item["call_id"] == "call_1"
+                            && item["output"] == "sunny"
+                    }));
+                    assert_eq!(built["max_output_tokens"], 2048);
+                    assert_eq!(built["reasoning"]["effort"], "low");
+                    assert!(built.get("stop").is_none());
+                    assert_eq!(built["tools"][0]["name"], "get_weather");
+                }
+                _ => {
+                    assert_eq!(built["system"], "You are helpful.");
+                    assert_eq!(built["max_tokens"], 2048);
+                    if ir.stop.is_empty() {
+                        assert!(built.get("stop_sequences").is_none());
+                    } else {
+                        assert_eq!(built["stop_sequences"], json!(["END"]));
+                    }
+                    assert_eq!(
+                        built["thinking"],
+                        json!({"type": "enabled", "budget_tokens": 1024})
+                    );
+                    let messages = built["messages"].as_array().unwrap();
+                    let roles: Vec<&str> = messages
+                        .iter()
+                        .map(|message| message["role"].as_str().unwrap())
+                        .collect();
+                    assert_eq!(roles, vec!["user", "assistant", "user"]);
+                    assert_eq!(messages[0]["content"][0]["text"], "hello");
+                    assert_eq!(messages[1]["content"][0]["type"], "tool_use");
+                    assert_eq!(messages[1]["content"][0]["id"], "call_1");
+                    assert_eq!(messages[2]["content"][0]["type"], "tool_result");
+                    assert_eq!(messages[2]["content"][0]["tool_use_id"], "call_1");
+                    assert_eq!(messages[2]["content"][0]["content"], "sunny");
+                    assert!(
+                        messages.iter().all(|message| {
+                            message["content"]
+                                .as_array()
+                                .is_some_and(|blocks| !blocks.is_empty())
+                        }),
+                        "{entry_protocol} -> anthropic: empty message"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn anthropic_tool_result_splits_into_tool_messages_preserving_order() {
+    let body = json!({
+        "model": "m",
+        "max_tokens": 1024,
+        "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "before"}]},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "call_1", "name": "f", "input": {}}]},
+            {"role": "user", "content": [
+                {"type": "text", "text": "note"},
+                {"type": "tool_result", "tool_use_id": "call_1", "content": "result"},
+                {"type": "text", "text": "after"}
+            ]}
+        ]
+    });
+    let ir = entry::parse_request(ANTHROPIC_MESSAGES, &body).unwrap();
+    let roles: Vec<Role> = ir.messages.iter().map(|message| message.role).collect();
+    assert_eq!(
+        roles,
+        vec![
+            Role::User,
+            Role::Assistant,
+            Role::User,
+            Role::Tool,
+            Role::User
+        ]
+    );
+    assert_eq!(ir.messages[2].text_content(), "note");
+    assert_eq!(ir.messages[4].text_content(), "after");
+    assert!(matches!(
+        &ir.messages[3].content[0],
+        ContentBlock::ToolResult { tool_use_id, content, .. }
+            if tool_use_id == "call_1" && content == "result"
+    ));
+
+    // 纯 tool_result 的 user 消息不产生空 user 消息。
+    let only_tool = entry::parse_request(
+        ANTHROPIC_MESSAGES,
+        &json!({
+            "model": "m",
+            "messages": [{"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "call_1", "content": "ok"}
+            ]}]
+        }),
+    )
+    .unwrap();
+    assert_eq!(only_tool.messages.len(), 1);
+    assert_eq!(only_tool.messages[0].role, Role::Tool);
+
+    // Chat 上游即使收到混在 user 消息里的 ToolResult 也防御性拆出 role=tool。
+    let mixed = ChatRequest {
+        model: "m".to_owned(),
+        messages: vec![
+            Message::new(
+                Role::User,
+                vec![
+                    ContentBlock::text("note"),
+                    ContentBlock::tool_result("call_1", "result", false),
+                    ContentBlock::text("after"),
+                ],
+            ),
+            Message::new(
+                Role::User,
+                vec![ContentBlock::tool_result("call_2", "second", false)],
+            ),
+        ],
+        ..ChatRequest::default()
+    };
+    let chat = upstream::build_request(OPENAI_CHAT, &mixed, "up", false).unwrap();
+    let messages = chat["messages"].as_array().unwrap();
+    let summary: Vec<(String, Value)> = messages
+        .iter()
+        .map(|message| {
+            (
+                message["role"].as_str().unwrap().to_owned(),
+                message["content"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(summary.len(), 4);
+    assert_eq!(summary[0], ("user".to_owned(), json!("note")));
+    assert_eq!(summary[1].0, "tool");
+    assert_eq!(messages[1]["tool_call_id"], "call_1");
+    assert_eq!(summary[2], ("user".to_owned(), json!("after")));
+    assert_eq!(summary[3].0, "tool");
+    assert_eq!(messages[3]["tool_call_id"], "call_2");
+}
+
+#[test]
+fn chat_stream_options_injected_and_explicit_extra_preserved() {
+    let ir = sample_request_ir(false);
+    let stream = upstream::build_request(OPENAI_CHAT, &ir, "up", true).unwrap();
+    assert_eq!(
+        stream["stream_options"],
+        json!({"include_usage": true}),
+        "stream=true must request usage"
+    );
+    let non_stream = upstream::build_request(OPENAI_CHAT, &ir, "up", false).unwrap();
+    assert!(non_stream.get("stream_options").is_none());
+
+    // 显式 stream_options 保留自定义字段并补齐 include_usage。
+    let parsed = entry::parse_request(
+        OPENAI_CHAT,
+        &json!({
+            "model": "m",
+            "messages": [{"role": "user", "content": "hi"}],
+            "stream": true,
+            "stream_options": {"include_usage": false, "custom": "keep"}
+        }),
+    )
+    .unwrap();
+    assert!(parsed.extra.contains_key("stream_options"));
+    let built = upstream::build_request(OPENAI_CHAT, &parsed, "up", true).unwrap();
+    assert_eq!(
+        built["stream_options"],
+        json!({"include_usage": true, "custom": "keep"})
+    );
+}
+
+#[test]
+fn canonical_builders_reject_extra_fields_with_unsupported_capability() {
+    let cases = [
+        (
+            OPENAI_CHAT,
+            json!({
+                "model": "m",
+                "messages": [{"role": "user", "content": "hi"}],
+                "response_format": {"type": "json_schema", "json_schema": {"name": "x"}}
+            }),
+            "response_format",
+        ),
+        (
+            OPENAI_RESPONSES,
+            json!({
+                "model": "m",
+                "input": "hi",
+                "text": {"format": {"type": "json_schema"}}
+            }),
+            "text",
+        ),
+        (
+            ANTHROPIC_MESSAGES,
+            json!({
+                "model": "m",
+                "max_tokens": 64,
+                "messages": [{"role": "user", "content": "hi"}],
+                "top_k": 5
+            }),
+            "top_k",
+        ),
+        (
+            ANTHROPIC_MESSAGES,
+            json!({
+                "model": "m",
+                "max_tokens": 64,
+                "messages": [{"role": "user", "content": "hi"}],
+                "metadata": {"user_id": "u1"}
+            }),
+            "metadata",
+        ),
+    ];
+    for (entry_protocol, body, expected_field) in cases {
+        let ir = entry::parse_request(entry_protocol, &body).unwrap();
+        assert!(
+            ir.extra.contains_key(expected_field),
+            "{entry_protocol}: {expected_field} should be collected into extra"
+        );
+        for upstream_protocol in PROTOCOLS {
+            let err = upstream::build_request(upstream_protocol, &ir, "up", false)
+                .expect_err("extra field must be rejected");
+            assert_eq!(
+                err,
+                ProtoError::UnsupportedCapability {
+                    field: expected_field.to_owned(),
+                    protocol: upstream_protocol.to_owned()
+                },
+                "{entry_protocol} -> {upstream_protocol}"
+            );
+        }
+    }
 }
 
 #[test]

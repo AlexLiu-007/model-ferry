@@ -311,6 +311,30 @@ fn parse_thinking(object: &Map<String, Value>) -> Result<Option<ThinkingConfig>,
     }
 }
 
+/// 将解析后的 Anthropic user 消息规范化：`tool_result` 块拆分为独立 `Role::Tool` 消息，
+/// 其余内容保留为 user 消息；顺序保持，不产生空 user 消息。
+fn push_parsed_message(messages: &mut Vec<Message>, role: Role, blocks: Vec<ContentBlock>) {
+    if role != Role::User || blocks.is_empty() {
+        messages.push(Message::new(role, blocks));
+        return;
+    }
+    let mut pending: Vec<ContentBlock> = Vec::new();
+    for block in blocks {
+        match block {
+            ContentBlock::ToolResult { .. } => {
+                if !pending.is_empty() {
+                    messages.push(Message::new(Role::User, std::mem::take(&mut pending)));
+                }
+                messages.push(Message::new(Role::Tool, vec![block]));
+            }
+            other => pending.push(other),
+        }
+    }
+    if !pending.is_empty() {
+        messages.push(Message::new(Role::User, pending));
+    }
+}
+
 pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
     let object = body
         .as_object()
@@ -348,7 +372,7 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
             }
         };
         let blocks = parse_content(message.get("content"))?;
-        messages.push(Message::new(role, blocks));
+        push_parsed_message(&mut messages, role, blocks);
     }
     let tools = parse_tools(object)?;
     let tool_choice = parse_tool_choice(object)?;
