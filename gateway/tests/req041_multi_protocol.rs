@@ -2181,6 +2181,262 @@ async fn bugh074_thinking_effort_mapping_default_fallback_and_disable() {
 }
 
 #[tokio::test]
+async fn bugh079_model_selected_medium_xhigh_preserved_upstream() {
+    let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
+        return;
+    };
+    let _ = &ctx.state;
+    let route_anth = ctx.with_routes(json!([{
+        "route_target_id": "rt-0", "version_id": "ver-1",
+        "channel_id": "ch-anth", "upstream_model": "up-anth",
+        "protocols": [ANTHROPIC_MESSAGES], "priority": 10, "weight": 1
+    }]));
+    let route_chat = ctx.with_routes(json!([{
+        "route_target_id": "rt-0", "version_id": "ver-1",
+        "channel_id": "ch-chat", "upstream_model": "up-chat",
+        "protocols": [OPENAI_CHAT], "priority": 10, "weight": 1
+    }]));
+    let route_resp = ctx.with_routes(json!([{
+        "route_target_id": "rt-0", "version_id": "ver-1",
+        "channel_id": "ch-resp", "upstream_model": "up-resp",
+        "protocols": [OPENAI_RESPONSES], "priority": 10, "weight": 1
+    }]));
+
+    // 模型子集 [low, medium]：最终选中 medium → 上游原样下发 medium/2048，不得折叠为 high/4096。
+    let with_subset = |base: &Value, subset: Value| {
+        let mut snapshot = base.clone();
+        snapshot["aliases"][0]["reasoning_efforts"] = subset;
+        snapshot
+    };
+
+    // Chat 入口请求 high → Anthropic 上游 budget 2048。
+    ctx.apply_snapshot(with_subset(&route_anth, json!(["low", "medium"])));
+    let trace = format!("trace-bug079-chat-anth-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_chat(
+            entry_body(
+                OPENAI_CHAT,
+                false,
+                json!({"reasoning_effort": "high", "max_tokens": 8192}),
+            ),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    let last = ctx.mock.requests("anth").last().unwrap().clone();
+    assert_eq!(
+        last["thinking"],
+        json!({"type": "enabled", "budget_tokens": 2048})
+    );
+    assert_eq!(last["max_tokens"], json!(8192));
+
+    // Responses 入口缺省 → Chat 上游 reasoning_effort=medium。
+    ctx.apply_snapshot(with_subset(&route_chat, json!(["low", "medium"])));
+    let trace = format!("trace-bug079-resp-chat-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_responses(
+            entry_body(OPENAI_RESPONSES, false, json!({"max_output_tokens": 8192})),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        ctx.mock.requests("chat").last().unwrap()["reasoning_effort"],
+        json!("medium")
+    );
+
+    // Chat 入口请求 high → Responses 上游 reasoning.effort=medium。
+    ctx.apply_snapshot(with_subset(&route_resp, json!(["low", "medium"])));
+    let trace = format!("trace-bug079-chat-resp-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_chat(
+            entry_body(
+                OPENAI_CHAT,
+                false,
+                json!({"reasoning_effort": "high", "max_tokens": 8192}),
+            ),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        ctx.mock.requests("resp").last().unwrap()["reasoning"],
+        json!({"effort": "medium"})
+    );
+
+    // Anthropic 入口 thinking budget 4096（请求归一→high）→ Chat 上游最终档 medium。
+    ctx.apply_snapshot(with_subset(&route_chat, json!(["low", "medium"])));
+    let trace = format!("trace-bug079-anth-chat-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_messages(
+            entry_body(
+                ANTHROPIC_MESSAGES,
+                false,
+                json!({
+                    "thinking": {"type": "enabled", "budget_tokens": 4096},
+                    "max_tokens": 8192
+                }),
+            ),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        ctx.mock.requests("chat").last().unwrap()["reasoning_effort"],
+        json!("medium")
+    );
+
+    // 模型子集 [xhigh, max] + 请求 high → 最终选中 xhigh → 上游 xhigh/8192。
+    ctx.apply_snapshot(with_subset(&route_anth, json!(["xhigh", "max"])));
+    let trace = format!("trace-bug079-xhigh-anth-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_chat(
+            entry_body(
+                OPENAI_CHAT,
+                false,
+                json!({"reasoning_effort": "high", "max_tokens": 16384}),
+            ),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    let last = ctx.mock.requests("anth").last().unwrap().clone();
+    assert_eq!(
+        last["thinking"],
+        json!({"type": "enabled", "budget_tokens": 8192})
+    );
+    assert_eq!(last["max_tokens"], json!(16384));
+
+    ctx.apply_snapshot(with_subset(&route_chat, json!(["xhigh", "max"])));
+    let trace = format!("trace-bug079-xhigh-chat-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_responses(
+            entry_body(
+                OPENAI_RESPONSES,
+                false,
+                json!({
+                    "reasoning": {"effort": "high"},
+                    "max_output_tokens": 16384
+                }),
+            ),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        ctx.mock.requests("chat").last().unwrap()["reasoning_effort"],
+        json!("xhigh")
+    );
+
+    ctx.apply_snapshot(with_subset(&route_resp, json!(["xhigh", "max"])));
+    let trace = format!("trace-bug079-xhigh-resp-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_chat(
+            entry_body(
+                OPENAI_CHAT,
+                false,
+                json!({
+                    "reasoning_effort": "high",
+                    "max_tokens": 16384
+                }),
+            ),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        ctx.mock.requests("resp").last().unwrap()["reasoning"],
+        json!({"effort": "xhigh"})
+    );
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn bugh080_anthropic_thinking_respects_max_tokens() {
+    let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
+        return;
+    };
+    let _ = &ctx.state;
+    let route_anth = ctx.with_routes(json!([{
+        "route_target_id": "rt-0", "version_id": "ver-1",
+        "channel_id": "ch-anth", "upstream_model": "up-anth",
+        "protocols": [ANTHROPIC_MESSAGES], "priority": 10, "weight": 1
+    }]));
+    ctx.apply_snapshot(route_anth);
+
+    for entry_protocol in [OPENAI_CHAT, OPENAI_RESPONSES] {
+        for effort in [None, Some("medium"), Some("high")] {
+            for max_tokens in [64i64, 1024, 2048, 4096] {
+                let extra = match entry_protocol {
+                    OPENAI_CHAT => {
+                        let mut extra = json!({"max_tokens": max_tokens});
+                        if let Some(effort) = effort {
+                            extra["reasoning_effort"] = json!(effort);
+                        }
+                        extra
+                    }
+                    _ => {
+                        let mut extra = json!({"max_output_tokens": max_tokens});
+                        if let Some(effort) = effort {
+                            extra["reasoning"] = json!({"effort": effort});
+                        }
+                        extra
+                    }
+                };
+                let trace = format!(
+                    "trace-bug080-{entry_protocol}-{effort:?}-{max_tokens}-{}",
+                    Uuid::new_v4().simple()
+                );
+                let response = ctx
+                    .post_entry(
+                        entry_protocol,
+                        entry_body(entry_protocol, false, extra),
+                        &trace,
+                    )
+                    .await;
+                assert_eq!(
+                    response.status(),
+                    200,
+                    "{entry_protocol} effort={effort:?} max_tokens={max_tokens}"
+                );
+                let last = ctx.mock.requests("anth").last().unwrap().clone();
+                assert_eq!(
+                    last["max_tokens"],
+                    json!(max_tokens),
+                    "{entry_protocol} effort={effort:?} max_tokens={max_tokens}: {last}"
+                );
+                if max_tokens <= 1024 {
+                    assert!(
+                        last.get("thinking").is_none(),
+                        "max_tokens<=1024 must omit thinking: {entry_protocol} effort={effort:?} max_tokens={max_tokens}: {last}"
+                    );
+                } else {
+                    let thinking = last.get("thinking").unwrap_or_else(|| {
+                        panic!(
+                            "thinking expected: {entry_protocol} effort={effort:?} max_tokens={max_tokens}: {last}"
+                        )
+                    });
+                    let budget_tokens = thinking["budget_tokens"]
+                        .as_i64()
+                        .unwrap_or_else(|| panic!("thinking.budget_tokens missing: {last}"));
+                    // 默认/medium/high 入口均归一为 high（4096），大于等于 max_tokens 时钳制为 max_tokens-1。
+                    assert_eq!(
+                        budget_tokens,
+                        max_tokens - 1,
+                        "{entry_protocol} effort={effort:?} max_tokens={max_tokens}: {last}"
+                    );
+                    assert!(
+                        (1024..max_tokens).contains(&budget_tokens),
+                        "illegal budget/max_tokens: {last}"
+                    );
+                }
+            }
+        }
+    }
+    ctx.finish().await;
+}
+
+#[tokio::test]
 async fn bugh075_canonical_extra_fields_rejected_and_passthrough_kept() {
     let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
         return;

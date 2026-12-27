@@ -646,5 +646,23 @@ mod tests {
                 .as_deref(),
             Some("high")
         );
+        for (raw, expected) in [
+            ("minimal", "low"),
+            ("low", "low"),
+            ("medium", "medium"),
+            ("high", "high"),
+            ("xhigh", "xhigh"),
+            ("max", "max"),
+            ("ultra", "max"),
+            ("unknown", "high"),
+        ] {
+            assert_eq!(
+                ThinkingConfig::from_effort(raw)
+                    .effective_effort()
+                    .as_deref(),
+                Some(expected),
+                "{raw}"
+            );
+        }
     }
 }

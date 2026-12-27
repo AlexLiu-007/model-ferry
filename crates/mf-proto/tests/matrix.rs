@@ -1029,6 +1029,103 @@ fn anthropic_max_tokens_defaults_and_preserves_explicit_value() {
 }
 
 #[test]
+fn model_selected_final_tier_preserves_medium_and_xhigh_upstream() {
+    // BUG-079：模型最终所选档位（medium/xhigh）直接下发，不再被入口固定映射二次归一为 high。
+    for (effort, chat_effort, budget) in [
+        ("low", "low", 1024),
+        ("medium", "medium", 2048),
+        ("high", "high", 4096),
+        ("xhigh", "xhigh", 8192),
+        ("max", "max", 16384),
+    ] {
+        let ir = ChatRequest {
+            model: "m".to_owned(),
+            messages: vec![Message::text(Role::User, "hi")],
+            thinking: Some(ThinkingConfig::from_effort(effort)),
+            ..ChatRequest::default()
+        };
+        let chat = upstream::build_request(OPENAI_CHAT, &ir, "up", false).unwrap();
+        assert_eq!(chat["reasoning_effort"], chat_effort, "{effort}");
+        let responses = upstream::build_request(OPENAI_RESPONSES, &ir, "up", false).unwrap();
+        assert_eq!(
+            responses["reasoning"],
+            json!({"effort": chat_effort}),
+            "{effort}"
+        );
+        let anthropic = upstream::build_request(ANTHROPIC_MESSAGES, &ir, "up", false).unwrap();
+        assert_eq!(
+            anthropic["thinking"],
+            json!({"type": "enabled", "budget_tokens": budget}),
+            "{effort}"
+        );
+        assert_eq!(anthropic["max_tokens"], json!(budget + 1024), "{effort}");
+        assert!(
+            anthropic["thinking"]["budget_tokens"].as_i64().unwrap()
+                < anthropic["max_tokens"].as_i64().unwrap(),
+            "{effort}: budget_tokens must be < max_tokens"
+        );
+    }
+}
+
+#[test]
+fn anthropic_thinking_budget_never_reaches_or_exceeds_max_tokens() {
+    let build = |max_tokens: Option<i64>, thinking: ThinkingConfig| {
+        let ir = ChatRequest {
+            model: "m".to_owned(),
+            messages: vec![Message::text(Role::User, "hi")],
+            max_tokens,
+            thinking: Some(thinking),
+            ..ChatRequest::default()
+        };
+        upstream::build_request(ANTHROPIC_MESSAGES, &ir, "up", false).unwrap()
+    };
+
+    // max_tokens <= 1024 无法容纳最小预算（1024）：省略 thinking，保留显式 max_tokens。
+    for max_tokens in [64, 1024] {
+        for thinking in [
+            ThinkingConfig::from_effort("high"),
+            ThinkingConfig::from_effort("medium"),
+        ] {
+            let body = build(Some(max_tokens), thinking);
+            assert_eq!(body["max_tokens"], max_tokens);
+            assert!(
+                body.get("thinking").is_none(),
+                "max_tokens={max_tokens}: {body}"
+            );
+        }
+    }
+
+    // 显式 max_tokens > 1024：budget 被钳制为 min(budget, max_tokens - 1)，且 >= 1024。
+    for (max_tokens, effort, expected_budget) in [
+        (2048, "high", 2047),
+        (2048, "medium", 2047),
+        (2048, "low", 1024),
+        (4096, "high", 4095),
+        (4096, "medium", 2048),
+        (4096, "xhigh", 4095),
+        (16384, "xhigh", 8192),
+        (16384, "max", 16383),
+        (32768, "max", 16384),
+    ] {
+        let body = build(Some(max_tokens), ThinkingConfig::from_effort(effort));
+        assert_eq!(
+            body["max_tokens"], max_tokens,
+            "max_tokens={max_tokens} {effort}"
+        );
+        assert_eq!(
+            body["thinking"],
+            json!({"type": "enabled", "budget_tokens": expected_budget}),
+            "max_tokens={max_tokens} {effort}"
+        );
+        let budget_tokens = body["thinking"]["budget_tokens"].as_i64().unwrap();
+        assert!(
+            (1024..max_tokens).contains(&budget_tokens),
+            "max_tokens={max_tokens} {effort}: budget={budget_tokens}"
+        );
+    }
+}
+
+#[test]
 fn three_by_three_request_matrix_from_entry_parse_to_upstream_build() {
     for entry_protocol in PROTOCOLS {
         let body = entry_request_fixture(entry_protocol);
