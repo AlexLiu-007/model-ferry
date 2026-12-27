@@ -227,11 +227,12 @@ it('版本管理抽屉删除版本：三类 Popconfirm 文案、DELETE 请求与
 
   renderAdmin('/models');
   expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
-  expect(await screen.findByText('v1（3 个版本）')).toBeInTheDocument();
   const aliasRow = screen.getByText('gpt-4o').closest('tr');
   if (!aliasRow) {
     throw new Error('alias row missing');
   }
+  expect(within(aliasRow).getByText('v1')).toBeInTheDocument();
+  expect(within(aliasRow).queryByText(/个版本/)).not.toBeInTheDocument();
   fireEvent.click(within(aliasRow).getByRole('button', { name: '版本管理' }));
   const drawerTitle = await screen.findByText('版本管理 · gpt-4o');
   const drawer = within(
@@ -285,7 +286,11 @@ it('版本管理抽屉删除版本：三类 Popconfirm 文案、DELETE 请求与
     }
     expect(within(v3Row).getByText('生效')).toBeInTheDocument();
   });
-  expect(await screen.findByText('v3（1 个版本）')).toBeInTheDocument();
+  expect(
+    within(screen.getByText('gpt-4o').closest('tr') as HTMLElement).getByText(
+      'v3'
+    )
+  ).toBeInTheDocument();
 
   const v3Row = drawer.getByText('v3').closest('tr');
   if (!v3Row) {
@@ -307,7 +312,11 @@ it('版本管理抽屉删除版本：三类 Popconfirm 文案、DELETE 请求与
     ])
   );
   expect(await drawer.findByText('暂无版本')).toBeInTheDocument();
-  expect(await screen.findByText('未设置（0 个版本）')).toBeInTheDocument();
+  expect(
+    await within(
+      screen.getByText('gpt-4o').closest('tr') as HTMLElement
+    ).findByText('未设置')
+  ).toBeInTheDocument();
   expect(errorSpy).not.toHaveBeenCalled();
   errorSpy.mockRestore();
 }, 60000);
@@ -368,11 +377,12 @@ it('零版本模型列表显示未设置，价格抽屉与路由目标页提示�
 
   const modelsView = renderAdmin('/models');
   expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
-  expect(await screen.findByText('未设置（0 个版本）')).toBeInTheDocument();
   const row = screen.getByText('gpt-4o').closest('tr');
   if (!row) {
     throw new Error('alias row missing');
   }
+  expect(within(row).getByText('未设置')).toBeInTheDocument();
+  expect(within(row).queryByText(/个版本/)).not.toBeInTheDocument();
   expect(within(row).getByText('未上架')).toBeInTheDocument();
   fireEvent.click(within(row).getByRole('button', { name: '价格配置' }));
   const drawer = within(await screen.findByRole('dialog'));
@@ -469,11 +479,12 @@ it('零版本版本管理抽屉显示空态并可新建首个版本，首个版�
 
   renderAdmin('/models');
   expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
-  expect(await screen.findByText('未设置（0 个版本）')).toBeInTheDocument();
   const row = screen.getByText('gpt-4o').closest('tr');
   if (!row) {
     throw new Error('alias row missing');
   }
+  expect(within(row).getByText('未设置')).toBeInTheDocument();
+  expect(within(row).queryByText(/个版本/)).not.toBeInTheDocument();
   fireEvent.click(within(row).getByRole('button', { name: '版本管理' }));
   const drawerTitle = await screen.findByText('版本管理 · gpt-4o');
   const drawer = within(
@@ -509,7 +520,11 @@ it('零版本版本管理抽屉显示空态并可新建首个版本，首个版�
     throw new Error('created version row missing');
   }
   expect(within(createdRow).getByText('生效')).toBeInTheDocument();
-  expect(await screen.findByText('v1（1 个版本）')).toBeInTheDocument();
+  expect(
+    await within(
+      screen.getByText('gpt-4o').closest('tr') as HTMLElement
+    ).findByText('v1')
+  ).toBeInTheDocument();
   await waitFor(() =>
     expect(modelListCalls).toBeGreaterThan(callsBeforeCreate)
   );
@@ -597,11 +612,11 @@ it('删除最后一个版本后不关闭抽屉直接新建版本，不携带已�
 
   renderAdmin('/models');
   expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
-  expect(await screen.findByText('v1（1 个版本）')).toBeInTheDocument();
   const aliasRow = screen.getByText('gpt-4o').closest('tr');
   if (!aliasRow) {
     throw new Error('alias row missing');
   }
+  expect(within(aliasRow).getByText('v1')).toBeInTheDocument();
   fireEvent.click(within(aliasRow).getByRole('button', { name: '版本管理' }));
   const drawerTitle = await screen.findByText('版本管理 · gpt-4o');
   const drawer = within(
@@ -624,7 +639,11 @@ it('删除最后一个版本后不关闭抽屉直接新建版本，不携带已�
     ])
   );
   expect(await drawer.findByText('暂无版本')).toBeInTheDocument();
-  expect(await screen.findByText('未设置（0 个版本）')).toBeInTheDocument();
+  expect(
+    await within(
+      screen.getByText('gpt-4o').closest('tr') as HTMLElement
+    ).findByText('未设置')
+  ).toBeInTheDocument();
 
   fireEvent.click(drawer.getByRole('button', { name: '新建版本' }));
   const modal = await findModal();
@@ -656,7 +675,11 @@ it('删除最后一个版本后不关闭抽屉直接新建版本，不携带已�
     throw new Error('recreated version row missing');
   }
   expect(within(recreatedRow).getByText('生效')).toBeInTheDocument();
-  expect(await screen.findByText('v1（1 个版本）')).toBeInTheDocument();
+  expect(
+    await within(
+      screen.getByText('gpt-4o').closest('tr') as HTMLElement
+    ).findByText('v1')
+  ).toBeInTheDocument();
   expect(errorSpy).not.toHaveBeenCalled();
   errorSpy.mockRestore();
 }, 60000);

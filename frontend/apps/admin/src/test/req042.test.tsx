@@ -330,12 +330,12 @@ it('模型列表展示当前版本，版本管理抽屉支持列表、新建复�
 
   renderAdmin('/models');
   expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
-  expect(await screen.findByText('v1（2 个版本）')).toBeInTheDocument();
-
   const row = screen.getByText('gpt-4o').closest('tr');
   if (!row) {
     throw new Error('alias row missing');
   }
+  expect(within(row).getByText('v1')).toBeInTheDocument();
+  expect(within(row).queryByText(/个版本/)).not.toBeInTheDocument();
   fireEvent.click(within(row).getByRole('button', { name: '版本管理' }));
   expect(
     await screen.findByText('版本管理 · gpt-4o')
@@ -844,7 +844,10 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
   if (!summaryRow) {
     throw new Error('alias summary row missing');
   }
-  expect(within(summaryRow).getByText('思考:开·low/max')).toBeInTheDocument();
+  expect(within(summaryRow).getByText('思考：开')).toBeInTheDocument();
+  expect(
+    within(summaryRow).getByText('档位：low · max')
+  ).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: '新建模型别名' }));
   let dialog = within(await screen.findByRole('dialog'));

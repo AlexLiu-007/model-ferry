@@ -644,12 +644,34 @@ input {
   white-space: nowrap;
 }
 
+.model-plaza-card__title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.model-plaza-card__title-row .model-plaza-card__title.ant-typography {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .model-plaza-card__title.ant-typography {
   margin: 0;
   color: var(--mf-navy);
   font-size: 17px;
   font-weight: 700;
   word-break: break-word;
+}
+
+.model-plaza-copy-btn.ant-btn {
+  flex: none;
+  color: var(--mf-text-secondary);
+}
+
+.model-plaza-copy-btn.ant-btn:hover,
+.model-plaza-copy-btn.ant-btn:focus-visible {
+  color: var(--mf-primary);
 }
 
 .model-plaza-card__description.ant-typography {

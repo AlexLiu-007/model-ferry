@@ -285,8 +285,22 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
   expect(within(listedRow).getByText('图片')).toBeInTheDocument();
   expect(within(listedRow).getByText('工具')).toBeInTheDocument();
   expect(within(listedRow).getByText('结构化输出')).toBeInTheDocument();
-  expect(within(listedRow).getByText('思考:开·low/high/max')).toBeInTheDocument();
-  expect(within(unlistedRow).getByText('思考:关')).toBeInTheDocument();
+  expect(within(listedRow).getByText('思考：开')).toBeInTheDocument();
+  expect(
+    within(listedRow).getByText('档位：low · high · max')
+  ).toBeInTheDocument();
+  expect(within(unlistedRow).getByText('思考：关')).toBeInTheDocument();
+  expect(
+    within(unlistedRow).queryByText(/^档位：/)
+  ).not.toBeInTheDocument();
+  expect(within(listedRow).queryByText('无扩展能力')).not.toBeInTheDocument();
+  expect(
+    within(listedRow).queryByRole('button', { name: '路由目标' })
+  ).not.toBeInTheDocument();
+  expect(within(listedRow).getByRole('button', { name: '版本管理' })).toBeInTheDocument();
+  expect(within(listedRow).getByRole('button', { name: '价格配置' })).toBeInTheDocument();
+  expect(within(listedRow).getByRole('button', { name: '编辑' })).toBeInTheDocument();
+  expect(within(listedRow).getByRole('button', { name: '删除' })).toBeInTheDocument();
   expect(
     within(listedRow).getByText('上下文 128k · 输出 8.2k')
   ).toBeInTheDocument();

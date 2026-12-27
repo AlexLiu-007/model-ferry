@@ -15,7 +15,6 @@ import {
 } from 'antd';
 import dayjs from 'dayjs';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import {
   createModelAlias,
   deleteModelAlias,
@@ -74,14 +73,14 @@ function CapabilitySummary({ record }: { record: ModelAliasSummary }) {
           <Tag color="gold">结构化输出</Tag>
         )}
         <Tag color={thinkingEnabled ? 'blue' : 'default'}>
-          {thinkingEnabled
-            ? `思考:开${reasoningEfforts.length > 0 ? `·${reasoningEfforts.join('/')}` : ''}`
-            : '思考:关'}
+          {thinkingEnabled ? '思考：开' : '思考：关'}
         </Tag>
-        {!record.supports_tools && !record.supports_structured_output && (
-          <Typography.Text type="secondary">无扩展能力</Typography.Text>
-        )}
       </Space>
+      {thinkingEnabled && reasoningEfforts.length > 0 && (
+        <Typography.Text type="secondary">
+          {`档位：${reasoningEfforts.join(' · ')}`}
+        </Typography.Text>
+      )}
       <Typography.Text type="secondary">
         {hasContext || hasOutput
           ? `上下文 ${formatTokenCount(record.max_context_tokens)} · 输出 ${formatTokenCount(record.max_output_tokens)}`
@@ -99,7 +98,6 @@ export function ModelAliasesTab() {
   const [searchText, setSearchText] = useState('');
   const [keyword, setKeyword] = useState('');
   const [status, setStatus] = useState<ModelAliasStatus | undefined>(undefined);
-  const navigate = useNavigate();
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ModelAliasSummary | null>(null);
   const [pricingAlias, setPricingAlias] = useState<ModelAliasSummary | null>(
@@ -221,9 +219,7 @@ export function ModelAliasesTab() {
       title: '当前版本',
       key: 'version',
       render: (_, record) =>
-        record.active_version
-          ? `${record.active_version}（${record.version_count ?? 0} 个版本）`
-          : `未设置（${record.version_count ?? 0} 个版本）`
+        record.active_version ? record.active_version : '未设置'
     },
     { title: '路由目标数', dataIndex: 'target_count', key: 'target_count' },
     {
@@ -250,15 +246,6 @@ export function ModelAliasesTab() {
             onClick={() => setPricingAlias(record)}
           >
             价格配置
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            onClick={() =>
-              navigate(`/route-targets?alias_id=${encodeURIComponent(record.id)}`)
-            }
-          >
-            路由目标
           </Button>
           <Button
             type="link"

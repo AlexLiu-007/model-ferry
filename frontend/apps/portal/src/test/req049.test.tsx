@@ -210,7 +210,7 @@ it('点击卡片打开详情抽屉展示模型详情与三种官方协议 curl �
   expect(details.getByText('思考模式')).toBeInTheDocument();
   expect(details.getByText('开启')).toBeInTheDocument();
   expect(details.getByText('推理强度')).toBeInTheDocument();
-  expect(details.getByText('low/high/max')).toBeInTheDocument();
+  expect(details.getByText('low · high · max')).toBeInTheDocument();
   expect(details.getByText('最大上下文')).toBeInTheDocument();
   expect(details.getByText('最大输出')).toBeInTheDocument();
   expect(details.getByText('128k')).toBeInTheDocument();
@@ -286,6 +286,57 @@ it('点击卡片打开详情抽屉展示模型详情与三种官方协议 curl �
 
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.getByText('gpt-4o')).toBeInTheDocument();
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 60000);
+
+it('卡片与详情抽屉支持复制模型名称且卡片复制不打开抽屉', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  setupModelsBackend([openaiModel]);
+  window.localStorage.setItem('mf_portal_token', 'member-token');
+  const writeText = vi
+    .fn<(text: string) => Promise<void>>()
+    .mockResolvedValue();
+  const originalClipboard = navigator.clipboard;
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText }
+  });
+  try {
+    renderPortal('/models');
+    expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: '复制模型名称 gpt-4o' })
+    );
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('gpt-4o');
+    });
+    expect(await screen.findByText('已复制模型名称')).toBeInTheDocument();
+    expect(
+      document.querySelector('.ant-notification-bottomRight')
+    ).not.toBeNull();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    writeText.mockClear();
+    fireEvent.click(screen.getByText('gpt-4o'));
+    const dialog = await screen.findByRole('dialog');
+    const details = within(dialog);
+    expect(details.getByText('模型详情 · gpt-4o')).toBeInTheDocument();
+    fireEvent.click(
+      details.getByRole('button', { name: '复制模型名称 gpt-4o' })
+    );
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('gpt-4o');
+    });
+    await closeDrawer();
+  } finally {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: originalClipboard
+    });
+  }
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(errorSpy).not.toHaveBeenCalled();
   errorSpy.mockRestore();
 }, 60000);
