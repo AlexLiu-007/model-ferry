@@ -377,7 +377,7 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                     "web_search",
                     with_optional(linear(vec![array_source(
                         1,
-                        json!({"path": "response.groundingMetadata.webSearchQueries", "agg": "count"}),
+                        json!({"path": "response.candidates[0].groundingMetadata.webSearchQueries", "agg": "count"}),
                     )])),
                 ),
                 item("request", constant_request()),

@@ -3,7 +3,7 @@
 -- 1. openai_responses：web_search 改为官方 response.tool_usage.web_search.num_requests（保留 usage 回退），
 --    新增 image_input_tokens / image_output_tokens / image_output_count，text_input/text_output 叠加 image_gen 文本 token；
 -- 2. openai_chat：新增 web_search（usage.server_tool_use 回退 response.tool_usage）；
--- 3. gemini_generate_content：新增 web_search（response.groundingMetadata.webSearchQueries 数组计数）；
+-- 3. gemini_generate_content：新增 web_search（response.candidates[0].groundingMetadata.webSearchQueries 数组计数）；
 -- 4. openai_images：image_output_tokens 优先 output_tokens_details.image_tokens 回退 output_tokens，新增 text_output；
 -- 5. openai_audio：text_input/text_output 全 optional（duration 无 token 字段按 0 不记 mapping_miss），
 --    text_output 优先 output_token_details.text_tokens，否则 output_tokens - audio_tokens。
@@ -23,7 +23,7 @@ INSERT INTO public.usage_mappings (protocol_code, item_code, config, status) VAL
     ('openai_responses', 'web_search', '{"sources":[{"paths":["response.tool_usage.web_search.num_requests","usage.server_tool_use.web_search_requests"],"sign":1}],"optional":true}'::jsonb, 'active'),
 
     -- gemini_generate_content
-    ('gemini_generate_content', 'web_search', '{"sources":[{"sign":1,"array":{"path":"response.groundingMetadata.webSearchQueries","agg":"count"}}],"optional":true}'::jsonb, 'active'),
+    ('gemini_generate_content', 'web_search', '{"sources":[{"sign":1,"array":{"path":"response.candidates[0].groundingMetadata.webSearchQueries","agg":"count"}}],"optional":true}'::jsonb, 'active'),
 
     -- openai_images
     ('openai_images', 'image_output_tokens', '{"sources":[{"paths":["usage.output_tokens_details.image_tokens","usage.output_tokens"],"sign":1}],"optional":true}'::jsonb, 'active'),

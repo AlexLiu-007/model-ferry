@@ -52,6 +52,13 @@ interface MappingFormValues {
   status: UsageMappingStatus;
 }
 
+// 官方标准协议无对应字段的预置计费项（Seedream/Wan 等厂商扩展），无映射行时视为不适用。
+const UNMAPPABLE_PRESET_ITEM_CODES: Record<string, true> = {
+  image_input_count: true,
+  video_input_seconds: true,
+  video_output_seconds: true
+};
+
 function formatConfigText(config: unknown): string {
   if (typeof config === 'string') {
     return config;
@@ -252,9 +259,18 @@ export function BillingItemMappingDrawer({
     }
   );
 
+  const presetItemCodes = new Set<string>(
+    Object.keys(UNMAPPABLE_PRESET_ITEM_CODES)
+  );
+  for (const template of templateByCode.values()) {
+    for (const templateItem of template.items) {
+      presetItemCodes.add(templateItem.item_code);
+    }
+  }
+
   const isNotApplicable = (protocolCode: string): boolean => {
     const template = templateByCode.get(protocolCode);
-    if (!template) {
+    if (!template || !presetItemCodes.has(itemCode)) {
       return false;
     }
     return !template.items.some(

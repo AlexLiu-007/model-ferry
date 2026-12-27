@@ -154,7 +154,7 @@ fn chat_and_gemini_web_search_optional_evaluate() {
         (qty(4), false)
     );
 
-    // Gemini：groundingMetadata.webSearchQueries 数组计数；缺失=0 无 mapping_miss。
+    // Gemini：candidates[0].groundingMetadata.webSearchQueries 数组计数；缺失=0 无 mapping_miss。
     let mut gemini = UsageDoc::new(json!({
         "promptTokenCount": 100,
         "candidatesTokenCount": 50
@@ -164,13 +164,17 @@ fn chat_and_gemini_web_search_optional_evaluate() {
         (0, false)
     );
     gemini.response = json!({
-        "groundingMetadata": {"webSearchQueries": ["a", "b", "c"]}
+        "candidates": [
+            {"groundingMetadata": {"webSearchQueries": ["a", "b", "c"]}}
+        ]
     });
     assert_eq!(
         eval_item("gemini_generate_content", "web_search", &gemini),
         (qty(3), false)
     );
-    gemini.response = json!({"groundingMetadata": {"webSearchQueries": []}});
+    gemini.response = json!({
+        "candidates": [{"groundingMetadata": {"webSearchQueries": []}}]
+    });
     assert_eq!(
         eval_item("gemini_generate_content", "web_search", &gemini),
         (0, false)

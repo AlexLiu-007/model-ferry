@@ -73,6 +73,28 @@ const billingItems = [
     status: 'active' as const,
     created_at: '2026-12-25T01:00:00Z',
     updated_at: '2026-12-25T01:00:00Z'
+  },
+  {
+    id: 'bi-3',
+    code: 'image_input_count',
+    name: '图片输入次数',
+    unit: 'image' as const,
+    category: 'input' as const,
+    description: '',
+    status: 'active' as const,
+    created_at: '2026-12-25T01:00:00Z',
+    updated_at: '2026-12-25T01:00:00Z'
+  },
+  {
+    id: 'bi-4',
+    code: 'custom_billing_item',
+    name: '自定义计费项',
+    unit: 'custom' as const,
+    category: 'fixed' as const,
+    description: '自定义计费项',
+    status: 'active' as const,
+    created_at: '2026-12-25T01:00:00Z',
+    updated_at: '2026-12-25T01:00:00Z'
   }
 ];
 
@@ -355,6 +377,18 @@ it('REQ-055 映射抽屉按协议模板区分不适用与未映射且保留新�
   if (!videoRow) {
     throw new Error('video_output_tokens row missing');
   }
+  const customRow = (await screen.findByText('custom_billing_item')).closest(
+    'tr'
+  );
+  if (!customRow) {
+    throw new Error('custom_billing_item row missing');
+  }
+  const imageCountRow = (await screen.findByText('image_input_count')).closest(
+    'tr'
+  );
+  if (!imageCountRow) {
+    throw new Error('image_input_count row missing');
+  }
   fireEvent.click(within(videoRow).getByRole('button', { name: '映射' }));
 
   const drawerTitle = await screen.findByText(
@@ -385,6 +419,36 @@ it('REQ-055 映射抽屉按协议模板区分不适用与未映射且保留新�
   expect(
     within(geminiRow).getByRole('button', { name: '新增映射' })
   ).toBeInTheDocument();
+
+  // 自定义计费项不在预置项集合：7 个协议均显示未映射。
+  fireEvent.click(within(customRow).getByRole('button', { name: '映射' }));
+  const customTitle = await screen.findByText(
+    '用量映射 · 自定义计费项(custom_billing_item)'
+  );
+  const customDrawer = customTitle.closest('.ant-drawer') as HTMLElement;
+  const customView = within(customDrawer);
+  await waitFor(() =>
+    expect(customView.getAllByText('未映射')).toHaveLength(7)
+  );
+  expect(customView.queryByText('不适用')).not.toBeInTheDocument();
+  expect(
+    customView.getAllByRole('button', { name: '新增映射' })
+  ).toHaveLength(7);
+
+  // 官方无字段的预置项（如 image_input_count）：7 个协议均显示不适用。
+  fireEvent.click(within(imageCountRow).getByRole('button', { name: '映射' }));
+  const countTitle = await screen.findByText(
+    '用量映射 · 图片输入次数(image_input_count)'
+  );
+  const countDrawer = countTitle.closest('.ant-drawer') as HTMLElement;
+  const countView = within(countDrawer);
+  await waitFor(() =>
+    expect(countView.getAllByText('不适用')).toHaveLength(7)
+  );
+  expect(countView.queryByText('未映射')).not.toBeInTheDocument();
+  expect(
+    countView.getAllByRole('button', { name: '新增映射' })
+  ).toHaveLength(7);
   expect(errorSpy).not.toHaveBeenCalled();
   errorSpy.mockRestore();
 }, 60000);
