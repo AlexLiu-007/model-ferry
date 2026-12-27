@@ -525,12 +525,7 @@ it('路由目标渠道下拉列出全部 active 渠道且不显示供应商', as
   );
   window.localStorage.setItem('mf_admin_token', 'admin-token');
 
-  renderAdmin('/models');
-  const row = (await screen.findByText('gpt-4o')).closest('tr');
-  if (!row) {
-    throw new Error('alias row missing');
-  }
-  fireEvent.click(within(row).getByRole('button', { name: '路由目标' }));
+  renderAdmin('/route-targets?alias_id=alias-1');
   expect(
     await screen.findByRole('heading', { name: '路由目标' })
   ).toBeInTheDocument();

@@ -474,16 +474,29 @@ it('分组列表展示倍率并在提交时换算为万分比', async () => {
   });
 }, 60000);
 
-it('模型行路由目标跳转独立页并预选模型', async () => {
+it('模型列表无路由目标入口且独立页仍可按模型预选', async () => {
   vi.stubGlobal('fetch', vi.fn((input, init) => handleFetch(input, init)));
   window.localStorage.setItem('mf_admin_token', 'admin-token');
 
-  const qwenView = renderAdmin('/models');
+  const modelsView = renderAdmin('/models');
   const qwenRow = (await screen.findByText('qwen-max')).closest('tr');
-  if (!qwenRow) {
+  const gptRow = (await screen.findByText('gpt-4o')).closest('tr');
+  if (!qwenRow || !gptRow) {
     throw new Error('alias row missing');
   }
-  fireEvent.click(within(qwenRow).getByRole('button', { name: '路由目标' }));
+  expect(
+    within(qwenRow).queryByRole('button', { name: '路由目标' })
+  ).not.toBeInTheDocument();
+  expect(
+    within(gptRow).queryByRole('button', { name: '路由目标' })
+  ).not.toBeInTheDocument();
+  const sidebar = screen.getByRole('menu', { name: '' });
+  expect(
+    within(sidebar).getByRole('menuitem', { name: '路由目标' })
+  ).toBeInTheDocument();
+  modelsView.unmount();
+
+  const qwenView = renderAdmin('/route-targets?alias_id=alias-2');
   expect(
     await screen.findByRole('heading', { name: '路由目标' })
   ).toBeInTheDocument();
@@ -491,12 +504,7 @@ it('模型行路由目标跳转独立页并预选模型', async () => {
   expect(screen.getByTitle('qwen-max（alibaba）')).toBeInTheDocument();
   qwenView.unmount();
 
-  renderAdmin('/models');
-  const gptRow = (await screen.findByText('gpt-4o')).closest('tr');
-  if (!gptRow) {
-    throw new Error('alias row missing');
-  }
-  fireEvent.click(within(gptRow).getByRole('button', { name: '路由目标' }));
+  renderAdmin('/route-targets?alias_id=alias-1');
   expect(
     await screen.findByText('openai-main（api.openai.com）')
   ).toBeInTheDocument();
