@@ -271,6 +271,84 @@ const getCard = (modelName: string): HTMLElement => {
   return card;
 };
 
+const holidayScheduleModel: PortalModel = {
+  ...cnyModel,
+  id: 'alias-holiday-schedule',
+  name: 'deepseek-holiday',
+  description: '节假日分时计价模型',
+  pricing: {
+    ...scheduleModelPricing,
+    schedule: {
+      name: '节假日分时',
+      description: '节假日与非节假日差异',
+      timezone: 'Asia/Shanghai',
+      rules: [
+        {
+          key: 'holiday-only',
+          when: { holiday: 'only' },
+          multiplier_bp: 15000,
+          applies_to: 'sale'
+        },
+        {
+          key: 'weekday-nonholiday',
+          when: {
+            days: 'mon-fri',
+            time: ['09:00-12:00'],
+            holiday: 'exclude'
+          },
+          multiplier_bp: 20000
+        },
+        {
+          key: 'nonholiday-only',
+          when: { holiday: 'exclude' },
+          multiplier_bp: 8000
+        },
+        {
+          key: 'night-nonholiday',
+          when: { time: '22:00-06:00', holiday: 'exclude' },
+          multiplier_bp: 5000
+        },
+        {
+          key: 'weekend-ignore-holiday',
+          when: {
+            days: 'sat-sun',
+            time: '10:00-12:00',
+            holiday: 'ignore'
+          },
+          multiplier_bp: 12000
+        },
+        {
+          key: 'base',
+          when: {},
+          multiplier_bp: 10000
+        }
+      ]
+    }
+  }
+};
+
+const holidayOnlyModel: PortalModel = {
+  ...cnyModel,
+  id: 'alias-holiday-only',
+  name: 'deepseek-holiday-only',
+  description: '仅节假日规则模型',
+  pricing: {
+    ...scheduleModelPricing,
+    schedule: {
+      name: '仅节假日分时',
+      description: '仅节假日 2 倍',
+      timezone: 'Asia/Shanghai',
+      rules: [
+        {
+          key: 'holiday-only',
+          when: { holiday: 'only' },
+          multiplier_bp: 20000
+        }
+      ]
+    }
+  }
+};
+
 const closeDrawer = async () => {
   const button = document.querySelector<HTMLButtonElement>('.ant-drawer-close');
   if (!button) {
@@ -639,6 +717,89 @@ it('详情价格明细展示分时规则（名称/描述/时区/倍率与补充�
   expect(plainDetails.queryByText('分时规则')).not.toBeInTheDocument();
   expect(
     plainDetails.queryByText('时区：Asia/Shanghai')
+  ).not.toBeInTheDocument();
+  await closeDrawer();
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 60000);
+
+it('BUG-081 分时规则支持 holiday only/exclude 条件且不误判为其他时段', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/portal/v1/auth/me') {
+        return jsonResponse({
+          user: member,
+          tenant: {
+            id: 'tenant-1',
+            name: 'Acme',
+            slug: 'acme',
+            status: 'active'
+          }
+        });
+      }
+      if (url === '/api/portal/v1/wallet') {
+        return jsonResponse({
+          balance: 0,
+          currency: 'CNY',
+          updated_at: '2026-12-26T06:00:00Z'
+        });
+      }
+      if (url === '/api/portal/v1/models') {
+        return jsonResponse({
+          items: [holidayScheduleModel, holidayOnlyModel, cnyModel]
+        });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    })
+  );
+  window.localStorage.setItem('mf_portal_token', 'member-token');
+
+  renderPortal('/models');
+  expect(await screen.findByText('deepseek-holiday')).toBeInTheDocument();
+  expect(screen.getByText('deepseek-holiday-only')).toBeInTheDocument();
+  expect(screen.getByText('deepseek-flash')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByText('deepseek-holiday'));
+  const dialog = await screen.findByRole('dialog');
+  const details = within(dialog);
+  expect(details.getByText('分时规则')).toBeInTheDocument();
+  expect(details.getByText('节假日分时')).toBeInTheDocument();
+  expect(details.getByText('节假日与非节假日差异')).toBeInTheDocument();
+  expect(details.getByText('时区：Asia/Shanghai')).toBeInTheDocument();
+  expect(details.getByText('仅节假日：1.5 倍（仅售价）')).toBeInTheDocument();
+  expect(
+    details.getByText('周一至周五 09:00-12:00（非节假日）：2 倍')
+  ).toBeInTheDocument();
+  expect(details.getByText('非节假日：0.8 倍')).toBeInTheDocument();
+  expect(
+    details.getByText('22:00-06:00（非节假日）：0.5 倍')
+  ).toBeInTheDocument();
+  expect(
+    details.getByText('周六至周日 10:00-12:00：1.2 倍')
+  ).toBeInTheDocument();
+  expect(details.getByText('其他时段：1 倍')).toBeInTheDocument();
+  expect(details.queryByText('其他时段：1.5 倍（仅售价）')).not.toBeInTheDocument();
+  expect(details.queryByText('其他时段：2 倍')).not.toBeInTheDocument();
+  expect(details.queryByText(/基础价/)).not.toBeInTheDocument();
+  await closeDrawer();
+
+  fireEvent.click(screen.getByText('deepseek-holiday-only'));
+  const onlyDialog = await screen.findByRole('dialog');
+  const onlyDetails = within(onlyDialog);
+  expect(onlyDetails.getByText('分时规则')).toBeInTheDocument();
+  expect(onlyDetails.getByText('仅节假日分时')).toBeInTheDocument();
+  expect(onlyDetails.getByText('仅节假日：2 倍')).toBeInTheDocument();
+  expect(onlyDetails.getByText('其他时段：1 倍（基础价）')).toBeInTheDocument();
+  expect(onlyDetails.queryByText('其他时段：2 倍')).not.toBeInTheDocument();
+  await closeDrawer();
+
+  fireEvent.click(screen.getByText('deepseek-flash'));
+  const plainDialog = await screen.findByRole('dialog');
+  expect(
+    within(plainDialog).queryByText('分时规则')
   ).not.toBeInTheDocument();
   await closeDrawer();
   expect(errorSpy).not.toHaveBeenCalled();
