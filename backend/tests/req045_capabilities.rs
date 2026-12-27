@@ -372,7 +372,7 @@ async fn req045_migration_fresh_upgrade_checks_comments_and_idempotence() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=38).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=39).collect::<Vec<u32>>());
 
     // ---------- 场景 A：全新库 1..34 + 默认值/CHECK 拒绝矩阵/注释/幂等 ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "fresh").await;
@@ -1272,7 +1272,7 @@ async fn req045_route_targets_global_list_and_portal_visibility() {
         &alias_a,
         &channel_b,
         "Upstream-MixedCase",
-        json!({"priority": 50, "weight": 1, "transform": "canonical", "protocols": ["anthropic_messages", "openai_chat"]}),
+        json!({"priority": 50, "weight": 1, "protocols": ["anthropic_messages", "openai_chat"]}),
     )
     .await;
     let target_a3 = create_target(
@@ -1312,7 +1312,8 @@ async fn req045_route_targets_global_list_and_portal_visibility() {
     assert_eq!(items[0]["priority"], 50);
     assert_eq!(items[0]["weight"], 9);
     assert_eq!(items[1]["id"], target_a2_id);
-    assert_eq!(items[1]["transform"], "canonical");
+    assert!(items[1].get("transform").is_none());
+    assert!(items[1].get("capabilities").is_none());
     assert_eq!(
         items[1]["protocols"],
         json!(["anthropic_messages", "openai_chat"])
@@ -1342,10 +1343,8 @@ async fn req045_route_targets_global_list_and_portal_visibility() {
         "channel_base_url",
         "upstream_model",
         "protocols",
-        "transform",
         "priority",
         "weight",
-        "capabilities",
         "created_at",
         "updated_at",
     ];
@@ -1361,7 +1360,6 @@ async fn req045_route_targets_global_list_and_portal_visibility() {
     assert_eq!(items[0]["channel_base_url"], "https://alpha.example.test");
     assert_eq!(items[0]["upstream_model"], "upstream-a-low");
     assert_eq!(items[0]["protocols"], json!(["openai_chat"]));
-    assert_eq!(items[0]["capabilities"], json!([]));
 
     // 分页
     let (status, page1) = send_json(

@@ -118,7 +118,8 @@ cargo run -p gateway --bin mf-gateway
 
 - 模型别名必须 `status=active` 且有生效版本路由（快照已按 active 版本筛选），否则 404 `model_not_found`。
 - 路由按 `priority` 升序；同优先级按 `weight` 加权随机无放回；过滤停用渠道/不可用渠道密钥（`status=active`、`weight>0`、未过期）；无可用目标 503 `no_available_channel`。
-- MVP 仅实现 `openai_chat` 上游适配器：路由 `protocols` 不含 `openai_chat` 时跳过；全部不支持返回 501 `protocol_not_supported`。
+- 变换方式由入口协议与路由 `protocols` 自动推导（REQ-052，快照/配置不再有 `transform`）：入口协议 ∈ 路由 `protocols` → `passthrough` 透传；否则选择路由中首个已实现的上游协议做协议翻译（`routing::resolve_route_transform`）。
+- MVP 仅实现 `openai_chat` 入口与上游适配器：路由 `protocols` 不含 `openai_chat`（且入口不是 `openai_chat` 透传）时跳过；全部不支持返回 501 `protocol_not_supported`。历史快照中多余的 `transform`/`capabilities` 字段按 serde 默认忽略。
 - 上游 URL：`effective_base = protocol_base_urls["openai_chat"] ?? base_url`，`trim_end_matches('/') + "/chat/completions"`（不自动补 `/v1`）。
 - 认证头按渠道 `auth_type`（`bearer`/`api_key_header`/`none`）、`auth_header_name`、`auth_value_prefix` 与 `extra_headers` 生成；`secret_ciphertext` 以 `CHANNEL_SECRET_KEY` 做 AES-256-GCM `v1:` 解密（按 key id+密文内存缓存，不落日志/事件）。
 - 请求体：`model` 重写为路由 `upstream_model`；`stream=true` 且 `stream_options.include_usage` 未显式设置时注入 `true`；其他字段透传。
@@ -154,7 +155,7 @@ cargo run -p gateway --bin mf-gateway
 ### 快照加载与热更新
 
 - 启动拉取 `GET {GATEWAY_INTERNAL_URL}/internal/gateway/v1/snapshot`（`X-Gateway-Token`）；有快照时带 `since_revision=<config_revision>&since_fx_revision=<fx_revision>`，304/`{not_modified:true}` 视为无变化。
-- 消费快照字段（与 `mf-admin` 对齐）：`schema_version/config_revision/fx_revision/snapshot_hash`、`aliases`（items 价格 + `routes` + `mappings_by_protocol["openai_chat"]` 原始映射配置）、`providers`、`channels`（`base_url`/`protocol_base_urls`/`auth_*`/`extra_headers`）、`channel_keys`（密文）、`virtual_keys`（`key_hash` hex/base64）、`tenants`、`users`、`groups`、`fx`、`holidays`、`settings`、`billing_items`。
+- 消费快照字段（与 `mf-admin` 对齐）：`schema_version/config_revision/fx_revision/snapshot_hash`、`aliases`（items 价格 + `routes`（`route_target_id/version_id/channel_id/upstream_model/protocols/priority/weight`，REQ-052 起无 `transform`/`capabilities`）+ `mappings_by_protocol["openai_chat"]` 原始映射配置）、`providers`、`channels`（`base_url`/`protocol_base_urls`/`auth_*`/`extra_headers`）、`channel_keys`（密文）、`virtual_keys`（`key_hash` hex/base64）、`tenants`、`users`、`groups`、`fx`、`holidays`、`settings`、`billing_items`。
 - 启动后后台任务订阅 Redis `mf-cfg:rev` + 定时轮询；拉取/校验/编译失败保持旧快照并告警；无快照时 `/readyz` 503、业务 503 `gateway_unavailable`。
 - 每 `GATEWAY_HEARTBEAT_SECONDS` `POST {GATEWAY_INTERNAL_URL}/internal/gateway/v1/nodes/heartbeat` `{node_id, config_revision, fx_revision, started_at}`（失败仅 debug/忽略）。
 

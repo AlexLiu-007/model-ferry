@@ -180,8 +180,6 @@ pub struct SnapshotAliasRoute {
     pub protocols: Vec<String>,
     pub priority: i32,
     pub weight: i32,
-    pub transform: String,
-    pub capabilities: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]

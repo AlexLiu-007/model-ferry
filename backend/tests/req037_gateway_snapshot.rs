@@ -263,9 +263,9 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=38).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=39).collect::<Vec<u32>>());
 
-    // ---------- 全新库：内嵌迁移 1..38 重复执行幂等 ----------
+    // ---------- 全新库：内嵌迁移 1..39 重复执行幂等 ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "fresh").await;
     mf_store::run_migrations(&pool)
         .await
@@ -277,7 +277,7 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 38);
+    assert_eq!(latest_version, 39);
 
     {
         let mut connection = pool.acquire().await.expect("acquire");
@@ -875,11 +875,9 @@ async fn seed_snapshot_fixtures(pool: &PgPool) -> SeedIds {
     .expect("version");
     let route_id: Uuid = sqlx::query_scalar(
         "INSERT INTO route_targets \
-         (alias_id, version_id, channel_id, upstream_model, protocols, priority, weight, \
-          transform, capabilities) \
+         (alias_id, version_id, channel_id, upstream_model, protocols, priority, weight) \
          VALUES ($1, $2, $3, 'upstream-a', \
-                 ARRAY['openai_chat','anthropic_messages','deepseek_chat'], 10, 20, \
-                 'passthrough', ARRAY['tools','vision']) RETURNING id",
+                 ARRAY['openai_chat','anthropic_messages','deepseek_chat'], 10, 20) RETURNING id",
     )
     .bind(alias_id)
     .bind(version_id)
@@ -1211,8 +1209,8 @@ async fn gateway_snapshot_content_hash_and_revision_semantics() {
     );
     assert_eq!(route["priority"], 10);
     assert_eq!(route["weight"], 20);
-    assert_eq!(route["transform"], "passthrough");
-    assert_eq!(route["capabilities"], json!(["tools", "vision"]));
+    assert!(route.get("transform").is_none());
+    assert!(route.get("capabilities").is_none());
 
     // 映射：alias 覆盖 > 协议模板；vendor 协议回退到标准模板；7 标准协议键齐全。
     let mappings = alias_a["mappings_by_protocol"]

@@ -34,8 +34,6 @@ pub struct RouteRow {
     pub protocols: Vec<String>,
     pub priority: i32,
     pub weight: i32,
-    pub transform: String,
-    pub capabilities: Vec<String>,
 }
 
 #[derive(Debug, FromRow)]
@@ -211,8 +209,7 @@ pub async fn list_routes_for_versions(
         return Ok(Vec::new());
     }
     sqlx::query_as::<_, RouteRow>(
-        "SELECT id, version_id, channel_id, upstream_model, protocols, priority, weight, \
-                transform, capabilities \
+        "SELECT id, version_id, channel_id, upstream_model, protocols, priority, weight \
          FROM route_targets \
          WHERE version_id = ANY($1) \
          ORDER BY version_id ASC, priority ASC, created_at ASC, id ASC",

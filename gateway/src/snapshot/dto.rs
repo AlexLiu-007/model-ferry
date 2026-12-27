@@ -41,9 +41,6 @@ pub(crate) fn default_per_units() -> i64 {
 pub(crate) fn default_cost_mode() -> String {
     "computed".to_owned()
 }
-pub(crate) fn default_transform() -> String {
-    "passthrough".to_owned()
-}
 
 #[derive(Clone, Debug, Deserialize, Default)]
 pub struct SnapshotPayload {
@@ -163,10 +160,6 @@ pub struct SnapshotRouteTarget {
     pub priority: Option<i32>,
     #[serde(default)]
     pub weight: Option<i32>,
-    #[serde(default)]
-    pub transform: String,
-    #[serde(default)]
-    pub capabilities: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Default)]

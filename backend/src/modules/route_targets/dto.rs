@@ -14,10 +14,6 @@ pub struct CreateRouteTargetRequest {
     #[serde(default)]
     pub weight: Option<i64>,
     #[serde(default)]
-    pub transform: Option<String>,
-    #[serde(default)]
-    pub capabilities: Option<Vec<String>>,
-    #[serde(default)]
     pub protocols: Option<Vec<String>>,
 }
 
@@ -33,10 +29,6 @@ pub struct UpdateRouteTargetRequest {
     #[serde(default)]
     pub weight: Option<i64>,
     #[serde(default)]
-    pub transform: Option<String>,
-    #[serde(default)]
-    pub capabilities: Option<Vec<String>>,
-    #[serde(default)]
     pub protocols: Option<Vec<String>>,
 }
 
@@ -46,8 +38,6 @@ impl UpdateRouteTargetRequest {
             || self.upstream_model.is_some()
             || self.priority.is_some()
             || self.weight.is_some()
-            || self.transform.is_some()
-            || self.capabilities.is_some()
             || self.protocols.is_some()
     }
 }

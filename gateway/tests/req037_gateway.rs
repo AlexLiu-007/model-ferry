@@ -820,9 +820,7 @@ fn build_snapshot(
                     "upstream_model": upstream_model,
                     "protocols": protocols,
                     "priority": priority,
-                    "weight": weight,
-                    "transform": "passthrough",
-                    "capabilities": []
+                    "weight": weight
                 })
             },
         )

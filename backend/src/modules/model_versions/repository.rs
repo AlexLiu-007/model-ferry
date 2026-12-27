@@ -336,8 +336,8 @@ pub async fn copy_route_targets(
 ) -> Result<u64, sqlx::Error> {
     let result = sqlx::query(
         "INSERT INTO route_targets \
-         (alias_id, version_id, channel_id, upstream_model, priority, weight, transform, capabilities, protocols) \
-         SELECT $1, $3, channel_id, upstream_model, priority, weight, transform, capabilities, protocols \
+         (alias_id, version_id, channel_id, upstream_model, priority, weight, protocols) \
+         SELECT $1, $3, channel_id, upstream_model, priority, weight, protocols \
          FROM route_targets WHERE version_id = $2",
     )
     .bind(alias_id)

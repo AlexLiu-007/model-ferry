@@ -205,8 +205,6 @@ impl GatewayService {
                     protocols: route.protocols,
                     priority: route.priority,
                     weight: route.weight,
-                    transform: route.transform,
-                    capabilities: route.capabilities,
                 })
                 .collect();
 

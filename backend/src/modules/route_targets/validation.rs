@@ -1,8 +1,6 @@
 pub const MAX_UPSTREAM_MODEL_CHARS: usize = 128;
 pub const MAX_PRIORITY: i64 = 1000;
 pub const MAX_WEIGHT: i64 = 1000;
-pub const MAX_CAPABILITIES: usize = 20;
-pub const MAX_CAPABILITY_CHARS: usize = 64;
 
 use crate::modules::protocols::protocol_is_valid;
 
@@ -39,33 +37,12 @@ pub fn weight_is_valid(weight: i64) -> bool {
     (0..=MAX_WEIGHT).contains(&weight)
 }
 
-pub fn transform_is_valid(transform: &str) -> bool {
-    matches!(transform, "passthrough" | "canonical")
-}
-
-pub fn normalize_capabilities(capabilities: &[String]) -> Option<Vec<String>> {
-    let mut normalized: Vec<String> = Vec::new();
-    for capability in capabilities {
-        let trimmed = capability.trim();
-        if trimmed.is_empty() || trimmed.chars().count() > MAX_CAPABILITY_CHARS {
-            return None;
-        }
-        if !normalized.iter().any(|existing| existing == trimmed) {
-            normalized.push(trimmed.to_owned());
-        }
-    }
-    if normalized.len() > MAX_CAPABILITIES {
-        return None;
-    }
-    Some(normalized)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn route_target_upstream_priority_weight_and_transform_boundaries() {
+    fn route_target_upstream_priority_weight_boundaries() {
         assert!(upstream_model_is_valid("gpt-4o-mini"));
         assert!(upstream_model_is_valid("Qwen/Qwen2.5-72B-Instruct"));
         assert!(upstream_model_is_valid(&"m".repeat(128)));
@@ -86,29 +63,6 @@ mod tests {
         assert!(weight_is_valid(1000));
         assert!(!weight_is_valid(-1));
         assert!(!weight_is_valid(1001));
-
-        assert!(transform_is_valid("passthrough"));
-        assert!(transform_is_valid("canonical"));
-        assert!(!transform_is_valid("rewrite"));
-    }
-
-    #[test]
-    fn route_target_capabilities_dedupe_and_limits() {
-        let deduped = normalize_capabilities(&[
-            " vision ".to_owned(),
-            "tools".to_owned(),
-            "vision".to_owned(),
-        ]);
-        assert_eq!(deduped, Some(vec!["vision".to_owned(), "tools".to_owned()]));
-        assert_eq!(normalize_capabilities(&[]), Some(Vec::new()));
-        assert_eq!(normalize_capabilities(&["  ".to_owned()]), None);
-        assert_eq!(normalize_capabilities(&["x".repeat(65)]), None);
-        assert!(normalize_capabilities(&["x".repeat(64)]).is_some());
-
-        let twenty: Vec<String> = (0..20).map(|index| format!("cap-{index}")).collect();
-        assert_eq!(normalize_capabilities(&twenty), Some(twenty));
-        let twenty_one: Vec<String> = (0..21).map(|index| format!("cap-{index}")).collect();
-        assert_eq!(normalize_capabilities(&twenty_one), None);
     }
 
     #[test]
