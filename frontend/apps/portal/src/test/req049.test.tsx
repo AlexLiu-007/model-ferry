@@ -142,6 +142,10 @@ it('卡片展示供应商与支持协议，点击供应商按 provider_id 筛选
     screen.getByRole('button', { name: 'OpenAI 官方' })
   ).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Anthropic' })).toBeInTheDocument();
+  expect(screen.getAllByText('输入')).toHaveLength(2);
+  expect(screen.getAllByText('输出')).toHaveLength(2);
+  expect(screen.getAllByText('上下文')).toHaveLength(2);
+  expect(screen.getAllByText('支持协议')).toHaveLength(2);
   expect(screen.getAllByText('OpenAI Chat').length).toBeGreaterThanOrEqual(1);
   expect(screen.getAllByText('OpenAI Responses').length).toBeGreaterThanOrEqual(
     1

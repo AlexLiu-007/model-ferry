@@ -151,35 +151,22 @@ function buildCurlExample(protocol: string, modelName: string): string | null {
 }
 
 function ModalityTagList({
-  modalities
+  modalities,
+  soft = false
 }: {
   modalities: PortalModelModality[] | undefined;
+  soft?: boolean;
 }) {
   const values: PortalModelModality[] =
     modalities && modalities.length > 0 ? modalities : ['text'];
   return (
-    <Space size={[4, 4]} wrap>
+    <span className="model-plaza-modality-list">
       {values.map((modality) => (
-        <Tag key={modality} color="blue">
+        <Tag key={modality} color="blue" bordered={!soft}>
           {MODALITY_LABELS[modality] ?? modality}
         </Tag>
       ))}
-    </Space>
-  );
-}
-
-function ModalityTags({
-  label,
-  modalities
-}: {
-  label: string;
-  modalities: PortalModelModality[] | undefined;
-}) {
-  return (
-    <Space size={[4, 4]} wrap>
-      <Typography.Text type="secondary">{label}</Typography.Text>
-      <ModalityTagList modalities={modalities} />
-    </Space>
+    </span>
   );
 }
 
@@ -454,18 +441,8 @@ export function ModelPlazaPage() {
                   hoverable
                   onClick={() => setSelectedModel(model)}
                 >
-                  <Space
-                    direction="vertical"
-                    size={10}
-                    style={{ width: '100%' }}
-                  >
-                    <div className="model-plaza-card__provider">
-                      <Typography.Text
-                        type="secondary"
-                        className="model-plaza-card__provider-label"
-                      >
-                        供应商
-                      </Typography.Text>
+                  <div className="model-plaza-card__body">
+                    <div className="model-plaza-card__header">
                       <Button
                         type="link"
                         size="small"
@@ -483,8 +460,6 @@ export function ModelPlazaPage() {
                       >
                         {name}
                       </Button>
-                    </div>
-                    <div>
                       <div className="model-plaza-card__title-row">
                         <Typography.Title
                           level={4}
@@ -504,60 +479,108 @@ export function ModelPlazaPage() {
                         {model.description || '暂无描述'}
                       </Typography.Paragraph>
                     </div>
-                    <ModalityTags
-                      label="输入模态"
-                      modalities={model.input_modalities}
-                    />
-                    <ModalityTags
-                      label="输出模态"
-                      modalities={model.output_modalities}
-                    />
-                    <Space size={[4, 4]} wrap>
-                      <Tag
-                        color={
-                          model.supports_structured_output ? 'gold' : 'default'
-                        }
+                    <div className="model-plaza-card__info">
+                      <div className="model-plaza-card__modalities">
+                        <span className="model-plaza-card__modality">
+                          <span className="model-plaza-card__field-label">
+                            输入
+                          </span>
+                          <ModalityTagList
+                            modalities={model.input_modalities}
+                            soft
+                          />
+                        </span>
+                        <span
+                          className="model-plaza-card__modality-arrow"
+                          aria-hidden="true"
+                        >
+                          →
+                        </span>
+                        <span className="model-plaza-card__modality">
+                          <span className="model-plaza-card__field-label">
+                            输出
+                          </span>
+                          <ModalityTagList
+                            modalities={model.output_modalities}
+                            soft
+                          />
+                        </span>
+                      </div>
+                      <div className="model-plaza-card__capabilities">
+                        <Tag
+                          bordered={false}
+                          color={
+                            model.supports_structured_output
+                              ? 'gold'
+                              : 'default'
+                          }
+                        >
+                          结构化输出：
+                          {model.supports_structured_output ? '支持' : '不支持'}
+                        </Tag>
+                        <Tag
+                          bordered={false}
+                          color={model.supports_tools ? 'purple' : 'default'}
+                        >
+                          工具：{model.supports_tools ? '支持' : '不支持'}
+                        </Tag>
+                        <Tag
+                          bordered={false}
+                          color={
+                            model.thinking_enabled === false
+                              ? 'default'
+                              : 'cyan'
+                          }
+                        >
+                          思考模式：
+                          {model.thinking_enabled === false ? '关闭' : '开启'}
+                        </Tag>
+                      </div>
+                      <Typography.Text
+                        type="secondary"
+                        className="model-plaza-card__reasoning"
                       >
-                        结构化输出：
-                        {model.supports_structured_output ? '支持' : '不支持'}
-                      </Tag>
-                      <Tag color={model.supports_tools ? 'purple' : 'default'}>
-                        工具：{model.supports_tools ? '支持' : '不支持'}
-                      </Tag>
-                    </Space>
-                    <Space size={[4, 4]} wrap>
-                      <Tag
-                        color={
-                          model.thinking_enabled === false ? 'default' : 'cyan'
-                        }
-                      >
-                        思考模式：
-                        {model.thinking_enabled === false ? '关闭' : '开启'}
-                      </Tag>
-                    </Space>
-                    <Typography.Text type="secondary">
-                      推理强度：
-                      {formatReasoningEfforts(model.reasoning_efforts)}
-                    </Typography.Text>
-                    <Typography.Text className="model-plaza-card__tokens">
-                      最大上下文：
-                      {formatTokenCount(model.max_context_tokens)}
-                      {' · '}
-                      最大输出：{formatTokenCount(model.max_output_tokens)}
-                    </Typography.Text>
+                        推理强度：
+                        {formatReasoningEfforts(model.reasoning_efforts)}
+                      </Typography.Text>
+                    </div>
+                    <div className="model-plaza-card__specs">
+                      <div className="model-plaza-card__spec">
+                        <span className="model-plaza-card__spec-label">
+                          上下文
+                        </span>
+                        <span className="model-plaza-card__spec-value">
+                          {formatTokenCount(model.max_context_tokens)}
+                        </span>
+                      </div>
+                      <div className="model-plaza-card__spec">
+                        <span className="model-plaza-card__spec-label">
+                          最大输出
+                        </span>
+                        <span className="model-plaza-card__spec-value">
+                          {formatTokenCount(model.max_output_tokens)}
+                        </span>
+                      </div>
+                    </div>
                     {protocols.length > 0 && (
-                      <Space size={[4, 4]} wrap>
-                        <Typography.Text type="secondary">
+                      <div className="model-plaza-card__footer">
+                        <span className="model-plaza-card__footer-label">
                           支持协议
-                        </Typography.Text>
-                        {protocols.map((protocol) => (
-                          <Tag key={protocol} color="geekblue">
-                            {protocolLabel(protocol)}
-                          </Tag>
-                        ))}
-                      </Space>
+                        </span>
+                        <span className="model-plaza-modality-list model-plaza-card__protocols">
+                          {protocols.map((protocol) => (
+                            <Tag
+                              key={protocol}
+                              color="geekblue"
+                              bordered={false}
+                            >
+                              {protocolLabel(protocol)}
+                            </Tag>
+                          ))}
+                        </span>
+                      </div>
                     )}
-                  </Space>
+                  </div>
                 </Card>
               </Col>
             );
