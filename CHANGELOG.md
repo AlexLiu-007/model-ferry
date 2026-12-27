@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+- 修复 BUG-082（gateway）：`gateway/src/snapshot/compile.rs::protocol_mappings` 对协议映射表缺失的计费项仅回退原始映射配置，跳过管理端快照 `items[].mapping` 中的编译 AST（含 `always_missing`/`terms`），避免真实快照在 `openai_audio` 等协议缺项时被 `compile_mapping` 二次编译拒绝并 fail-closed；新增两项单测覆盖编译 AST 跳过与原始配置回退。
+
 ### Changed
 - REQ-057 修复 BUG-081（frontend）：`ModelPlazaPage.tsx` `formatScheduleRules` 支持后端 `crates/mf-billing/src/schedule.rs` 的 `when.holiday` 字符串模式（`only`/`exclude`/`ignore`）——`only` 显示「仅节假日」、`exclude` 显示「非节假日」，与 `days`/`time` 组合时追加为「周一至周五 09:00-12:00（非节假日）」等，仅节假日/非节假日规则不再被误判为无条件「其他时段」；无条件规则判定仍要求 `when` 无 `days`/`time` 且无有效 holiday 限定；`req056.test.tsx` 新增 BUG-081 回归用例覆盖 holiday only/exclude、days+time+exclude、ignore 与无条件规则及无分时模型不显示；`frontend/README.md` 同步。
 - REQ-057 门户示例 API Key 回填/分时规则/头像蓝色系/路由目标列表精简（frontend）：`api/keys.ts` `KeySummary` 新增 `secret_available?: boolean` 与 `getKeySecret(id)`（`GET /api/portal/v1/keys/{id}/secret`）；`ModelPlazaPage` 详情「Rest API 调用示例」移除「格式」下拉与「临时粘贴完整 API Key」输入框及粘贴状态，仅保留协议下拉与 API Key 下拉（懒加载 active Key，`secret_available=false` 旧 Key 标注「需重建」并禁用），选择可用 Key 后预取完整 Key 并在抽屉组件内存缓存，复制 curl 时将 `$API_KEY` 全部替换为完整 Key（未选 Key 保留占位并 warning「请先选择 API Key，已复制占位示例」，获取失败/旧 Key 提示需重新创建并复制占位示例，预取失败 warning 提示），完整 Key 仅存内存、关闭抽屉/卸载清空且不写 localStorage/sessionStorage/URL/日志；`api/models.ts` 新增 `PortalPricingSchedule` 与 `pricing.schedule?: PortalPricingSchedule | null`，价格明细下新增「分时规则」区块（显示名称/描述/时区，逐条格式化 `when.days`（mon-fri→周一至周五等）/`when.time`（字符串或数组）/无条件 `when`→其他时段/`multiplier_bp` 倍率最多 2 位小数/`applies_to` 标注，无无条件规则追加「其他时段：1 倍（基础价）」，无 schedule 不显示），卡片价格区显示「分时计价」标签；卡片头像 `AVATAR_COLORS` 改为蓝色系（`#2563eb`/`#1d4ed8`/`#0ea5e9`/`#3b82f6`/`#0284c7`）；管理端 `RouteTargetsPage` 渠道列仅显示 `channel_name`（移除 base_url），移除「上游模型」列，搜索占位改为「搜索模型别名/渠道」；同步更新 `req045/req049/req056`（门户）与 `req039/req040/req042/req045/req047`（管理端）测试及 `frontend/README.md`。
