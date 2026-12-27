@@ -138,6 +138,39 @@ const item: UsageRequestItemDetail = {
   created_at: '2026-12-27T01:00:01Z'
 };
 
+const successItem: UsageRequestItemDetail = {
+  ...item,
+  item_code: 'request',
+  unit: 'request',
+  level_key: 'standard',
+  quantity_micro: 1_000_000,
+  unit_price_micro: 50_000,
+  per_units: 1,
+  time_rule_key: 'day',
+  time_multiplier_bp: 10000,
+  group_multiplier_bp: 10000,
+  pricing_currency: 'CNY',
+  amount_pricing_micro: 50_000,
+  fx_rate_id: null,
+  fx_market_rate: 1,
+  fx_effective_rate: 1,
+  fx_markup_bp: 0,
+  fx_source: '',
+  fx_fetched_at: null,
+  amount_market_cny_micro: 50_000,
+  amount_cny_micro: 50_000,
+  fx_cost_cny_micro: 0,
+  cost_amount_pricing_micro: 20_000,
+  cost_fx_rate: 1,
+  cost_amount_cny_micro: 20_000,
+  mapping_miss: false,
+  error_class: null,
+  http_status: 200,
+  upstream_error: {},
+  snapshot: {},
+  created_at: '2026-12-27T01:00:02Z'
+};
+
 const attempt: UsageAttemptItem = {
   attempt_index: 1,
   channel_id: 'channel-1',
@@ -190,7 +223,7 @@ const detail: UsageRequestDetail = {
   model_version: 'v2',
   version_id: 'version-038',
   attempts: [attempt],
-  items: [item]
+  items: [item, successItem]
 };
 
 const tenantsResponse = {
@@ -276,6 +309,15 @@ it('请求详情抽屉展示扣费明细、链路与错误、性能及上游尝�
       'upstream_unavailable · HTTP 502 · {"raw_excerpt":"upstream boom"}'
     )
   ).toBeInTheDocument();
+  // BUG-084：成功行（2xx、无 error_class、空 upstream_error）错误列为 —，不显示 HTTP 200。
+  expect(screen.queryByText(/HTTP 200/)).not.toBeInTheDocument();
+  expect(document.body.textContent).not.toContain('HTTP 200');
+  const successRow = screen.getAllByText('request')[0].closest('tr');
+  if (!successRow) {
+    throw new Error('success item row missing');
+  }
+  const successCells = successRow.querySelectorAll('td');
+  expect(successCells[successCells.length - 1].textContent).toBe('—');
 
   // 链路与错误。
   expect(screen.getByText('trace-038')).toBeInTheDocument();

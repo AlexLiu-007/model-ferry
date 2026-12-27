@@ -276,14 +276,22 @@ const itemColumns: TableProps<UsageRequestItemDetail>['columns'] = [
     key: 'error',
     width: 220,
     render: (_value, record) => {
-      if (!record.error_class && record.http_status === null && !hasJsonContent(record.upstream_error)) {
+      const hasError =
+        hasJsonContent(record.upstream_error) ||
+        Boolean(record.error_class) ||
+        (record.http_status !== null &&
+          (record.http_status < 200 || record.http_status >= 300));
+      if (!hasError) {
         return '—';
       }
       const parts: string[] = [];
       if (record.error_class) {
         parts.push(record.error_class);
       }
-      if (record.http_status !== null) {
+      if (
+        record.http_status !== null &&
+        (record.http_status < 200 || record.http_status >= 300)
+      ) {
         parts.push(`HTTP ${record.http_status}`);
       }
       const errorText = hasJsonContent(record.upstream_error)
