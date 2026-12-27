@@ -281,6 +281,12 @@ impl IsolatedDb {
 enum Behavior {
     Ok,
     Status(u16, String),
+    /// Chat 流式仅在上游请求携带 `stream_options.include_usage=true` 时返回 usage 事件。
+    StreamRequireIncludeUsage,
+    /// HTTP 200 SSE 流中发送协议级错误事件（无模型输出）。
+    StreamErrorEvent,
+    /// HTTP 200 SSE 先输出部分文本再发送协议级错误事件。
+    StreamPartialThenError,
 }
 
 #[derive(Default)]
@@ -474,6 +480,51 @@ fn non_stream_payload(protocol: &str, model: &str) -> Value {
     }
 }
 
+fn stream_chunks_without_usage(protocol: &str, model: &str) -> Vec<Bytes> {
+    stream_chunks(protocol, model)
+        .into_iter()
+        .filter(|chunk| !String::from_utf8_lossy(chunk).contains("\"usage\""))
+        .collect()
+}
+
+fn stream_error_chunks(_protocol: &str, partial: bool) -> Vec<Bytes> {
+    let mut chunks = Vec::new();
+    if partial {
+        chunks.push(sse_chunk(
+            &json!({
+                "id": "chatcmpl-err", "model": "up-chat",
+                "choices": [{"index": 0, "delta": {"role": "assistant", "content": "partial "}, "finish_reason": null}]
+            })
+            .to_string(),
+        ));
+    }
+    chunks.push(sse_chunk(
+        &json!({
+            "error": {"code": "overloaded", "type": "server_error", "message": "upstream overloaded"}
+        })
+        .to_string(),
+    ));
+    chunks
+}
+
+fn sse_response(chunks: Vec<Bytes>, channel: &str) -> Response {
+    let (tx, rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(8);
+    let channel = channel.to_owned();
+    tokio::spawn(async move {
+        for chunk in chunks {
+            if tx.send(Ok(chunk)).await.is_err() {
+                break;
+            }
+        }
+    });
+    Response::builder()
+        .status(200)
+        .header(header::CONTENT_TYPE, "text/event-stream")
+        .header("x-request-id", format!("up-req-{channel}-stream"))
+        .body(Body::from_stream(ReceiverStream::new(rx)))
+        .unwrap()
+}
+
 fn stream_chunks(protocol: &str, model: &str) -> Vec<Bytes> {
     let first = "hello ";
     let second = match protocol {
@@ -650,22 +701,23 @@ async fn mock_handler(
             .header("x-request-id", format!("up-req-{channel}-{status}"))
             .body(Body::from(body_text))
             .unwrap(),
-        Behavior::Ok if stream => {
-            let chunks = stream_chunks(protocol, &upstream_model);
-            let (tx, rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(8);
-            tokio::spawn(async move {
-                for chunk in chunks {
-                    if tx.send(Ok(chunk)).await.is_err() {
-                        break;
-                    }
-                }
-            });
-            Response::builder()
-                .status(200)
-                .header(header::CONTENT_TYPE, "text/event-stream")
-                .header("x-request-id", format!("up-req-{channel}-stream"))
-                .body(Body::from_stream(ReceiverStream::new(rx)))
-                .unwrap()
+        Behavior::Ok if stream => sse_response(stream_chunks(protocol, &upstream_model), &channel),
+        Behavior::StreamRequireIncludeUsage => {
+            let include_usage = body
+                .get("stream_options")
+                .and_then(|options| options.get("include_usage"))
+                .and_then(Value::as_bool)
+                == Some(true);
+            let chunks = if include_usage {
+                stream_chunks(protocol, &upstream_model)
+            } else {
+                stream_chunks_without_usage(protocol, &upstream_model)
+            };
+            sse_response(chunks, &channel)
+        }
+        Behavior::StreamErrorEvent => sse_response(stream_error_chunks(protocol, false), &channel),
+        Behavior::StreamPartialThenError => {
+            sse_response(stream_error_chunks(protocol, true), &channel)
         }
         Behavior::Ok => {
             let payload = non_stream_payload(protocol, &upstream_model);
@@ -1867,5 +1919,421 @@ async fn auth_x_api_key_and_entry_protocol_error_formats() {
     assert_eq!(response.status(), 400);
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["error"]["code"], "upstream_bad");
+    ctx.finish().await;
+}
+
+// ---------- REQ-041 BUG-071/072/074/075/076 回归 ----------
+
+#[tokio::test]
+async fn bugh071_route_selects_next_capable_protocol_within_single_route() {
+    let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
+        return;
+    };
+    let _ = &ctx.state;
+    let snapshot = ctx.with_routes(json!([{
+        "route_target_id": "rt-0",
+        "version_id": "ver-1",
+        "channel_id": "ch-chat",
+        "upstream_model": "up-chat",
+        "protocols": [OPENAI_RESPONSES, ANTHROPIC_MESSAGES],
+        "priority": 10,
+        "weight": 1
+    }]));
+    ctx.apply_snapshot(snapshot);
+    let trace = format!("trace-bug071-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_chat(
+            entry_body(OPENAI_CHAT, false, json!({"stop": ["END"]})),
+            &trace,
+        )
+        .await;
+    assert_eq!(
+        response.status(),
+        200,
+        "must not 400 when later protocol is capable"
+    );
+    let body: Value = response.json().await.unwrap();
+    assert_entry_response_text(OPENAI_CHAT, &body, "hello from anthropic");
+    assert_eq!(
+        ctx.mock.protocols("chat").last().map(String::as_str),
+        Some(ANTHROPIC_MESSAGES)
+    );
+    let requests = ctx.mock.requests("chat");
+    let last_request = requests.last().unwrap();
+    assert_eq!(last_request["stop_sequences"], json!(["END"]));
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["outcome"], "success");
+    assert_eq!(event["protocol"], ANTHROPIC_MESSAGES);
+    assert_eq!(
+        event["charge"]["charge_cny_micro"],
+        expected_charge(ANTHROPIC_MESSAGES)
+    );
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn bugh072_canonical_chat_stream_include_usage_and_raw_usage_billing() {
+    let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
+        return;
+    };
+    let _ = &ctx.state;
+    let snapshot = ctx.with_routes(json!([{
+        "route_target_id": "rt-0",
+        "version_id": "ver-1",
+        "channel_id": "ch-chat",
+        "upstream_model": "up-chat",
+        "protocols": [OPENAI_CHAT],
+        "priority": 10,
+        "weight": 1
+    }]));
+    ctx.apply_snapshot(snapshot);
+    ctx.mock
+        .set_behavior("chat", Behavior::StreamRequireIncludeUsage);
+    let mut expected_balance = ctx.balance;
+    for entry_protocol in [OPENAI_RESPONSES, ANTHROPIC_MESSAGES] {
+        let trace = format!("trace-bug072-{entry_protocol}-{}", Uuid::new_v4().simple());
+        let response = ctx
+            .post_entry(
+                entry_protocol,
+                entry_body(entry_protocol, true, json!({})),
+                &trace,
+            )
+            .await;
+        assert_eq!(response.status(), 200, "{entry_protocol}");
+        let body = read_stream_text(response).await;
+        assert_stream_text(entry_protocol, &body, "hello from chat", 100, 50);
+        let requests = ctx.mock.requests("chat");
+        let last_request = requests.last().unwrap();
+        assert_eq!(
+            last_request["stream_options"]["include_usage"],
+            json!(true),
+            "{entry_protocol}: canonical chat stream must request usage"
+        );
+        let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+        assert_eq!(event["outcome"], "success", "{entry_protocol}");
+        assert_eq!(event["protocol"], OPENAI_CHAT);
+        assert_eq!(event["raw_usage"]["prompt_tokens"], 100);
+        assert_eq!(event["raw_usage"]["completion_tokens"], 50);
+        assert_eq!(event["raw_usage"]["custom"]["source"], "chat");
+        assert_eq!(event["response_facts"]["estimated"], false);
+        assert_eq!(event["perf"]["estimated"], false);
+        assert_ne!(event["usage"].get("estimated"), Some(&json!(true)));
+        let charge = expected_charge(OPENAI_CHAT);
+        assert_eq!(event["charge"]["charge_cny_micro"], charge);
+        expected_balance -= charge;
+    }
+    assert_eq!(ctx.bal().await, Some(expected_balance));
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn bugh074_thinking_effort_mapping_default_fallback_and_disable() {
+    let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
+        return;
+    };
+    let _ = &ctx.state;
+    let route_anth = ctx.with_routes(json!([{
+        "route_target_id": "rt-0", "version_id": "ver-1",
+        "channel_id": "ch-anth", "upstream_model": "up-anth",
+        "protocols": [ANTHROPIC_MESSAGES], "priority": 10, "weight": 1
+    }]));
+    let route_chat = ctx.with_routes(json!([{
+        "route_target_id": "rt-0", "version_id": "ver-1",
+        "channel_id": "ch-chat", "upstream_model": "up-chat",
+        "protocols": [OPENAI_CHAT], "priority": 10, "weight": 1
+    }]));
+    let route_resp = ctx.with_routes(json!([{
+        "route_target_id": "rt-0", "version_id": "ver-1",
+        "channel_id": "ch-resp", "upstream_model": "up-resp",
+        "protocols": [OPENAI_RESPONSES], "priority": 10, "weight": 1
+    }]));
+
+    // Chat 入口 reasoning_effort=medium → Anthropic 上游目标档 high（预算 4096）。
+    ctx.apply_snapshot(route_anth.clone());
+    let trace = format!("trace-bug074-medium-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_chat(
+            entry_body(OPENAI_CHAT, false, json!({"reasoning_effort": "medium"})),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        ctx.mock.requests("anth").last().unwrap()["thinking"],
+        json!({"type": "enabled", "budget_tokens": 4096})
+    );
+
+    // Responses 入口 reasoning.effort=xhigh → Chat 上游 reasoning_effort=high。
+    ctx.apply_snapshot(route_chat.clone());
+    let trace = format!("trace-bug074-xhigh-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_responses(
+            entry_body(
+                OPENAI_RESPONSES,
+                false,
+                json!({"reasoning": {"effort": "xhigh"}}),
+            ),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        ctx.mock.requests("chat").last().unwrap()["reasoning_effort"],
+        json!("high")
+    );
+
+    // Anthropic 入口 thinking budget 2048（medium→high）→ Chat 上游 reasoning_effort=high。
+    ctx.apply_snapshot(route_chat.clone());
+    let trace = format!("trace-bug074-anth-medium-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_messages(
+            entry_body(
+                ANTHROPIC_MESSAGES,
+                false,
+                json!({"thinking": {"type": "enabled", "budget_tokens": 2048}}),
+            ),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        ctx.mock.requests("chat").last().unwrap()["reasoning_effort"],
+        json!("high")
+    );
+
+    // Anthropic 入口 thinking budget 1024（low）→ Responses 上游 reasoning.effort=low。
+    ctx.apply_snapshot(route_resp.clone());
+    let trace = format!("trace-bug074-anth-low-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_messages(
+            entry_body(
+                ANTHROPIC_MESSAGES,
+                false,
+                json!({"thinking": {"type": "enabled", "budget_tokens": 1024}}),
+            ),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        ctx.mock.requests("resp").last().unwrap()["reasoning"],
+        json!({"effort": "low"})
+    );
+
+    // 未携带 effort → 默认目标档 high（Anthropic 上游预算 4096）。
+    ctx.apply_snapshot(route_anth.clone());
+    let trace = format!("trace-bug074-default-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_chat(entry_body(OPENAI_CHAT, false, json!({})), &trace)
+        .await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        ctx.mock.requests("anth").last().unwrap()["thinking"],
+        json!({"type": "enabled", "budget_tokens": 4096})
+    );
+
+    // 模型 reasoning_efforts 仅 [low] + 请求 high → 回退 ≤ high 的最高所选档 low（预算 1024）。
+    let mut snapshot = route_anth.clone();
+    snapshot["aliases"][0]["reasoning_efforts"] = json!(["low"]);
+    ctx.apply_snapshot(snapshot);
+    let trace = format!("trace-bug074-fallback-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_chat(
+            entry_body(OPENAI_CHAT, false, json!({"reasoning_effort": "high"})),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        ctx.mock.requests("anth").last().unwrap()["thinking"],
+        json!({"type": "enabled", "budget_tokens": 1024})
+    );
+
+    // thinking_enabled=false → 不下发思考参数。
+    let mut snapshot = route_anth.clone();
+    snapshot["aliases"][0]["thinking_enabled"] = json!(false);
+    ctx.apply_snapshot(snapshot);
+    let trace = format!("trace-bug074-disabled-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_chat(
+            entry_body(OPENAI_CHAT, false, json!({"reasoning_effort": "high"})),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    let last_request = ctx.mock.requests("anth").last().unwrap().clone();
+    assert!(
+        last_request.get("thinking").is_none(),
+        "thinking_enabled=false must not send thinking: {last_request}"
+    );
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn bugh075_canonical_extra_fields_rejected_and_passthrough_kept() {
+    let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
+        return;
+    };
+    let _ = &ctx.state;
+
+    // Chat response_format → Anthropic canonical：400 unsupported_capability，不调用上游。
+    let snapshot = ctx.with_routes(json!([{
+        "route_target_id": "rt-0", "version_id": "ver-1",
+        "channel_id": "ch-anth", "upstream_model": "up-anth",
+        "protocols": [ANTHROPIC_MESSAGES], "priority": 10, "weight": 1
+    }]));
+    ctx.apply_snapshot(snapshot);
+    let before = ctx.mock.calls("anth");
+    let trace = format!("trace-bug075-chat-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_chat(
+            entry_body(
+                OPENAI_CHAT,
+                false,
+                json!({"response_format": {"type": "json_schema", "json_schema": {"name": "x", "schema": {"type": "object"}}}}),
+            ),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 400);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "unsupported_capability");
+    assert_eq!(body["error"]["param"], "response_format");
+    assert_eq!(ctx.mock.calls("anth"), before, "must not call upstream");
+
+    // Anthropic top_k → Chat canonical：400 按入口协议格式（含字段名），不调用上游。
+    let snapshot = ctx.with_routes(json!([{
+        "route_target_id": "rt-0", "version_id": "ver-1",
+        "channel_id": "ch-chat", "upstream_model": "up-chat",
+        "protocols": [OPENAI_CHAT], "priority": 10, "weight": 1
+    }]));
+    ctx.apply_snapshot(snapshot);
+    let before = ctx.mock.calls("chat");
+    let trace = format!("trace-bug075-anth-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_messages(
+            entry_body(ANTHROPIC_MESSAGES, false, json!({"top_k": 5})),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 400);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["type"], "error");
+    assert_eq!(body["error"]["type"], "invalid_request_error");
+    assert!(body["error"]["message"].as_str().unwrap().contains("top_k"));
+    assert_eq!(ctx.mock.calls("chat"), before, "must not call upstream");
+
+    // Responses text.format → Anthropic canonical：400 unsupported_capability，不调用上游。
+    let snapshot = ctx.with_routes(json!([{
+        "route_target_id": "rt-0", "version_id": "ver-1",
+        "channel_id": "ch-anth", "upstream_model": "up-anth",
+        "protocols": [ANTHROPIC_MESSAGES], "priority": 10, "weight": 1
+    }]));
+    ctx.apply_snapshot(snapshot);
+    let before = ctx.mock.calls("anth");
+    let trace = format!("trace-bug075-resp-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_responses(
+            entry_body(
+                OPENAI_RESPONSES,
+                false,
+                json!({"text": {"format": {"type": "json_schema"}}}),
+            ),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 400);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "unsupported_capability");
+    assert_eq!(body["error"]["param"], "text");
+    assert_eq!(ctx.mock.calls("anth"), before, "must not call upstream");
+
+    // passthrough 保留未知字段并返回 200。
+    let snapshot = ctx.with_routes(json!([{
+        "route_target_id": "rt-0", "version_id": "ver-1",
+        "channel_id": "ch-chat", "upstream_model": "up-chat",
+        "protocols": [OPENAI_CHAT], "priority": 10, "weight": 1
+    }]));
+    ctx.apply_snapshot(snapshot);
+    let trace = format!("trace-bug075-pass-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_chat(
+            entry_body(
+                OPENAI_CHAT,
+                false,
+                json!({"response_format": {"type": "json_object"}}),
+            ),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        ctx.mock.requests("chat").last().unwrap()["response_format"]["type"],
+        json!("json_object")
+    );
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn bugh076_stream_error_event_marks_error_and_refunds_without_output() {
+    let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
+        return;
+    };
+    let _ = &ctx.state;
+    let snapshot = ctx.with_routes(json!([{
+        "route_target_id": "rt-0", "version_id": "ver-1",
+        "channel_id": "ch-chat", "upstream_model": "up-chat",
+        "protocols": [OPENAI_CHAT], "priority": 10, "weight": 1
+    }]));
+    ctx.apply_snapshot(snapshot);
+
+    // 1) HTTP 200 SSE + error 事件、无模型输出 → outcome=error、错误分类、客户端收到错误帧、不扣费。
+    ctx.mock.set_behavior("chat", Behavior::StreamErrorEvent);
+    let trace = format!("trace-bug076-nooutput-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_responses(entry_body(OPENAI_RESPONSES, true, json!({})), &trace)
+        .await;
+    assert_eq!(response.status(), 200);
+    let body = read_stream_text(response).await;
+    assert!(
+        body.contains("event: error") && body.contains("\"error\""),
+        "client must receive error frame: {body}"
+    );
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["outcome"], "error");
+    assert_eq!(event["error_class"], "upstream_stream_error");
+    assert_eq!(event["http_status"], 200);
+    assert_eq!(event["upstream_error"]["code"], "overloaded");
+    assert_eq!(event["upstream_error"]["type"], "server_error");
+    assert!(event["upstream_error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("overloaded"));
+    assert_eq!(event["charge"]["charge_cny_micro"], 0);
+    assert_eq!(event["response_facts"]["output_chars"], 0);
+    assert_eq!(ctx.bal().await, Some(ctx.balance));
+
+    // 2) 已有部分输出再遇 error 事件 → 仍按 error 记事件，部分输出按既有 has_output 规则计费。
+    ctx.mock
+        .set_behavior("chat", Behavior::StreamPartialThenError);
+    let trace = format!("trace-bug076-partial-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_responses(entry_body(OPENAI_RESPONSES, true, json!({})), &trace)
+        .await;
+    assert_eq!(response.status(), 200);
+    let body = read_stream_text(response).await;
+    assert!(body.contains("partial "), "partial output missing: {body}");
+    assert!(
+        body.contains("event: error") && body.contains("\"error\""),
+        "client must receive error frame: {body}"
+    );
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["outcome"], "error");
+    assert_eq!(event["error_class"], "upstream_stream_error");
+    assert_eq!(event["http_status"], 200);
+    let charge = event["charge"]["charge_cny_micro"].as_i64().unwrap();
+    assert!(charge > 0, "partial output should be billed: {event}");
+    assert_eq!(event["response_facts"]["estimated"], true);
+    assert_eq!(ctx.bal().await, Some(ctx.balance - charge));
     ctx.finish().await;
 }

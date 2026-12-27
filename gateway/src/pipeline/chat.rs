@@ -28,7 +28,7 @@ use axum::response::Response;
 use bytes::Bytes;
 use chrono::{DateTime, FixedOffset, Utc};
 use mf_billing::Meta;
-use mf_proto::ir::{ChatResponse, ContentBlock, FinishReason};
+use mf_proto::ir::{ChatRequest, ChatResponse, ContentBlock, FinishReason, ThinkingConfig};
 use mf_proto::{ANTHROPIC_MESSAGES, OPENAI_CHAT, OPENAI_RESPONSES};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
@@ -260,6 +260,128 @@ pub(super) fn compute_and_commit_success(
     }
 }
 
+/// ADR-008 §2.2.2 模型支持的推理强度档位（升序）。
+const REASONING_TIERS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+fn tier_rank(tier: &str) -> Option<usize> {
+    REASONING_TIERS
+        .iter()
+        .position(|candidate| candidate.eq_ignore_ascii_case(tier.trim()))
+}
+
+/// 入口 effort → 目标档固定映射（ADR-008 §2.2.2）。
+fn map_requested_effort(effort: &str) -> &'static str {
+    match effort.trim().to_ascii_lowercase().as_str() {
+        "minimal" | "low" => "low",
+        "medium" | "high" | "xhigh" => "high",
+        "max" | "ultra" => "max",
+        _ => "high",
+    }
+}
+
+/// Anthropic thinking 预算 → 请求侧档位（1024/2048/4096/8192 分界），再走固定映射。
+fn raw_tier_from_budget(budget_tokens: i64) -> &'static str {
+    if budget_tokens <= 1024 {
+        "low"
+    } else if budget_tokens <= 2048 {
+        "medium"
+    } else if budget_tokens <= 4096 {
+        "high"
+    } else if budget_tokens <= 8192 {
+        "xhigh"
+    } else {
+        "max"
+    }
+}
+
+/// 模型所选 reasoning_efforts（升序、去重；空/全非法时默认全选）。
+fn selected_reasoning_efforts(configured: &[String]) -> Vec<&'static str> {
+    let mut selected: Vec<&'static str> = REASONING_TIERS
+        .iter()
+        .copied()
+        .filter(|tier| {
+            configured
+                .iter()
+                .any(|value| value.trim().eq_ignore_ascii_case(tier))
+        })
+        .collect();
+    if selected.is_empty() {
+        selected = REASONING_TIERS.to_vec();
+    }
+    selected
+}
+
+/// 目标档不在所选集合时：取 ≤ 目标档的最高所选档，无则取所选最低档。
+fn clamp_to_selected(selected: &[&'static str], target: &'static str) -> &'static str {
+    let target_rank = tier_rank(target).unwrap_or(2);
+    selected
+        .iter()
+        .rev()
+        .find(|tier| tier_rank(tier).is_some_and(|rank| rank <= target_rank))
+        .copied()
+        .or_else(|| selected.first().copied())
+        .unwrap_or(target)
+}
+
+/// 缺省目标档 `high`；模型不含 `high` 时取所选最高档。
+fn default_target_tier(selected: &[&'static str]) -> &'static str {
+    if selected.contains(&"high") {
+        "high"
+    } else {
+        selected.last().copied().unwrap_or("high")
+    }
+}
+
+/// 将模型级思考配置（`thinking_enabled`/`reasoning_efforts`）与入口 effort 按 ADR-008 §2.2.2
+/// 解析为最终目标档；`thinking_enabled=false` 或客户端显式禁用时返回 `None`（不下发思考参数）。
+fn resolve_model_thinking(
+    thinking_enabled: bool,
+    reasoning_efforts: &[String],
+    client_thinking: Option<&ThinkingConfig>,
+) -> Option<ThinkingConfig> {
+    let client_disabled = client_thinking.is_some_and(|thinking| !thinking.enabled);
+    if !thinking_enabled || client_disabled {
+        return None;
+    }
+    let requested = match client_thinking {
+        Some(thinking) => {
+            if let Some(effort) = thinking
+                .effort
+                .as_deref()
+                .map(str::trim)
+                .filter(|effort| !effort.is_empty())
+            {
+                Some(effort.to_owned())
+            } else {
+                thinking
+                    .budget_tokens
+                    .filter(|budget| *budget > 0)
+                    .map(|budget| raw_tier_from_budget(budget).to_owned())
+            }
+        }
+        None => None,
+    };
+    let selected = selected_reasoning_efforts(reasoning_efforts);
+    let target = match requested.as_deref() {
+        Some(raw) => clamp_to_selected(&selected, map_requested_effort(raw)),
+        None => default_target_tier(&selected),
+    };
+    Some(ThinkingConfig {
+        enabled: true,
+        effort: Some(target.to_owned()),
+        budget_tokens: None,
+    })
+}
+
+/// 对 canonical IR 应用模型级思考配置；透传路径仍按原始请求体转发。
+fn apply_model_thinking_policy(alias: &CompiledAlias, ir: &mut ChatRequest) {
+    ir.thinking = resolve_model_thinking(
+        alias.thinking_enabled,
+        &alias.reasoning_efforts,
+        ir.thinking.as_ref(),
+    );
+}
+
 fn reserve_protocol_for(
     candidates: &[crate::routing::RouteCandidate<'_>],
     entry_protocol: &str,
@@ -360,9 +482,19 @@ async fn handle_entry(
             "The model does not support the requested entry protocol.",
         ));
     }
+    // 模型级思考配置（ADR-008 §2.2.2）：仅影响 canonical 翻译路径（透传仍按原始请求体）。
+    let mut ir = ir;
+    apply_model_thinking_policy(alias, &mut ir);
     let candidates = {
         let mut rng = rand::thread_rng();
-        build_candidates(&snapshot, alias, entry_protocol, requested_at, &mut rng)?
+        build_candidates(
+            &snapshot,
+            alias,
+            entry_protocol,
+            &ir,
+            requested_at,
+            &mut rng,
+        )?
     };
     let group_bp = billing::group_bp_for_tenant(&snapshot, &tenant);
 
@@ -435,6 +567,14 @@ async fn handle_entry(
         let passthrough = matches!(transform, RouteTransform::Passthrough);
         last_upstream_protocol = upstream_protocol.clone();
         if !passthrough {
+            // canonical 翻译不支持 IR 未映射的顶层字段（不静默丢字段）；透传仍保留未知字段。
+            if let Some(field) = ir.extra.keys().next() {
+                capability_error = Some(mf_proto::ProtocolError::unsupported_capability(
+                    field,
+                    entry_protocol,
+                ));
+                continue;
+            }
             if let Err(error) =
                 mf_proto::capabilities::check_request(&ir, entry_protocol, &upstream_protocol)
             {
@@ -1270,4 +1410,161 @@ async fn handle_entry(
         return Err(error);
     }
     Err(upstream_failure_error(last_status, &last_error, last_body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn efforts(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    fn resolved_effort(
+        model_enabled: bool,
+        model_efforts: &[&str],
+        client: Option<ThinkingConfig>,
+    ) -> Option<String> {
+        let efforts = efforts(model_efforts);
+        resolve_model_thinking(model_enabled, &efforts, client.as_ref())
+            .and_then(|thinking| thinking.effort)
+    }
+
+    #[test]
+    fn thinking_effort_fixed_mapping_and_default() {
+        for (raw, expected) in [
+            ("minimal", "low"),
+            ("low", "low"),
+            ("medium", "high"),
+            ("high", "high"),
+            ("xhigh", "high"),
+            ("max", "max"),
+            ("ultra", "max"),
+        ] {
+            assert_eq!(
+                resolved_effort(
+                    true,
+                    &["low", "medium", "high", "xhigh", "max"],
+                    Some(ThinkingConfig::from_effort(raw))
+                ),
+                Some(expected.to_owned()),
+                "{raw}"
+            );
+        }
+        // 缺省目标档 high。
+        assert_eq!(
+            resolved_effort(true, &["low", "medium", "high", "xhigh", "max"], None),
+            Some("high".to_owned())
+        );
+        // Anthropic thinking 预算：2048(medium)→high 4096；8192(xhigh)→high；>8192→max。
+        assert_eq!(
+            resolved_effort(
+                true,
+                &["low", "high", "max"],
+                Some(ThinkingConfig::from_budget(2048))
+            ),
+            Some("high".to_owned())
+        );
+        assert_eq!(
+            resolved_effort(
+                true,
+                &["low", "high", "max"],
+                Some(ThinkingConfig::from_budget(8192))
+            ),
+            Some("high".to_owned())
+        );
+        assert_eq!(
+            resolved_effort(
+                true,
+                &["low", "high", "max"],
+                Some(ThinkingConfig::from_budget(16384))
+            ),
+            Some("max".to_owned())
+        );
+    }
+
+    #[test]
+    fn thinking_effort_clamps_to_model_reasoning_efforts() {
+        // 模型仅 [low, medium]：请求 high → ≤ high 的最高所选档 medium。
+        assert_eq!(
+            resolved_effort(
+                true,
+                &["low", "medium"],
+                Some(ThinkingConfig::from_effort("high"))
+            ),
+            Some("medium".to_owned())
+        );
+        // 模型仅 [low, high]：请求 medium(→high) 在集合内 → high。
+        assert_eq!(
+            resolved_effort(
+                true,
+                &["low", "high"],
+                Some(ThinkingConfig::from_effort("medium"))
+            ),
+            Some("high".to_owned())
+        );
+        // 模型仅 [high, max]：请求 low 无 ≤ low 档 → 取所选最低档 high。
+        assert_eq!(
+            resolved_effort(
+                true,
+                &["high", "max"],
+                Some(ThinkingConfig::from_effort("low"))
+            ),
+            Some("high".to_owned())
+        );
+        // 模型仅 [low]：请求 max → ≤ max 的最高所选档 low。
+        assert_eq!(
+            resolved_effort(true, &["low"], Some(ThinkingConfig::from_effort("max"))),
+            Some("low".to_owned())
+        );
+        // 缺省且模型不含 high → 取所选最高档。
+        assert_eq!(
+            resolved_effort(true, &["low"], None),
+            Some("low".to_owned())
+        );
+        assert_eq!(
+            resolved_effort(true, &["low", "medium"], None),
+            Some("medium".to_owned())
+        );
+        // 旧快照缺 reasoning_efforts（空）按全选处理。
+        assert_eq!(
+            resolved_effort(true, &[], Some(ThinkingConfig::from_effort("xhigh"))),
+            Some("high".to_owned())
+        );
+    }
+
+    #[test]
+    fn thinking_disabled_clears_params() {
+        assert_eq!(
+            resolved_effort(
+                false,
+                &["low", "medium", "high", "xhigh", "max"],
+                Some(ThinkingConfig::from_effort("high"))
+            ),
+            None
+        );
+        assert_eq!(
+            resolved_effort(
+                true,
+                &["low", "medium", "high", "xhigh", "max"],
+                Some(ThinkingConfig::disabled())
+            ),
+            None
+        );
+        assert_eq!(
+            resolved_effort(true, &["high"], None),
+            Some("high".to_owned())
+        );
+    }
+
+    #[test]
+    fn proto_unsupported_capability_maps_to_400() {
+        let error = api_error_from_proto_error(mf_proto::ProtoError::unsupported_capability(
+            "response_format",
+            OPENAI_CHAT,
+        ));
+        assert_eq!(error.status, StatusCode::BAD_REQUEST);
+        assert_eq!(error.code, "unsupported_capability");
+        assert_eq!(error.param.as_deref(), Some("response_format"));
+    }
 }

@@ -19,6 +19,8 @@ use bytes::Bytes;
 use chrono::{DateTime, FixedOffset, Utc};
 use futures_util::StreamExt;
 use mf_billing::Meta;
+use mf_proto::ir::StreamEvent;
+use mf_proto::ProtocolError;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Instant;
@@ -74,6 +76,19 @@ pub(crate) struct StreamTask {
     pub(crate) reservation_guard: ReservationGuard,
 }
 
+/// 协议级流式错误事件 → 事件 `upstream_error`（保留上游 code/type/message 并脱敏）。
+fn stream_event_upstream_error(status: u16, error: &ProtocolError) -> Value {
+    let body = json!({
+        "error": {
+            "code": error.code,
+            "type": error.error_type,
+            "message": error.message
+        }
+    })
+    .to_string();
+    build_upstream_error(Some(status), &body, None)
+}
+
 fn record_gap(last_chunk_at: &mut Option<Instant>, max_chunk_gap_ms: &mut i64, now: Instant) {
     if let Some(previous) = *last_chunk_at {
         let gap = since_ms(previous, now);
@@ -108,6 +123,7 @@ impl StreamTask {
         let mut bytes_out: u64 = 0;
         let mut client_abort = false;
         let mut stream_error: Option<String> = None;
+        let mut stream_event_error: Option<ProtocolError> = None;
         let tx_closed = self.tx.clone();
 
         loop {
@@ -138,6 +154,11 @@ impl StreamTask {
                                         aggregate.chunk_count += 1;
                                     }
                                     for ir_event in decoder.decode(&sse_event.data) {
+                                        if let StreamEvent::Error(error) = &ir_event {
+                                            if stream_event_error.is_none() {
+                                                stream_event_error = Some(error.clone());
+                                            }
+                                        }
                                         aggregate.ingest_ir_event(&ir_event);
                                         rendered.extend_from_slice(encoder.encode(&ir_event).as_bytes());
                                     }
@@ -195,6 +216,11 @@ impl StreamTask {
             if let Some(encoder) = encoder.as_mut() {
                 let mut rendered = String::new();
                 for ir_event in &final_events {
+                    if let StreamEvent::Error(error) = ir_event {
+                        if stream_event_error.is_none() {
+                            stream_event_error = Some(error.clone());
+                        }
+                    }
                     aggregate.ingest_ir_event(ir_event);
                     rendered.push_str(&encoder.encode(ir_event));
                 }
@@ -241,6 +267,12 @@ impl StreamTask {
                     "canceled",
                     Some("client_canceled".to_owned()),
                     build_upstream_error(None, "", Some("client disconnected")),
+                )
+            } else if let Some(error) = &stream_event_error {
+                (
+                    "error",
+                    Some("upstream_stream_error".to_owned()),
+                    stream_event_upstream_error(self.upstream_status, error),
                 )
             } else if let Some(err) = &stream_error {
                 (

@@ -122,6 +122,8 @@ pub struct CompiledAlias {
     pub active_version: String,
     pub thinking_enabled: bool,
     pub reasoning_effort: String,
+    /// 模型支持的推理强度集合（ADR-008 §2.2.2；非空，默认全选）。
+    pub reasoning_efforts: Vec<String>,
     pub entry_protocols: Vec<String>,
     pub currency: String,
     /// 兼容旧逻辑/预留估算使用的 `openai_chat`（或 `default`）价格表。
@@ -333,6 +335,11 @@ fn compile_alias(alias: &SnapshotAlias) -> Result<CompiledAlias, String> {
         active_version: alias.active_version.clone(),
         thinking_enabled: alias.thinking_enabled,
         reasoning_effort: alias.reasoning_effort.clone(),
+        reasoning_efforts: if alias.reasoning_efforts.is_empty() {
+            default_reasoning_efforts()
+        } else {
+            alias.reasoning_efforts.clone()
+        },
         entry_protocols: alias.entry_protocols.clone(),
         currency: book.currency.clone(),
         book,
