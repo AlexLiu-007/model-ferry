@@ -67,9 +67,7 @@ mod tests {
                     "upstream_model": "deepseek-chat",
                     "protocols": ["openai_chat"],
                     "priority": 10,
-                    "weight": 1,
-                    "transform": "passthrough",
-                    "capabilities": []
+                    "weight": 1
                 }],
                 "mappings_by_protocol": {
                     "openai_chat": {
@@ -179,6 +177,21 @@ mod tests {
         assert!(snapshot
             .holidays
             .contains(NaiveDate::from_ymd_opt(2026, 1, 1).unwrap()));
+    }
+
+    #[test]
+    fn ignores_legacy_route_transform_and_capabilities_fields() {
+        // 旧快照仍可能携带 transform/capabilities；反序列化按 serde 默认忽略未知字段。
+        let mut value = admin_shaped_snapshot();
+        value["aliases"][0]["routes"][0]["transform"] = json!("canonical");
+        value["aliases"][0]["routes"][0]["capabilities"] = json!(["tools", "vision"]);
+        let payload: SnapshotPayload =
+            serde_json::from_value(value).expect("deserialize legacy route fields");
+        let snapshot = compile_snapshot(&payload).expect("compile legacy snapshot");
+        let alias = snapshot.aliases.get("deepseek-chat").expect("alias");
+        assert_eq!(alias.routes.len(), 1);
+        assert_eq!(alias.routes[0].priority, 10);
+        assert_eq!(alias.routes[0].weight, 1);
     }
 
     #[test]

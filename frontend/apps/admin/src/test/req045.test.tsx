@@ -190,10 +190,8 @@ const baseTarget: RouteTargetListItem = {
   channel_base_url: 'https://api.openai.com',
   upstream_model: 'gpt-4o-2024-08-06',
   protocols: ['openai_chat'],
-  transform: 'passthrough',
   priority: 100,
   weight: 1,
-  capabilities: [],
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
 };
@@ -734,7 +732,6 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
           channel_name: 'openai-main',
           upstream_model: String(body.upstream_model),
           protocols: body.protocols as string[],
-          transform: body.transform as RouteTargetListItem['transform'],
           priority: Number(body.priority),
           weight: Number(body.weight)
         };
@@ -753,7 +750,8 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
                 ...target,
                 upstream_model: String(body.upstream_model),
                 priority: Number(body.priority),
-                weight: Number(body.weight)
+                weight: Number(body.weight),
+                channel_id: String(body.channel_id ?? target.channel_id)
               }
             : target
         );
@@ -777,12 +775,13 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
     await screen.findByRole('heading', { name: '路由目标' })
   ).toBeInTheDocument();
   expect(
-    await screen.findByText('配置模型在各渠道的上游路由；生效版本存在路由目标即视为已上架，租户可见')
+    await screen.findByText('配置模型在各渠道的上游路由；按优先级升序尝试，失败自动 fallback 到下一路由；同一模型可配置多条路由；生效版本存在路由目标即视为已上架，租户可见')
   ).toBeInTheDocument();
   expect(await screen.findByText('openai-main（api.openai.com）')).toBeInTheDocument();
   expect(screen.getByText('gpt-4o-2024-08-06')).toBeInTheDocument();
   expect(screen.getByText('OpenAI Chat')).toBeInTheDocument();
-  expect(screen.getByText('passthrough（透传）')).toBeInTheDocument();
+  expect(screen.queryByText('变换方式')).not.toBeInTheDocument();
+  expect(screen.queryByText('passthrough（透传）')).not.toBeInTheDocument();
   expect(screen.getByText('v1')).toBeInTheDocument();
   expect(screen.getByText('生效')).toBeInTheDocument();
   expect(screen.getAllByText('gpt-4o').length).toBeGreaterThanOrEqual(1);
@@ -806,6 +805,8 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
   fireEvent.click(screen.getByRole('button', { name: '新建路由目标' }));
   const createDialog = within(await screen.findByRole('dialog'));
   expect(createDialog.getByTitle('gpt-4o（OpenAI）')).toBeInTheDocument();
+  expect(createDialog.queryByText('变换方式')).not.toBeInTheDocument();
+  expect(createDialog.queryByText('能力覆盖（可选）')).not.toBeInTheDocument();
   await waitFor(() =>
     expect(createDialog.getByTitle('v1（生效）')).toBeInTheDocument()
   );
@@ -821,10 +822,11 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
     upstream_model: 'gpt-4o-mini',
     priority: 100,
     weight: 1,
-    transform: 'passthrough',
     protocols: ['openai_chat']
   });
   expect(postBodies[0]).not.toHaveProperty('alias_id');
+  expect(postBodies[0]).not.toHaveProperty('transform');
+  expect(postBodies[0]).not.toHaveProperty('capabilities');
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   );
@@ -842,17 +844,25 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
   ).toBeDisabled();
   expect(editDialog.getByLabelText('版本')).toBeDisabled();
   expect(editDialog.getByLabelText('版本')).toHaveValue('v1');
+  expect(editDialog.queryByText('渠道（主渠道 + fallback 渠道）')).not.toBeInTheDocument();
+  expect(editDialog.getByText('渠道')).toBeInTheDocument();
+  expect(editDialog.getByTitle('openai-main（api.openai.com）')).toBeInTheDocument();
+  expect(editDialog.queryByText('变换方式')).not.toBeInTheDocument();
+  expect(editDialog.queryByText('能力覆盖（可选）')).not.toBeInTheDocument();
   fireEvent.change(editDialog.getByLabelText('上游模型名'), {
     target: { value: 'gpt-4o-edited' }
   });
   fireEvent.click(editDialog.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
   await waitFor(() => expect(patchBodies).toHaveLength(1));
   expect(patchBodies[0]).toMatchObject({
+    channel_id: 'channel-1',
     upstream_model: 'gpt-4o-edited',
     priority: 100,
     weight: 1
   });
   expect(patchBodies[0]).not.toHaveProperty('alias_id');
+  expect(patchBodies[0]).not.toHaveProperty('transform');
+  expect(patchBodies[0]).not.toHaveProperty('capabilities');
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   );

@@ -18,7 +18,6 @@ use uuid::Uuid;
 
 const DEFAULT_PRIORITY: i64 = 100;
 const DEFAULT_WEIGHT: i64 = 1;
-const DEFAULT_TRANSFORM: &str = "passthrough";
 
 pub struct RouteTargetsService {
     pool: PgPool,
@@ -122,17 +121,6 @@ impl RouteTargetsService {
         if !validation::weight_is_valid(weight) {
             return Err(DomainError::InvalidRequest);
         }
-        let transform = request
-            .transform
-            .as_deref()
-            .unwrap_or(DEFAULT_TRANSFORM)
-            .to_owned();
-        if !validation::transform_is_valid(&transform) {
-            return Err(DomainError::InvalidRequest);
-        }
-        let capabilities =
-            validation::normalize_capabilities(request.capabilities.as_deref().unwrap_or(&[]))
-                .ok_or(DomainError::InvalidRequest)?;
         let protocols = match request.protocols.as_deref() {
             Some(values) => {
                 validation::normalize_protocols(values).ok_or(DomainError::InvalidRequest)?
@@ -182,8 +170,6 @@ impl RouteTargetsService {
                 upstream_model: &upstream_model,
                 priority: priority as i32,
                 weight: weight as i32,
-                transform: &transform,
-                capabilities: &capabilities,
                 protocols: &protocols,
             },
         )
@@ -214,7 +200,6 @@ impl RouteTargetsService {
                 "upstream_model": &created.upstream_model,
                 "priority": created.priority,
                 "weight": created.weight,
-                "transform": &created.transform,
                 "protocols": &created.protocols,
             }),
             request_id: Some(request_id),
@@ -259,17 +244,6 @@ impl RouteTargetsService {
                 return Err(DomainError::InvalidRequest);
             }
         }
-        if let Some(transform) = &request.transform {
-            if !validation::transform_is_valid(transform) {
-                return Err(DomainError::InvalidRequest);
-            }
-        }
-        let capabilities = match request.capabilities.as_deref() {
-            Some(values) => Some(
-                validation::normalize_capabilities(values).ok_or(DomainError::InvalidRequest)?,
-            ),
-            None => None,
-        };
         let protocols = match request.protocols.as_deref() {
             Some(values) => {
                 Some(validation::normalize_protocols(values).ok_or(DomainError::InvalidRequest)?)
@@ -317,8 +291,6 @@ impl RouteTargetsService {
                 upstream_model: upstream_model.as_deref(),
                 priority: request.priority.map(|value| value as i32),
                 weight: request.weight.map(|value| value as i32),
-                transform: request.transform.as_deref(),
-                capabilities: capabilities.as_deref(),
                 protocols: protocols.as_deref(),
             },
         )
@@ -348,12 +320,6 @@ impl RouteTargetsService {
         if request.weight.is_some() {
             changed_fields.push("weight");
         }
-        if request.transform.is_some() {
-            changed_fields.push("transform");
-        }
-        if capabilities.is_some() {
-            changed_fields.push("capabilities");
-        }
         if protocols.is_some() {
             changed_fields.push("protocols");
         }
@@ -371,7 +337,6 @@ impl RouteTargetsService {
                 "upstream_model": &updated.upstream_model,
                 "priority": updated.priority,
                 "weight": updated.weight,
-                "transform": &updated.transform,
                 "protocols": &updated.protocols,
                 "changed_fields": changed_fields,
             }),

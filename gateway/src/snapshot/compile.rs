@@ -20,8 +20,6 @@ pub struct RouteTarget {
     pub protocols: Vec<String>,
     pub priority: i32,
     pub weight: i32,
-    pub transform: String,
-    pub capabilities: Vec<String>,
 }
 
 impl RouteTarget {
@@ -273,12 +271,6 @@ fn compile_alias(alias: &SnapshotAlias) -> Result<CompiledAlias, String> {
             protocols: route.protocols.clone(),
             priority: route.priority.unwrap_or_else(default_priority),
             weight: route.weight.unwrap_or_else(default_weight),
-            transform: if route.transform.is_empty() {
-                default_transform()
-            } else {
-                route.transform.clone()
-            },
-            capabilities: route.capabilities.clone(),
         })
         .collect();
 

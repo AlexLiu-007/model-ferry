@@ -637,10 +637,8 @@ it('路由目标列表展示版本列与版本筛选，新建路由目标默认�
       channel_base_url: 'https://api.openai.com',
       upstream_model: 'gpt-4o-v1',
       protocols: ['openai_chat'],
-      transform: 'passthrough',
       priority: 100,
       weight: 1,
-      capabilities: [],
       created_at: '2026-12-25T01:00:00Z',
       updated_at: '2026-12-25T01:00:00Z'
     },
@@ -656,10 +654,8 @@ it('路由目标列表展示版本列与版本筛选，新建路由目标默认�
       channel_base_url: 'https://api.openai.com',
       upstream_model: 'gpt-4o-v2',
       protocols: ['openai_chat'],
-      transform: 'passthrough',
       priority: 100,
       weight: 1,
-      capabilities: [],
       created_at: '2026-12-26T01:00:00Z',
       updated_at: '2026-12-26T01:00:00Z'
     }
@@ -729,8 +725,9 @@ it('路由目标列表展示版本列与版本筛选，新建路由目标默认�
     await screen.findByRole('heading', { name: '路由目标' })
   ).toBeInTheDocument();
   expect(
-    await screen.findByText('配置模型在各渠道的上游路由；生效版本存在路由目标即视为已上架，租户可见')
+    await screen.findByText('配置模型在各渠道的上游路由；按优先级升序尝试，失败自动 fallback 到下一路由；同一模型可配置多条路由；生效版本存在路由目标即视为已上架，租户可见')
   ).toBeInTheDocument();
+  expect(screen.queryByText('变换方式')).not.toBeInTheDocument();
   expect(await screen.findByText('gpt-4o-v1')).toBeInTheDocument();
   expect(screen.getByText('gpt-4o-v2')).toBeInTheDocument();
   expect(screen.getAllByText('生效').length).toBeGreaterThanOrEqual(1);
@@ -765,6 +762,8 @@ it('路由目标列表展示版本列与版本筛选，新建路由目标默认�
     protocols: ['openai_chat']
   });
   expect(postBodies[0]).not.toHaveProperty('alias_id');
+  expect(postBodies[0]).not.toHaveProperty('transform');
+  expect(postBodies[0]).not.toHaveProperty('capabilities');
 }, 60000);
 
 it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不含 name，布局三行两列描述最后', async () => {

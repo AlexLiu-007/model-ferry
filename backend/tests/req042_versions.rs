@@ -332,7 +332,7 @@ async fn req042_migration_fresh_upgrade_backfill_indexes_and_constraints() {
     };
     let sql_0034 = migration_0034_sql();
 
-    // 迁移目录版本连续 1..35（0035 为 REQ-046 顺延，未改旧文件）。
+    // 迁移目录版本连续 1..39（0035 为 REQ-046、0039 为 REQ-052 顺延，未改旧文件）。
     let mut versions: Vec<u32> = std::fs::read_dir(migrations_dir())
         .expect("read migrations")
         .filter_map(Result::ok)
@@ -345,7 +345,7 @@ async fn req042_migration_fresh_upgrade_backfill_indexes_and_constraints() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=38).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=39).collect::<Vec<u32>>());
 
     // ---------- 场景 A：1..33 既有数据 → 0034 回填 + 约束 + 幂等 ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "upgrade").await;
@@ -369,8 +369,8 @@ async fn req042_migration_fresh_upgrade_backfill_indexes_and_constraints() {
         .await
         .expect("channel");
         let route_id: Uuid = sqlx::query_scalar(
-            "INSERT INTO route_targets (alias_id, channel_id, upstream_model, priority, weight, transform, capabilities, protocols) \
-             VALUES ($1, $2, 'legacy-upstream', 10, 3, 'canonical', ARRAY['vision']::text[], ARRAY['openai_chat','anthropic_messages']::text[]) RETURNING id",
+            "INSERT INTO route_targets (alias_id, channel_id, upstream_model, priority, weight, protocols) \
+             VALUES ($1, $2, 'legacy-upstream', 10, 3, ARRAY['openai_chat','anthropic_messages']::text[]) RETURNING id",
         )
         .bind(alias_a)
         .bind(channel)
@@ -479,24 +479,21 @@ async fn req042_migration_fresh_upgrade_backfill_indexes_and_constraints() {
                 .expect("legacy v1");
 
         // 路由/价格回填到 v1 且保留 alias_id 冗余列与字段。
-        let route_row: (Uuid, Uuid, String, i32, i32, String, Vec<String>, Vec<String>) =
-            sqlx::query_as(
-                "SELECT version_id, alias_id, upstream_model, priority, weight, transform, capabilities, protocols \
-                 FROM route_targets WHERE id = $1",
-            )
-            .bind(route_id)
-            .fetch_one(&mut *connection)
-            .await
-            .expect("route backfill");
+        let route_row: (Uuid, Uuid, String, i32, i32, Vec<String>) = sqlx::query_as(
+            "SELECT version_id, alias_id, upstream_model, priority, weight, protocols \
+             FROM route_targets WHERE id = $1",
+        )
+        .bind(route_id)
+        .fetch_one(&mut *connection)
+        .await
+        .expect("route backfill");
         assert_eq!(route_row.0, legacy_version);
         assert_eq!(route_row.1, alias_a);
         assert_eq!(route_row.2, "legacy-upstream");
         assert_eq!(route_row.3, 10);
         assert_eq!(route_row.4, 3);
-        assert_eq!(route_row.5, "canonical");
-        assert_eq!(route_row.6, vec!["vision".to_owned()]);
         assert_eq!(
-            route_row.7,
+            route_row.5,
             vec!["openai_chat".to_owned(), "anthropic_messages".to_owned()]
         );
         let price_row: (Uuid, Uuid) =
@@ -1095,8 +1092,6 @@ async fn req042_alias_normalization_immutability_and_version_api() {
             "upstream_model": "upstream-v1",
             "priority": 10,
             "weight": 5,
-            "transform": "canonical",
-            "capabilities": ["vision", "tools"],
             "protocols": ["anthropic_messages", "openai_chat"]
         })),
     )
@@ -1225,8 +1220,8 @@ async fn req042_alias_normalization_immutability_and_version_api() {
     assert_ne!(copied_route.0.to_string(), v1_target_id);
     assert_eq!(copied_route.1.to_string(), v2_id);
     assert_eq!(copied_route.2.to_string(), channel_a);
-    let copied_route_fields: (String, i32, i32, String, Vec<String>, Vec<String>) = sqlx::query_as(
-        "SELECT upstream_model, priority, weight, transform, capabilities, protocols \
+    let copied_route_fields: (String, i32, i32, Vec<String>) = sqlx::query_as(
+        "SELECT upstream_model, priority, weight, protocols \
          FROM route_targets WHERE version_id = $1",
     )
     .bind(Uuid::parse_str(&v2_id).expect("v2 uuid"))
@@ -1239,8 +1234,6 @@ async fn req042_alias_normalization_immutability_and_version_api() {
             "upstream-v1".to_owned(),
             10,
             5,
-            "canonical".to_owned(),
-            vec!["vision".to_owned(), "tools".to_owned()],
             vec!["anthropic_messages".to_owned(), "openai_chat".to_owned()]
         )
     );

@@ -14,6 +14,35 @@ pub const ENTRY_PROTOCOL: &str = "openai_chat";
 /// REQ-037 MVP 仅实现 openai_chat 上游适配器。
 pub const IMPLEMENTED_UPSTREAM_PROTOCOLS: [&str; 1] = [ENTRY_PROTOCOL];
 
+/// 路由变换方式由入口协议与路由声明的上游协议自动推导（REQ-052）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RouteTransform {
+    /// 入口协议在路由 `protocols` 中：请求/响应原样透传。
+    Passthrough,
+    /// 入口协议不在路由 `protocols` 中：选择首个已实现的上游协议做协议翻译。
+    Canonical { upstream_protocol: &'static str },
+}
+
+/// 按「入口协议 ∈ route.protocols → passthrough；否则选首个已实现上游协议翻译」推导变换方式；
+/// 无可用上游协议时返回 `None`（该路由会被跳过）。
+pub fn resolve_route_transform(
+    route: &RouteTarget,
+    entry_protocol: &str,
+) -> Option<RouteTransform> {
+    let protocols = route.effective_protocols();
+    if protocols.iter().any(|protocol| protocol == entry_protocol) {
+        return Some(RouteTransform::Passthrough);
+    }
+    protocols.iter().find_map(|protocol| {
+        IMPLEMENTED_UPSTREAM_PROTOCOLS
+            .iter()
+            .find(|implemented| **implemented == protocol.as_str())
+            .map(|implemented| RouteTransform::Canonical {
+                upstream_protocol: implemented,
+            })
+    })
+}
+
 pub struct RouteCandidate<'a> {
     pub route: &'a RouteTarget,
     pub channel: &'a ChannelCfg,
@@ -67,10 +96,7 @@ pub fn select_channel_key<'a>(
 }
 
 pub fn route_supports_openai_chat(route: &RouteTarget) -> bool {
-    route
-        .effective_protocols()
-        .iter()
-        .any(|protocol| IMPLEMENTED_UPSTREAM_PROTOCOLS.contains(&protocol.as_str()))
+    resolve_route_transform(route, ENTRY_PROTOCOL).is_some()
 }
 
 /// 构造候选路由列表（已按 priority + 权重随机排序、过滤不可用渠道/密钥）。
@@ -259,5 +285,59 @@ mod tests {
         let items = vec![(1, 0i64), (2, -5), (3, 0)];
         let mut rng = StdRng::seed_from_u64(1);
         assert!(weighted_order(&items, |item| item.1, &mut rng).is_empty());
+    }
+
+    fn route_with_protocols(protocols: &[&str]) -> RouteTarget {
+        RouteTarget {
+            route_target_id: "rt".to_owned(),
+            version_id: None,
+            channel_id: "ch".to_owned(),
+            upstream_model: "up".to_owned(),
+            protocols: protocols.iter().map(|value| (*value).to_owned()).collect(),
+            priority: 10,
+            weight: 1,
+        }
+    }
+
+    #[test]
+    fn route_transform_is_derived_from_entry_and_upstream_protocols() {
+        // 入口协议在路由 protocols 中 → 透传。
+        assert_eq!(
+            resolve_route_transform(&route_with_protocols(&["openai_chat"]), ENTRY_PROTOCOL),
+            Some(RouteTransform::Passthrough)
+        );
+        assert_eq!(
+            resolve_route_transform(
+                &route_with_protocols(&["anthropic_messages", "openai_chat"]),
+                ENTRY_PROTOCOL
+            ),
+            Some(RouteTransform::Passthrough)
+        );
+        // 空 protocols 按默认 openai_chat 处理 → 透传。
+        assert_eq!(
+            resolve_route_transform(&route_with_protocols(&[]), ENTRY_PROTOCOL),
+            Some(RouteTransform::Passthrough)
+        );
+        // 非 openai_chat 入口，但路由声明了 openai_chat → 翻译。
+        assert_eq!(
+            resolve_route_transform(
+                &route_with_protocols(&["openai_chat", "openai_responses"]),
+                "anthropic_messages"
+            ),
+            Some(RouteTransform::Canonical {
+                upstream_protocol: "openai_chat"
+            })
+        );
+        // MVP 仅实现 openai_chat：路由不含 openai_chat 时跳过。
+        assert_eq!(
+            resolve_route_transform(
+                &route_with_protocols(&["anthropic_messages", "openai_responses"]),
+                ENTRY_PROTOCOL
+            ),
+            None
+        );
+        assert!(!route_supports_openai_chat(&route_with_protocols(&[
+            "anthropic_messages"
+        ])));
     }
 }

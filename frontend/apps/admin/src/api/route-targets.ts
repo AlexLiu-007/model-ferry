@@ -2,8 +2,6 @@ import type { ChannelStatus } from './channels';
 import { httpClient } from './http';
 import { MODELS_PATH } from './models';
 
-export type RouteTargetTransform = 'passthrough' | 'canonical';
-
 export interface RouteTargetSummary {
   id: string;
   alias_id: string;
@@ -16,8 +14,6 @@ export interface RouteTargetSummary {
   upstream_model: string;
   priority: number;
   weight: number;
-  transform: RouteTargetTransform;
-  capabilities: string[];
   protocols: string[];
   created_at: string;
   updated_at: string;
@@ -39,10 +35,8 @@ export interface RouteTargetListItem {
   channel_base_url: string;
   upstream_model: string;
   protocols: string[];
-  transform: RouteTargetTransform;
   priority: number;
   weight: number;
-  capabilities: string[];
   created_at: string;
   updated_at: string;
 }
@@ -69,8 +63,6 @@ export interface CreateRouteTargetInput {
   upstream_model: string;
   priority?: number;
   weight?: number;
-  transform?: RouteTargetTransform;
-  capabilities?: string[];
   protocols?: string[];
 }
 
@@ -79,8 +71,6 @@ export interface UpdateRouteTargetInput {
   upstream_model?: string;
   priority?: number;
   weight?: number;
-  transform?: RouteTargetTransform;
-  capabilities?: string[];
   protocols?: string[];
 }
 
