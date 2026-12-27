@@ -270,7 +270,7 @@ npm run preview:admin
 
 - `npm run typecheck`：严格的 TypeScript 检查，包含测试与 Vite 配置。
 - `npm run lint`：ESLint flat config，开启 typescript-eslint、react-hooks、`no-console`（禁止 `console.log`）、`no-debugger` 与未使用变量检查。
-- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 93 条测试（覆盖 REQ-035/036/039/040/042/044/045/047/048/055/056/057 等）：
+- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 94 条测试（覆盖 REQ-035/036/038/039/040/042/044/045/047/048/055/056/057 等）：
   1. 登录失败展示后端 message、错误码与 request_id，按钮恢复；随后成功写入 token 并进入仪表盘；
   2. 未登录守卫重定向 `/login`，已有 token 通过 `/auth/me` 恢复用户并离开登录页；
   3. 登出请求携带 Bearer，清理 token、用户与 React Query 缓存后回到登录页；
@@ -321,6 +321,7 @@ npm run preview:admin
   48. REQ-047 模型版本删除与零版本兼容：版本管理抽屉每行「删除」按钮（危险色）+ Popconfirm（非生效版本「删除版本 X？该版本下路由与价格将一并删除」、生效版本且有剩余版本「删除生效版本 X？将自动切换到剩余最新版本」、最后一个版本「删除最后一个版本 X？删除后模型将变为无版本（未上架，门户不可见）」），确认后调用 `DELETE /api/admin/v1/models/{alias_id}/versions/{version_id}`、立即从版本缓存移除并刷新版本/模型别名/路由目标/价格缓存；零版本时版本抽屉显示 Empty 空态并可新建首个版本（复制复选框禁用且默认不勾选，不引用已删除版本/过期 `alias` 快照，`copy_from_version_id: null`，首个版本自动生效并刷新列表）；删除最后一个版本后不关闭抽屉直接新建版本同样不携带已删除 id（BUG-052 回归）；模型列表当前版本为空显示「未设置（0 个版本）」；价格配置抽屉与路由目标页在无版本时显示「该模型暂无版本，请先在版本管理中创建版本」，不请求价格列表、禁用新建路由目标/版本选择；相关测试 0 console.error。
   49. REQ-055 映射抽屉区分「不适用/未映射」：仅预置计费项（7 标准协议模板 items 并集 + 官方无字段预置项 `image_input_count`/`video_input_seconds`/`video_output_seconds`）在无映射行且当前协议模板不含该项时显示「不适用」（Tooltip 官方标准协议 usage 无对应字段，可按需新增自定义映射），预置项模板含该项但无映射行或自定义计费项无映射行显示「未映射」；两者映射配置列均为 `—` 且操作列保留「新增映射」；相关测试 0 console.error。
   50. REQ-041 模型对外协议：模型表单「对外协议」多选（OpenAI Chat / OpenAI Responses / Anthropic Messages；创建默认全选三协议、编辑回显已选子集、清空后阻止提交并提示「请至少选择一种对外协议」、勾选后按固定顺序提交规范化 `entry_protocols`）；列表能力摘要展示对外协议 Tag（未启用协议不显示）；创建/PATCH 请求体均含 `entry_protocols`。
+  51. REQ-038 管理端用量请求详情：抽屉保留请求信息/价格快照/原始用量/上游尝试，新增「扣费明细」表（计量项/别名/数量/单位/档位/单价/定价币种金额/市场折算/实扣/换汇成本/成本/时间规则与倍率/分组倍率/汇率/mapping_miss/错误）、「链路与错误」（供应商/渠道/上游模型/Trace ID/上游请求 ID/入口与上游协议/模型版本/版本 ID/错误分类/HTTP 状态/上游错误 JSON）与「性能」（首包/上游首包/总耗时/上游耗时/排队/尝试次数/流式/输出 TPS/网关节点/启动时并发/perf JSON），上游尝试表补充上游首包/排队/尝试性能；`req011.test.tsx` 同步夹具与断言，新增 `req038.test.tsx` 覆盖 items/新字段渲染且 0 console.error。
 - `npm run test:portal`：Vitest + jsdom + Testing Library 共 54 条测试（覆盖 REQ-035/043/045/049/056/057 等）：
   1. 租户注册表单不展示公司信息、校验显示名/邮箱/验证码/密码与确认密码，并仅提交加密凭证信封（含 WebCrypto 往返解密）；
   2. 邀请链接有效时预填只读邮箱，无效时提示并隐藏表单；

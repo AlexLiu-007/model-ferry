@@ -45,6 +45,27 @@ export const formatMicroAmount = (micro: number): string => {
   return fraction ? `${sign}${grouped}.${fraction}` : `${sign}${grouped}`;
 };
 
+export const formatMultiplierBp = (bp: number | null | undefined): string => {
+  if (bp === null || bp === undefined || !Number.isFinite(bp)) {
+    return '—';
+  }
+  const value = (bp / 10000)
+    .toFixed(4)
+    .replace(/0+$/, '')
+    .replace(/\.$/, '');
+  return `${value}×`;
+};
+
+export const formatRate = (value: number | null | undefined): string => {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return '—';
+  }
+  return value
+    .toFixed(6)
+    .replace(/0+$/, '')
+    .replace(/\.$/, '');
+};
+
 export const formatInteger = (value: number): string => {
   if (!Number.isFinite(value)) {
     return '—';

@@ -184,7 +184,10 @@ impl UsageService {
         let attempts = repository::list_attempts(&self.pool, request_id)
             .await
             .map_err(DomainError::internal)?;
-        Ok(row.into_detail(attempts))
+        let items = repository::list_request_items(&self.pool, request_id)
+            .await
+            .map_err(DomainError::internal)?;
+        Ok(row.into_detail(attempts, items))
     }
 
     pub async fn admin_overview(

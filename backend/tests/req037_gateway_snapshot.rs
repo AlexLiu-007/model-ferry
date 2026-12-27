@@ -207,12 +207,10 @@ async fn latest_config_revision(pool: &PgPool) -> i64 {
 }
 
 async fn latest_fx_revision(pool: &PgPool) -> i64 {
-    sqlx::query_scalar(
-        "SELECT COALESCE(FLOOR(EXTRACT(EPOCH FROM MAX(created_at)))::bigint, 0) FROM fx_rates",
-    )
-    .fetch_one(pool)
-    .await
-    .expect("fx revision")
+    sqlx::query_scalar("SELECT COALESCE((SELECT revision FROM fx_state WHERE id = 1), 0)")
+        .fetch_one(pool)
+        .await
+        .expect("fx revision")
 }
 
 async fn assert_trigger(connection: &mut PgConnection, table: &str, trigger: &str) {
@@ -263,7 +261,7 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=42).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=43).collect::<Vec<u32>>());
 
     // ---------- 全新库：内嵌迁移 1..41 重复执行幂等 ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "fresh").await;
@@ -277,7 +275,7 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 42);
+    assert_eq!(latest_version, 43);
 
     {
         let mut connection = pool.acquire().await.expect("acquire");
@@ -1051,6 +1049,13 @@ async fn seed_snapshot_fixtures(pool: &PgPool) -> SeedIds {
     .execute(pool)
     .await
     .expect("fx rows");
+    sqlx::query(
+        "UPDATE fx_state SET revision = EXTRACT(EPOCH FROM TIMESTAMPTZ '2026-12-26T00:00:00Z')::bigint, \
+                updated_at = now() WHERE id = 1",
+    )
+    .execute(pool)
+    .await
+    .expect("fx state revision");
 
     sqlx::query(
         "INSERT INTO holiday_calendar (date, name, timezone) VALUES \
@@ -1523,6 +1528,10 @@ async fn gateway_snapshot_content_hash_and_revision_semantics() {
     .execute(&pool)
     .await
     .expect("fx third");
+    sqlx::query("UPDATE fx_state SET revision = revision + 1, updated_at = now() WHERE id = 1")
+        .execute(&pool)
+        .await
+        .expect("bump fx state revision");
 
     let new_fx_revision = latest_fx_revision(&pool).await;
     assert!(new_fx_revision > expected_fx);
