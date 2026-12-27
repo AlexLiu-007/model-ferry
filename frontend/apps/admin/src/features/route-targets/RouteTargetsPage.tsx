@@ -28,7 +28,7 @@ import {
   type RouteTargetSummary
 } from '../../api/route-targets';
 import { describeApiError, showApiError } from '../../app/feedback';
-import { protocolLabel } from '../../utils/protocols';
+import { PROTOCOL_OPTIONS, protocolLabel } from '../../utils/protocols';
 import {
   RouteTargetFormDrawer,
   normalizeTargetsForRow,
@@ -36,6 +36,87 @@ import {
   type RouteTargetFormValues
 } from '../models/RouteTargetFormDrawer';
 import { DEFAULT_ENTRY_PROTOCOLS, PAGE_SIZE_OPTIONS } from '../models/constants';
+
+const MAX_GLOBAL_PAGE_SIZE = 100;
+
+const PROTOCOL_ORDER = new Map(
+  PROTOCOL_OPTIONS.map((option, index) => [option.value, index])
+);
+
+interface RouteTargetGroupRow {
+  key: string;
+  alias_id: string;
+  alias_name: string;
+  version_id: string;
+  version: string;
+  is_active_version: boolean;
+  targets: RouteTargetListItem[];
+  channels: { channel_name: string; targets: RouteTargetListItem[] }[];
+  protocols: string[];
+  priorityText: string;
+  weightText: string;
+  updated_at: string;
+}
+
+const groupRouteTargets = (
+  items: RouteTargetListItem[]
+): RouteTargetGroupRow[] => {
+  const buckets = new Map<string, RouteTargetListItem[]>();
+  for (const item of items) {
+    const key = `${item.alias_id}:${item.version_id}`;
+    const bucket = buckets.get(key);
+    if (bucket) {
+      bucket.push(item);
+    } else {
+      buckets.set(key, [item]);
+    }
+  }
+  return Array.from(buckets.values()).map((targets) => {
+    const first = targets[0];
+    const channelBuckets = new Map<string, RouteTargetListItem[]>();
+    for (const target of targets) {
+      const bucket = channelBuckets.get(target.channel_name);
+      if (bucket) {
+        bucket.push(target);
+      } else {
+        channelBuckets.set(target.channel_name, [target]);
+      }
+    }
+    return {
+      key: `${first.alias_id}:${first.version_id}`,
+      alias_id: first.alias_id,
+      alias_name: first.alias_name,
+      version_id: first.version_id,
+      version: first.version,
+      is_active_version: first.is_active_version,
+      targets,
+      channels: Array.from(channelBuckets, ([channel_name, channelTargets]) => ({
+        channel_name,
+        targets: channelTargets
+      })),
+      protocols: Array.from(
+        new Set(targets.flatMap((target) => target.protocols))
+      ).sort((left, right) => {
+        const leftOrder = PROTOCOL_ORDER.get(left) ?? Number.MAX_SAFE_INTEGER;
+        const rightOrder = PROTOCOL_ORDER.get(right) ?? Number.MAX_SAFE_INTEGER;
+        return leftOrder - rightOrder;
+      }),
+      priorityText: Array.from(
+        new Set(targets.map((target) => target.priority))
+      )
+        .sort((left, right) => left - right)
+        .join(' / '),
+      weightText: Array.from(new Set(targets.map((target) => target.weight)))
+        .sort((left, right) => left - right)
+        .join(' / '),
+      updated_at: targets.reduce(
+        (latest, target) =>
+          target.updated_at > latest ? target.updated_at : latest,
+        ''
+      )
+    };
+  });
+};
 
 const sameNormalizeTargets = (
   left: Record<string, string>,
@@ -124,21 +205,14 @@ export function RouteTargetsPage() {
     (versionsQuery.data?.items.length ?? 0) === 0;
 
   const targetsQuery = useQuery({
-    queryKey: [
-      'route-targets-global',
-      aliasId,
-      versionId,
-      keyword,
-      page,
-      pageSize
-    ],
+    queryKey: ['route-targets-global', aliasId, versionId, keyword],
     queryFn: () =>
       listRouteTargetsGlobal({
         aliasId,
         versionId,
         keyword: keyword || undefined,
-        page,
-        pageSize
+        page: 1,
+        pageSize: MAX_GLOBAL_PAGE_SIZE
       })
   });
 
@@ -240,8 +314,13 @@ export function RouteTargetsPage() {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (record: RouteTargetFormRecord) =>
-      deleteRouteTarget(record.alias_id, record.id)
+    mutationFn: ({
+      aliasId: targetAliasId,
+      targetId
+    }: {
+      aliasId: string;
+      targetId: string;
+    }) => deleteRouteTarget(targetAliasId, targetId)
   });
 
   const invalidate = async () => {
@@ -280,17 +359,23 @@ export function RouteTargetsPage() {
     }
   };
 
-  const handleDelete = async (record: RouteTargetFormRecord) => {
+  const handleDeleteGroup = async (group: RouteTargetGroupRow) => {
     try {
-      await deleteMutation.mutateAsync(record);
+      for (const target of group.targets) {
+        await deleteMutation.mutateAsync({
+          aliasId: target.alias_id,
+          targetId: target.id
+        });
+      }
       notification.success({ message: '路由目标已删除' });
-      await invalidate();
     } catch (error) {
       showApiError(notification, error, '删除路由目标失败');
+    } finally {
+      await invalidate();
     }
   };
 
-  const columns: TableProps<RouteTargetListItem>['columns'] = [
+  const columns: TableProps<RouteTargetGroupRow>['columns'] = [
     { title: '模型别名', dataIndex: 'alias_name', key: 'alias_name' },
     {
       title: '版本',
@@ -308,28 +393,61 @@ export function RouteTargetsPage() {
     },
     {
       title: '渠道',
-      dataIndex: 'channel_name',
-      key: 'channel'
+      key: 'channel',
+      render: (_, record) => (
+        <Space size={[4, 4]} wrap>
+          {record.channels.map((channel) => (
+            <Tag
+              key={channel.channel_name}
+              title={channel.targets
+                .map(
+                  (target) =>
+                    `上游模型 ${target.upstream_model} · 优先级 ${target.priority} · 权重 ${target.weight}`
+                )
+                .join('\n')}
+            >
+              {channel.channel_name}
+            </Tag>
+          ))}
+        </Space>
+      )
     },
     {
       title: '协议',
-      dataIndex: 'protocols',
       key: 'protocols',
-      render: (value: string[] | undefined) =>
-        !value || value.length === 0 ? (
+      render: (_, record) =>
+        record.protocols.length === 0 ? (
           '—'
         ) : (
           <Space size={[4, 4]} wrap>
-            {value.map((code) => (
-              <Tag key={code} title={code}>
+            {record.protocols.map((code) => (
+              <Tag
+                key={code}
+                title={`${code} · ${record.channels
+                  .filter((channel) =>
+                    channel.targets.some((target) =>
+                      target.protocols.includes(code)
+                    )
+                  )
+                  .map((channel) => channel.channel_name)
+                  .join('、')}`}
+              >
                 {protocolLabel(code)}
               </Tag>
             ))}
           </Space>
         )
     },
-    { title: '优先级', dataIndex: 'priority', key: 'priority' },
-    { title: '权重', dataIndex: 'weight', key: 'weight' },
+    {
+      title: '优先级',
+      key: 'priority',
+      render: (_, record) => record.priorityText
+    },
+    {
+      title: '权重',
+      key: 'weight',
+      render: (_, record) => record.weightText
+    },
     {
       title: '更新时间',
       dataIndex: 'updated_at',
@@ -346,7 +464,7 @@ export function RouteTargetsPage() {
             type="link"
             size="small"
             onClick={() => {
-              setEditing(record);
+              setEditing(record.targets[0]);
               setEditSession((session) => session + 1);
               setFormOpen(true);
             }}
@@ -354,11 +472,11 @@ export function RouteTargetsPage() {
             编辑
           </Button>
           <Popconfirm
-            title="确认删除该路由目标？"
+            title={`将删除该模型版本下 ${record.targets.length} 条路由目标，是否继续？`}
             okText="删除"
             cancelText="取消"
             okButtonProps={{ danger: true }}
-            onConfirm={() => handleDelete(record)}
+            onConfirm={() => handleDeleteGroup(record)}
           >
             <Button type="link" size="small" danger>
               删除
@@ -372,6 +490,10 @@ export function RouteTargetsPage() {
   const listError = targetsQuery.isError
     ? describeApiError(targetsQuery.error, '加载路由目标列表失败')
     : null;
+
+  const groupedRows = groupRouteTargets(targetsQuery.data?.items ?? []);
+  const truncatedGlobalList =
+    (targetsQuery.data?.total ?? 0) > (targetsQuery.data?.items.length ?? 0);
 
   const aliasOptions = (aliasesQuery.data?.items ?? []).map((alias) => ({
     label: alias.owned_by ? `${alias.name}（${alias.owned_by}）` : alias.name,
@@ -461,16 +583,24 @@ export function RouteTargetsPage() {
           description={listError.description}
         />
       )}
-      <Table<RouteTargetListItem>
-        rowKey="id"
+      {truncatedGlobalList && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="路由目标数量超过 100 条，当前仅基于前 100 条路由聚合展示，请使用模型/版本或关键字筛选缩小范围"
+        />
+      )}
+      <Table<RouteTargetGroupRow>
+        rowKey="key"
         columns={columns}
-        dataSource={targetsQuery.data?.items ?? []}
+        dataSource={groupedRows}
         loading={targetsQuery.isFetching}
         locale={{ emptyText: '暂无路由目标' }}
         pagination={{
           current: page,
           pageSize,
-          total: targetsQuery.data?.total ?? 0,
+          total: groupedRows.length,
           showSizeChanger: true,
           pageSizeOptions: PAGE_SIZE_OPTIONS,
           showTotal: (total) => `共 ${total} 条`,
