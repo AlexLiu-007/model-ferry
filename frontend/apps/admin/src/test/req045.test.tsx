@@ -926,16 +926,10 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
   });
   const listCallsBeforeEditSave = listUrls.length;
   fireEvent.click(editDialog.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
-  await waitFor(() => expect(patchBodies).toHaveLength(2));
+  await waitFor(() => expect(patchBodies).toHaveLength(1));
   expect(patchBodies[0]).toMatchObject({
     channel_id: 'channel-1',
     upstream_model: 'gpt-4o-edited',
-    priority: 100,
-    weight: 1
-  });
-  expect(patchBodies[1]).toMatchObject({
-    channel_id: 'channel-1',
-    upstream_model: 'gpt-4o-mini',
     priority: 100,
     weight: 1
   });

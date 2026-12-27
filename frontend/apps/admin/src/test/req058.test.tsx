@@ -330,7 +330,7 @@ it('模型 entry_protocols 为子集时协议预览仅展示对应对外协议',
   errorSpy.mockRestore();
 }, 60000);
 
-it('编辑加载该版本全部路由目标并按差异提交 PATCH/POST/DELETE', async () => {
+it('编辑加载该版本全部路由目标：DELETE 先行并复用被删行渠道模型、仅 PATCH 变更行', async () => {
   const errorSpy = vi
     .spyOn(console, 'error')
     .mockImplementation(() => undefined);
@@ -338,6 +338,8 @@ it('编辑加载该版本全部路由目标并按差异提交 PATCH/POST/DELETE'
   const postBodies: Record<string, unknown>[] = [];
   const deleteUrls: string[] = [];
   const targetListUrls: string[] = [];
+  const requestOrder: string[] = [];
+  let postConflictCount = 0;
   let targets: RouteTargetListItem[] = [
     makeTarget({
       id: 'target-1',
@@ -357,6 +359,15 @@ it('编辑加载该版本全部路由目标并按差异提交 PATCH/POST/DELETE'
       protocols: ['openai_chat', 'anthropic_messages'],
       priority: 20,
       weight: 2
+    }),
+    makeTarget({
+      id: 'target-3',
+      channel_id: 'channel-a',
+      channel_name: 'channel-a',
+      upstream_model: 'gpt-4o-d',
+      protocols: ['openai_chat'],
+      priority: 30,
+      weight: 1
     })
   ];
   vi.stubGlobal(
@@ -384,7 +395,27 @@ it('编辑加载该版本全部路由目标并按差异提交 PATCH/POST/DELETE'
       }
       if (url === '/api/admin/v1/models/alias-1/targets' && method === 'POST') {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        const duplicate = targets.some(
+          (target) =>
+            target.version_id === String(body.version_id) &&
+            target.channel_id === String(body.channel_id) &&
+            target.upstream_model.toLowerCase() ===
+              String(body.upstream_model).toLowerCase()
+        );
+        if (duplicate) {
+          postConflictCount += 1;
+          return jsonResponse(
+            {
+              error: {
+                code: 'conflict',
+                message: '同一版本内已存在相同渠道与上游模型的路由目标'
+              }
+            },
+            409
+          );
+        }
         postBodies.push(body);
+        requestOrder.push(`POST ${String(body.channel_id)}`);
         const created = makeTarget({
           id: `target-new-${postBodies.length}`,
           version_id: String(body.version_id),
@@ -404,6 +435,7 @@ it('编辑加载该版本全部路由目标并按差异提交 PATCH/POST/DELETE'
       ) {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         patchBodies.push(body);
+        requestOrder.push('PATCH target-1');
         targets = targets.map((target) =>
           target.id === 'target-1'
             ? {
@@ -423,6 +455,7 @@ it('编辑加载该版本全部路由目标并按差异提交 PATCH/POST/DELETE'
         method === 'DELETE'
       ) {
         deleteUrls.push(url);
+        requestOrder.push('DELETE target-2');
         targets = targets.filter((target) => target.id !== 'target-2');
         return new Response(null, { status: 204 });
       }
@@ -438,7 +471,9 @@ it('编辑加载该版本全部路由目标并按差异提交 PATCH/POST/DELETE'
   await waitFor(() =>
     expect(screen.getAllByText('gpt-4o').length).toBeGreaterThan(0)
   );
-  const firstRow = (await screen.findByText('channel-a')).closest('tr');
+  const firstRow = (
+    await screen.findAllByText('channel-a')
+  )[0].closest('tr');
   if (!firstRow) {
     throw new Error('target row missing');
   }
@@ -449,13 +484,14 @@ it('编辑加载该版本全部路由目标并按差异提交 PATCH/POST/DELETE'
   expect(dialog.getByLabelText('版本')).toBeDisabled();
   expect(dialog.getByLabelText('版本')).toHaveValue('v1');
   await waitFor(() =>
-    expect(dialog.getByTestId('route-target-channel-row-2')).toBeInTheDocument()
+    expect(dialog.getByTestId('route-target-channel-row-3')).toBeInTheDocument()
   );
   expect(targetListUrls.some((url) => url.includes('version_id=ver-1'))).toBe(
     true
   );
   expect(dialog.getByLabelText('上游模型名')).toHaveValue('gpt-4o-a');
   expect(dialog.getByLabelText('上游模型名 2')).toHaveValue('gpt-4o-b');
+  expect(dialog.getByLabelText('上游模型名 3')).toHaveValue('gpt-4o-d');
   expect(dialog.getByLabelText('路由优先级')).toHaveValue('10');
   expect(dialog.getByLabelText('路由优先级 2')).toHaveValue('20');
   expect(dialog.getByLabelText('路由权重 2')).toHaveValue('2');
@@ -467,17 +503,17 @@ it('编辑加载该版本全部路由目标并按差异提交 PATCH/POST/DELETE'
   fireEvent.click(dialog.getByRole('button', { name: '删除渠道 2' }));
   await waitFor(() =>
     expect(
-      dialog.queryByTestId('route-target-channel-row-2')
+      dialog.queryByTestId('route-target-channel-row-3')
     ).not.toBeInTheDocument()
   );
   fireEvent.click(dialog.getByRole('button', { name: '添加渠道' }));
   await waitFor(() =>
-    expect(dialog.getByTestId('route-target-channel-row-2')).toBeInTheDocument()
+    expect(dialog.getByTestId('route-target-channel-row-3')).toBeInTheDocument()
   );
-  expect(dialog.getByLabelText('路由优先级 2')).toHaveValue('11');
-  await chooseOption('路由渠道 2', 'channel-b（b.example.com）');
-  fireEvent.change(dialog.getByLabelText('上游模型名 2'), {
-    target: { value: 'gpt-4o-c' }
+  expect(dialog.getByLabelText('路由优先级 3')).toHaveValue('31');
+  await chooseOption('路由渠道 3', 'channel-b（b.example.com）');
+  fireEvent.change(dialog.getByLabelText('上游模型名 3'), {
+    target: { value: 'gpt-4o-b' }
   });
   fireEvent.click(dialog.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
 
@@ -494,12 +530,18 @@ it('编辑加载该版本全部路由目标并按差异提交 PATCH/POST/DELETE'
   expect(postBodies[0]).toEqual({
     version_id: 'ver-1',
     channel_id: 'channel-b',
-    upstream_model: 'gpt-4o-c',
-    priority: 11,
+    upstream_model: 'gpt-4o-b',
+    priority: 31,
     weight: 1,
     protocols: ['openai_chat']
   });
   expect(deleteUrls).toEqual(['/api/admin/v1/models/alias-1/targets/target-2']);
+  expect(postConflictCount).toBe(0);
+  expect(requestOrder).toEqual([
+    'DELETE target-2',
+    'PATCH target-1',
+    'POST channel-b'
+  ]);
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   );
@@ -571,6 +613,207 @@ it('抽屉校验至少一行、至少一个上游协议与重复渠道+上游模
     (await dialog.findAllByText('请至少选择一个上游协议')).length
   ).toBeGreaterThan(0);
   expect(postBodies).toHaveLength(0);
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 120000);
+
+it('编辑加载失败时禁用保存与添加，点击重试成功后可保存', async () => {
+  const errorSpy = vi
+    .spyOn(console, 'error')
+    .mockImplementation(() => undefined);
+  const patchBodies: Record<string, unknown>[] = [];
+  const postBodies: Record<string, unknown>[] = [];
+  const deleteUrls: string[] = [];
+  let loadFails = true;
+  let getTargetCalls = 0;
+  let targets: RouteTargetListItem[] = [
+    makeTarget({
+      id: 'target-1',
+      channel_id: 'channel-a',
+      channel_name: 'channel-a',
+      upstream_model: 'gpt-4o-a',
+      protocols: ['openai_chat'],
+      priority: 10,
+      weight: 1
+    })
+  ];
+  vi.stubGlobal(
+    'fetch',
+    stubBaseFetch((url, method, init) => {
+      if (url.startsWith('/api/admin/v1/route-targets?')) {
+        return jsonResponse({
+          items: targets,
+          total: targets.length,
+          page: 1,
+          page_size: 20
+        });
+      }
+      if (
+        url.startsWith('/api/admin/v1/models/alias-1/targets?') &&
+        method === 'GET'
+      ) {
+        getTargetCalls += 1;
+        if (loadFails) {
+          return jsonResponse(
+            {
+              error: {
+                code: 'internal_error',
+                message: '服务器内部错误'
+              }
+            },
+            500
+          );
+        }
+        return jsonResponse({
+          items: targets.map((target) => ({
+            ...target,
+            provider_code: 'openai',
+            channel_status: 'active'
+          }))
+        });
+      }
+      if (
+        url === '/api/admin/v1/models/alias-1/targets/target-1' &&
+        method === 'PATCH'
+      ) {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        patchBodies.push(body);
+        targets = targets.map((target) =>
+          target.id === 'target-1'
+            ? { ...target, upstream_model: String(body.upstream_model) }
+            : target
+        );
+        return jsonResponse(targets[0]);
+      }
+      if (url === '/api/admin/v1/models/alias-1/targets' && method === 'POST') {
+        postBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return jsonResponse(makeTarget({ id: 'target-created' }), 201);
+      }
+      if (method === 'DELETE') {
+        deleteUrls.push(url);
+        return new Response(null, { status: 204 });
+      }
+      return undefined;
+    })
+  );
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  renderAdmin('/route-targets?alias_id=alias-1');
+  expect(
+    await screen.findByRole('heading', { name: '路由目标' })
+  ).toBeInTheDocument();
+  const firstRow = (await screen.findByText('channel-a')).closest('tr');
+  if (!firstRow) {
+    throw new Error('target row missing');
+  }
+  fireEvent.click(within(firstRow).getByRole('button', { name: '编辑' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  const retryButton = await dialog.findByRole('button', { name: /^重\s*试$/ });
+  expect(dialog.getByText('服务器内部错误')).toBeInTheDocument();
+  expect(
+    dialog.getByRole('button', { name: /^保\s*存\s*修\s*改$/ })
+  ).toBeDisabled();
+  expect(dialog.getByRole('button', { name: '添加渠道' })).toBeDisabled();
+  expect(
+    dialog.queryByTestId('route-target-channel-row-1')
+  ).not.toBeInTheDocument();
+  fireEvent.click(dialog.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
+  fireEvent.click(dialog.getByRole('button', { name: '添加渠道' }));
+  expect(patchBodies).toHaveLength(0);
+  expect(postBodies).toHaveLength(0);
+  expect(deleteUrls).toHaveLength(0);
+  expect(getTargetCalls).toBe(1);
+
+  loadFails = false;
+  fireEvent.click(retryButton);
+  await waitFor(() =>
+    expect(dialog.getByTestId('route-target-channel-row-1')).toBeInTheDocument()
+  );
+  await waitFor(() => expect(getTargetCalls).toBe(2));
+  expect(
+    dialog.getByRole('button', { name: /^保\s*存\s*修\s*改$/ })
+  ).not.toBeDisabled();
+  expect(dialog.getByRole('button', { name: '添加渠道' })).not.toBeDisabled();
+  expect(dialog.getByLabelText('上游模型名')).toHaveValue('gpt-4o-a');
+  fireEvent.change(dialog.getByLabelText('上游模型名'), {
+    target: { value: 'gpt-4o-a-retried' }
+  });
+  fireEvent.click(dialog.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
+  await waitFor(() => expect(patchBodies).toHaveLength(1));
+  expect(patchBodies[0]).toMatchObject({
+    channel_id: 'channel-a',
+    upstream_model: 'gpt-4o-a-retried',
+    priority: 10,
+    weight: 1
+  });
+  expect(postBodies).toHaveLength(0);
+  expect(deleteUrls).toHaveLength(0);
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  );
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 120000);
+
+it('编辑加载空路由目标列表后添加首行优先级默认 100', async () => {
+  const errorSpy = vi
+    .spyOn(console, 'error')
+    .mockImplementation(() => undefined);
+  const targets: RouteTargetListItem[] = [
+    makeTarget({
+      id: 'target-1',
+      channel_id: 'channel-a',
+      channel_name: 'channel-a',
+      upstream_model: 'gpt-4o-a',
+      protocols: ['openai_chat'],
+      priority: 10,
+      weight: 1
+    })
+  ];
+  vi.stubGlobal(
+    'fetch',
+    stubBaseFetch((url, method) => {
+      if (url.startsWith('/api/admin/v1/route-targets?')) {
+        return jsonResponse({
+          items: targets,
+          total: targets.length,
+          page: 1,
+          page_size: 20
+        });
+      }
+      if (
+        url.startsWith('/api/admin/v1/models/alias-1/targets?') &&
+        method === 'GET'
+      ) {
+        return jsonResponse({ items: [] });
+      }
+      return undefined;
+    })
+  );
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  renderAdmin('/route-targets?alias_id=alias-1');
+  expect(
+    await screen.findByRole('heading', { name: '路由目标' })
+  ).toBeInTheDocument();
+  const firstRow = (await screen.findByText('channel-a')).closest('tr');
+  if (!firstRow) {
+    throw new Error('target row missing');
+  }
+  fireEvent.click(within(firstRow).getByRole('button', { name: '编辑' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  await waitFor(() =>
+    expect(dialog.getByRole('button', { name: '添加渠道' })).not.toBeDisabled()
+  );
+  expect(
+    dialog.queryByTestId('route-target-channel-row-1')
+  ).not.toBeInTheDocument();
+  fireEvent.click(dialog.getByRole('button', { name: '添加渠道' }));
+  await waitFor(() =>
+    expect(dialog.getByTestId('route-target-channel-row-1')).toBeInTheDocument()
+  );
+  expect(dialog.getByLabelText('路由优先级')).toHaveValue('100');
+  expect(dialog.getByRole('button', { name: '删除渠道' })).toBeDisabled();
   expect(errorSpy).not.toHaveBeenCalled();
   errorSpy.mockRestore();
 }, 120000);

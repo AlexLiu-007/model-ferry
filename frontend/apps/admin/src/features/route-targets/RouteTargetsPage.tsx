@@ -24,7 +24,8 @@ import {
   listRouteTargets,
   listRouteTargetsGlobal,
   updateRouteTarget,
-  type RouteTargetListItem
+  type RouteTargetListItem,
+  type RouteTargetSummary
 } from '../../api/route-targets';
 import { describeApiError, showApiError } from '../../app/feedback';
 import { protocolLabel } from '../../utils/protocols';
@@ -34,6 +35,25 @@ import {
   type RouteTargetFormValues
 } from '../models/RouteTargetFormDrawer';
 import { PAGE_SIZE_OPTIONS } from '../models/constants';
+
+const targetChanged = (
+  original: RouteTargetSummary,
+  next: {
+    channel_id?: string;
+    upstream_model: string;
+    priority: number;
+    weight: number;
+    protocols: string[];
+  }
+): boolean =>
+  original.channel_id !== next.channel_id ||
+  original.upstream_model !== next.upstream_model ||
+  original.priority !== next.priority ||
+  original.weight !== next.weight ||
+  original.protocols.length !== next.protocols.length ||
+  original.protocols.some(
+    (protocol, index) => protocol !== next.protocols[index]
+  );
 
 export function RouteTargetsPage() {
   const { notification } = App.useApp();
@@ -123,26 +143,39 @@ export function RouteTargetsPage() {
     }: {
       record: RouteTargetFormRecord | null;
       values: RouteTargetFormValues;
-      initialTargets: { id: string }[];
+      initialTargets: RouteTargetSummary[];
     }) => {
       if (record) {
         const aliasId = record.alias_id;
+        const initialById = new Map(
+          initialTargets.map((target) => [target.id, target])
+        );
         const keptIds = new Set(
           values.channels
             .map((row) => row.existing_id)
             .filter((id): id is string => Boolean(id))
         );
+        for (const target of initialTargets) {
+          if (!keptIds.has(target.id)) {
+            await deleteRouteTarget(aliasId, target.id);
+          }
+        }
         for (const row of values.channels) {
           if (!row.existing_id) {
             continue;
           }
-          await updateRouteTarget(aliasId, row.existing_id, {
+          const next = {
             channel_id: row.channel_id,
             upstream_model: row.upstream_model.trim(),
             priority: row.priority,
             weight: row.weight,
             protocols: row.protocols
-          });
+          };
+          const original = initialById.get(row.existing_id);
+          if (original && !targetChanged(original, next)) {
+            continue;
+          }
+          await updateRouteTarget(aliasId, row.existing_id, next);
         }
         for (const row of values.channels) {
           if (row.existing_id) {
@@ -156,11 +189,6 @@ export function RouteTargetsPage() {
             weight: row.weight,
             protocols: row.protocols
           });
-        }
-        for (const target of initialTargets) {
-          if (!keptIds.has(target.id)) {
-            await deleteRouteTarget(aliasId, target.id);
-          }
         }
         return undefined;
       }
@@ -193,6 +221,9 @@ export function RouteTargetsPage() {
   };
 
   const handleSubmit = async (values: RouteTargetFormValues) => {
+    if (editing && !editTargetsQuery.data) {
+      return;
+    }
     const initialTargets = editing ? (editTargetsQuery.data?.items ?? []) : [];
     try {
       await saveMutation.mutateAsync({
@@ -436,6 +467,9 @@ export function RouteTargetsPage() {
               ).message
             : null
         }
+        onRetryEdit={() => {
+          void editTargetsQuery.refetch();
+        }}
         submitting={saveMutation.isPending}
         onCancel={() => {
           setFormOpen(false);

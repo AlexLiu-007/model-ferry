@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- 修复 BUG-086/087（frontend，REQ-058）：路由目标编辑差异提交改为先 `DELETE` 被删行、再仅对字段（`channel_id`/`upstream_model`/`protocols`/`priority`/`weight`）有变化的已有行 `PATCH`、最后 `POST` 新增行，避免删除后复用同渠道+上游模型被 409 拒绝及未改动行无效写入；编辑加载 `GET /targets?version_id=` 进行中或失败时禁用「保存修改」「添加渠道」并禁止提交，失败 Alert 提供「重试」按钮重新触发查询，成功加载后恢复编辑，空列表添加首行优先级默认 100（后续行 +1）；`req045` 与新增 `req058` 用例覆盖 DELETE 先行/无 409/未变化行不 PATCH、加载失败重试与空列表首行优先级；`frontend/README.md` 同步。
 - 修复 BUG-082（gateway）：`gateway/src/snapshot/compile.rs::protocol_mappings` 对协议映射表缺失的计费项仅回退原始映射配置，跳过管理端快照 `items[].mapping` 中的编译 AST（含 `always_missing`/`terms`），避免真实快照在 `openai_audio` 等协议缺项时被 `compile_mapping` 二次编译拒绝并 fail-closed；新增两项单测覆盖编译 AST 跳过与原始配置回退。
 
 ### Changed
