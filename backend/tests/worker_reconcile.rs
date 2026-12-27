@@ -52,6 +52,23 @@ async fn exists(conn: &mut MultiplexedConnection, key: &str) -> bool {
     count > 0
 }
 
+async fn ttl(conn: &mut MultiplexedConnection, key: &str) -> i64 {
+    redis::cmd("TTL")
+        .arg(key)
+        .query_async(conn)
+        .await
+        .expect("redis TTL")
+}
+
+async fn expire(conn: &mut MultiplexedConnection, key: &str, seconds: i64) {
+    let _: i64 = redis::cmd("EXPIRE")
+        .arg(key)
+        .arg(seconds)
+        .query_async(conn)
+        .await
+        .expect("redis EXPIRE");
+}
+
 async fn set_rsv(
     conn: &mut MultiplexedConnection,
     request_id: &str,
@@ -125,7 +142,7 @@ async fn reconcile_repairs_redis_hot_keys_and_reports_invariant_mismatch() {
     let frozen_key = format!("mf-frozen:{tenant}");
     let gen_key = format!("mf-gen:{tenant}");
 
-    // 故意制造偏离：bal 错误、frozen 缺失；mf-gen 必须保持不动。
+    // 故意制造偏离：bal 错误、frozen 缺失；修复时必须失效旧 mf-gen 并恢复 TTL。
     set_value(&mut conn, &bal_key, 999).await;
     let _: i64 = redis::cmd("DEL")
         .arg(&frozen_key)
@@ -148,17 +165,28 @@ async fn reconcile_repairs_redis_hot_keys_and_reports_invariant_mismatch() {
     let available = 500_000 + 50_000 - 100_000;
     assert_eq!(get_value(&mut conn, &bal_key).await, Some(available));
     assert_eq!(get_value(&mut conn, &frozen_key).await, Some(100_000));
-    let gen_value: String = redis::cmd("GET")
-        .arg(&gen_key)
-        .query_async(&mut conn)
-        .await
-        .expect("GET gen");
-    assert_eq!(gen_value, "keep-me");
+    assert!(
+        !exists(&mut conn, &gen_key).await,
+        "repair must invalidate old mf-gen (keep-me)"
+    );
+    let bal_ttl = ttl(&mut conn, &bal_key).await;
+    let frozen_ttl = ttl(&mut conn, &frozen_key).await;
+    assert!(
+        bal_ttl > 0 && bal_ttl <= 300,
+        "bal ttl must fall back to gateway default 300s, got {bal_ttl}"
+    );
+    assert!(
+        frozen_ttl > 0 && frozen_ttl <= 300,
+        "frozen ttl must fall back to gateway default 300s, got {frozen_ttl}"
+    );
 
-    // 修复后再次对账：无修复、无不一致。
+    // 修复后再次对账：无修复、无不一致；TTL 与旧 gen 失效状态保持。
     let clean = reconcile_once(pool, redis).await.expect("clean reconcile");
     assert_eq!(clean.redis_repaired, 0);
     assert_no_wallet_invariant_mismatch(&clean);
+    assert!(!exists(&mut conn, &gen_key).await);
+    assert!(ttl(&mut conn, &bal_key).await > 0);
+    assert!(ttl(&mut conn, &frozen_key).await > 0);
 
     // 破坏钱包/账本不变量（PG 为准修 Redis，并告警）。
     sqlx::query("UPDATE wallets SET balance = 600_000 WHERE id = $1")
@@ -167,6 +195,12 @@ async fn reconcile_repairs_redis_hot_keys_and_reports_invariant_mismatch() {
         .await
         .expect("break invariant");
     set_value(&mut conn, &bal_key, 1).await;
+    let _: String = redis::cmd("SET")
+        .arg(&gen_key)
+        .arg("gen-before-partial-repair")
+        .query_async(&mut conn)
+        .await
+        .expect("SET gen before broken reconcile");
     let broken = reconcile_once(pool, redis).await.expect("broken reconcile");
     assert_eq!(broken.redis_repaired, 1, "warnings={:?}", broken.warnings);
     assert!(broken.invariant_mismatches >= 1);
@@ -183,6 +217,17 @@ async fn reconcile_repairs_redis_hot_keys_and_reports_invariant_mismatch() {
         Some(600_000 + 50_000 - 100_000)
     );
     assert_eq!(get_value(&mut conn, &frozen_key).await, Some(100_000));
+    assert!(
+        !exists(&mut conn, &gen_key).await,
+        "partial repair (only bal mismatch) must also rotate mf-gen"
+    );
+    let bal_ttl = ttl(&mut conn, &bal_key).await;
+    let frozen_ttl = ttl(&mut conn, &frozen_key).await;
+    assert!(bal_ttl > 0 && bal_ttl <= 300, "bal ttl={bal_ttl}");
+    assert!(
+        frozen_ttl > 0 && frozen_ttl <= 300,
+        "frozen ttl={frozen_ttl}"
+    );
 
     redis_lease.cleanup().await;
     fixture.cleanup().await;
@@ -305,12 +350,17 @@ async fn orphan_reservation_reclaimed_idempotently_and_live_rsv_kept() {
     .expect("ledger sums");
     assert_eq!((sum_amount, sum_frozen), (400_000, 50_000));
 
-    // Redis 修复：bal 100k + 200k + 50k = 350k、frozen 50k；孤儿 rsv 删除、有效 rsv 保留。
+    // Redis 修复：bal 100k + 200k + 50k = 350k、frozen 50k；孤儿 rsv 删除、
+    // 未过期 rsv 保留（旧回执经 generation mismatch 结算）；热键 TTL 恢复且旧 gen 失效。
     assert_eq!(get_value(&mut conn, &bal_key).await, Some(350_000));
     assert_eq!(get_value(&mut conn, &frozen_key).await, Some(50_000));
     assert!(!exists(&mut conn, "mf-rsv:req-orphan-1").await);
     assert!(!exists(&mut conn, "mf-rsv:req-orphan-ttl").await);
     assert!(exists(&mut conn, "mf-rsv:req-live").await);
+    let gen_key = format!("mf-gen:{tenant}");
+    assert!(!exists(&mut conn, &gen_key).await);
+    assert!(ttl(&mut conn, &bal_key).await > 0);
+    assert!(ttl(&mut conn, &frozen_key).await > 0);
 
     // 幂等重复：相同 request_id 的孤儿预留再次出现（已写 refund 账本）→ 跳过钱包变更，仅清理 rsv/修复。
     set_rsv(
@@ -418,6 +468,183 @@ async fn usage_request_items_mismatch_detected_within_24h() {
     .expect("fix item amounts");
     let fixed = reconcile_once(pool, redis).await.expect("reconcile fixed");
     assert_eq!(fixed.usage_mismatches, 0, "warnings={:?}", fixed.warnings);
+
+    redis_lease.cleanup().await;
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+async fn repair_rotates_generation_so_inflight_strict_commit_and_refund_match_pg() {
+    let Some(fixture) = support::setup_pg("reconcile_bug083").await else {
+        eprintln!("skipping worker_reconcile BUG-083 test: MF_TEST_DATABASE_URL not set");
+        return;
+    };
+    let Some(redis_lease) = support::acquire_redis().await else {
+        fixture.cleanup().await;
+        eprintln!("skipping worker_reconcile BUG-083 test: Redis unreachable");
+        return;
+    };
+    let pool = &fixture.pool;
+    let redis = redis_lease.client();
+    let mut conn = redis_util::connect(redis).await.expect("redis conn");
+
+    let seed_commit = support::seed_tenant(pool, "bug083-commit", 1_000_000, 0, 0).await;
+    let seed_refund = support::seed_tenant(pool, "bug083-refund", 1_000_000, 0, 0).await;
+    let tenant_commit = seed_commit.tenant_id.to_string();
+    let tenant_refund = seed_refund.tenant_id.to_string();
+    let req_commit = "req-bug083-commit";
+    let req_refund = "req-bug083-refund";
+    let reserve = 400_000i64;
+    let actual = 300_000i64;
+    let hot_ttl = 300i64;
+    let now_ms = Utc::now().timestamp_millis();
+
+    // 1) gateway strict reserve：initial 1,000,000，R=400,000 → bal 600,000 / frozen 400,000。
+    let receipt_commit = support::gateway_lua::gateway_reserve(
+        &mut conn,
+        &tenant_commit,
+        req_commit,
+        1_000_000,
+        0,
+        reserve,
+        900,
+        hot_ttl,
+        now_ms,
+    )
+    .await;
+    let receipt_refund = support::gateway_lua::gateway_reserve(
+        &mut conn,
+        &tenant_refund,
+        req_refund,
+        1_000_000,
+        0,
+        reserve,
+        900,
+        hot_ttl,
+        now_ms,
+    )
+    .await;
+    assert_eq!(receipt_commit, "1");
+    assert_eq!(receipt_refund, "1");
+    for (tenant, request_id) in [(&tenant_commit, req_commit), (&tenant_refund, req_refund)] {
+        let bal_key = format!("mf-bal:{tenant}");
+        let frozen_key = format!("mf-frozen:{tenant}");
+        let gen_key = format!("mf-gen:{tenant}");
+        let rsv_key = format!("mf-rsv:{request_id}");
+        assert_eq!(get_value(&mut conn, &bal_key).await, Some(600_000));
+        assert_eq!(get_value(&mut conn, &frozen_key).await, Some(400_000));
+        assert!(exists(&mut conn, &rsv_key).await);
+        let gen_value: String = redis::cmd("GET")
+            .arg(&gen_key)
+            .query_async(&mut conn)
+            .await
+            .expect("GET gen");
+        assert_eq!(gen_value, "1");
+        // 人为设置较短 TTL，验证对账修复保留原 TTL 而非一律回退 300s。
+        expire(&mut conn, &bal_key, 123).await;
+        expire(&mut conn, &frozen_key, 123).await;
+    }
+
+    // 2) worker 对账：PG 仍为 1,000,000/0，Redis 600,000/400,000 被修复；旧 mf-gen 失效、TTL 保留、
+    //    未过期 mf-rsv 保留（不跳过修复，由旧回执的 generation mismatch 保证结算正确）。
+    let report = reconcile_once(pool, redis)
+        .await
+        .expect("reconcile after reserve");
+    assert!(report.redis_repaired >= 4, "warnings={:?}", report.warnings);
+    assert_no_wallet_invariant_mismatch(&report);
+    assert_eq!(report.orphans_reclaimed, 0);
+    for (tenant, request_id) in [(&tenant_commit, req_commit), (&tenant_refund, req_refund)] {
+        let bal_key = format!("mf-bal:{tenant}");
+        let frozen_key = format!("mf-frozen:{tenant}");
+        let gen_key = format!("mf-gen:{tenant}");
+        let rsv_key = format!("mf-rsv:{request_id}");
+        assert_eq!(get_value(&mut conn, &bal_key).await, Some(1_000_000));
+        assert_eq!(get_value(&mut conn, &frozen_key).await, Some(0));
+        assert!(
+            !exists(&mut conn, &gen_key).await,
+            "mf-gen must be invalidated after hot key repair (tenant={tenant})"
+        );
+        let bal_ttl = ttl(&mut conn, &bal_key).await;
+        let frozen_ttl = ttl(&mut conn, &frozen_key).await;
+        assert!(
+            bal_ttl > 0 && bal_ttl <= 123,
+            "bal ttl should preserve original ttl, got {bal_ttl}"
+        );
+        assert!(
+            frozen_ttl > 0 && frozen_ttl <= 123,
+            "frozen ttl should preserve original ttl, got {frozen_ttl}"
+        );
+        assert!(
+            exists(&mut conn, &rsv_key).await,
+            "unexpired mf-rsv must be kept for settlement/orphan fallback"
+        );
+    }
+
+    // 3) 重复对账幂等：热键已与 PG 一致，不再修复、不重建 gen、TTL 不为 -1。
+    let repeat = reconcile_once(pool, redis).await.expect("repeat reconcile");
+    assert_eq!(repeat.redis_repaired, 0, "warnings={:?}", repeat.warnings);
+    assert_no_wallet_invariant_mismatch(&repeat);
+    for (tenant, request_id) in [(&tenant_commit, req_commit), (&tenant_refund, req_refund)] {
+        let bal_key = format!("mf-bal:{tenant}");
+        let frozen_key = format!("mf-frozen:{tenant}");
+        let gen_key = format!("mf-gen:{tenant}");
+        let rsv_key = format!("mf-rsv:{request_id}");
+        assert_eq!(get_value(&mut conn, &bal_key).await, Some(1_000_000));
+        assert_eq!(get_value(&mut conn, &frozen_key).await, Some(0));
+        assert!(!exists(&mut conn, &gen_key).await);
+        assert!(ttl(&mut conn, &bal_key).await > 0);
+        assert!(ttl(&mut conn, &frozen_key).await > 0);
+        assert!(exists(&mut conn, &rsv_key).await);
+    }
+
+    // 4) 旧回执 generation 在 commit 中不匹配 → 仅 bal -= A（而非 bal += R - A），得 700,000。
+    let (bal_after_commit, frozen_after_commit, gen_after_commit) =
+        support::gateway_lua::gateway_commit(
+            &mut conn,
+            &tenant_commit,
+            req_commit,
+            1_000_000,
+            0,
+            reserve,
+            actual,
+            &receipt_commit,
+            hot_ttl,
+        )
+        .await;
+    assert_eq!(
+        bal_after_commit, 700_000,
+        "BUG-083: inflight strict commit must be 700,000"
+    );
+    assert_eq!(frozen_after_commit, 0);
+    assert_ne!(gen_after_commit, receipt_commit);
+    assert_eq!(gen_after_commit, "2");
+    assert!(!exists(&mut conn, &format!("mf-rsv:{req_commit}")).await);
+    assert!(ttl(&mut conn, &format!("mf-bal:{tenant_commit}")).await > 0);
+    assert!(ttl(&mut conn, &format!("mf-frozen:{tenant_commit}")).await > 0);
+
+    // 5) 旧回执 generation 在 refund 中不匹配 → bal/frozen 不变，得 1,000,000。
+    let (bal_after_refund, frozen_after_refund, gen_after_refund) =
+        support::gateway_lua::gateway_refund(
+            &mut conn,
+            &tenant_refund,
+            req_refund,
+            1_000_000,
+            0,
+            reserve,
+            &receipt_refund,
+            hot_ttl,
+        )
+        .await;
+    assert_eq!(
+        bal_after_refund, 1_000_000,
+        "BUG-083: inflight strict refund must stay 1,000,000"
+    );
+    assert_eq!(frozen_after_refund, 0);
+    assert_ne!(gen_after_refund, receipt_refund);
+    assert_eq!(gen_after_refund, "2");
+    assert!(!exists(&mut conn, &format!("mf-rsv:{req_refund}")).await);
+    assert!(ttl(&mut conn, &format!("mf-bal:{tenant_refund}")).await > 0);
+    assert!(ttl(&mut conn, &format!("mf-frozen:{tenant_refund}")).await > 0);
 
     redis_lease.cleanup().await;
     fixture.cleanup().await;

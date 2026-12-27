@@ -10,6 +10,19 @@ use uuid::Uuid;
 
 use crate::worker::redis_util;
 
+/// gateway 热键默认 TTL（与 `gateway/src/config/mod.rs::DEFAULT_HOT_KEY_TTL_SECS` 对齐）。
+const DEFAULT_HOT_KEY_TTL_SECS: u64 = 300;
+
+/// 修复 Redis 热键时保留原 TTL；原键缺失或无过期时间（TTL <= 0）时回退到
+/// gateway 默认热键 TTL（可用 `GATEWAY_HOT_KEY_TTL_SECONDS` 覆盖）。
+fn hot_key_ttl_seconds() -> u64 {
+    std::env::var("GATEWAY_HOT_KEY_TTL_SECONDS")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|ttl| *ttl > 0)
+        .unwrap_or(DEFAULT_HOT_KEY_TTL_SECS)
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ReconcileReport {
     pub wallets_scanned: usize,
@@ -112,34 +125,91 @@ async fn repair_redis_pair(
     report: &mut ReconcileReport,
     context: &str,
 ) -> Result<()> {
-    let keys = [
-        (format!("mf-bal:{tenant}"), available),
-        (format!("mf-frozen:{tenant}"), frozen),
-    ];
-    for (key, expected) in keys {
-        let current: Option<String> = redis::cmd("GET")
-            .arg(&key)
-            .query_async(conn)
-            .await
-            .map_err(|err| anyhow!("redis GET {key}: {err}"))?;
-        let current_value = current
-            .as_deref()
-            .and_then(|raw| raw.trim().parse::<i64>().ok());
-        if current_value != Some(expected) {
-            let _: String = redis::cmd("SET")
-                .arg(&key)
-                .arg(expected)
-                .query_async(conn)
-                .await
-                .map_err(|err| anyhow!("redis SET {key}: {err}"))?;
-            report.redis_repaired += 1;
-            let message = format!(
-                "reconcile repaired redis hot key ({context}) {key}: {current_value:?} -> {expected}"
-            );
-            tracing::warn!("{message}");
-            report.warnings.push(message);
-        }
+    let bal_key = format!("mf-bal:{tenant}");
+    let frozen_key = format!("mf-frozen:{tenant}");
+    let gen_key = format!("mf-gen:{tenant}");
+
+    let bal_raw: Option<String> = redis::cmd("GET")
+        .arg(&bal_key)
+        .query_async(conn)
+        .await
+        .map_err(|err| anyhow!("redis GET {bal_key}: {err}"))?;
+    let frozen_raw: Option<String> = redis::cmd("GET")
+        .arg(&frozen_key)
+        .query_async(conn)
+        .await
+        .map_err(|err| anyhow!("redis GET {frozen_key}: {err}"))?;
+    let bal_ttl: i64 = redis::cmd("TTL")
+        .arg(&bal_key)
+        .query_async(conn)
+        .await
+        .map_err(|err| anyhow!("redis TTL {bal_key}: {err}"))?;
+    let frozen_ttl: i64 = redis::cmd("TTL")
+        .arg(&frozen_key)
+        .query_async(conn)
+        .await
+        .map_err(|err| anyhow!("redis TTL {frozen_key}: {err}"))?;
+
+    let bal_before = bal_raw
+        .as_deref()
+        .and_then(|raw| raw.trim().parse::<i64>().ok());
+    let frozen_before = frozen_raw
+        .as_deref()
+        .and_then(|raw| raw.trim().parse::<i64>().ok());
+    let bal_mismatch = bal_before != Some(available);
+    let frozen_mismatch = frozen_before != Some(frozen);
+    if !bal_mismatch && !frozen_mismatch {
+        return Ok(());
     }
+
+    // 保留仍在生效的热键 TTL；缺失/无过期（<=0）时用 gateway 默认热键 TTL，
+    // 避免修复后 mf-bal/mf-frozen 变成 TTL=-1（永不过期）。
+    let ttl_seconds = match bal_ttl.max(frozen_ttl) {
+        ttl if ttl > 0 => ttl as u64,
+        _ => hot_key_ttl_seconds(),
+    }
+    .max(1);
+
+    // BUG-083：PG 为准重写 bal/frozen 等价于热账本重建，必须同时让旧代际失效
+    // （DEL mf-gen），下次 gateway Lua 会 INCR mf-gen-seq 生成新代，在途 strict
+    // 回执按 generation mismatch 分支结算（commit 仅 bal -= A；refund 不改 bal/frozen）。
+    // 用 EVAL 原子完成「写回热键 + 保留 TTL + 轮换 mf-gen」，避免与 gateway 结算交错。
+    // 未过期的 mf-rsv:* 不在此删除：旧回执到达时由 gateway Lua 正常删除，未到达则由
+    // 过期孤儿回收兜底。
+    const REPAIR_SCRIPT: &str = r#"
+redis.call('SET', KEYS[1], ARGV[1], 'EX', tonumber(ARGV[3]))
+redis.call('SET', KEYS[2], ARGV[2], 'EX', tonumber(ARGV[3]))
+redis.call('DEL', KEYS[3])
+return 1
+"#;
+    redis::cmd("EVAL")
+        .arg(REPAIR_SCRIPT)
+        .arg(3)
+        .arg(&bal_key)
+        .arg(&frozen_key)
+        .arg(&gen_key)
+        .arg(available)
+        .arg(frozen)
+        .arg(ttl_seconds)
+        .query_async::<i64>(conn)
+        .await
+        .map_err(|err| anyhow!("repair redis hot keys ({context}) tenant={tenant}: {err}"))?;
+
+    let mut details: Vec<String> = Vec::new();
+    if bal_mismatch {
+        report.redis_repaired += 1;
+        details.push(format!("{bal_key}: {bal_before:?} -> {available}"));
+    }
+    if frozen_mismatch {
+        report.redis_repaired += 1;
+        details.push(format!("{frozen_key}: {frozen_before:?} -> {frozen}"));
+    }
+    let message = format!(
+        "reconcile repaired redis hot keys ({context}) tenant={tenant}: {}; ttl={ttl_seconds}s; mf-gen rotated",
+        details.join(", ")
+    );
+    tracing::warn!("{message}");
+    report.warnings.push(message);
     Ok(())
 }
 

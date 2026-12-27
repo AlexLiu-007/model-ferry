@@ -3,6 +3,8 @@
 //! REQ-038 worker 集成测试共享夹具：隔离 PG（1..43 迁移）、隔离 Redis db（串行租约 + 清理）、
 //! 租户/钱包/账本/设置种子辅助。
 
+pub mod gateway_lua;
+
 use serde_json::Value;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::PgPool;
