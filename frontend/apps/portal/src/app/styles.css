@@ -595,8 +595,114 @@ input {
   margin-bottom: 16px;
 }
 
+.model-plaza-layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.model-plaza-filters {
+  position: sticky;
+  top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--mf-border);
+  border-radius: var(--mf-radius-lg);
+  background: var(--mf-surface);
+  box-shadow: 0 8px 24px var(--mf-shadow-soft);
+}
+
+.model-plaza-filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.model-plaza-filter-group__title {
+  color: var(--mf-navy);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.model-plaza-filter-group__options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.model-plaza-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  padding: 5px 12px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: #f2f5f9;
+  color: var(--mf-text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.model-plaza-pill:hover {
+  background: #e8f1fc;
+  color: var(--mf-primary);
+}
+
+.model-plaza-pill:focus-visible {
+  outline: 2px solid rgba(22, 119, 232, 0.35);
+  outline-offset: 2px;
+}
+
+.model-plaza-pill[aria-pressed="true"] {
+  border-color: rgba(22, 119, 232, 0.25);
+  background: #e6f2ff;
+  color: var(--mf-primary);
+  font-weight: 600;
+}
+
+.model-plaza-content {
+  min-width: 0;
+}
+
+.model-plaza-empty .ant-empty {
+  margin: 24px 0;
+}
+
 .model-plaza-grid .ant-col {
   display: flex;
+}
+
+@media (max-width: 900px) {
+  .model-plaza-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .model-plaza-filters {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 12px 20px;
+    padding: 12px 14px;
+  }
+
+  .model-plaza-filter-group {
+    flex: 1 1 auto;
+  }
 }
 
 .model-plaza-card.ant-card {

@@ -74,8 +74,33 @@ interface ProviderFilter {
   name: string;
 }
 
+const CONTEXT_FILTERS: ReadonlyArray<{
+  value: number | null;
+  label: string;
+}> = [
+  { value: null, label: '全部' },
+  { value: 128000, label: '≥128K' },
+  { value: 256000, label: '≥256K' },
+  { value: 1000000, label: '≥1M' }
+];
+
 function protocolLabel(code: string): string {
   return PROTOCOL_LABELS[code] ?? code;
+}
+
+function buildProviderOptions(models: readonly PortalModel[]): ProviderFilter[] {
+  const byId = new Map<string, string>();
+  for (const model of models) {
+    if (!model.provider_id || byId.has(model.provider_id)) {
+      continue;
+    }
+    byId.set(model.provider_id, supplierName(model));
+  }
+  return Array.from(byId, ([provider_id, name]) => ({ provider_id, name })).sort(
+    (left, right) =>
+      left.name.localeCompare(right.name, 'zh-CN') ||
+      left.provider_id.localeCompare(right.provider_id)
+  );
 }
 
 function supplierName(model: PortalModel): string {
@@ -341,30 +366,59 @@ function ModelDetailDrawer({
 
 export function ModelPlazaPage() {
   const { notification } = App.useApp();
-  const [providerFilter, setProviderFilter] =
-    useState<ProviderFilter | null>(null);
+  const [selectedProviderId, setSelectedProviderId] = useState<string | null>(
+    null
+  );
+  const [minContextTokens, setMinContextTokens] = useState<number | null>(null);
   const [selectedModel, setSelectedModel] = useState<PortalModel | null>(null);
-  const providerId = providerFilter?.provider_id ?? null;
 
   const modelsQuery = useQuery({
-    queryKey: providerId ? ['portal-models', providerId] : ['portal-models'],
-    queryFn: () =>
-      listPortalModels(providerId ? { provider_id: providerId } : undefined)
+    queryKey: ['portal-models'],
+    queryFn: () => listPortalModels()
   });
-  const models: PortalModel[] = modelsQuery.data?.items ?? [];
+  const allModels: PortalModel[] = modelsQuery.data?.items ?? [];
+  const providerOptions = buildProviderOptions(allModels);
+  const selectedProvider =
+    selectedProviderId === null
+      ? null
+      : (providerOptions.find(
+          (option) => option.provider_id === selectedProviderId
+        ) ?? null);
+  const activeContextOption =
+    CONTEXT_FILTERS.find((option) => option.value === minContextTokens) ??
+    CONTEXT_FILTERS[0];
+  const activeContextTokens = activeContextOption.value;
+  const hasFilters = selectedProvider !== null || activeContextTokens !== null;
+  const models = allModels.filter((model) => {
+    if (
+      selectedProvider &&
+      model.provider_id !== selectedProvider.provider_id
+    ) {
+      return false;
+    }
+    if (activeContextTokens !== null) {
+      return (
+        typeof model.max_context_tokens === 'number' &&
+        model.max_context_tokens >= activeContextTokens
+      );
+    }
+    return true;
+  });
   const loadError = modelsQuery.isError
     ? describeApiError(modelsQuery.error, '加载模型广场失败')
     : null;
+
+  const clearFilters = () => {
+    setSelectedProviderId(null);
+    setMinContextTokens(null);
+  };
 
   const handleProviderClick = (model: PortalModel) => {
     if (!model.provider_id) {
       return;
     }
-    const name = supplierName(model);
-    setProviderFilter((current) =>
-      current?.provider_id === model.provider_id
-        ? null
-        : { provider_id: model.provider_id, name }
+    setSelectedProviderId((current) =>
+      current === model.provider_id ? null : model.provider_id
     );
   };
 
@@ -405,11 +459,16 @@ export function ModelPlazaPage() {
       title="模型广场"
       subtitle="查看平台已上架的可用模型及其能力信息"
     >
-      {providerFilter && (
+      {hasFilters && (
         <div className="model-plaza-toolbar">
           <Typography.Text type="secondary">当前筛选</Typography.Text>
-          <Tag color="blue">{`供应商：${providerFilter.name}`}</Tag>
-          <Button size="small" onClick={() => setProviderFilter(null)}>
+          {selectedProvider && (
+            <Tag color="blue">{`供应商：${selectedProvider.name}`}</Tag>
+          )}
+          {activeContextTokens !== null && (
+            <Tag color="blue">{`上下文：${activeContextOption.label}`}</Tag>
+          )}
+          <Button size="small" onClick={clearFilters}>
             清除筛选
           </Button>
         </div>
@@ -424,168 +483,244 @@ export function ModelPlazaPage() {
         />
       )}
       <Spin spinning={modelsQuery.isLoading}>
-        {!modelsQuery.isLoading && !loadError && models.length === 0 && (
-          <Card className="portal-card">
-            <Empty description="暂无已上架模型" />
-          </Card>
-        )}
-        <Row gutter={[16, 16]} className="model-plaza-grid">
-          {models.map((model) => {
-            const name = supplierName(model);
-            const active = providerFilter?.provider_id === model.provider_id;
-            const protocols = model.protocols ?? [];
-            return (
-              <Col xs={24} md={12} xl={8} key={model.id}>
-                <Card
-                  className="portal-card model-plaza-card"
-                  hoverable
-                  onClick={() => setSelectedModel(model)}
+        <div className="model-plaza-layout">
+          <aside className="model-plaza-filters" aria-label="模型筛选">
+            <div
+              className="model-plaza-filter-group"
+              role="group"
+              aria-label="供应商"
+            >
+              <div className="model-plaza-filter-group__title">供应商</div>
+              <div className="model-plaza-filter-group__options">
+                <button
+                  type="button"
+                  className="model-plaza-pill"
+                  aria-pressed={selectedProvider === null}
+                  onClick={() => setSelectedProviderId(null)}
                 >
-                  <div className="model-plaza-card__body">
-                    <div className="model-plaza-card__header">
-                      <Button
-                        type="link"
-                        size="small"
-                        className="model-plaza-card__provider-link"
-                        aria-pressed={active}
-                        title={
-                          active
-                            ? `取消按供应商「${name}」筛选`
-                            : `按供应商「${name}」筛选`
-                        }
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          handleProviderClick(model);
-                        }}
-                      >
-                        {name}
-                      </Button>
-                      <div className="model-plaza-card__title-row">
-                        <Typography.Title
-                          level={4}
-                          className="model-plaza-card__title"
-                        >
-                          {model.name}
-                        </Typography.Title>
-                        <ModelNameCopyButton
-                          modelName={model.name}
-                          onCopy={handleCopyModelName}
-                        />
-                      </div>
-                      <Typography.Paragraph
-                        className="model-plaza-card__description"
-                        title={model.description || undefined}
-                      >
-                        {model.description || '暂无描述'}
-                      </Typography.Paragraph>
-                    </div>
-                    <div className="model-plaza-card__info">
-                      <div className="model-plaza-card__modalities">
-                        <span className="model-plaza-card__modality">
-                          <span className="model-plaza-card__field-label">
-                            输入
-                          </span>
-                          <ModalityTagList
-                            modalities={model.input_modalities}
-                            soft
-                          />
-                        </span>
-                        <span
-                          className="model-plaza-card__modality-arrow"
-                          aria-hidden="true"
-                        >
-                          →
-                        </span>
-                        <span className="model-plaza-card__modality">
-                          <span className="model-plaza-card__field-label">
-                            输出
-                          </span>
-                          <ModalityTagList
-                            modalities={model.output_modalities}
-                            soft
-                          />
-                        </span>
-                      </div>
-                      <div className="model-plaza-card__capabilities">
-                        <Tag
-                          bordered={false}
-                          color={
-                            model.supports_structured_output
-                              ? 'gold'
-                              : 'default'
-                          }
-                        >
-                          结构化输出：
-                          {model.supports_structured_output ? '支持' : '不支持'}
-                        </Tag>
-                        <Tag
-                          bordered={false}
-                          color={model.supports_tools ? 'purple' : 'default'}
-                        >
-                          工具：{model.supports_tools ? '支持' : '不支持'}
-                        </Tag>
-                        <Tag
-                          bordered={false}
-                          color={
-                            model.thinking_enabled === false
-                              ? 'default'
-                              : 'cyan'
-                          }
-                        >
-                          思考模式：
-                          {model.thinking_enabled === false ? '关闭' : '开启'}
-                        </Tag>
-                      </div>
-                      <Typography.Text
-                        type="secondary"
-                        className="model-plaza-card__reasoning"
-                      >
-                        推理强度：
-                        {formatReasoningEfforts(model.reasoning_efforts)}
-                      </Typography.Text>
-                    </div>
-                    <div className="model-plaza-card__specs">
-                      <div className="model-plaza-card__spec">
-                        <span className="model-plaza-card__spec-label">
-                          上下文
-                        </span>
-                        <span className="model-plaza-card__spec-value">
-                          {formatTokenCount(model.max_context_tokens)}
-                        </span>
-                      </div>
-                      <div className="model-plaza-card__spec">
-                        <span className="model-plaza-card__spec-label">
-                          最大输出
-                        </span>
-                        <span className="model-plaza-card__spec-value">
-                          {formatTokenCount(model.max_output_tokens)}
-                        </span>
-                      </div>
-                    </div>
-                    {protocols.length > 0 && (
-                      <div className="model-plaza-card__footer">
-                        <span className="model-plaza-card__footer-label">
-                          支持协议
-                        </span>
-                        <span className="model-plaza-modality-list model-plaza-card__protocols">
-                          {protocols.map((protocol) => (
-                            <Tag
-                              key={protocol}
-                              color="geekblue"
-                              bordered={false}
-                            >
-                              {protocolLabel(protocol)}
-                            </Tag>
-                          ))}
-                        </span>
-                      </div>
-                    )}
-                  </div>
+                  全部
+                </button>
+                {providerOptions.map((option) => (
+                  <button
+                    key={option.provider_id}
+                    type="button"
+                    className="model-plaza-pill"
+                    aria-pressed={
+                      selectedProvider?.provider_id === option.provider_id
+                    }
+                    title={option.name}
+                    onClick={() => setSelectedProviderId(option.provider_id)}
+                  >
+                    {option.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div
+              className="model-plaza-filter-group"
+              role="group"
+              aria-label="上下文"
+            >
+              <div className="model-plaza-filter-group__title">上下文</div>
+              <div className="model-plaza-filter-group__options">
+                {CONTEXT_FILTERS.map((option) => (
+                  <button
+                    key={option.label}
+                    type="button"
+                    className="model-plaza-pill"
+                    aria-pressed={minContextTokens === option.value}
+                    onClick={() => setMinContextTokens(option.value)}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </aside>
+          <div className="model-plaza-content">
+            {!modelsQuery.isLoading &&
+              !loadError &&
+              allModels.length === 0 && (
+                <Card className="portal-card">
+                  <Empty description="暂无已上架模型" />
                 </Card>
-              </Col>
-            );
-          })}
-        </Row>
+              )}
+            {!modelsQuery.isLoading &&
+              !loadError &&
+              allModels.length > 0 &&
+              models.length === 0 && (
+                <Card className="portal-card model-plaza-empty">
+                  <Empty description="没有符合筛选条件的模型">
+                    <Button onClick={clearFilters}>清除筛选</Button>
+                  </Empty>
+                </Card>
+              )}
+            <Row gutter={[16, 16]} className="model-plaza-grid">
+              {models.map((model) => {
+                const name = supplierName(model);
+                const active =
+                  selectedProvider?.provider_id === model.provider_id;
+                const protocols = model.protocols ?? [];
+                return (
+                  <Col xs={24} md={12} xl={8} key={model.id}>
+                    <Card
+                      className="portal-card model-plaza-card"
+                      hoverable
+                      onClick={() => setSelectedModel(model)}
+                    >
+                      <div className="model-plaza-card__body">
+                        <div className="model-plaza-card__header">
+                          <Button
+                            type="link"
+                            size="small"
+                            className="model-plaza-card__provider-link"
+                            aria-pressed={active}
+                            title={
+                              active
+                                ? `取消按供应商「${name}」筛选`
+                                : `按供应商「${name}」筛选`
+                            }
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              handleProviderClick(model);
+                            }}
+                          >
+                            {name}
+                          </Button>
+                          <div className="model-plaza-card__title-row">
+                            <Typography.Title
+                              level={4}
+                              className="model-plaza-card__title"
+                            >
+                              {model.name}
+                            </Typography.Title>
+                            <ModelNameCopyButton
+                              modelName={model.name}
+                              onCopy={handleCopyModelName}
+                            />
+                          </div>
+                          <Typography.Paragraph
+                            className="model-plaza-card__description"
+                            title={model.description || undefined}
+                          >
+                            {model.description || '暂无描述'}
+                          </Typography.Paragraph>
+                        </div>
+                        <div className="model-plaza-card__info">
+                          <div className="model-plaza-card__modalities">
+                            <span className="model-plaza-card__modality">
+                              <span className="model-plaza-card__field-label">
+                                输入
+                              </span>
+                              <ModalityTagList
+                                modalities={model.input_modalities}
+                                soft
+                              />
+                            </span>
+                            <span
+                              className="model-plaza-card__modality-arrow"
+                              aria-hidden="true"
+                            >
+                              →
+                            </span>
+                            <span className="model-plaza-card__modality">
+                              <span className="model-plaza-card__field-label">
+                                输出
+                              </span>
+                              <ModalityTagList
+                                modalities={model.output_modalities}
+                                soft
+                              />
+                            </span>
+                          </div>
+                          <div className="model-plaza-card__capabilities">
+                            <Tag
+                              bordered={false}
+                              color={
+                                model.supports_structured_output
+                                  ? 'gold'
+                                  : 'default'
+                              }
+                            >
+                              结构化输出：
+                              {model.supports_structured_output
+                                ? '支持'
+                                : '不支持'}
+                            </Tag>
+                            <Tag
+                              bordered={false}
+                              color={
+                                model.supports_tools ? 'purple' : 'default'
+                              }
+                            >
+                              工具：{model.supports_tools ? '支持' : '不支持'}
+                            </Tag>
+                            <Tag
+                              bordered={false}
+                              color={
+                                model.thinking_enabled === false
+                                  ? 'default'
+                                  : 'cyan'
+                              }
+                            >
+                              思考模式：
+                              {model.thinking_enabled === false
+                                ? '关闭'
+                                : '开启'}
+                            </Tag>
+                          </div>
+                          <Typography.Text
+                            type="secondary"
+                            className="model-plaza-card__reasoning"
+                          >
+                            推理强度：
+                            {formatReasoningEfforts(model.reasoning_efforts)}
+                          </Typography.Text>
+                        </div>
+                        <div className="model-plaza-card__specs">
+                          <div className="model-plaza-card__spec">
+                            <span className="model-plaza-card__spec-label">
+                              上下文
+                            </span>
+                            <span className="model-plaza-card__spec-value">
+                              {formatTokenCount(model.max_context_tokens)}
+                            </span>
+                          </div>
+                          <div className="model-plaza-card__spec">
+                            <span className="model-plaza-card__spec-label">
+                              最大输出
+                            </span>
+                            <span className="model-plaza-card__spec-value">
+                              {formatTokenCount(model.max_output_tokens)}
+                            </span>
+                          </div>
+                        </div>
+                        {protocols.length > 0 && (
+                          <div className="model-plaza-card__footer">
+                            <span className="model-plaza-card__footer-label">
+                              支持协议
+                            </span>
+                            <span className="model-plaza-modality-list model-plaza-card__protocols">
+                              {protocols.map((protocol) => (
+                                <Tag
+                                  key={protocol}
+                                  color="geekblue"
+                                  bordered={false}
+                                >
+                                  {protocolLabel(protocol)}
+                                </Tag>
+                              ))}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </Card>
+                  </Col>
+                );
+              })}
+            </Row>
+          </div>
+        </div>
       </Spin>
       <ModelDetailDrawer
         model={selectedModel}
