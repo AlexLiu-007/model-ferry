@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- 修复 BUG-085（REQ-038 worker，backend）：`worker/redis_util.rs::connect` 统一使用 `redis::AsyncConnectionConfig::new().set_response_timeout(None)`，覆盖 `XREADGROUP ... BLOCK`（默认 `WORKER_BLOCK_MS=2000`；`0` 无限阻塞）与 `XPENDING` 等命令，避免 redis 1.8.5 默认 500ms 响应超时导致事件不落库/不 ACK；`runtime.rs` 主消费连接、`fx.rs` 发布连接与 `reconcile.rs` 连接均走该配置，`XREADGROUP` 失败退避后重建连接并确保 consumer group 存在；`tests/worker_consumer.rs` 新增默认 `block_ms=2000` 回归用例（空流 BLOCK 2000 不超时约 2s 返回空、空流等待 >600ms 后延迟 XADD 事件被消费/ACK 且 pending=0/DLQ=0）；`backend/README.md` 同步。
 - 修复 BUG-083（REQ-038 worker，backend）：`worker/reconcile.rs::repair_redis_pair` 以 PG 为准重写 `mf-bal:{tenant}`/`mf-frozen:{tenant}` 时改为原子 `EVAL`，保留原热键 TTL（缺失/无过期回退 gateway 默认 300s 或 `GATEWAY_HOT_KEY_TTL_SECONDS`）并 `DEL mf-gen:{tenant}` 使旧预留代际失效（下次 gateway Lua `INCR mf-gen-seq` 生成新代，在途 strict 回执走 generation mismatch 分支：commit 仅 `bal -= A` 得 700,000、refund 余额不变得 1,000,000，不再虚高 R）；未过期 `mf-rsv:*` 保留不跳过修复；`tests/worker_reconcile.rs` 新增 BUG-083 回归用例（复刻 gateway RESERVE/COMMIT/REFUND Lua）并更新热键修复断言 mf-gen 失效/TTL 恢复；`backend/README.md` 同步。
 - 修复 BUG-082（gateway）：`gateway/src/snapshot/compile.rs::protocol_mappings` 对协议映射表缺失的计费项仅回退原始映射配置，跳过管理端快照 `items[].mapping` 中的编译 AST（含 `always_missing`/`terms`），避免真实快照在 `openai_audio` 等协议缺项时被 `compile_mapping` 二次编译拒绝并 fail-closed；新增两项单测覆盖编译 AST 跳过与原始配置回退。
 

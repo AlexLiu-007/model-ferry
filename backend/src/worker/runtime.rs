@@ -113,6 +113,27 @@ where
                 Err(err) => {
                     tracing::warn!(error = %err, "XREADGROUP failed; backing off");
                     tokio::time::sleep(Duration::from_millis(500)).await;
+                    match redis_util::connect(&redis_client).await {
+                        Ok(reconnected) => {
+                            conn = reconnected;
+                            tracing::info!("redis connection re-established for usage stream");
+                            if let Err(group_err) =
+                                consumer::ensure_group(&mut conn, &settings.stream, &settings.group)
+                                    .await
+                            {
+                                tracing::warn!(
+                                    error = %group_err,
+                                    "ensure consumer group after redis reconnect failed"
+                                );
+                            }
+                        }
+                        Err(connect_err) => {
+                            tracing::warn!(
+                                error = %connect_err,
+                                "redis reconnect failed; will retry"
+                            );
+                        }
+                    }
                     continue;
                 }
             }

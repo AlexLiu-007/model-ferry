@@ -14,6 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 use uuid::Uuid;
 
+use crate::worker::redis_util;
+
 pub const FX_CURRENT_KEY: &str = "mf-fx:current";
 pub const CFG_REV_CHANNEL: &str = "mf-cfg:rev";
 const DEFAULT_MARKUP_BP: i64 = 200;
@@ -653,8 +655,7 @@ async fn publish_fx_redis(
     rows: &[StoredFxRow],
     revision: i64,
 ) -> Result<(), String> {
-    let mut conn = redis
-        .get_multiplexed_async_connection()
+    let mut conn = redis_util::connect(redis)
         .await
         .map_err(|err| err.to_string())?;
     for row in rows {

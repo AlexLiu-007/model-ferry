@@ -3,9 +3,19 @@
 use anyhow::{anyhow, Result};
 use redis::aio::MultiplexedConnection;
 
+/// worker 统一异步 Redis 连接配置：禁用响应超时。
+///
+/// redis 1.8.5 默认 `response_timeout = 500ms`，会被 `XREADGROUP ... BLOCK <ms>`
+/// （`WORKER_BLOCK_MS` 默认 2000ms；0 表示无限阻塞）及排队其后的 `XPENDING` 等命令触发
+/// `timed out`（BUG-085）。这里使用 `response_timeout = None`，同时覆盖 0/2000ms 阻塞；
+/// 连接建立超时仍保留 crate 默认值。
+pub fn connection_config() -> redis::AsyncConnectionConfig {
+    redis::AsyncConnectionConfig::new().set_response_timeout(None)
+}
+
 pub async fn connect(client: &redis::Client) -> Result<MultiplexedConnection> {
     client
-        .get_multiplexed_async_connection()
+        .get_multiplexed_async_connection_with_config(&connection_config())
         .await
         .map_err(|err| anyhow!("connect redis: {err}"))
 }

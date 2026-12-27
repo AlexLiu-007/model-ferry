@@ -636,3 +636,131 @@ async fn run_worker_consumes_stream_and_spool_then_gracefully_stops() {
     redis_lease.cleanup().await;
     fixture.cleanup().await;
 }
+
+#[tokio::test]
+async fn default_block_ms_2000_does_not_timeout_empty_stream_or_delayed_event() {
+    let Some(fixture) = support::setup_pg("consumer_default_block").await else {
+        eprintln!("skipping worker_consumer default block test: MF_TEST_DATABASE_URL not set");
+        return;
+    };
+    let Some(redis_lease) = support::acquire_redis().await else {
+        fixture.cleanup().await;
+        eprintln!("skipping worker_consumer default block test: Redis unreachable");
+        return;
+    };
+    let pool = fixture.pool.clone();
+    let seed = support::seed_tenant(&pool, "default-block", 1_000_000, 0, 0).await;
+    support::upsert_setting(&pool, "fx_provider_url", json!("")).await;
+    support::upsert_setting(&pool, "fx_manual_rates", json!({})).await;
+    support::upsert_setting(&pool, "fx_markup", json!({"default_bp": 200})).await;
+    let mut conn = redis_util::connect(redis_lease.client())
+        .await
+        .expect("redis conn");
+
+    // A) 空流 XREADGROUP BLOCK 2000 必须等待约 2s 并返回空，而不是 500ms 客户端超时。
+    let empty_group = "mf-worker-empty-block";
+    consumer::ensure_group(&mut conn, USAGE_STREAM, empty_group)
+        .await
+        .expect("ensure empty group");
+    let mut empty_settings = consumer_settings(empty_group, "consumer-empty", 3, 0);
+    empty_settings.block_ms = 2000;
+    let started = tokio::time::Instant::now();
+    let entries = consumer::read_batch(&mut conn, &empty_settings)
+        .await
+        .expect("XREADGROUP BLOCK 2000 on empty stream must not time out");
+    let elapsed = started.elapsed();
+    assert!(entries.is_empty());
+    assert!(
+        elapsed >= Duration::from_millis(1_500),
+        "expected ~2s BLOCK wait, elapsed={elapsed:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "BLOCK 2000 took too long: {elapsed:?}"
+    );
+
+    // B) 默认 block_ms=2000 启动 run_worker：空流等待 >600ms 后 worker 仍存活，
+    //    再延迟 XADD（>500ms 默认响应超时）事件仍被消费/ACK（pending=0、DLQ=0）。
+    let group = "mf-worker-default-block";
+    consumer::ensure_group(&mut conn, USAGE_STREAM, group)
+        .await
+        .expect("ensure worker group");
+    let config = WorkerConfig {
+        database_url: "postgres://unused/unused".to_owned(),
+        redis_url: redis_lease.url.clone(),
+        group: group.to_owned(),
+        consumer_name: "default-block-consumer".to_owned(),
+        batch_size: 10,
+        block_ms: 2000,
+        retry_max: 3,
+        reconcile_seconds: 3600,
+        fx_check_seconds: 3600,
+        fx_http_timeout_seconds: 1,
+        spool_dir: None,
+        claim_idle_ms: 0,
+    };
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let worker_pool = pool.clone();
+    let handle = tokio::spawn(async move {
+        run_worker(worker_pool, config, async move {
+            let _ = shutdown_rx.await;
+        })
+        .await
+    });
+
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert!(
+        !handle.is_finished(),
+        "worker exited while waiting on empty stream with block_ms=2000"
+    );
+    let request_id = "req-default-block-2000";
+    let event = support::sample_event(
+        request_id,
+        seed.tenant_id,
+        Some(seed.user_id),
+        "success",
+        "soft",
+        0,
+        100_000,
+    );
+    let mut publisher = redis_util::connect(redis_lease.client())
+        .await
+        .expect("publisher conn");
+    xadd_event(&mut publisher, &event, request_id).await;
+
+    assert!(
+        wait_for_requests(&pool, &[request_id]).await,
+        "delayed event was not persisted with default block_ms=2000 (response timeout regression)"
+    );
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        if pending_count(&mut conn, USAGE_STREAM, group).await == 0 {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "delayed event stayed pending instead of being ACKed"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+
+    shutdown_tx.send(()).expect("send shutdown");
+    let summary = tokio::time::timeout(Duration::from_secs(10), handle)
+        .await
+        .expect("worker shutdown timeout")
+        .expect("worker join")
+        .expect("worker result");
+    assert_eq!(summary.stats.processed, 1);
+    assert_eq!(summary.stats.duplicates, 0);
+    assert_eq!(summary.stats.failed, 0);
+    assert_eq!(summary.stats.dead_lettered, 0);
+    assert_eq!(pending_count(&mut conn, USAGE_STREAM, group).await, 0);
+    assert_eq!(xlen(&mut conn, USAGE_DLQ).await, 0);
+    assert_eq!(
+        support::wallet_state(&pool, seed.wallet_id).await,
+        (900_000, 0, 1)
+    );
+
+    redis_lease.cleanup().await;
+    fixture.cleanup().await;
+}
