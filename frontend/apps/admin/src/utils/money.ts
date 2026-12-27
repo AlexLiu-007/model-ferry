@@ -18,6 +18,23 @@ export const formatMicroCny = (micro: number): string => {
   return `${negative ? '-' : ''}${grouped}.${fraction}`;
 };
 
+export const formatMicroCnyExact = (micro: number): string => {
+  if (!Number.isFinite(micro)) {
+    return '--';
+  }
+  const value = Math.trunc(micro);
+  const negative = value < 0;
+  const absolute = Math.abs(value);
+  const yuan = Math.floor(absolute / MICRO_PER_YUAN);
+  const microPart = absolute % MICRO_PER_YUAN;
+  let fraction = String(microPart).padStart(6, '0').replace(/0+$/, '');
+  if (fraction.length < 2) {
+    fraction = fraction.padEnd(2, '0');
+  }
+  const grouped = String(yuan).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return `${negative ? '-' : ''}${grouped}.${fraction}`;
+};
+
 export const parseYuanToMicroCny = (text: string): number | null => {
   const trimmed = text.trim();
   if (!YUAN_PATTERN.test(trimmed)) {

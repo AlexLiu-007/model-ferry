@@ -24,7 +24,7 @@ import {
 import { listModelVersions } from '../../api/modelVersions';
 import type { ModelPriceSummary } from '../../api/prices';
 import { describeApiError } from '../../app/feedback';
-import { formatMicroCny } from '../../utils/money';
+import { formatMicroCnyExact } from '../../utils/money';
 import { PROTOCOL_OPTIONS, protocolLabel } from '../../utils/protocols';
 
 interface BillingPreviewDrawerProps {
@@ -300,7 +300,7 @@ export function BillingPreviewDrawer({
       key: 'amount_pricing',
       render: (_, line) => (
         <span title={`amount_pricing_micro: ${line.amount_pricing_micro}`}>
-          {formatMicroCny(line.amount_pricing_micro)}
+          {formatMicroCnyExact(line.amount_pricing_micro)}
         </span>
       )
     },
@@ -308,25 +308,25 @@ export function BillingPreviewDrawer({
       title: '市场折算 CNY',
       dataIndex: 'amount_market_cny_micro',
       key: 'amount_market_cny_micro',
-      render: (value: number) => formatMicroCny(value)
+      render: (value: number) => formatMicroCnyExact(value)
     },
     {
       title: '实扣 CNY',
       dataIndex: 'amount_cny_micro',
       key: 'amount_cny_micro',
-      render: (value: number) => formatMicroCny(value)
+      render: (value: number) => formatMicroCnyExact(value)
     },
     {
       title: '换汇成本 CNY',
       dataIndex: 'fx_cost_cny_micro',
       key: 'fx_cost_cny_micro',
-      render: (value: number) => formatMicroCny(value)
+      render: (value: number) => formatMicroCnyExact(value)
     },
     {
       title: '成本 CNY',
       dataIndex: 'cost_amount_cny_micro',
       key: 'cost_amount_cny_micro',
-      render: (value: number) => formatMicroCny(value)
+      render: (value: number) => formatMicroCnyExact(value)
     },
     {
       title: 'mapping_miss',
@@ -519,30 +519,33 @@ export function BillingPreviewDrawer({
                   key: 'pricing_total',
                   label: '定价币种总额',
                   children: (
-                    <span title={`total_pricing_micro: ${charge.total_pricing_micro}`}>
-                      {pricingCurrency} {formatMicroCny(charge.total_pricing_micro)}
+                    <span
+                      title={`total_pricing_micro: ${charge.total_pricing_micro}`}
+                    >
+                      {pricingCurrency}{' '}
+                      {formatMicroCnyExact(charge.total_pricing_micro)}
                     </span>
                   )
                 },
                 {
                   key: 'market_total',
                   label: '市场折算 CNY',
-                  children: formatMicroCny(totalMarketCny)
+                  children: formatMicroCnyExact(totalMarketCny)
                 },
                 {
                   key: 'charge_cny',
                   label: '实扣 CNY',
-                  children: formatMicroCny(charge.charge_cny_micro)
+                  children: formatMicroCnyExact(charge.charge_cny_micro)
                 },
                 {
                   key: 'cost_cny',
                   label: '成本 CNY',
-                  children: formatMicroCny(charge.cost_cny_micro)
+                  children: formatMicroCnyExact(charge.cost_cny_micro)
                 },
                 {
                   key: 'margin_cny',
                   label: '毛利 CNY',
-                  children: formatMicroCny(charge.margin_cny_micro)
+                  children: formatMicroCnyExact(charge.margin_cny_micro)
                 },
                 {
                   key: 'fx',

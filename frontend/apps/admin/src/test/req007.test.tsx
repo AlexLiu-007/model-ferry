@@ -5,7 +5,7 @@ import { type LedgerEntryRecord } from '../api/wallets';
 import { AppProviders, createAppQueryClient } from '../app/providers';
 import { AppRoutes } from '../app/router';
 import { LedgerDrawer } from '../features/wallets/LedgerDrawer';
-import { formatMicroCny } from '../utils/money';
+import { formatMicroCny, formatMicroCnyExact } from '../utils/money';
 
 configure({ asyncUtilTimeout: 5000 });
 
@@ -49,6 +49,27 @@ it('金额最小单位格式化为元并保留两位小数', () => {
   expect(formatMicroCny(-300_000)).toBe('-0.30');
   expect(formatMicroCny(-1_234_560_000)).toBe('-1,234.56');
   expect(formatMicroCny(Number.NaN)).toBe('--');
+});
+
+it('试算精确金额按 micro 展示且至少保留两位小数', () => {
+  expect(formatMicroCnyExact(0)).toBe('0.00');
+  expect(formatMicroCnyExact(1_000)).toBe('0.001');
+  expect(formatMicroCnyExact(2_000)).toBe('0.002');
+  expect(formatMicroCnyExact(10_000)).toBe('0.01');
+  expect(formatMicroCnyExact(3_000_000)).toBe('3.00');
+  expect(formatMicroCnyExact(21_420_000)).toBe('21.42');
+  expect(formatMicroCnyExact(1_234_567)).toBe('1.234567');
+  expect(formatMicroCnyExact(10)).toBe('0.00001');
+  expect(formatMicroCnyExact(1_500)).toBe('0.0015');
+  expect(formatMicroCnyExact(-1_000)).toBe('-0.001');
+  expect(formatMicroCnyExact(-300_000)).toBe('-0.30');
+  expect(formatMicroCnyExact(-1_234_567_000)).toBe('-1,234.567');
+  expect(formatMicroCnyExact(1_000_000_000_000_000)).toBe(
+    '1,000,000,000.00'
+  );
+  expect(formatMicroCnyExact(Number.NaN)).toBe('--');
+  expect(formatMicroCnyExact(Number.POSITIVE_INFINITY)).toBe('--');
+  expect(formatMicroCnyExact(Number.NEGATIVE_INFINITY)).toBe('--');
 });
 
 it('账本抽屉只读展示流水与分页', async () => {

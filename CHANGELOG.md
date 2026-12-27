@@ -132,6 +132,7 @@
 
 ### Fixed
 
+- BUG-064: 管理端计费试算抽屉的明细金额与合计改为按 micro（1e-6 元）精确展示（最多 6 位小数、至少 2 位、千分位逗号），低于 0.01 元的小额试算不再被截断为 `0.00`（如 1000/2000 micro 显示 `0.001`/`0.002`），钱包/充值等其它页面仍按分展示不变。
 - REQ-012: `PATCH /api/admin/v1/settings` now writes `settings.update` only when submitted values actually differ from the current effective values (database row or whitelist default); `detail.changed` lists only truly changed keys and `before`/`after` align with it, while an idempotent save with no changes returns 200 plus the latest settings and writes no audit row.
 - BUG-024: the admin `/usage-logs` 账单报表 tab and portal `/usage` 账单（按 Key） tab used the deprecated Ant Design `rowKey={(_, index) => ...}` form, emitting `[antd: Table] 'index' parameter of 'rowKey' function is deprecated` console errors on open. Both report tables now derive stable business keys via a local `reportRowKey(row, groupBy)` helper (key: `key_id|key_prefix|key_name`; tenant: `tenant_id|tenant_name`; model: `model`; channel: `channel_id|channel_name`, plus stable metric suffixes, no index fallback); the admin REQ-011 test renders a report row and asserts the deprecation warning is absent.
 - BUG-023: portal `/keys` rendered `AssignKeyModal` and `RenameKeyModal` with the same fallback React key `none`, producing `Encountered two children with the same key` console errors on every load. The fallback keys are now `assign-none` and `rename-none`, and a portal Vitest test asserts `/keys` mounts both closed modals without any duplicate-key console error.
