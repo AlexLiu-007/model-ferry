@@ -353,6 +353,75 @@ it('价格配置抽屉试算提交 usage 并展示明细、合计、汇率与档
   errorSpy.mockRestore();
 }, 60000);
 
+it('试算小额金额按 micro 精度展示 0.001 与合计 0.002', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const previewRequests: unknown[] = [];
+  const baseCharge = previewResponse.charge;
+  if (!baseCharge) {
+    throw new Error('fixture charge missing');
+  }
+  const baseLine = baseCharge.lines[0];
+  const subcentLine = {
+    ...baseLine,
+    level_key: 'short-context',
+    unit_price_micro: 1_000_000,
+    amount_pricing_micro: 1_000,
+    amount_market_cny_micro: 1_000,
+    amount_cny_micro: 1_000,
+    fx_cost_cny_micro: 0,
+    cost_amount_cny_micro: 0
+  };
+  const subcentResponse: BillingPreviewResponse = {
+    ...previewResponse,
+    charge: {
+      ...baseCharge,
+      pricing_currency: 'CNY',
+      total_pricing_micro: 2_000,
+      fx: {
+        ...baseCharge.fx,
+        market_rate: '1.0000000000',
+        effective_rate: '1.0000000000',
+        markup_bp: 0
+      },
+      charge_cny_micro: 2_000,
+      cost_cny_micro: 0,
+      margin_cny_micro: 2_000,
+      lines: [
+        subcentLine,
+        {
+          ...subcentLine,
+          item_code: 'text_output'
+        }
+      ]
+    }
+  };
+  stubApi({
+    previewRequests,
+    previewHandler: () => jsonResponse(subcentResponse)
+  });
+
+  renderPriceDrawer();
+  const dialog = await openPreviewDrawer();
+  fireEvent.click(within(dialog).getByRole('button', { name: /^开始试算$/ }));
+  await waitFor(() => expect(previewRequests).toHaveLength(1));
+
+  const inputRow = (await within(dialog).findByText('text_input')).closest('tr');
+  const outputRow = (
+    await within(dialog).findByText('text_output')
+  ).closest('tr');
+  if (!inputRow || !outputRow) {
+    throw new Error('preview line rows missing');
+  }
+  expect(within(inputRow).getAllByText('0.001').length).toBeGreaterThanOrEqual(3);
+  expect(within(inputRow).getByTitle('amount_pricing_micro: 1000')).toBeInTheDocument();
+  expect(within(outputRow).getAllByText('0.001').length).toBeGreaterThanOrEqual(3);
+  expect(within(dialog).getByText('CNY 0.002')).toBeInTheDocument();
+  expect(within(dialog).getAllByText('0.002').length).toBeGreaterThanOrEqual(3);
+  expect(within(dialog).getAllByText('0.00').length).toBeGreaterThanOrEqual(2);
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 60000);
+
 it('试算错误响应在抽屉内展示后端 message、错误码与请求 ID', async () => {
   const previewRequests: unknown[] = [];
   stubApi({
