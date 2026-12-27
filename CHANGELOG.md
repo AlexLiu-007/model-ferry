@@ -137,6 +137,7 @@
 
 ### Fixed
 
+- BUG-067: 管理端计费试算抽屉切换协议时，若尚未手动编辑 usage，会自动填入所选协议（OpenAI Chat/OpenAI Responses/Anthropic Messages/Gemini generateContent/AWS Bedrock Converse/OpenAI Images/OpenAI Audio，其余协议回退 OpenAI Chat）的 usage 示例模板，避免 OpenAI Responses 等协议因仍使用 Chat 字段而出现 mapping_miss / 试算金额为 0；已手动编辑的 usage 不会被协议切换覆盖，并新增「填入示例」按钮可随时重置为当前协议模板。
 - BUG-064: 管理端计费试算抽屉的明细金额与合计改为按 micro（1e-6 元）精确展示（最多 6 位小数、至少 2 位、千分位逗号），低于 0.01 元的小额试算不再被截断为 `0.00`（如 1000/2000 micro 显示 `0.001`/`0.002`），钱包/充值等其它页面仍按分展示不变。
 - REQ-012: `PATCH /api/admin/v1/settings` now writes `settings.update` only when submitted values actually differ from the current effective values (database row or whitelist default); `detail.changed` lists only truly changed keys and `before`/`after` align with it, while an idempotent save with no changes returns 200 plus the latest settings and writes no audit row.
 - BUG-024: the admin `/usage-logs` 账单报表 tab and portal `/usage` 账单（按 Key） tab used the deprecated Ant Design `rowKey={(_, index) => ...}` form, emitting `[antd: Table] 'index' parameter of 'rowKey' function is deprecated` console errors on open. Both report tables now derive stable business keys via a local `reportRowKey(row, groupBy)` helper (key: `key_id|key_prefix|key_name`; tenant: `tenant_id|tenant_name`; model: `model`; channel: `channel_id|channel_name`, plus stable metric suffixes, no index fallback); the admin REQ-011 test renders a report row and asserts the deprecation warning is absent.

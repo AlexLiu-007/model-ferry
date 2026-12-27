@@ -353,6 +353,121 @@ it('价格配置抽屉试算提交 usage 并展示明细、合计、汇率与档
   errorSpy.mockRestore();
 }, 60000);
 
+it('试算切换 OpenAI Responses 自动填入该协议 usage 示例并提交 Responses 格式', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const previewRequests: unknown[] = [];
+  const baseCharge = previewResponse.charge;
+  if (!baseCharge) {
+    throw new Error('fixture charge missing');
+  }
+  const responsesPreviewResponse: BillingPreviewResponse = {
+    ...previewResponse,
+    protocol: 'openai_responses',
+    mapping_misses: [],
+    warnings: [],
+    charge: { ...baseCharge, flags: [] }
+  };
+  stubApi({
+    previewRequests,
+    previewHandler: () => jsonResponse(responsesPreviewResponse)
+  });
+
+  renderPriceDrawer();
+  const dialog = await openPreviewDrawer();
+  await chooseOption('试算协议', 'OpenAI Responses');
+
+  const usageInput = within(dialog).getByLabelText(
+    'usage JSON'
+  ) as HTMLTextAreaElement;
+  await waitFor(() => expect(usageInput.value).toContain('input_tokens'));
+  expect(usageInput.value).toContain('output_tokens');
+  expect(usageInput.value).toContain('cache_write_tokens_details');
+  expect(usageInput.value).not.toContain('prompt_tokens');
+
+  fireEvent.click(within(dialog).getByRole('button', { name: /^开始试算$/ }));
+  await waitFor(() => expect(previewRequests).toHaveLength(1));
+  expect(previewRequests[0]).toEqual({
+    alias_id: 'alias-1',
+    version_id: 'ver-1',
+    protocol: 'openai_responses',
+    usage: {
+      input_tokens: 1000,
+      output_tokens: 500,
+      input_tokens_details: {
+        cached_tokens: 100,
+        cache_write_tokens: 200,
+        cache_write_tokens_details: {
+          ttl_30m_tokens: 150,
+          ttl_12h_tokens: 50
+        }
+      },
+      output_tokens_details: { reasoning_tokens: 100 }
+    }
+  });
+  expect(
+    await within(dialog).findByText('OpenAI Responses（openai_responses）')
+  ).toBeInTheDocument();
+  expect(
+    within(dialog).queryByText('映射缺失（mapping_misses）')
+  ).not.toBeInTheDocument();
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 60000);
+
+it('试算手工编辑 usage 后切换协议不覆盖，填入示例重置为当前协议模板', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const previewRequests: unknown[] = [];
+  stubApi({
+    previewRequests,
+    previewHandler: () => jsonResponse(previewResponse)
+  });
+
+  renderPriceDrawer();
+  const dialog = await openPreviewDrawer();
+  const usageInput = within(dialog).getByLabelText(
+    'usage JSON'
+  ) as HTMLTextAreaElement;
+  const customUsage = '{"prompt_tokens": 1200, "completion_tokens": 300}';
+  fireEvent.change(usageInput, { target: { value: customUsage } });
+
+  await chooseOption('试算协议', 'OpenAI Responses');
+  expect(usageInput.value).toBe(customUsage);
+  await chooseOption('试算协议', 'Anthropic Messages');
+  expect(usageInput.value).toBe(customUsage);
+
+  fireEvent.click(within(dialog).getByRole('button', { name: '填入示例' }));
+  await waitFor(() => {
+    expect(JSON.parse(usageInput.value)).toMatchObject({
+      input_tokens: 1000,
+      output_tokens: 500,
+      cache_read_input_tokens: 100,
+      cache_creation: {
+        ephemeral_5m_input_tokens: 150,
+        ephemeral_1h_input_tokens: 50
+      },
+      output_tokens_details: { thinking_tokens: 100 }
+    });
+  });
+
+  await chooseOption('试算协议', 'Gemini generateContent');
+  await waitFor(() => expect(usageInput.value).toContain('promptTokenCount'));
+  fireEvent.click(within(dialog).getByRole('button', { name: /^开始试算$/ }));
+  await waitFor(() => expect(previewRequests).toHaveLength(1));
+  expect(previewRequests[0]).toMatchObject({
+    alias_id: 'alias-1',
+    version_id: 'ver-1',
+    protocol: 'gemini_generate_content',
+    usage: {
+      promptTokenCount: 1000,
+      cachedContentTokenCount: 100,
+      candidatesTokenCount: 500,
+      thoughtsTokenCount: 100
+    }
+  });
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 60000);
+
 it('试算小额金额按 micro 精度展示 0.001 与合计 0.002', async () => {
   const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   const previewRequests: unknown[] = [];

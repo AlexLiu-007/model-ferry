@@ -33,14 +33,83 @@ interface BillingPreviewDrawerProps {
   onClose: () => void;
 }
 
-const USAGE_TEMPLATE = JSON.stringify(
-  {
+const STANDARD_USAGE_TEMPLATES: Record<string, Record<string, unknown>> = {
+  openai_chat: {
     prompt_tokens: 1000,
     completion_tokens: 500
   },
-  null,
-  2
-);
+  openai_responses: {
+    input_tokens: 1000,
+    output_tokens: 500,
+    input_tokens_details: {
+      cached_tokens: 100,
+      cache_write_tokens: 200,
+      cache_write_tokens_details: {
+        ttl_30m_tokens: 150,
+        ttl_12h_tokens: 50
+      }
+    },
+    output_tokens_details: {
+      reasoning_tokens: 100
+    }
+  },
+  anthropic_messages: {
+    input_tokens: 1000,
+    output_tokens: 500,
+    cache_read_input_tokens: 100,
+    cache_creation: {
+      ephemeral_5m_input_tokens: 150,
+      ephemeral_1h_input_tokens: 50
+    },
+    output_tokens_details: {
+      thinking_tokens: 100
+    }
+  },
+  gemini_generate_content: {
+    promptTokenCount: 1000,
+    cachedContentTokenCount: 100,
+    candidatesTokenCount: 500,
+    thoughtsTokenCount: 100
+  },
+  bedrock_converse: {
+    inputTokens: 1000,
+    outputTokens: 500,
+    cacheReadInputTokens: 100,
+    cacheWriteInputTokens: 200,
+    cacheDetails: [
+      { ttl: '5m', inputTokens: 150 },
+      { ttl: '1h', inputTokens: 50 }
+    ]
+  },
+  openai_images: {
+    input_tokens: 1000,
+    input_tokens_details: {
+      image_tokens: 200
+    },
+    output_tokens: 500
+  },
+  openai_audio: {
+    input_token_details: {
+      text_tokens: 900,
+      audio_tokens: 100
+    },
+    output_tokens: 500,
+    output_token_details: {
+      audio_tokens: 100
+    },
+    seconds: 10
+  }
+};
+
+const usageTemplateFor = (protocol: string | undefined): string =>
+  JSON.stringify(
+    (protocol && STANDARD_USAGE_TEMPLATES[protocol]) ||
+      STANDARD_USAGE_TEMPLATES.openai_chat,
+    null,
+    2
+  );
+
+const USAGE_TEMPLATE = usageTemplateFor('openai_chat');
 
 const FLAG_LABELS: Record<string, string> = {
   estimated: 'estimated（预估）',
@@ -120,6 +189,7 @@ export function BillingPreviewDrawer({
     null
   );
   const [usageText, setUsageText] = useState(USAGE_TEMPLATE);
+  const [usageDirty, setUsageDirty] = useState(false);
   const [requestText, setRequestText] = useState('');
   const [responseText, setResponseText] = useState('');
   const [protocol, setProtocol] = useState<string | undefined>(undefined);
@@ -162,6 +232,18 @@ export function BillingPreviewDrawer({
       value: effectiveVersionId
     });
   }
+
+  const handleProtocolChange = (value?: string) => {
+    setProtocol(value);
+    if (!usageDirty) {
+      setUsageText(usageTemplateFor(value));
+    }
+  };
+
+  const handleResetUsageTemplate = () => {
+    setUsageText(usageTemplateFor(protocol));
+    setUsageDirty(false);
+  };
 
   const handlePreview = async () => {
     setFormError(null);
@@ -368,12 +450,20 @@ export function BillingPreviewDrawer({
         </div>
 
         <div>
-          <Typography.Text strong>usage JSON（必填）</Typography.Text>
+          <Space align="center">
+            <Typography.Text strong>usage JSON（必填）</Typography.Text>
+            <Button size="small" type="link" onClick={handleResetUsageTemplate}>
+              填入示例
+            </Button>
+          </Space>
           <Input.TextArea
             rows={6}
             aria-label="usage JSON"
             value={usageText}
-            onChange={(event) => setUsageText(event.target.value)}
+            onChange={(event) => {
+              setUsageText(event.target.value);
+              setUsageDirty(true);
+            }}
           />
         </div>
 
@@ -410,7 +500,7 @@ export function BillingPreviewDrawer({
               aria-label="试算协议"
               placeholder="默认按别名首条路由协议或 openai_chat"
               value={protocol}
-              onChange={(value?: string) => setProtocol(value)}
+              onChange={handleProtocolChange}
               options={PROTOCOL_OPTIONS}
             />
           </div>
