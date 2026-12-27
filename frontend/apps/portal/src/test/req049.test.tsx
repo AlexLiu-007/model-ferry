@@ -130,7 +130,15 @@ const closeDrawer = async () => {
   });
 };
 
-it('卡片展示供应商与支持协议，点击供应商按 provider_id 筛选且不打开抽屉，再次点击或清除恢复全部', async () => {
+const getCard = (modelName: string): HTMLElement => {
+  const card = screen.getByText(modelName).closest('.ant-card');
+  if (!(card instanceof HTMLElement)) {
+    throw new Error(`未找到模型 ${modelName} 的卡片`);
+  }
+  return card;
+};
+
+it('卡片展示供应商与支持协议，点击卡片供应商与筛选栏联动且不打开抽屉，再次点击或清除恢复全部', async () => {
   const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   const modelRequests = setupModelsBackend([openaiModel, anthropicModel]);
   window.localStorage.setItem('mf_portal_token', 'member-token');
@@ -138,13 +146,21 @@ it('卡片展示供应商与支持协议，点击供应商按 provider_id 筛选
   renderPortal('/models');
   expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
   expect(await screen.findByText('claude-3.5')).toBeInTheDocument();
+  const providerGroup = screen.getByRole('group', { name: '供应商' });
+  const openaiPill = within(providerGroup).getByRole('button', {
+    name: 'OpenAI 官方'
+  });
+  const anthropicPill = within(providerGroup).getByRole('button', {
+    name: 'Anthropic'
+  });
+  expect(openaiPill).toHaveAttribute('aria-pressed', 'false');
+  expect(anthropicPill).toHaveAttribute('aria-pressed', 'false');
   expect(
-    screen.getByRole('button', { name: 'OpenAI 官方' })
-  ).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Anthropic' })).toBeInTheDocument();
+    within(providerGroup).getByRole('button', { name: '全部' })
+  ).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getAllByText('输入')).toHaveLength(2);
   expect(screen.getAllByText('输出')).toHaveLength(2);
-  expect(screen.getAllByText('上下文')).toHaveLength(2);
+  expect(screen.getAllByText('上下文')).toHaveLength(3);
   expect(screen.getAllByText('支持协议')).toHaveLength(2);
   expect(screen.getAllByText('OpenAI Chat').length).toBeGreaterThanOrEqual(1);
   expect(screen.getAllByText('OpenAI Responses').length).toBeGreaterThanOrEqual(
@@ -157,26 +173,33 @@ it('卡片展示供应商与支持协议，点击供应商按 provider_id 筛选
   expect(modelRequests).toEqual(['/api/portal/v1/models']);
 
   modelRequests.length = 0;
-  fireEvent.click(screen.getByRole('button', { name: 'OpenAI 官方' }));
-  await waitFor(() => {
-    expect(modelRequests).toEqual([
-      '/api/portal/v1/models?provider_id=prov-openai'
-    ]);
-  });
+  fireEvent.click(
+    within(getCard('gpt-4o')).getByRole('button', { name: 'OpenAI 官方' })
+  );
   await waitFor(() => {
     expect(screen.queryByText('claude-3.5')).not.toBeInTheDocument();
   });
+  expect(modelRequests).toEqual([]);
   expect(screen.getByText('gpt-4o')).toBeInTheDocument();
   expect(screen.getByText('供应商：OpenAI 官方')).toBeInTheDocument();
+  expect(openaiPill).toHaveAttribute('aria-pressed', 'true');
+  expect(
+    within(providerGroup).getByRole('button', { name: 'Anthropic' })
+  ).toBeInTheDocument();
   expect(screen.getByRole('button', { name: '清除筛选' })).toBeInTheDocument();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole('button', { name: 'OpenAI 官方' }));
+  fireEvent.click(
+    within(getCard('gpt-4o')).getByRole('button', { name: 'OpenAI 官方' })
+  );
   expect(await screen.findByText('claude-3.5')).toBeInTheDocument();
+  expect(openaiPill).toHaveAttribute('aria-pressed', 'false');
   expect(screen.queryByText('供应商：OpenAI 官方')).not.toBeInTheDocument();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole('button', { name: 'OpenAI 官方' }));
+  fireEvent.click(
+    within(getCard('gpt-4o')).getByRole('button', { name: 'OpenAI 官方' })
+  );
   await waitFor(() => {
     expect(screen.queryByText('claude-3.5')).not.toBeInTheDocument();
   });
@@ -341,6 +364,230 @@ it('卡片与详情抽屉支持复制模型名称且卡片复制不打开抽屉'
     });
   }
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 60000);
+
+it('供应商筛选胶囊按 provider_id 去重展示全部供应商，选择切换仅显示对应模型且选项不消失', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const setupRequests = setupModelsBackend([
+    openaiModel,
+    anthropicModel,
+    makeModel({
+      id: 'alias-3',
+      name: 'gpt-4o-mini',
+      provider_id: 'prov-openai',
+      provider_name: '',
+      owned_by: '重复供应商'
+    }),
+    makeModel({
+      id: 'alias-4',
+      name: 'deepseek-r1',
+      owned_by: 'DeepSeek',
+      provider_id: 'prov-deepseek',
+      provider_name: 'DeepSeek',
+      description: '推理模型',
+      protocols: ['openai_chat'],
+      max_context_tokens: 64000
+    }),
+    makeModel({
+      id: 'alias-5',
+      name: 'fallback-model',
+      owned_by: 'FallbackOrg',
+      provider_id: 'prov-fallback',
+      provider_name: '',
+      description: '回退显示 owned_by',
+      protocols: [],
+      max_context_tokens: null
+    })
+  ]);
+  window.localStorage.setItem('mf_portal_token', 'member-token');
+
+  renderPortal('/models');
+  expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
+  expect(await screen.findByText('claude-3.5')).toBeInTheDocument();
+  expect(screen.getByText('gpt-4o-mini')).toBeInTheDocument();
+  expect(screen.getByText('deepseek-r1')).toBeInTheDocument();
+  expect(screen.getByText('fallback-model')).toBeInTheDocument();
+
+  const providerGroup = screen.getByRole('group', { name: '供应商' });
+  expect(within(providerGroup).getAllByRole('button')).toHaveLength(5);
+  expect(
+    within(providerGroup).getAllByRole('button', { name: 'OpenAI 官方' })
+  ).toHaveLength(1);
+  expect(
+    within(providerGroup).getByRole('button', { name: 'FallbackOrg' })
+  ).toBeInTheDocument();
+
+  fireEvent.click(
+    within(providerGroup).getByRole('button', { name: 'DeepSeek' })
+  );
+  expect(screen.getByText('deepseek-r1')).toBeInTheDocument();
+  expect(screen.queryByText('gpt-4o')).not.toBeInTheDocument();
+  expect(screen.queryByText('claude-3.5')).not.toBeInTheDocument();
+  expect(
+    within(providerGroup).getByRole('button', { name: 'DeepSeek' })
+  ).toHaveAttribute('aria-pressed', 'true');
+  expect(
+    within(providerGroup).getByRole('button', { name: 'OpenAI 官方' })
+  ).toBeInTheDocument();
+  expect(
+    within(providerGroup).getByRole('button', { name: 'Anthropic' })
+  ).toBeInTheDocument();
+  expect(screen.getByText('供应商：DeepSeek')).toBeInTheDocument();
+
+  fireEvent.click(
+    within(providerGroup).getByRole('button', { name: 'Anthropic' })
+  );
+  expect(screen.getByText('claude-3.5')).toBeInTheDocument();
+  expect(screen.queryByText('deepseek-r1')).not.toBeInTheDocument();
+  expect(screen.queryByText('gpt-4o')).not.toBeInTheDocument();
+
+  fireEvent.click(within(providerGroup).getByRole('button', { name: '全部' }));
+  expect(screen.getByText('gpt-4o')).toBeInTheDocument();
+  expect(screen.getByText('claude-3.5')).toBeInTheDocument();
+  expect(screen.getByText('deepseek-r1')).toBeInTheDocument();
+  expect(screen.getByText('fallback-model')).toBeInTheDocument();
+  expect(screen.queryByText('供应商：DeepSeek')).not.toBeInTheDocument();
+  expect(
+    within(providerGroup).getByRole('button', { name: '全部' })
+  ).toHaveAttribute('aria-pressed', 'true');
+  expect(setupRequests).toEqual(['/api/portal/v1/models']);
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 60000);
+
+it('上下文筛选按 128000/256000/1000000 阈值过滤，等于阈值保留且 null/缺失不展示', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  setupModelsBackend([
+    makeModel({ id: 'c-1', name: 'ctx-127999', max_context_tokens: 127999 }),
+    makeModel({ id: 'c-2', name: 'ctx-128000', max_context_tokens: 128000 }),
+    makeModel({ id: 'c-3', name: 'ctx-255999', max_context_tokens: 255999 }),
+    makeModel({ id: 'c-4', name: 'ctx-256000', max_context_tokens: 256000 }),
+    makeModel({ id: 'c-5', name: 'ctx-999999', max_context_tokens: 999999 }),
+    makeModel({ id: 'c-6', name: 'ctx-1000000', max_context_tokens: 1000000 }),
+    makeModel({ id: 'c-7', name: 'ctx-null', max_context_tokens: null }),
+    makeModel({
+      id: 'c-8',
+      name: 'ctx-missing',
+      max_context_tokens: undefined
+    })
+  ]);
+  window.localStorage.setItem('mf_portal_token', 'member-token');
+
+  renderPortal('/models');
+  expect(await screen.findByText('ctx-127999')).toBeInTheDocument();
+  expect(screen.getByText('ctx-null')).toBeInTheDocument();
+  expect(screen.getByText('ctx-missing')).toBeInTheDocument();
+
+  const contextGroup = screen.getByRole('group', { name: '上下文' });
+  expect(within(contextGroup).getAllByRole('button')).toHaveLength(4);
+
+  fireEvent.click(within(contextGroup).getByRole('button', { name: '≥128K' }));
+  expect(screen.queryByText('ctx-127999')).not.toBeInTheDocument();
+  expect(screen.queryByText('ctx-null')).not.toBeInTheDocument();
+  expect(screen.queryByText('ctx-missing')).not.toBeInTheDocument();
+  expect(screen.getByText('ctx-128000')).toBeInTheDocument();
+  expect(screen.getByText('ctx-255999')).toBeInTheDocument();
+  expect(screen.getByText('ctx-256000')).toBeInTheDocument();
+  expect(screen.getByText('ctx-999999')).toBeInTheDocument();
+  expect(screen.getByText('ctx-1000000')).toBeInTheDocument();
+  expect(screen.getByText('上下文：≥128K')).toBeInTheDocument();
+
+  fireEvent.click(within(contextGroup).getByRole('button', { name: '≥256K' }));
+  expect(screen.queryByText('ctx-128000')).not.toBeInTheDocument();
+  expect(screen.queryByText('ctx-255999')).not.toBeInTheDocument();
+  expect(screen.getByText('ctx-256000')).toBeInTheDocument();
+  expect(screen.getByText('ctx-999999')).toBeInTheDocument();
+  expect(screen.getByText('ctx-1000000')).toBeInTheDocument();
+  expect(screen.getByText('上下文：≥256K')).toBeInTheDocument();
+
+  fireEvent.click(within(contextGroup).getByRole('button', { name: '≥1M' }));
+  expect(screen.queryByText('ctx-256000')).not.toBeInTheDocument();
+  expect(screen.queryByText('ctx-999999')).not.toBeInTheDocument();
+  expect(screen.getByText('ctx-1000000')).toBeInTheDocument();
+  expect(screen.getByText('上下文：≥1M')).toBeInTheDocument();
+
+  fireEvent.click(within(contextGroup).getByRole('button', { name: '全部' }));
+  expect(screen.getByText('ctx-127999')).toBeInTheDocument();
+  expect(screen.getByText('ctx-null')).toBeInTheDocument();
+  expect(screen.getByText('ctx-missing')).toBeInTheDocument();
+  expect(screen.getByText('ctx-1000000')).toBeInTheDocument();
+  expect(screen.queryByText('上下文：≥1M')).not.toBeInTheDocument();
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 60000);
+
+it('供应商与上下文组合筛选按 AND 生效，无结果展示空态并可清除筛选恢复全部', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  setupModelsBackend([
+    openaiModel,
+    makeModel({
+      id: 'alias-long',
+      name: 'gpt-4o-long',
+      max_context_tokens: 1000000
+    }),
+    anthropicModel
+  ]);
+  window.localStorage.setItem('mf_portal_token', 'member-token');
+
+  renderPortal('/models');
+  expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
+  expect(screen.getByText('gpt-4o-long')).toBeInTheDocument();
+  expect(screen.getByText('claude-3.5')).toBeInTheDocument();
+
+  const providerGroup = screen.getByRole('group', { name: '供应商' });
+  const contextGroup = screen.getByRole('group', { name: '上下文' });
+  fireEvent.click(
+    within(providerGroup).getByRole('button', { name: 'OpenAI 官方' })
+  );
+  fireEvent.click(within(contextGroup).getByRole('button', { name: '≥256K' }));
+  expect(screen.getByText('gpt-4o-long')).toBeInTheDocument();
+  expect(screen.queryByText('gpt-4o')).not.toBeInTheDocument();
+  expect(screen.queryByText('claude-3.5')).not.toBeInTheDocument();
+  expect(screen.getByText('供应商：OpenAI 官方')).toBeInTheDocument();
+  expect(screen.getByText('上下文：≥256K')).toBeInTheDocument();
+  expect(
+    within(providerGroup).getByRole('button', { name: 'Anthropic' })
+  ).toBeInTheDocument();
+
+  fireEvent.click(
+    within(providerGroup).getByRole('button', { name: 'Anthropic' })
+  );
+  fireEvent.click(within(contextGroup).getByRole('button', { name: '≥1M' }));
+  expect(
+    screen.getByText('没有符合筛选条件的模型')
+  ).toBeInTheDocument();
+  expect(screen.queryByText('gpt-4o-long')).not.toBeInTheDocument();
+  expect(screen.queryByText('claude-3.5')).not.toBeInTheDocument();
+  expect(screen.getByText('供应商：Anthropic')).toBeInTheDocument();
+  expect(screen.getByText('上下文：≥1M')).toBeInTheDocument();
+  expect(
+    within(providerGroup).getByRole('button', { name: 'OpenAI 官方' })
+  ).toBeInTheDocument();
+
+  const emptyCard = screen
+    .getByText('没有符合筛选条件的模型')
+    .closest('.ant-card');
+  if (!(emptyCard instanceof HTMLElement)) {
+    throw new Error('未找到筛选空态卡片');
+  }
+  fireEvent.click(
+    within(emptyCard).getByRole('button', { name: '清除筛选' })
+  );
+  expect(screen.getByText('gpt-4o')).toBeInTheDocument();
+  expect(screen.getByText('gpt-4o-long')).toBeInTheDocument();
+  expect(screen.getByText('claude-3.5')).toBeInTheDocument();
+  expect(
+    screen.queryByText('没有符合筛选条件的模型')
+  ).not.toBeInTheDocument();
+  expect(screen.queryByText('当前筛选')).not.toBeInTheDocument();
+  expect(
+    within(providerGroup).getByRole('button', { name: '全部' })
+  ).toHaveAttribute('aria-pressed', 'true');
+  expect(
+    within(contextGroup).getByRole('button', { name: '全部' })
+  ).toHaveAttribute('aria-pressed', 'true');
   expect(errorSpy).not.toHaveBeenCalled();
   errorSpy.mockRestore();
 }, 60000);
