@@ -23,6 +23,7 @@ pub struct KeySummary {
     pub last_used_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    pub secret_available: bool,
 }
 
 #[derive(Clone, Debug, FromRow)]
@@ -44,6 +45,15 @@ pub struct KeyCreatedRow {
 }
 
 #[derive(Clone, Debug, FromRow)]
+pub struct KeySecretRow {
+    pub created_by: Uuid,
+    pub assigned_user_id: Option<Uuid>,
+    pub name: String,
+    pub key_prefix: String,
+    pub key_ciphertext: Option<String>,
+}
+
+#[derive(Clone, Debug, FromRow)]
 pub struct KeyState {
     pub id: Uuid,
     pub created_by: Uuid,
@@ -59,7 +69,8 @@ pub struct KeyState {
     pub disabled_at: Option<DateTime<Utc>>,
 }
 
-const SUMMARY_SELECT: &str = "SELECT k.id, k.name, k.key_prefix, k.status, k.approval_status, \
+const SUMMARY_SELECT: &str = "SELECT k.id, k.name, k.key_prefix, (k.key_ciphertext IS NOT NULL) AS secret_available, \
+            k.status, k.approval_status, \
             k.reviewed_by, k.reviewed_at, k.allowed_models, \
             k.rpm_limit, k.tpm_limit, \
             k.created_by, creator.display_name AS created_by_name, creator.role AS created_by_role, \
@@ -187,6 +198,21 @@ pub async fn find_key_for_update(
         .await
 }
 
+pub async fn find_key_secret(
+    connection: &mut PgConnection,
+    tenant_id: Uuid,
+    key_id: Uuid,
+) -> Result<Option<KeySecretRow>, sqlx::Error> {
+    sqlx::query_as::<_, KeySecretRow>(
+        "SELECT created_by, assigned_user_id, name, key_prefix, key_ciphertext \
+         FROM virtual_keys WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(tenant_id)
+    .bind(key_id)
+    .fetch_optional(connection)
+    .await
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn insert_key(
     connection: &mut PgConnection,
@@ -196,6 +222,7 @@ pub async fn insert_key(
     name: &str,
     key_hash: &[u8],
     key_prefix: &str,
+    key_ciphertext: Option<&str>,
     allowed_models: &[String],
     rpm_limit: Option<i64>,
     tpm_limit: Option<i64>,
@@ -203,8 +230,8 @@ pub async fn insert_key(
 ) -> Result<KeyCreatedRow, sqlx::Error> {
     sqlx::query_as::<_, KeyCreatedRow>(
         "INSERT INTO virtual_keys \
-         (tenant_id, created_by, assigned_user_id, name, key_hash, key_prefix, status, approval_status, allowed_models, rpm_limit, tpm_limit) \
-         VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10) \
+         (tenant_id, created_by, assigned_user_id, name, key_hash, key_prefix, key_ciphertext, status, approval_status, allowed_models, rpm_limit, tpm_limit) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', $8, $9, $10, $11) \
          RETURNING id, tenant_id, created_by, assigned_user_id, name, key_prefix, status, approval_status, reviewed_by, reviewed_at, allowed_models, rpm_limit, tpm_limit, created_at",
     )
     .bind(tenant_id)
@@ -213,6 +240,7 @@ pub async fn insert_key(
     .bind(name)
     .bind(key_hash)
     .bind(key_prefix)
+    .bind(key_ciphertext)
     .bind(approval_status)
     .bind(allowed_models)
     .bind(rpm_limit)

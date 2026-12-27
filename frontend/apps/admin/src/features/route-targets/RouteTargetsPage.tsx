@@ -32,10 +32,7 @@ import {
   type RouteTargetFormRecord,
   type RouteTargetFormValues
 } from '../models/RouteTargetFormModal';
-import {
-  PAGE_SIZE_OPTIONS,
-  formatChannelHost
-} from '../models/constants';
+import { PAGE_SIZE_OPTIONS } from '../models/constants';
 
 export function RouteTargetsPage() {
   const { notification } = App.useApp();
@@ -195,18 +192,8 @@ export function RouteTargetsPage() {
     },
     {
       title: '渠道',
-      key: 'channel',
-      render: (_, record) => {
-        const host = formatChannelHost(record.channel_base_url);
-        return host
-          ? `${record.channel_name}（${host}）`
-          : record.channel_name;
-      }
-    },
-    {
-      title: '上游模型',
-      dataIndex: 'upstream_model',
-      key: 'upstream_model'
+      dataIndex: 'channel_name',
+      key: 'channel'
     },
     {
       title: '协议',
@@ -325,7 +312,7 @@ export function RouteTargetsPage() {
             setKeyword(value.trim());
             setPage(1);
           }}
-          placeholder="搜索模型别名/渠道/上游模型"
+          placeholder="搜索模型别名/渠道"
           aria-label="搜索路由目标"
           enterButton="搜索"
         />

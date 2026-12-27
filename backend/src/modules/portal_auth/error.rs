@@ -20,6 +20,8 @@ pub enum PortalError {
     KeyAssignForbidden,
     #[error("conflict")]
     Conflict,
+    #[error("key secret unavailable")]
+    KeySecretUnavailable,
     #[error("resource not found")]
     NotFound,
     #[error("registration is disabled")]
@@ -76,6 +78,7 @@ impl PortalError {
             Self::Forbidden => ApiError::forbidden(),
             Self::KeyAssignForbidden => ApiError::key_assign_forbidden(),
             Self::Conflict => ApiError::conflict(),
+            Self::KeySecretUnavailable => ApiError::key_secret_unavailable(),
             Self::NotFound => ApiError::not_found(),
             Self::RegistrationDisabled => ApiError::new(
                 StatusCode::FORBIDDEN,

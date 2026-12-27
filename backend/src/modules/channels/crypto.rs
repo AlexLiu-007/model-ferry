@@ -10,6 +10,7 @@ pub const KEY_BYTES: usize = 32;
 pub const NONCE_BYTES: usize = 12;
 pub const CIPHERTEXT_PREFIX: &str = "v1:";
 const DERIVATION_PREFIX: &str = "model-ferry:channel-secret:v1:";
+const VIRTUAL_KEY_DERIVATION_PREFIX: &str = "model-ferry:virtual-key-secret:v1:";
 const TAG_BYTES: usize = 16;
 
 #[derive(Debug, Error)]
@@ -22,14 +23,23 @@ pub enum CryptoError {
     Encryption,
 }
 
-pub fn derive_key_from_jwt(jwt_secret: &str) -> [u8; KEY_BYTES] {
+fn derive_key(prefix: &str, jwt_secret: &str) -> [u8; KEY_BYTES] {
     let mut context = Context::new(&SHA256);
-    context.update(DERIVATION_PREFIX.as_bytes());
+    context.update(prefix.as_bytes());
     context.update(jwt_secret.as_bytes());
     let digest = context.finish();
     let mut key = [0u8; KEY_BYTES];
     key.copy_from_slice(digest.as_ref());
     key
+}
+
+pub fn derive_key_from_jwt(jwt_secret: &str) -> [u8; KEY_BYTES] {
+    derive_key(DERIVATION_PREFIX, jwt_secret)
+}
+
+/// 虚拟 Key 明文密文专用密钥：与通道密钥/JWT_SECRET 域分离派生，不复用 `CHANNEL_SECRET_KEY`。
+pub fn virtual_key_key_from_config(config: &Config) -> [u8; KEY_BYTES] {
+    derive_key(VIRTUAL_KEY_DERIVATION_PREFIX, config.jwt_secret.expose())
 }
 
 pub fn channel_key_from_config(config: &Config) -> Result<[u8; KEY_BYTES], CryptoError> {
@@ -172,6 +182,39 @@ mod tests {
         assert_eq!(
             channel_key_from_config(&config).expect("explicit channel key"),
             [5u8; KEY_BYTES]
+        );
+
+        let config = Config::from_lookup(|name| match name {
+            "DB_PRIMARY_URL" => Some("postgres://user:secret@127.0.0.1:1/mf".to_owned()),
+            "JWT_SECRET" => Some("test-only-jwt-secret-0123456789abcdef".to_owned()),
+            "APP_ENV" => Some("prod".to_owned()),
+            "AUTH_LOGIN_PRIVATE_KEY" => Some("c2VjcmV0".to_owned()),
+            "CHANNEL_SECRET_KEY" => Some(explicit.clone()),
+            "SMTP_HOST" => Some("smtp.example.test".to_owned()),
+            "SMTP_FROM" => Some("no-reply@example.test".to_owned()),
+            _ => None,
+        })
+        .expect("prod config with virtual key");
+        let virtual_key = virtual_key_key_from_config(&config);
+        assert_eq!(virtual_key, virtual_key_key_from_config(&config));
+        assert_ne!(
+            virtual_key,
+            channel_key_from_config(&config).expect("channel key")
+        );
+        assert_ne!(
+            virtual_key,
+            derive_key_from_jwt("test-only-jwt-secret-0123456789abcdef")
+        );
+        assert_ne!(
+            virtual_key,
+            virtual_key_key_from_config(
+                &Config::from_lookup(|name| match name {
+                    "DB_PRIMARY_URL" => Some("postgres://user:secret@127.0.0.1:1/mf".to_owned()),
+                    "JWT_SECRET" => Some("other-jwt-secret-0123456789abcdef".to_owned()),
+                    _ => None,
+                })
+                .expect("other config")
+            )
         );
     }
 }

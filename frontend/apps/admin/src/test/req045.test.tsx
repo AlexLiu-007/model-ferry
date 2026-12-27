@@ -799,8 +799,18 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
   expect(
     await screen.findByText('配置模型在各渠道的上游路由；按优先级升序尝试，失败自动 fallback 到下一路由；同一模型可配置多条路由；生效版本存在路由目标即视为已上架，租户可见')
   ).toBeInTheDocument();
-  expect(await screen.findByText('openai-main（api.openai.com）')).toBeInTheDocument();
-  expect(screen.getByText('gpt-4o-2024-08-06')).toBeInTheDocument();
+  expect(await screen.findByText('openai-main')).toBeInTheDocument();
+  expect(
+    screen.queryByText('openai-main（api.openai.com）')
+  ).not.toBeInTheDocument();
+  expect(screen.queryByText('gpt-4o-2024-08-06')).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('columnheader', { name: '上游模型' })
+  ).not.toBeInTheDocument();
+  expect(screen.getByLabelText('搜索路由目标')).toHaveAttribute(
+    'placeholder',
+    '搜索模型别名/渠道'
+  );
   expect(screen.getByText('OpenAI Chat')).toBeInTheDocument();
   expect(screen.queryByText('变换方式')).not.toBeInTheDocument();
   expect(screen.queryByText('passthrough（透传）')).not.toBeInTheDocument();
@@ -852,13 +862,18 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   );
-
-  const rowToEdit = (
-    await screen.findByText('gpt-4o-2024-08-06')
-  ).closest('tr');
-  if (!rowToEdit) {
-    throw new Error('target row missing');
-  }
+  await waitFor(() => {
+    expect(screen.getAllByText('openai-main')).toHaveLength(2);
+  });
+  const getTargetRows = (): HTMLElement[] =>
+    screen.getAllByText('openai-main').map((element) => {
+      const row = element.closest('tr');
+      if (!row) {
+        throw new Error('target row missing');
+      }
+      return row;
+    });
+  const rowToEdit = getTargetRows()[0];
   fireEvent.click(within(rowToEdit).getByRole('button', { name: '编辑' }));
   const editDialog = within(await screen.findByRole('dialog'));
   expect(
@@ -874,6 +889,7 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
   fireEvent.change(editDialog.getByLabelText('上游模型名'), {
     target: { value: 'gpt-4o-edited' }
   });
+  const listCallsBeforeEditSave = listUrls.length;
   fireEvent.click(editDialog.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
   await waitFor(() => expect(patchBodies).toHaveLength(1));
   expect(patchBodies[0]).toMatchObject({
@@ -888,11 +904,11 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   );
+  await waitFor(() =>
+    expect(listUrls.length).toBeGreaterThan(listCallsBeforeEditSave)
+  );
 
-  const editedRow = (await screen.findByText('gpt-4o-edited')).closest('tr');
-  if (!editedRow) {
-    throw new Error('edited target row missing');
-  }
+  const editedRow = getTargetRows()[0];
   fireEvent.click(within(editedRow).getByRole('button', { name: '删除' }));
   await confirmPopover('确认删除该路由目标？');
   await waitFor(() =>
@@ -900,9 +916,9 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
       '/api/admin/v1/models/alias-1/targets/target-1'
     ])
   );
-  await waitFor(() =>
-    expect(screen.queryByText('gpt-4o-edited')).not.toBeInTheDocument()
-  );
+  await waitFor(() => {
+    expect(screen.getAllByText('openai-main')).toHaveLength(1);
+  });
   expect(modelsListFetches).toBeGreaterThan(1);
 }, 60000);
 

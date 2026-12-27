@@ -100,6 +100,14 @@ impl ApiError {
         Self::new(StatusCode::CONFLICT, "conflict", "conflict")
     }
 
+    pub fn key_secret_unavailable() -> Self {
+        Self::new(
+            StatusCode::CONFLICT,
+            "key_secret_unavailable",
+            "该 Key 创建于密文存储启用前，无法查看完整值，请重新创建",
+        )
+    }
+
     pub fn model_version_required() -> Self {
         Self::new(
             StatusCode::CONFLICT,

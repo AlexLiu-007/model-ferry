@@ -503,10 +503,14 @@ it('模型列表无路由目标入口且独立页仍可按模型预选', async (
   qwenView.unmount();
 
   renderAdmin('/route-targets?alias_id=alias-1');
+  expect(await screen.findByText('openai-main')).toBeInTheDocument();
   expect(
-    await screen.findByText('openai-main（api.openai.com）')
-  ).toBeInTheDocument();
-  expect(screen.getByText('gpt-4o-2024-08-06')).toBeInTheDocument();
+    screen.queryByText('openai-main（api.openai.com）')
+  ).not.toBeInTheDocument();
+  expect(screen.queryByText('gpt-4o-2024-08-06')).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('columnheader', { name: '上游模型' })
+  ).not.toBeInTheDocument();
   expect(screen.getByText('OpenAI Chat')).toBeInTheDocument();
   expect(screen.getByText('100')).toBeInTheDocument();
 }, 60000);

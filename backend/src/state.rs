@@ -12,6 +12,8 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub credentials: Arc<CredentialKeys>,
     pub channel_key: Arc<[u8; crypto::KEY_BYTES]>,
+    /// 虚拟 Key 明文密文专用密钥（由 JWT_SECRET 域分离派生）。
+    pub virtual_key_key: Arc<[u8; crypto::KEY_BYTES]>,
     /// `GATEWAY_INTERNAL_TOKEN`（未配置/空白时为 None，内部网关端点返回 503）。
     pub gateway_internal_token: Option<Arc<str>>,
     /// 内部网关节点心跳最新记录（node_id -> 记录），仅内存保存。
@@ -25,6 +27,7 @@ impl AppState {
             crypto::channel_key_from_config(&config)
                 .map_err(|error| CredentialError::Internal(Box::new(error)))?,
         );
+        let virtual_key_key = Arc::new(crypto::virtual_key_key_from_config(&config));
         let gateway_internal_token = std::env::var("GATEWAY_INTERNAL_TOKEN")
             .ok()
             .map(|value| value.trim().to_owned())
@@ -35,6 +38,7 @@ impl AppState {
             config: Arc::new(config),
             credentials,
             channel_key,
+            virtual_key_key,
             gateway_internal_token,
             gateway_nodes: Arc::new(Mutex::new(HashMap::new())),
         })

@@ -21,6 +21,7 @@ export interface KeySummary {
   rpm_limit: number | null;
   tpm_limit: number | null;
   last_used_at: string | null;
+  secret_available?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -114,6 +115,13 @@ export const createKey = (input: CreateKeyInput): Promise<CreatedKey> =>
 export const getKey = (id: string): Promise<KeyDetailResponse> =>
   httpClient.request<KeyDetailResponse>(
     `${KEYS_PATH}/${encodeURIComponent(id)}`
+  );
+
+export const getKeySecret = (
+  id: string
+): Promise<{ id: string; key: string }> =>
+  httpClient.request<{ id: string; key: string }>(
+    `${KEYS_PATH}/${encodeURIComponent(id)}/secret`
   );
 
 export const updateKey = (

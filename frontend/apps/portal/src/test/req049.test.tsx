@@ -132,22 +132,37 @@ const makeKey = (overrides: Partial<KeySummary> = {}): KeySummary => ({
   rpm_limit: null,
   tpm_limit: null,
   last_used_at: null,
+  secret_available: true,
   created_at: '2026-12-26T00:00:00Z',
   updated_at: '2026-12-26T00:00:00Z',
   ...overrides
 });
 
+type SecretMock =
+  | string
+  | {
+      status: number;
+      code?: string;
+      message?: string;
+    };
+
 interface ModelsBackendOptions {
   keys?: KeySummary[];
   keysStatus?: number;
+  secrets?: Record<string, SecretMock>;
 }
 
 const setupModelsBackend = (
   models: PortalModel[],
   options: ModelsBackendOptions = {}
-): { modelRequests: string[]; keyRequests: string[] } => {
+): {
+  modelRequests: string[];
+  keyRequests: string[];
+  secretRequests: string[];
+} => {
   const modelRequests: string[] = [];
   const keyRequests: string[] = [];
+  const secretRequests: string[] = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -169,6 +184,37 @@ const setupModelsBackend = (
           currency: 'CNY',
           updated_at: '2026-12-26T06:00:00Z'
         });
+      }
+      const secretMatch = /^\/api\/portal\/v1\/keys\/([^/]+)\/secret$/.exec(url);
+      if (secretMatch) {
+        secretRequests.push(url);
+        const keyId = decodeURIComponent(secretMatch[1]);
+        const configured = options.secrets?.[keyId];
+        if (configured === undefined) {
+          return jsonResponse(
+            {
+              error: {
+                code: 'key_secret_unavailable',
+                message: 'Key 完整值不可用，请重新创建 Key',
+                request_id: 'req-049-secret'
+              }
+            },
+            409
+          );
+        }
+        if (typeof configured === 'string') {
+          return jsonResponse({ id: keyId, key: configured });
+        }
+        return jsonResponse(
+          {
+            error: {
+              code: configured.code ?? 'key_secret_unavailable',
+              message: configured.message ?? 'Key 完整值不可用',
+              request_id: 'req-049-secret'
+            }
+          },
+          configured.status
+        );
       }
       if (url.startsWith('/api/portal/v1/keys?')) {
         keyRequests.push(url);
@@ -207,7 +253,7 @@ const setupModelsBackend = (
       throw new Error(`unexpected fetch ${url}`);
     })
   );
-  return { modelRequests, keyRequests };
+  return { modelRequests, keyRequests, secretRequests };
 };
 
 const closeDrawer = async () => {
@@ -364,7 +410,12 @@ it('点击卡片打开详情抽屉展示模型详情与三种官方协议 curl �
   expect(details.getByText('模型ID已自动填入')).toBeInTheDocument();
   expect(details.queryByText('sk-mf-...')).not.toBeInTheDocument();
   expect(details.getByText('OpenAI Responses')).toBeInTheDocument();
-  expect(details.getByText('cURL')).toBeInTheDocument();
+  expect(details.queryByText('cURL')).not.toBeInTheDocument();
+  expect(details.queryByRole('combobox', { name: '格式' })).not.toBeInTheDocument();
+  expect(
+    details.queryByLabelText('临时粘贴完整 API Key')
+  ).not.toBeInTheDocument();
+  expect(details.getByText(/选择 API Key 后复制示例将自动替换/)).toBeInTheDocument();
 
   const protocolSelect = details.getByRole('combobox', { name: '协议' });
   const codeText = () =>
@@ -415,7 +466,7 @@ it('点击卡片打开详情抽屉展示模型详情与三种官方协议 curl �
     );
     expect(writeText.mock.calls[0][0]).not.toContain('sk-mf-...');
     expect(
-      await screen.findByText('已复制占位示例，粘贴完整 Key 后复制将自动替换')
+      await screen.findByText('请先选择 API Key，已复制占位示例')
     ).toBeInTheDocument();
     expect(
       document.querySelector('.ant-notification-bottomRight')
@@ -762,16 +813,22 @@ it('详情抽屉对未内置模板的协议提示待补充，对空协议展示�
   errorSpy.mockRestore();
 }, 60000);
 
-it('API Key 下拉懒加载展示 key 摘要，粘贴完整 Key 后复制替换占位并仅在内存保存', async () => {
+it('API Key 下拉懒加载展示 key 摘要，选择 Key 后复制替换占位并仅在内存保存', async () => {
   const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  const { keyRequests } = setupModelsBackend([openaiModel], {
+  const TEST_SECRET = 'sk-mf-secret-test-0123456789';
+  const { keyRequests, secretRequests } = setupModelsBackend([openaiModel], {
     keys: [
       makeKey({ id: 'key-1', name: '生产 Key', key_prefix: 'sk-mf-abc123' }),
-      makeKey({ id: 'key-2', name: '测试 Key', key_prefix: 'sk-mf-def456' })
-    ]
+      makeKey({
+        id: 'key-2',
+        name: '测试 Key',
+        key_prefix: 'sk-mf-def456',
+        secret_available: false
+      })
+    ],
+    secrets: { 'key-1': TEST_SECRET }
   });
   window.localStorage.setItem('mf_portal_token', 'member-token');
-  const TEST_SECRET = 'sk-mf-secret-test-0123456789';
   const writeText = vi
     .fn<(text: string) => Promise<void>>()
     .mockResolvedValue();
@@ -784,6 +841,7 @@ it('API Key 下拉懒加载展示 key 摘要，粘贴完整 Key 后复制替换�
     renderPortal('/models');
     expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
     expect(keyRequests).toEqual([]);
+    expect(secretRequests).toEqual([]);
 
     fireEvent.click(screen.getByText('gpt-4o'));
     const dialog = await screen.findByRole('dialog');
@@ -800,7 +858,25 @@ it('API Key 下拉懒加载展示 key 摘要，粘贴完整 Key 后复制替换�
     expect(parsed.searchParams.get('page')).toBe('1');
     expect(parsed.searchParams.get('page_size')).toBe('100');
     expect(parsed.searchParams.get('status')).toBe('active');
+    const oldOption = await screen.findByText(
+      '测试 Key · sk-mf-def456…（需重建）'
+    );
+    expect(oldOption.closest('.ant-select-item-option')).toHaveClass(
+      'ant-select-item-option-disabled'
+    );
+    fireEvent.click(oldOption);
+    expect(secretRequests).toEqual([]);
+    expect(
+      details
+        .getByRole('combobox', { name: 'API Key' })
+        .closest('.ant-select')
+        ?.querySelector('.ant-select-selection-item')
+    ).toBeNull();
+
     fireEvent.click(await screen.findByText('生产 Key · sk-mf-abc123…'));
+    await waitFor(() => {
+      expect(secretRequests).toEqual(['/api/portal/v1/keys/key-1/secret']);
+    });
     await waitFor(() => {
       const selectedItem = details
         .getByRole('combobox', { name: 'API Key' })
@@ -809,24 +885,6 @@ it('API Key 下拉懒加载展示 key 摘要，粘贴完整 Key 后复制替换�
       expect(selectedItem?.textContent).toContain('生产 Key · sk-mf-abc123…');
     });
 
-    const pasteInput = details.getByLabelText('临时粘贴完整 API Key');
-    expect(pasteInput).toHaveAttribute('type', 'password');
-    expect(pasteInput).toHaveAttribute('placeholder', '粘贴完整 API Key（仅当前页面内存，不落盘）');
-    expect(pasteInput).toHaveAttribute('autocomplete', 'off');
-
-    // 已选 Key 但未粘贴：复制占位示例并给出 warning 文案。
-    fireEvent.click(details.getByRole('button', { name: '复制 curl' }));
-    await waitFor(() => {
-      expect(writeText).toHaveBeenCalledTimes(1);
-    });
-    expect(writeText.mock.calls[0][0]).toContain('$API_KEY');
-    expect(writeText.mock.calls[0][0]).not.toContain(TEST_SECRET);
-    expect(
-      await screen.findByText('已复制占位示例，粘贴完整 Key 后复制将自动替换')
-    ).toBeInTheDocument();
-
-    writeText.mockClear();
-    fireEvent.change(pasteInput, { target: { value: TEST_SECRET } });
     fireEvent.click(details.getByRole('button', { name: '复制 curl' }));
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledTimes(1);
@@ -840,6 +898,15 @@ it('API Key 下拉懒加载展示 key 摘要，粘贴完整 Key 后复制替换�
     expect(
       await screen.findByText('已复制 OpenAI Responses curl 示例')
     ).toBeInTheDocument();
+    expect(secretRequests).toHaveLength(1);
+
+    writeText.mockClear();
+    fireEvent.click(details.getByRole('button', { name: '复制 curl' }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    expect(writeText.mock.calls[0][0]).toContain(TEST_SECRET);
+    expect(secretRequests).toHaveLength(1);
     for (const storage of [window.localStorage, window.sessionStorage]) {
       for (let index = 0; index < storage.length; index += 1) {
         const key = storage.key(index);
@@ -852,9 +919,94 @@ it('API Key 下拉懒加载展示 key 摘要，粘贴完整 Key 后复制替换�
     await closeDrawer();
     fireEvent.click(screen.getByText('gpt-4o'));
     const reopened = await screen.findByRole('dialog');
+    const reopenedDetails = within(reopened);
     expect(
-      within(reopened).getByLabelText('临时粘贴完整 API Key')
-    ).toHaveValue('');
+      reopenedDetails
+        .getByRole('combobox', { name: 'API Key' })
+        .closest('.ant-select')
+        ?.querySelector('.ant-select-selection-item')
+    ).toBeNull();
+    writeText.mockClear();
+    fireEvent.click(reopenedDetails.getByRole('button', { name: '复制 curl' }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    expect(writeText.mock.calls[0][0]).toContain('$API_KEY');
+    expect(writeText.mock.calls[0][0]).not.toContain(TEST_SECRET);
+    expect(
+      await screen.findByText('请先选择 API Key，已复制占位示例')
+    ).toBeInTheDocument();
+    await closeDrawer();
+  } finally {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: originalClipboard
+    });
+  }
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 60000);
+
+it('选择 Key 后获取完整值失败时提示重新创建并复制占位示例', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const { keyRequests, secretRequests } = setupModelsBackend([openaiModel], {
+    keys: [
+      makeKey({
+        id: 'key-fail',
+        name: '失效 Key',
+        key_prefix: 'sk-mf-fail',
+        secret_available: true
+      })
+    ],
+    secrets: {
+      'key-fail': {
+        status: 409,
+        code: 'key_secret_unavailable',
+        message: 'Key 完整值不可用，请重新创建 Key'
+      }
+    }
+  });
+  window.localStorage.setItem('mf_portal_token', 'member-token');
+  const writeText = vi
+    .fn<(text: string) => Promise<void>>()
+    .mockResolvedValue();
+  const originalClipboard = navigator.clipboard;
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText }
+  });
+  try {
+    renderPortal('/models');
+    expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('gpt-4o'));
+    const dialog = await screen.findByRole('dialog');
+    const details = within(dialog);
+
+    fireEvent.mouseDown(details.getByRole('combobox', { name: 'API Key' }));
+    await waitFor(() => {
+      expect(keyRequests).toHaveLength(1);
+    });
+    fireEvent.click(await screen.findByText('失效 Key · sk-mf-fail…'));
+    await waitFor(() => {
+      expect(secretRequests).toEqual(['/api/portal/v1/keys/key-fail/secret']);
+    });
+    expect(
+      await screen.findByText(
+        '无法获取 Key「失效 Key」的完整值，请重新创建 Key 后再试'
+      )
+    ).toBeInTheDocument();
+
+    fireEvent.click(details.getByRole('button', { name: '复制 curl' }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    expect(writeText.mock.calls[0][0]).toContain('$API_KEY');
+    expect(
+      await screen.findByText(
+        '该 API Key 需重新创建后才能自动填充完整 Key，已复制占位示例'
+      )
+    ).toBeInTheDocument();
+    await closeDrawer();
   } finally {
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,

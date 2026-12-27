@@ -946,6 +946,17 @@ input {
   color: var(--mf-text-muted);
 }
 
+.model-plaza-card__schedule-tag.ant-tag {
+  align-self: flex-start;
+  margin: 2px 0 0;
+  padding-inline: 8px;
+  border-radius: 999px;
+  background: #edf4ff;
+  color: var(--mf-primary);
+  font-size: 11px;
+  line-height: 18px;
+}
+
 .model-plaza-card__detail-link.ant-btn {
   flex: none;
   height: auto;
@@ -1028,6 +1039,27 @@ input {
   font-size: 11px;
 }
 
+.model-plaza-schedule {
+  margin-top: 14px;
+}
+
+.model-plaza-schedule__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+}
+
+.model-plaza-schedule__rules {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--mf-text-secondary);
+  font-size: 12.5px;
+  line-height: 1.8;
+}
+
 .model-plaza-example-controls {
   display: flex;
   flex-wrap: wrap;
@@ -1051,25 +1083,12 @@ input {
   line-height: 1.4;
 }
 
-.model-plaza-example-control--paste {
-  flex: 1 1 260px;
-}
-
 .model-plaza-example-select {
   min-width: 180px;
 }
 
-.model-plaza-example-select--format {
-  min-width: 96px;
-}
-
 .model-plaza-example-select--key {
   min-width: 220px;
-}
-
-.model-plaza-key-paste.ant-input-affix-wrapper,
-.model-plaza-key-paste.ant-input {
-  width: 100%;
 }
 
 .model-plaza-example-tags {

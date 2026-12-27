@@ -12,7 +12,6 @@ import {
   Descriptions,
   Drawer,
   Empty,
-  Input,
   Row,
   Select,
   Space,
@@ -20,15 +19,16 @@ import {
   Tag,
   Typography
 } from 'antd';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PageContainer } from '@model-ferry/shared-ui';
-import { listKeys, type KeySummary } from '../api/keys';
+import { getKeySecret, listKeys, type KeySummary } from '../api/keys';
 import {
   listPortalModels,
   type PortalModel,
   type PortalModelModality,
   type PortalModelPricing,
   type PortalPricingItem,
+  type PortalPricingSchedule,
   type ReasoningEffort
 } from '../api/models';
 import { describeApiError } from '../app/feedback';
@@ -78,12 +78,11 @@ const DEFAULT_PROTOCOL_PRIORITY = [
 ];
 
 const AVATAR_COLORS = [
-  '#1f2a44',
-  '#23395d',
-  '#2b3a55',
-  '#1b3b3a',
-  '#3b2f4a',
-  '#3a2c24'
+  '#2563eb',
+  '#1d4ed8',
+  '#0ea5e9',
+  '#3b82f6',
+  '#0284c7'
 ];
 
 const PRICING_UNIT_LABELS: Record<string, string> = {
@@ -100,9 +99,31 @@ const PLACEHOLDER_BASE_URL = 'https://api.example.com';
 const PLACEHOLDER_API_KEY = '$API_KEY';
 const PLACEHOLDER_HINT =
   `示例中的 ${PLACEHOLDER_BASE_URL} 为占位网关地址，请替换为实际网关地址；` +
-  `${PLACEHOLDER_API_KEY} 为占位 API Key，可在下方临时粘贴完整 API Key 后复制示例自动替换，仅保存在当前页面内存、不落盘。`;
-const PLACEHOLDER_KEY_COPY_WARNING =
-  '已复制占位示例，粘贴完整 Key 后复制将自动替换';
+  `选择 API Key 后复制示例将自动替换 ${PLACEHOLDER_API_KEY} 为完整 Key，完整 Key 仅保存在当前页面内存、不落盘。`;
+const NO_KEY_COPY_WARNING = '请先选择 API Key，已复制占位示例';
+const SECRET_UNAVAILABLE_COPY_WARNING =
+  '该 API Key 需重新创建后才能自动填充完整 Key，已复制占位示例';
+
+type CurlCopyMode = 'key' | 'no-key' | 'unavailable';
+
+const APPLIES_TO_LABELS: Record<string, string> = {
+  both: '售价与成本',
+  sale: '仅售价',
+  cost: '仅成本'
+};
+
+const DAY_LABELS: Record<string, string> = {
+  '*': '每天',
+  'mon-fri': '周一至周五',
+  'sat-sun': '周六至周日',
+  mon: '周一',
+  tue: '周二',
+  wed: '周三',
+  thu: '周四',
+  fri: '周五',
+  sat: '周六',
+  sun: '周日'
+};
 
 interface ProviderFilter {
   provider_id: string;
@@ -221,6 +242,106 @@ function formatCardPriceLine(
     return `${label}：待配置`;
   }
   return `${label}：${formatPriceValue(micro, pricing.currency)} / M Tokens`;
+}
+
+function formatScheduleDayToken(token: string): string {
+  const trimmed = token.trim();
+  return DAY_LABELS[trimmed.toLowerCase()] ?? trimmed;
+}
+
+function formatScheduleDays(value: unknown): string | null {
+  if (Array.isArray(value)) {
+    const parts = value
+      .map((item) => formatScheduleDayToken(String(item)))
+      .filter((item) => item.length > 0);
+    return parts.length > 0 ? parts.join('、') : null;
+  }
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    return null;
+  }
+  const tokens = value
+    .split(',')
+    .map((item) => formatScheduleDayToken(item))
+    .filter((item) => item.length > 0);
+  return tokens.length > 0 ? tokens.join('、') : null;
+}
+
+function formatScheduleTimes(value: unknown): string | null {
+  if (Array.isArray(value)) {
+    const parts = value
+      .map((item) => String(item).trim())
+      .filter((item) => item.length > 0);
+    return parts.length > 0 ? parts.join('、') : null;
+  }
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    return null;
+  }
+  return value.trim();
+}
+
+function formatMultiplierBp(value: unknown): string {
+  const bp =
+    typeof value === 'number' && Number.isFinite(value) ? value : 10000;
+  return String(Number((bp / 10000).toFixed(2)));
+}
+
+function formatScheduleHoliday(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const mode = value.trim().toLowerCase();
+  if (mode === 'only') {
+    return '仅节假日';
+  }
+  if (mode === 'exclude') {
+    return '非节假日';
+  }
+  return null;
+}
+
+function formatScheduleRules(rules: unknown): string[] {
+  const list = Array.isArray(rules) ? rules : [];
+  const lines: string[] = [];
+  let hasUnconditional = false;
+  for (const raw of list) {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+      continue;
+    }
+    const rule = raw as Record<string, unknown>;
+    const when =
+      rule.when !== null &&
+      typeof rule.when === 'object' &&
+      !Array.isArray(rule.when)
+        ? (rule.when as Record<string, unknown>)
+        : {};
+    const days = formatScheduleDays(when.days);
+    const times = formatScheduleTimes(when.time);
+    const holiday = formatScheduleHoliday(when.holiday);
+    const unconditional = days === null && times === null && holiday === null;
+    if (unconditional) {
+      hasUnconditional = true;
+    }
+    const baseLabel = unconditional
+      ? '其他时段'
+      : [days, times].filter((part): part is string => part !== null).join(' ');
+    const whenLabel =
+      holiday === null
+        ? baseLabel
+        : baseLabel.length > 0
+          ? `${baseLabel}（${holiday}）`
+          : holiday;
+    const multiplier = formatMultiplierBp(rule.multiplier_bp);
+    const appliesTo =
+      typeof rule.applies_to === 'string' && rule.applies_to.length > 0
+        ? (APPLIES_TO_LABELS[rule.applies_to] ?? rule.applies_to)
+        : null;
+    const suffix = appliesTo ? `（${appliesTo}）` : '';
+    lines.push(`${whenLabel}：${multiplier} 倍${suffix}`);
+  }
+  if (!hasUnconditional) {
+    lines.push('其他时段：1 倍（基础价）');
+  }
+  return lines;
 }
 
 function formatPricingUnit(item: PortalPricingItem): string {
@@ -345,6 +466,39 @@ function ModelNameCopyButton({
   );
 }
 
+function ModelPricingScheduleSection({
+  schedule
+}: {
+  schedule: PortalPricingSchedule;
+}) {
+  const lines = formatScheduleRules(schedule.rules);
+  return (
+    <div className="model-plaza-schedule">
+      <Typography.Title level={5} className="model-drawer__section-title">
+        分时规则
+      </Typography.Title>
+      <div className="model-plaza-schedule__meta">
+        <Typography.Text strong>{schedule.name}</Typography.Text>
+        {schedule.description && (
+          <Typography.Text type="secondary" className="model-plaza-schedule__description">
+            {schedule.description}
+          </Typography.Text>
+        )}
+        <Typography.Text type="secondary">
+          {`时区：${schedule.timezone || '—'}`}
+        </Typography.Text>
+      </div>
+      {lines.length > 0 && (
+        <ul className="model-plaza-schedule__rules">
+          {lines.map((line, index) => (
+            <li key={`${index}-${line}`}>{line}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function ModelPricingSection({
   pricing
 }: {
@@ -438,16 +592,21 @@ function ModelPricingSection({
           </div>
         </>
       )}
+      {pricing?.schedule && (
+        <ModelPricingScheduleSection schedule={pricing.schedule} />
+      )}
     </div>
   );
 }
 
 function ModelRestExample({
   model,
-  onCopy
+  onCopy,
+  onSecretError
 }: {
   model: PortalModel;
-  onCopy: (protocol: string, curl: string, placeholderOnly: boolean) => void;
+  onCopy: (protocol: string, curl: string, mode: CurlCopyMode) => void;
+  onSecretError: (keyName: string) => void;
 }) {
   const protocols = model.protocols ?? [];
   const [selectedProtocol, setSelectedProtocol] = useState(() =>
@@ -458,7 +617,13 @@ function ModelRestExample({
   const [selectedKeyId, setSelectedKeyId] = useState<string | undefined>(
     undefined
   );
-  const [pastedApiKey, setPastedApiKey] = useState('');
+  const [secretLoading, setSecretLoading] = useState(false);
+  const mountedRef = useRef(true);
+  const secretCacheRef = useRef<Map<string, string>>(new Map());
+  const pendingSecretsRef = useRef<Map<string, Promise<string | null>>>(
+    new Map()
+  );
+  const warnedFailuresRef = useRef<Set<string>>(new Set());
   const example = buildCurlExample(selectedProtocol, model.name);
   const protocolOptions = protocols.map((protocol) => ({
     value: protocol,
@@ -469,10 +634,91 @@ function ModelRestExample({
       </Space>
     )
   }));
-  const keyOptions = (apiKeys ?? []).map((key) => ({
-    value: key.id,
-    label: `${key.name} · ${key.key_prefix}…`
-  }));
+  const keyOptions = (apiKeys ?? []).map((key) => {
+    const available = key.secret_available !== false;
+    return {
+      value: key.id,
+      label: `${key.name} · ${key.key_prefix}…${available ? '' : '（需重建）'}`,
+      disabled: !available
+    };
+  });
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const secretCache = secretCacheRef.current;
+    const pendingSecrets = pendingSecretsRef.current;
+    return () => {
+      mountedRef.current = false;
+      secretCache.clear();
+      pendingSecrets.clear();
+    };
+  }, []);
+
+  const warnSecretFailure = (key: KeySummary) => {
+    if (warnedFailuresRef.current.has(key.id)) {
+      return;
+    }
+    warnedFailuresRef.current.add(key.id);
+    onSecretError(key.name);
+  };
+
+  const fetchSecret = (key: KeySummary): Promise<string | null> => {
+    if (key.secret_available === false) {
+      return Promise.resolve(null);
+    }
+    const cached = secretCacheRef.current.get(key.id);
+    if (cached !== undefined) {
+      return Promise.resolve(cached);
+    }
+    const pending = pendingSecretsRef.current.get(key.id);
+    if (pending) {
+      return pending;
+    }
+    if (mountedRef.current) {
+      setSecretLoading(true);
+    }
+    const request = getKeySecret(key.id)
+      .then((response) => {
+        const secret = typeof response?.key === 'string' ? response.key : '';
+        if (!secret) {
+          return null;
+        }
+        secretCacheRef.current.set(key.id, secret);
+        return secret;
+      })
+      .catch(() => null)
+      .finally(() => {
+        pendingSecretsRef.current.delete(key.id);
+        if (mountedRef.current) {
+          setSecretLoading(pendingSecretsRef.current.size > 0);
+        }
+      });
+    pendingSecretsRef.current.set(key.id, request);
+    return request;
+  };
+
+  const handleKeyChange = (value?: string) => {
+    setSelectedKeyId(value);
+    if (!value) {
+      return;
+    }
+    const key = (apiKeys ?? []).find((item) => item.id === value);
+    if (!key) {
+      return;
+    }
+    if (key.secret_available === false) {
+      warnSecretFailure(key);
+      return;
+    }
+    if (secretCacheRef.current.has(key.id)) {
+      return;
+    }
+    void fetchSecret(key).then((secret) => {
+      if (secret === null && mountedRef.current) {
+        warnSecretFailure(key);
+      }
+    });
+  };
 
   const loadApiKeys = async () => {
     if (apiKeys !== null || apiKeysLoading) {
@@ -493,15 +739,33 @@ function ModelRestExample({
     }
   };
 
-  const handleCopyExample = () => {
+  const handleCopyExample = async () => {
     if (!example) {
       return;
     }
-    const hasPastedKey = pastedApiKey.length > 0;
-    const content = hasPastedKey
-      ? example.split(PLACEHOLDER_API_KEY).join(pastedApiKey)
-      : example;
-    onCopy(selectedProtocol, content, !hasPastedKey);
+    const selectedKey = selectedKeyId
+      ? (apiKeys ?? []).find((key) => key.id === selectedKeyId)
+      : undefined;
+    if (!selectedKey) {
+      onCopy(selectedProtocol, example, 'no-key');
+      return;
+    }
+    if (selectedKey.secret_available === false) {
+      warnSecretFailure(selectedKey);
+      onCopy(selectedProtocol, example, 'unavailable');
+      return;
+    }
+    const secret = await fetchSecret(selectedKey);
+    if (!mountedRef.current) {
+      return;
+    }
+    if (secret === null) {
+      warnSecretFailure(selectedKey);
+      onCopy(selectedProtocol, example, 'unavailable');
+      return;
+    }
+    const content = example.split(PLACEHOLDER_API_KEY).join(secret);
+    onCopy(selectedProtocol, content, 'key');
   };
 
   return (
@@ -529,22 +793,13 @@ function ModelRestExample({
               />
             </div>
             <div className="model-plaza-example-control">
-              <label htmlFor="model-plaza-format-select">格式</label>
-              <Select
-                id="model-plaza-format-select"
-                className="model-plaza-example-select model-plaza-example-select--format"
-                value="curl"
-                options={[{ value: 'curl', label: 'cURL' }]}
-              />
-            </div>
-            <div className="model-plaza-example-control">
               <label htmlFor="model-plaza-api-key-select">API Key</label>
               <Select
                 id="model-plaza-api-key-select"
                 className="model-plaza-example-select model-plaza-example-select--key"
                 value={selectedKeyId}
                 options={keyOptions}
-                loading={apiKeysLoading}
+                loading={apiKeysLoading || secretLoading}
                 placeholder="选择 API Key（可选）"
                 notFoundContent={
                   apiKeysLoading
@@ -559,21 +814,7 @@ function ModelRestExample({
                     void loadApiKeys();
                   }
                 }}
-                onChange={(value) => setSelectedKeyId(value)}
-              />
-            </div>
-            <div className="model-plaza-example-control model-plaza-example-control--paste">
-              <label htmlFor="model-plaza-api-key-paste">
-                临时粘贴完整 API Key
-              </label>
-              <Input.Password
-                id="model-plaza-api-key-paste"
-                aria-label="临时粘贴完整 API Key"
-                className="model-plaza-key-paste"
-                placeholder="粘贴完整 API Key（仅当前页面内存，不落盘）"
-                autoComplete="off"
-                value={pastedApiKey}
-                onChange={(event) => setPastedApiKey(event.target.value)}
+                onChange={handleKeyChange}
               />
             </div>
           </div>
@@ -619,10 +860,12 @@ function ModelRestExample({
 function ModelDetailContent({
   model,
   onCopy,
+  onSecretError,
   onCopyModelName
 }: {
   model: PortalModel;
-  onCopy: (protocol: string, curl: string, placeholderOnly: boolean) => void;
+  onCopy: (protocol: string, curl: string, mode: CurlCopyMode) => void;
+  onSecretError: (keyName: string) => void;
   onCopyModelName: (modelName: string) => void;
 }) {
   return (
@@ -677,7 +920,11 @@ function ModelDetailContent({
 
       <ModelPricingSection pricing={model.pricing} />
 
-      <ModelRestExample model={model} onCopy={onCopy} />
+      <ModelRestExample
+        model={model}
+        onCopy={onCopy}
+        onSecretError={onSecretError}
+      />
     </Space>
   );
 }
@@ -686,11 +933,13 @@ function ModelDetailDrawer({
   model,
   onClose,
   onCopy,
+  onSecretError,
   onCopyModelName
 }: {
   model: PortalModel | null;
   onClose: () => void;
-  onCopy: (protocol: string, curl: string, placeholderOnly: boolean) => void;
+  onCopy: (protocol: string, curl: string, mode: CurlCopyMode) => void;
+  onSecretError: (keyName: string) => void;
   onCopyModelName: (modelName: string) => void;
 }) {
   return (
@@ -706,6 +955,7 @@ function ModelDetailDrawer({
           key={model.id}
           model={model}
           onCopy={onCopy}
+          onSecretError={onSecretError}
           onCopyModelName={onCopyModelName}
         />
       )}
@@ -790,16 +1040,22 @@ export function ModelPlazaPage() {
   const handleCopyCurl = async (
     protocol: string,
     curl: string,
-    placeholderOnly: boolean
+    mode: CurlCopyMode
   ) => {
     if (!navigator.clipboard?.writeText) {
       return;
     }
     try {
       await navigator.clipboard.writeText(curl);
-      if (placeholderOnly) {
+      if (mode === 'no-key') {
         notification.warning({
-          message: PLACEHOLDER_KEY_COPY_WARNING,
+          message: NO_KEY_COPY_WARNING,
+          placement: 'bottomRight',
+          duration: 3
+        });
+      } else if (mode === 'unavailable') {
+        notification.warning({
+          message: SECRET_UNAVAILABLE_COPY_WARNING,
           placement: 'bottomRight',
           duration: 3
         });
@@ -813,6 +1069,14 @@ export function ModelPlazaPage() {
     } catch {
       // 复制失败时静默降级，用户可手动选择代码块复制。
     }
+  };
+
+  const handleSecretError = (keyName: string) => {
+    notification.warning({
+      message: `无法获取 Key「${keyName}」的完整值，请重新创建 Key 后再试`,
+      placement: 'bottomRight',
+      duration: 3
+    });
   };
 
   return (
@@ -1076,6 +1340,15 @@ export function ModelPlazaPage() {
                                 价格待配置
                               </span>
                             )}
+                            {pricing?.schedule && (
+                              <Tag
+                                color="blue"
+                                bordered={false}
+                                className="model-plaza-card__schedule-tag"
+                              >
+                                分时计价
+                              </Tag>
+                            )}
                           </div>
                           <Button
                             type="link"
@@ -1100,9 +1373,10 @@ export function ModelPlazaPage() {
       <ModelDetailDrawer
         model={selectedModel}
         onClose={() => setSelectedModel(null)}
-        onCopy={(protocol, curl, placeholderOnly) => {
-          void handleCopyCurl(protocol, curl, placeholderOnly);
+        onCopy={(protocol, curl, mode) => {
+          void handleCopyCurl(protocol, curl, mode);
         }}
+        onSecretError={handleSecretError}
         onCopyModelName={(modelName) => {
           void handleCopyModelName(modelName);
         }}

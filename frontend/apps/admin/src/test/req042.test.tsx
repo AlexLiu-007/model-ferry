@@ -729,8 +729,16 @@ it('路由目标列表展示版本列与版本筛选，新建路由目标默认�
     await screen.findByText('配置模型在各渠道的上游路由；按优先级升序尝试，失败自动 fallback 到下一路由；同一模型可配置多条路由；生效版本存在路由目标即视为已上架，租户可见')
   ).toBeInTheDocument();
   expect(screen.queryByText('变换方式')).not.toBeInTheDocument();
-  expect(await screen.findByText('gpt-4o-v1')).toBeInTheDocument();
-  expect(screen.getByText('gpt-4o-v2')).toBeInTheDocument();
+  await waitFor(() => {
+    expect(screen.getAllByText('openai-main')).toHaveLength(2);
+  });
+  expect(screen.getByText('v1')).toBeInTheDocument();
+  expect(screen.getByText('v2')).toBeInTheDocument();
+  expect(screen.queryByText('gpt-4o-v1')).not.toBeInTheDocument();
+  expect(screen.queryByText('gpt-4o-v2')).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('columnheader', { name: '上游模型' })
+  ).not.toBeInTheDocument();
   expect(screen.getAllByText('生效').length).toBeGreaterThanOrEqual(1);
   expect(screen.getAllByText('停用').length).toBeGreaterThanOrEqual(1);
 
@@ -739,9 +747,10 @@ it('路由目标列表展示版本列与版本筛选，新建路由目标默认�
     expect(listUrls.some((url) => url.includes('version_id=ver-2'))).toBe(true)
   );
   await waitFor(() =>
-    expect(screen.queryByText('gpt-4o-v1')).not.toBeInTheDocument()
+    expect(screen.queryByText('v1')).not.toBeInTheDocument()
   );
-  expect(screen.getByText('gpt-4o-v2')).toBeInTheDocument();
+  expect(screen.getByText('v2')).toBeInTheDocument();
+  expect(screen.getAllByText('openai-main')).toHaveLength(1);
 
   fireEvent.click(screen.getByRole('button', { name: '新建路由目标' }));
   const dialog = within(await screen.findByRole('dialog'));

@@ -440,6 +440,15 @@ backend/src/modules/<feature>/
 - 网关快照（`modules/gateway/{dto,repository,service}.rs`）：`aliases[]` 新增 `entry_protocols`（`Vec<String>`，默认三协议，供网关校验入口协议并推导 passthrough/translation）。
 - 测试：`tests/req041_multi_protocol_entry.rs`（隔离库，设置 `MF_TEST_DATABASE_URL` 时运行）覆盖目录版本连续 1..41、upgrade 1..40→41 既有别名/用量行默认值与数据保留、0041 重跑×2 幂等、CHECK 拒绝矩阵、列类型/默认值/索引/中文 COMMENT、config_revisions 触发器；API 覆盖创建默认/显式子集保序/非法 400、PATCH 收窄/非法与显式 null 400 且不更新、详情/列表/门户 `entry_protocols`、审计 payload 与 `changed_fields`；`tests/req037_gateway_snapshot.rs` 断言 `aliases[].entry_protocols` 默认三协议；各既有迁移版本断言同步为 41。
 
+## 虚拟 Key 明文加密查看与门户分时规则（REQ-057）
+
+- 迁移 `0042_virtual_key_ciphertext.sql`（`0001~0041` 未改动，可幂等重跑）：`virtual_keys` 新增可空 `key_ciphertext text` 与中文 COMMENT（AES-256-GCM 密文，仅新 Key 写入；迁移前既有 Key 为空且不可恢复，需重新创建 Key）。
+- 加密存储：`modules/channels/crypto.rs` 新增 `virtual_key_key_from_config(config)`，由 `SHA-256("model-ferry:virtual-key-secret:v1:" || JWT_SECRET)` 域分离派生 32 字节密钥（不复用 `CHANNEL_SECRET_KEY`）；`AppState.virtual_key_key` 注入 `VirtualKeysService`；`POST /api/portal/v1/keys` 创建时将完整明文 `encrypt_secret` 为 `v1:` 前缀 AES-256-GCM 密文与 `key_hash`/`key_prefix` 同事务写入 `key_ciphertext`，创建响应仍仅返回一次明文，明文/密文不落日志、审计与列表。
+- 查看接口：`GET /api/portal/v1/keys/{id}/secret`（`PortalAuth`）成功返回 `{id, key}` 并带 `Cache-Control: no-store`；按租户查 Key 并复用 `visible_to`（owner/创建者/被分配者），不可见或跨租户/不存在均 `404`；`key_ciphertext` 为空（旧 Key）返回 `409 key_secret_unavailable`；解密失败返回 `500 internal_error`；成功写审计 `virtual_key_secret_revealed`，detail 仅含 `tenant_id`/`key_id`/`name`/`key_prefix`，不含明文/密文。
+- 列表/详情摘要：`KeySummary` 新增 `secret_available: bool`（`k.key_ciphertext IS NOT NULL`），不返回明文/密文；旧 Key 为 `false`。
+- 门户模型分时规则：`PortalModelPricing` 新增 `schedule: {name, description, timezone, rules} | null`；`load_portal_model_pricing` 通过 `model_prices.schedule_id` LEFT JOIN `billing_schedules` 返回规则；未关联或无行返回 `null`；不返回 `id`/`holiday_calendar`/成本等内部字段。
+- 测试：`tests/req057_virtual_key_secret.rs`（隔离库，设置 `MF_TEST_DATABASE_URL` 时运行）覆盖目录版本 1..42、fresh 1..42 ×2 幂等、upgrade 1..41→42、0042 原文重跑×2 幂等、列类型/可空/中文 COMMENT、创建后查看返回原 Key 与 `Cache-Control: no-store`、旧 Key `409 key_secret_unavailable`、未分配 member/跨租户/不存在 `404`、列表/详情无明文/密文且 `secret_available` 正确、审计 detail 无明文/密文；`tests/req056_portal_pricing.rs` 覆盖 deepseek-flash 返回 DeepSeek 分时规则（name/description/timezone/两条 peak ×2 rules）且 gpt-6-2-sol `schedule=null`；各既有迁移版本断言同步为 42。
+
 ## 本地门禁
 
 在仓库根目录执行：

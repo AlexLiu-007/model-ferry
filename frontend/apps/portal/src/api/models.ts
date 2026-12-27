@@ -17,6 +17,13 @@ export interface PortalPricingItem {
   prices: Record<string, number>;
 }
 
+export interface PortalPricingSchedule {
+  name: string;
+  description: string;
+  timezone: string;
+  rules: unknown;
+}
+
 export interface PortalModelPricing {
   currency: string;
   default_level: string;
@@ -25,6 +32,7 @@ export interface PortalModelPricing {
   starting?: boolean;
   levels: PortalPricingLevel[];
   items: PortalPricingItem[];
+  schedule?: PortalPricingSchedule | null;
 }
 
 export interface PortalModel {

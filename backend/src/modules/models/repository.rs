@@ -65,6 +65,15 @@ pub struct PortalModelPricing {
     pub starting: bool,
     pub levels: Vec<PortalPricingLevel>,
     pub items: Vec<PortalPricingItem>,
+    pub schedule: Option<PortalPricingSchedule>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PortalPricingSchedule {
+    pub name: String,
+    pub description: String,
+    pub timezone: String,
+    pub rules: Value,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -87,6 +96,10 @@ struct PortalPricingRow {
     alias_id: Uuid,
     currency: String,
     tier_scheme: Value,
+    schedule_name: Option<String>,
+    schedule_description: Option<String>,
+    schedule_timezone: Option<String>,
+    schedule_rules: Option<Value>,
     item_code: Option<String>,
     item_name: Option<String>,
     item_unit: Option<String>,
@@ -242,11 +255,14 @@ async fn load_portal_model_pricing(
     // 仅取 active 版本的别名级价格表与 active 的非渠道价格明细；不读取成本价。
     let rows = sqlx::query_as::<_, PortalPricingRow>(
         "SELECT a.id AS alias_id, p.currency, p.tier_scheme, \
+                s.name AS schedule_name, s.description AS schedule_description, \
+                s.timezone AS schedule_timezone, s.rules AS schedule_rules, \
                 i.item_code, bi.name AS item_name, bi.unit AS item_unit, \
                 i.per_units, i.prices \
          FROM model_aliases a \
          JOIN model_versions v ON v.alias_id = a.id AND v.status = 'active' \
          JOIN model_prices p ON p.version_id = v.id \
+         LEFT JOIN billing_schedules s ON s.id = p.schedule_id \
          LEFT JOIN model_price_items i \
            ON i.price_id = p.id AND i.channel_id IS NULL AND i.status = 'active' \
          LEFT JOIN billing_items bi ON bi.code = i.item_code \
@@ -264,6 +280,7 @@ async fn load_portal_model_pricing(
             .or_insert_with(|| PricingBuilder {
                 currency: row.currency.clone(),
                 tier_scheme: row.tier_scheme.clone(),
+                schedule: schedule_from_row(&row),
                 items: HashMap::new(),
             });
         let Some(item_code) = row.item_code else {
@@ -301,7 +318,21 @@ async fn load_portal_model_pricing(
 struct PricingBuilder {
     currency: String,
     tier_scheme: Value,
+    schedule: Option<PortalPricingSchedule>,
     items: HashMap<String, PortalPricingItem>,
+}
+
+fn schedule_from_row(row: &PortalPricingRow) -> Option<PortalPricingSchedule> {
+    let name = row.schedule_name.as_ref()?;
+    Some(PortalPricingSchedule {
+        name: name.clone(),
+        description: row.schedule_description.clone().unwrap_or_default(),
+        timezone: row.schedule_timezone.clone().unwrap_or_default(),
+        rules: row
+            .schedule_rules
+            .clone()
+            .unwrap_or_else(|| Value::Array(Vec::new())),
+    })
 }
 
 impl PricingBuilder {
@@ -333,6 +364,7 @@ impl PricingBuilder {
             starting,
             levels,
             items,
+            schedule: self.schedule,
         })
     }
 }

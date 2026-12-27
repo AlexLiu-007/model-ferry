@@ -219,6 +219,25 @@ it('模型广场展示已上架模型及能力信息，成员菜单含模型广�
   expect(screen.getByText('推理强度：medium · max')).toBeInTheDocument();
   expect(screen.getByText('32.8k')).toBeInTheDocument();
   expect(screen.getByText('价格待配置')).toBeInTheDocument();
+  const avatarColors = [
+    '#2563eb',
+    '#1d4ed8',
+    '#0ea5e9',
+    '#3b82f6',
+    '#0284c7',
+    'rgb(37, 99, 235)',
+    'rgb(29, 78, 216)',
+    'rgb(14, 165, 233)',
+    'rgb(59, 130, 246)',
+    'rgb(2, 132, 199)'
+  ];
+  const avatars = Array.from(
+    document.querySelectorAll<HTMLElement>('.model-plaza-avatar')
+  );
+  expect(avatars).toHaveLength(2);
+  for (const avatar of avatars) {
+    expect(avatarColors).toContain(avatar.style.backgroundColor);
+  }
   expect(screen.queryByText('最大输出')).not.toBeInTheDocument();
   expect(screen.queryByText('支持协议')).not.toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(2);
