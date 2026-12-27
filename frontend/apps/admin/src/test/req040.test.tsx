@@ -135,8 +135,6 @@ const target: RouteTargetSummary = {
   upstream_model: 'deepseek-chat',
   priority: 100,
   weight: 1,
-  transform: 'passthrough',
-  capabilities: [],
   protocols: ['openai_chat', 'ark_images'],
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
@@ -225,10 +223,8 @@ it('路由目标支持上游协议多选（默认 openai_chat）并在列表展�
               channel_base_url: 'https://api.deepseek.com',
               upstream_model: 'deepseek-chat',
               protocols: ['openai_chat', 'ark_images'],
-              transform: 'passthrough',
               priority: 100,
               weight: 1,
-              capabilities: [],
               created_at: '2026-12-25T01:00:00Z',
               updated_at: '2026-12-25T01:00:00Z'
             }
@@ -263,6 +259,11 @@ it('路由目标支持上游协议多选（默认 openai_chat）并在列表展�
   fireEvent.click(screen.getByRole('button', { name: '新建路由目标' }));
   const dialog = within(await screen.findByRole('dialog'));
   expect(dialog.getByTitle('OpenAI Chat')).toBeInTheDocument();
+  expect(dialog.queryByText('变换方式')).not.toBeInTheDocument();
+  expect(dialog.queryByText('能力覆盖（可选）')).not.toBeInTheDocument();
+  expect(
+    dialog.getByText('渠道（主渠道 + fallback 渠道）')
+  ).toBeInTheDocument();
   await chooseOption('模型别名', 'gpt-4o（OpenAI）');
   await chooseOption('上游协议', 'Anthropic Messages');
   await chooseOption('路由渠道', 'channel-a（api.deepseek.com）');
@@ -281,6 +282,8 @@ it('路由目标支持上游协议多选（默认 openai_chat）并在列表展�
     upstream_model: 'deepseek-chat',
     protocols: ['openai_chat', 'anthropic_messages']
   });
+  expect(createBodies[0]).not.toHaveProperty('transform');
+  expect(createBodies[0]).not.toHaveProperty('capabilities');
 }, 60000);
 
 it('渠道表单支持各协议 Base URL 动态行、提交与编辑回显', async () => {

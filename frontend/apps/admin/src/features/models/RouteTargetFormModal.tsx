@@ -4,9 +4,8 @@ import { useEffect } from 'react';
 import type { ChannelSummary } from '../../api/channels';
 import { listModelVersions } from '../../api/modelVersions';
 import type { ModelAliasSummary } from '../../api/models';
-import type { RouteTargetTransform } from '../../api/route-targets';
 import { DEFAULT_PROTOCOL, PROTOCOL_OPTIONS } from '../../utils/protocols';
-import { MODEL_NAME_PATTERN, TRANSFORM_OPTIONS } from './constants';
+import { MODEL_NAME_PATTERN } from './constants';
 
 export interface RouteTargetFormRecord {
   id: string;
@@ -19,20 +18,17 @@ export interface RouteTargetFormRecord {
   upstream_model: string;
   priority: number;
   weight: number;
-  transform: RouteTargetTransform;
-  capabilities: string[];
   protocols: string[];
 }
 
 export interface RouteTargetFormValues {
   alias_id: string;
   version_id?: string;
-  channel_id: string;
+  channel_id?: string;
+  channel_ids?: string[];
   upstream_model: string;
   priority: number;
   weight: number;
-  transform: RouteTargetTransform;
-  capabilities?: string[];
   protocols: string[];
 }
 
@@ -101,11 +97,10 @@ export function RouteTargetFormModal({
       alias_id: record?.alias_id ?? defaultAliasId ?? undefined,
       version_id: record?.version_id ?? undefined,
       channel_id: record?.channel_id ?? undefined,
+      channel_ids: record ? [record.channel_id] : [],
       upstream_model: record?.upstream_model ?? '',
       priority: record?.priority ?? 100,
       weight: record?.weight ?? 1,
-      transform: record?.transform ?? 'passthrough',
-      capabilities: record?.capabilities ?? [],
       protocols: record?.protocols ?? [DEFAULT_PROTOCOL]
     });
   }, [defaultAliasId, form, open, record]);
@@ -192,11 +187,10 @@ export function RouteTargetFormModal({
           alias_id: record?.alias_id ?? defaultAliasId ?? undefined,
           version_id: record?.version_id ?? undefined,
           channel_id: record?.channel_id ?? undefined,
+          channel_ids: record ? [record.channel_id] : [],
           upstream_model: record?.upstream_model ?? '',
           priority: record?.priority ?? 100,
           weight: record?.weight ?? 1,
-          transform: record?.transform ?? 'passthrough',
-          capabilities: record?.capabilities ?? [],
           protocols: record?.protocols ?? [DEFAULT_PROTOCOL]
         }}
         onFinish={(values) => {
@@ -263,19 +257,58 @@ export function RouteTargetFormModal({
             </Form.Item>
           </>
         )}
-        <Form.Item
-          label="渠道"
-          name="channel_id"
-          rules={[{ required: true, message: '请选择渠道' }]}
-        >
-          <Select
-            showSearch
-            optionFilterProp="label"
-            options={channelOptions}
-            aria-label="路由渠道"
-            placeholder="选择渠道"
-          />
-        </Form.Item>
+        {isEdit ? (
+          <Form.Item
+            label="渠道"
+            name="channel_id"
+            rules={[{ required: true, message: '请选择渠道' }]}
+          >
+            <Select
+              showSearch
+              optionFilterProp="label"
+              options={channelOptions}
+              aria-label="路由渠道"
+              placeholder="选择渠道"
+            />
+          </Form.Item>
+        ) : (
+          <Form.Item
+            label="渠道（主渠道 + fallback 渠道）"
+            name="channel_ids"
+            extra="可多选，按选择顺序：第 1 个为主渠道，后续依次作为 fallback 渠道（优先级依次 +1）；同一模型可多次创建路由目标"
+            rules={[
+              {
+                validator: (_, value: string[] | undefined) => {
+                  const items = value ?? [];
+                  if (items.length === 0) {
+                    return Promise.reject(new Error('请至少选择一个渠道'));
+                  }
+                  const priority = form.getFieldValue('priority') as
+                    | number
+                    | undefined;
+                  if (
+                    typeof priority === 'number' &&
+                    priority + items.length - 1 > 1000
+                  ) {
+                    return Promise.reject(
+                      new Error('按渠道顺序递增后优先级不能超过 1000')
+                    );
+                  }
+                  return Promise.resolve();
+                }
+              }
+            ]}
+          >
+            <Select
+              mode="multiple"
+              showSearch
+              optionFilterProp="label"
+              options={channelOptions}
+              aria-label="路由渠道"
+              placeholder="按顺序选择渠道（第 1 个为主渠道）"
+            />
+          </Form.Item>
+        )}
         <Form.Item
           label="上游协议"
           name="protocols"
@@ -320,7 +353,7 @@ export function RouteTargetFormModal({
         <Form.Item
           label="优先级"
           name="priority"
-          extra="升序 = 高优先，数值越小越先尝试"
+          extra="升序 = 高优先，数值越小越先尝试；主渠道使用该值，fallback 渠道按选择顺序依次 +1"
           rules={[
             { required: true, message: '请输入优先级' },
             {
@@ -328,6 +361,25 @@ export function RouteTargetFormModal({
               min: 0,
               max: 1000,
               message: '优先级需在 0 到 1000 之间'
+            },
+            {
+              validator: (_, value: number | undefined) => {
+                if (isEdit || typeof value !== 'number') {
+                  return Promise.resolve();
+                }
+                const channelIds =
+                  (form.getFieldValue('channel_ids') as string[] | undefined) ??
+                  [];
+                if (
+                  channelIds.length > 0 &&
+                  value + channelIds.length - 1 > 1000
+                ) {
+                  return Promise.reject(
+                    new Error('按渠道顺序递增后优先级不能超过 1000')
+                  );
+                }
+                return Promise.resolve();
+              }
             }
           ]}
         >
@@ -356,47 +408,6 @@ export function RouteTargetFormModal({
             style={{ width: '100%' }}
             aria-label="路由权重"
             placeholder="0-1000"
-          />
-        </Form.Item>
-        <Form.Item
-          label="变换方式"
-          name="transform"
-          rules={[{ required: true }]}
-        >
-          <Select options={TRANSFORM_OPTIONS} aria-label="变换方式" />
-        </Form.Item>
-        <Form.Item
-          label="能力覆盖（可选）"
-          name="capabilities"
-          extra="输入后回车添加，最多 20 项，每项 1-64 个字符"
-          rules={[
-            {
-              validator: (_, value: string[] | undefined) => {
-                const items = value ?? [];
-                if (items.length > 20) {
-                  return Promise.reject(
-                    new Error('能力覆盖最多 20 项')
-                  );
-                }
-                const invalid = items.find(
-                  (item) => item.trim().length === 0 || item.trim().length > 64
-                );
-                if (invalid !== undefined) {
-                  return Promise.reject(
-                    new Error('每项能力需为 1-64 个字符')
-                  );
-                }
-                return Promise.resolve();
-              }
-            }
-          ]}
-        >
-          <Select
-            mode="tags"
-            tokenSeparators={[',']}
-            options={[]}
-            aria-label="能力覆盖"
-            placeholder="如 vision、tools"
           />
         </Form.Item>
       </Form>

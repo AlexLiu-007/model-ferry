@@ -101,7 +101,7 @@ export function RouteTargetsPage() {
   });
 
   const saveMutation = useMutation({
-    mutationFn: ({
+    mutationFn: async ({
       record,
       values
     }: {
@@ -109,20 +109,28 @@ export function RouteTargetsPage() {
       values: RouteTargetFormValues;
     }) => {
       const input = {
-        channel_id: values.channel_id,
         upstream_model: values.upstream_model.trim(),
         priority: values.priority,
         weight: values.weight,
-        transform: values.transform,
-        capabilities: (values.capabilities ?? []).map((item) => item.trim()),
         protocols: values.protocols
       };
-      return record
-        ? updateRouteTarget(record.alias_id, record.id, input)
-        : createRouteTarget(values.alias_id, {
-            ...input,
-            version_id: values.version_id
-          });
+      if (record) {
+        const channelId = values.channel_id ?? values.channel_ids?.[0];
+        return updateRouteTarget(record.alias_id, record.id, {
+          ...input,
+          channel_id: channelId
+        });
+      }
+      const channelIds = values.channel_ids ?? [];
+      for (let index = 0; index < channelIds.length; index += 1) {
+        await createRouteTarget(values.alias_id, {
+          ...input,
+          version_id: values.version_id,
+          channel_id: channelIds[index],
+          priority: values.priority + index
+        });
+      }
+      return undefined;
     }
   });
 
@@ -150,6 +158,7 @@ export function RouteTargetsPage() {
       setEditing(null);
       await invalidate();
     } catch (error) {
+      await invalidate();
       showApiError(
         notification,
         error,
@@ -216,13 +225,6 @@ export function RouteTargetsPage() {
           </Space>
         )
     },
-    {
-      title: '变换方式',
-      dataIndex: 'transform',
-      key: 'transform',
-      render: (value: string) =>
-        value === 'canonical' ? 'canonical（归一）' : 'passthrough（透传）'
-    },
     { title: '优先级', dataIndex: 'priority', key: 'priority' },
     { title: '权重', dataIndex: 'weight', key: 'weight' },
     {
@@ -275,7 +277,7 @@ export function RouteTargetsPage() {
   return (
     <PageContainer
       title="路由目标"
-      subtitle="配置模型在各渠道的上游路由；生效版本存在路由目标即视为已上架，租户可见"
+      subtitle="配置模型在各渠道的上游路由；按优先级升序尝试，失败自动 fallback 到下一路由；同一模型可配置多条路由；生效版本存在路由目标即视为已上架，租户可见"
     >
       <div className="admin-users-toolbar">
         <Select
