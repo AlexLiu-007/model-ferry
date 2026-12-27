@@ -21,6 +21,7 @@ import { listModelAliases } from '../../api/models';
 import {
   createRouteTarget,
   deleteRouteTarget,
+  listRouteTargets,
   listRouteTargetsGlobal,
   updateRouteTarget,
   type RouteTargetListItem
@@ -28,10 +29,10 @@ import {
 import { describeApiError, showApiError } from '../../app/feedback';
 import { protocolLabel } from '../../utils/protocols';
 import {
-  RouteTargetFormModal,
+  RouteTargetFormDrawer,
   type RouteTargetFormRecord,
   type RouteTargetFormValues
-} from '../models/RouteTargetFormModal';
+} from '../models/RouteTargetFormDrawer';
 import { PAGE_SIZE_OPTIONS } from '../models/constants';
 
 export function RouteTargetsPage() {
@@ -47,6 +48,7 @@ export function RouteTargetsPage() {
   const [keyword, setKeyword] = useState('');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<RouteTargetFormRecord | null>(null);
+  const [editSession, setEditSession] = useState(0);
 
   useEffect(() => {
     setAliasId(queryAliasId);
@@ -97,34 +99,79 @@ export function RouteTargetsPage() {
       })
   });
 
+  const editTargetsQuery = useQuery({
+    queryKey: [
+      'route-targets',
+      'edit',
+      editing?.alias_id ?? '',
+      editing?.version_id ?? '',
+      editSession
+    ],
+    queryFn: () =>
+      listRouteTargets(
+        editing?.alias_id as string,
+        editing?.version_id
+      ),
+    enabled: formOpen && editing !== null
+  });
+
   const saveMutation = useMutation({
     mutationFn: async ({
       record,
-      values
+      values,
+      initialTargets
     }: {
       record: RouteTargetFormRecord | null;
       values: RouteTargetFormValues;
+      initialTargets: { id: string }[];
     }) => {
-      const input = {
-        upstream_model: values.upstream_model.trim(),
-        priority: values.priority,
-        weight: values.weight,
-        protocols: values.protocols
-      };
       if (record) {
-        const channelId = values.channel_id ?? values.channel_ids?.[0];
-        return updateRouteTarget(record.alias_id, record.id, {
-          ...input,
-          channel_id: channelId
-        });
+        const aliasId = record.alias_id;
+        const keptIds = new Set(
+          values.channels
+            .map((row) => row.existing_id)
+            .filter((id): id is string => Boolean(id))
+        );
+        for (const row of values.channels) {
+          if (!row.existing_id) {
+            continue;
+          }
+          await updateRouteTarget(aliasId, row.existing_id, {
+            channel_id: row.channel_id,
+            upstream_model: row.upstream_model.trim(),
+            priority: row.priority,
+            weight: row.weight,
+            protocols: row.protocols
+          });
+        }
+        for (const row of values.channels) {
+          if (row.existing_id) {
+            continue;
+          }
+          await createRouteTarget(aliasId, {
+            version_id: record.version_id,
+            channel_id: row.channel_id as string,
+            upstream_model: row.upstream_model.trim(),
+            priority: row.priority,
+            weight: row.weight,
+            protocols: row.protocols
+          });
+        }
+        for (const target of initialTargets) {
+          if (!keptIds.has(target.id)) {
+            await deleteRouteTarget(aliasId, target.id);
+          }
+        }
+        return undefined;
       }
-      const channelIds = values.channel_ids ?? [];
-      for (let index = 0; index < channelIds.length; index += 1) {
+      for (const row of values.channels) {
         await createRouteTarget(values.alias_id, {
-          ...input,
           version_id: values.version_id,
-          channel_id: channelIds[index],
-          priority: values.priority + index
+          channel_id: row.channel_id as string,
+          upstream_model: row.upstream_model.trim(),
+          priority: row.priority,
+          weight: row.weight,
+          protocols: row.protocols
         });
       }
       return undefined;
@@ -146,8 +193,13 @@ export function RouteTargetsPage() {
   };
 
   const handleSubmit = async (values: RouteTargetFormValues) => {
+    const initialTargets = editing ? (editTargetsQuery.data?.items ?? []) : [];
     try {
-      await saveMutation.mutateAsync({ record: editing, values });
+      await saveMutation.mutateAsync({
+        record: editing,
+        values,
+        initialTargets
+      });
       notification.success({
         message: editing ? '路由目标已更新' : '路由目标已创建'
       });
@@ -231,6 +283,7 @@ export function RouteTargetsPage() {
             size="small"
             onClick={() => {
               setEditing(record);
+              setEditSession((session) => session + 1);
               setFormOpen(true);
             }}
           >
@@ -367,12 +420,22 @@ export function RouteTargetsPage() {
           }
         }}
       />
-      <RouteTargetFormModal
+      <RouteTargetFormDrawer
         open={formOpen}
         record={editing}
         aliases={aliasesQuery.data?.items ?? []}
         defaultAliasId={aliasId}
         channels={channelsQuery.data?.items ?? []}
+        editTargets={editing ? editTargetsQuery.data?.items : undefined}
+        editLoading={editTargetsQuery.isLoading || editTargetsQuery.isFetching}
+        editError={
+          editTargetsQuery.isError
+            ? describeApiError(
+                editTargetsQuery.error,
+                '加载路由目标失败'
+              ).message
+            : null
+        }
         submitting={saveMutation.isPending}
         onCancel={() => {
           setFormOpen(false);

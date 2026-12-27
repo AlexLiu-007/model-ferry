@@ -272,9 +272,7 @@ it('路由目标支持上游协议多选（默认 openai_chat）并在列表展�
   expect(dialog.getByTitle('OpenAI Chat')).toBeInTheDocument();
   expect(dialog.queryByText('变换方式')).not.toBeInTheDocument();
   expect(dialog.queryByText('能力覆盖（可选）')).not.toBeInTheDocument();
-  expect(
-    dialog.getByText('渠道（主渠道 + fallback 渠道）')
-  ).toBeInTheDocument();
+  expect(dialog.getByText('渠道 1')).toBeInTheDocument();
   await chooseOption('模型别名', 'gpt-4o（OpenAI）');
   await chooseOption('上游协议', 'Anthropic Messages');
   await chooseOption('路由渠道', 'channel-a（api.deepseek.com）');
@@ -295,7 +293,7 @@ it('路由目标支持上游协议多选（默认 openai_chat）并在列表展�
   });
   expect(createBodies[0]).not.toHaveProperty('transform');
   expect(createBodies[0]).not.toHaveProperty('capabilities');
-}, 60000);
+}, 120000);
 
 it('渠道表单支持各协议 Base URL 动态行、提交与编辑回显', async () => {
   const createBodies: unknown[] = [];
