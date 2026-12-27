@@ -798,11 +798,12 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
         return jsonResponse(targets.find((target) => target.id === targetId));
       }
       if (
-        url === '/api/admin/v1/models/alias-1/targets/target-1' &&
+        url.startsWith('/api/admin/v1/models/alias-1/targets/') &&
         method === 'DELETE'
       ) {
         deleteUrls.push(url);
-        targets = targets.filter((target) => target.id !== 'target-1');
+        const targetId = url.split('/').pop() as string;
+        targets = targets.filter((target) => target.id !== targetId);
         return new Response(null, { status: 204 });
       }
       throw new Error(`unexpected fetch ${method} ${url}`);
@@ -864,6 +865,7 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
   fireEvent.change(createDialog.getByLabelText('上游模型名'), {
     target: { value: 'gpt-4o-mini' }
   });
+  const listCallsBeforeCreate = listUrls.length;
   fireEvent.click(createDialog.getByRole('button', { name: /^创\s*建$/ }));
   await waitFor(() => expect(postBodies).toHaveLength(1));
   expect(postBodies[0]).toMatchObject({
@@ -881,9 +883,10 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   );
-  await waitFor(() => {
-    expect(screen.getAllByText('openai-main')).toHaveLength(2);
-  });
+  await waitFor(() =>
+    expect(listUrls.length).toBeGreaterThan(listCallsBeforeCreate)
+  );
+  expect(screen.getAllByText('openai-main')).toHaveLength(1);
   const getTargetRows = (): HTMLElement[] =>
     screen.getAllByText('openai-main').map((element) => {
       const row = element.closest('tr');
@@ -949,15 +952,17 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
 
   const editedRow = getTargetRows()[0];
   fireEvent.click(within(editedRow).getByRole('button', { name: '删除' }));
-  await confirmPopover('确认删除该路由目标？');
+  await confirmPopover('将删除该模型版本下 2 条路由目标，是否继续？');
   await waitFor(() =>
     expect(deleteUrls).toEqual([
-      '/api/admin/v1/models/alias-1/targets/target-1'
+      '/api/admin/v1/models/alias-1/targets/target-1',
+      '/api/admin/v1/models/alias-1/targets/target-2'
     ])
   );
-  await waitFor(() => {
-    expect(screen.getAllByText('openai-main')).toHaveLength(1);
-  });
+  await waitFor(() =>
+    expect(screen.getByText('暂无路由目标')).toBeInTheDocument()
+  );
+  expect(screen.queryByText('openai-main')).not.toBeInTheDocument();
   expect(modelsListFetches).toBeGreaterThan(1);
 }, 120000);
 

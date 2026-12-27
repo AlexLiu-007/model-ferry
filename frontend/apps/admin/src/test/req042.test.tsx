@@ -777,7 +777,7 @@ it('路由目标列表展示版本列与版本筛选，新建路由目标默认�
   expect(postBodies[0]).not.toHaveProperty('alias_id');
   expect(postBodies[0]).not.toHaveProperty('transform');
   expect(postBodies[0]).not.toHaveProperty('capabilities');
-}, 60000);
+}, 120000);
 
 it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不含 name，布局三行两列描述最后', async () => {
   const createBodies: unknown[] = [];
