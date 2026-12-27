@@ -8,6 +8,7 @@ import {
 } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
+import type { KeySummary } from '../api/keys';
 import type { PortalModel } from '../api/models';
 import { AppProviders, createAppQueryClient } from '../app/providers';
 import { AppRoutes } from '../app/router';
@@ -40,6 +41,41 @@ const member = {
   tenant_id: 'tenant-1'
 };
 
+const defaultPricing = {
+  currency: 'USD',
+  default_level: 'short-context',
+  input_per_million_micro: 2_000_000,
+  output_per_million_micro: 10_000_000,
+  starting: true,
+  levels: [
+    { key: 'long-context', when: { context: '>272000' } },
+    { key: 'short-context', when: {} }
+  ],
+  items: [
+    {
+      item_code: 'text_input',
+      name: '文本输入',
+      unit: 'token',
+      per_units: 1_000_000,
+      prices: { 'long-context': 4_000_000, 'short-context': 2_000_000 }
+    },
+    {
+      item_code: 'text_output',
+      name: '文本输出',
+      unit: 'token',
+      per_units: 1_000_000,
+      prices: { 'long-context': 20_000_000, 'short-context': 10_000_000 }
+    },
+    {
+      item_code: 'cache_read',
+      name: '缓存读取',
+      unit: 'token',
+      per_units: 1_000_000,
+      prices: { 'long-context': 500_000, 'short-context': 250_000 }
+    }
+  ]
+};
+
 const makeModel = (overrides: Partial<PortalModel> = {}): PortalModel => ({
   id: 'alias-1',
   name: 'gpt-4o',
@@ -56,6 +92,7 @@ const makeModel = (overrides: Partial<PortalModel> = {}): PortalModel => ({
   max_output_tokens: 8192,
   thinking_enabled: true,
   reasoning_efforts: ['high', 'low', 'max'],
+  pricing: defaultPricing,
   ...overrides
 });
 
@@ -74,11 +111,43 @@ const anthropicModel = makeModel({
   max_context_tokens: 200000,
   max_output_tokens: 4096,
   thinking_enabled: false,
-  reasoning_efforts: ['medium']
+  reasoning_efforts: ['medium'],
+  pricing: null
 });
 
-const setupModelsBackend = (models: PortalModel[]): string[] => {
+const makeKey = (overrides: Partial<KeySummary> = {}): KeySummary => ({
+  id: 'key-1',
+  name: '生产 Key',
+  key_prefix: 'sk-mf-abc123',
+  status: 'active',
+  approval_status: 'approved',
+  reviewed_by: null,
+  reviewed_at: null,
+  created_by: 'u-member',
+  created_by_name: 'Member',
+  created_by_role: 'member',
+  assigned_user_id: null,
+  assigned_user_name: null,
+  allowed_models: [],
+  rpm_limit: null,
+  tpm_limit: null,
+  last_used_at: null,
+  created_at: '2026-12-26T00:00:00Z',
+  updated_at: '2026-12-26T00:00:00Z',
+  ...overrides
+});
+
+interface ModelsBackendOptions {
+  keys?: KeySummary[];
+  keysStatus?: number;
+}
+
+const setupModelsBackend = (
+  models: PortalModel[],
+  options: ModelsBackendOptions = {}
+): { modelRequests: string[]; keyRequests: string[] } => {
   const modelRequests: string[] = [];
+  const keyRequests: string[] = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -101,6 +170,28 @@ const setupModelsBackend = (models: PortalModel[]): string[] => {
           updated_at: '2026-12-26T06:00:00Z'
         });
       }
+      if (url.startsWith('/api/portal/v1/keys?')) {
+        keyRequests.push(url);
+        if (options.keysStatus && options.keysStatus >= 400) {
+          return jsonResponse(
+            {
+              error: {
+                code: 'internal_error',
+                message: 'Key 列表暂不可用',
+                request_id: 'req-049-keys'
+              }
+            },
+            options.keysStatus
+          );
+        }
+        const items = options.keys ?? [];
+        return jsonResponse({
+          items,
+          total: items.length,
+          page: 1,
+          page_size: 100
+        });
+      }
       if (
         url === '/api/portal/v1/models' ||
         url.startsWith('/api/portal/v1/models?')
@@ -116,7 +207,7 @@ const setupModelsBackend = (models: PortalModel[]): string[] => {
       throw new Error(`unexpected fetch ${url}`);
     })
   );
-  return modelRequests;
+  return { modelRequests, keyRequests };
 };
 
 const closeDrawer = async () => {
@@ -138,9 +229,12 @@ const getCard = (modelName: string): HTMLElement => {
   return card;
 };
 
-it('卡片展示供应商与支持协议，点击卡片供应商与筛选栏联动且不打开抽屉，再次点击或清除恢复全部', async () => {
+it('卡片展示供应商与默认档位价格，点击卡片供应商与筛选栏联动且不打开抽屉，再次点击或清除恢复全部', async () => {
   const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  const modelRequests = setupModelsBackend([openaiModel, anthropicModel]);
+  const { modelRequests, keyRequests } = setupModelsBackend([
+    openaiModel,
+    anthropicModel
+  ]);
   window.localStorage.setItem('mf_portal_token', 'member-token');
 
   renderPortal('/models');
@@ -160,17 +254,16 @@ it('卡片展示供应商与支持协议，点击卡片供应商与筛选栏联�
   ).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getAllByText('输入')).toHaveLength(2);
   expect(screen.getAllByText('输出')).toHaveLength(2);
-  expect(screen.getAllByText('上下文')).toHaveLength(3);
-  expect(screen.getAllByText('支持协议')).toHaveLength(2);
-  expect(screen.getAllByText('OpenAI Chat').length).toBeGreaterThanOrEqual(1);
-  expect(screen.getAllByText('OpenAI Responses').length).toBeGreaterThanOrEqual(
-    1
-  );
-  expect(
-    screen.getAllByText('Anthropic Messages').length
-  ).toBeGreaterThanOrEqual(1);
-  expect(screen.getByText('Gemini generateContent')).toBeInTheDocument();
+  expect(screen.getAllByText('上下文')).toHaveLength(1);
+  expect(screen.getByText('128k')).toBeInTheDocument();
+  expect(screen.getByText('200k')).toBeInTheDocument();
+  expect(screen.getByText('输入：$2 / M Tokens')).toBeInTheDocument();
+  expect(screen.getByText('输出：$10 / M Tokens')).toBeInTheDocument();
+  expect(screen.getByText('价格待配置')).toBeInTheDocument();
+  expect(screen.queryByText(/\/ M Tokens 起/)).not.toBeInTheDocument();
+  expect(screen.queryByText('支持协议')).not.toBeInTheDocument();
   expect(modelRequests).toEqual(['/api/portal/v1/models']);
+  expect(keyRequests).toEqual([]);
 
   modelRequests.length = 0;
   fireEvent.click(
@@ -243,46 +336,66 @@ it('点击卡片打开详情抽屉展示模型详情与三种官方协议 curl �
   expect(details.getByText('128k')).toBeInTheDocument();
   expect(details.getByText('8.2k')).toBeInTheDocument();
 
-  expect(details.getByText('支持的协议')).toBeInTheDocument();
-  expect(details.getByText('openai_chat')).toBeInTheDocument();
-  expect(details.getByText('openai_responses')).toBeInTheDocument();
-  expect(details.getByText('anthropic_messages')).toBeInTheDocument();
-  expect(details.getByText('OpenAI Chat')).toBeInTheDocument();
+  expect(details.getByText('价格明细')).toBeInTheDocument();
+  expect(details.getByText('币种：USD')).toBeInTheDocument();
+  expect(
+    details.getByRole('columnheader', { name: /long-context/ })
+  ).toBeInTheDocument();
+  expect(
+    details.getByRole('columnheader', { name: /short-context/ })
+  ).toBeInTheDocument();
+  expect(details.getByText('默认')).toBeInTheDocument();
+  const textInputRow = details
+    .getByText('text_input')
+    .closest('tr') as HTMLElement;
+  expect(within(textInputRow).getByText('文本输入')).toBeInTheDocument();
+  expect(within(textInputRow).getByText('/ 1M tokens')).toBeInTheDocument();
+  expect(within(textInputRow).getByText('$4')).toBeInTheDocument();
+  expect(within(textInputRow).getByText('$2')).toBeInTheDocument();
+  const cacheRow = details
+    .getByText('cache_read')
+    .closest('tr') as HTMLElement;
+  expect(within(cacheRow).getByText('缓存读取')).toBeInTheDocument();
+  expect(within(cacheRow).getByText('$0.5')).toBeInTheDocument();
+  expect(within(cacheRow).getByText('$0.25')).toBeInTheDocument();
+
+  expect(details.getByText('Rest API 调用示例')).toBeInTheDocument();
+  expect(details.getByText('API 地址已自动填入')).toBeInTheDocument();
+  expect(details.getByText('模型ID已自动填入')).toBeInTheDocument();
+  expect(details.queryByText('sk-mf-...')).not.toBeInTheDocument();
   expect(details.getByText('OpenAI Responses')).toBeInTheDocument();
-  expect(details.getByText('Anthropic Messages')).toBeInTheDocument();
+  expect(details.getByText('cURL')).toBeInTheDocument();
 
-  const codeBlocks = Array.from(dialog.querySelectorAll('code')).map(
-    (node) => node.textContent ?? ''
-  );
-  expect(codeBlocks).toHaveLength(3);
-
-  const chatCurl =
-    codeBlocks.find((block) => block.includes('/v1/chat/completions')) ?? '';
-  expect(chatCurl).toContain(
-    'curl -X POST https://api.example.com/v1/chat/completions'
-  );
-  expect(chatCurl).toContain('-H "Authorization: Bearer sk-mf-..."');
-  expect(chatCurl).toContain('"model":"gpt-4o"');
-
-  const responsesCurl =
-    codeBlocks.find((block) => block.includes('/v1/responses')) ?? '';
-  expect(responsesCurl).toContain(
+  const protocolSelect = details.getByRole('combobox', { name: '协议' });
+  const codeText = () =>
+    dialog.querySelector('.model-plaza-curl code')?.textContent ?? '';
+  expect(codeText()).toContain(
     'curl -X POST https://api.example.com/v1/responses'
   );
-  expect(responsesCurl).toContain('-H "Authorization: Bearer sk-mf-..."');
-  expect(responsesCurl).toContain('"model":"gpt-4o"');
+  expect(codeText()).toContain('-H "Authorization: Bearer $API_KEY"');
+  expect(codeText()).toContain('"model":"gpt-4o"');
 
-  const anthropicCurl =
-    codeBlocks.find((block) => block.includes('/v1/messages')) ?? '';
-  expect(anthropicCurl).toContain(
-    'curl -X POST https://api.example.com/v1/messages'
-  );
-  expect(anthropicCurl).toContain('-H "x-api-key: sk-mf-..."');
-  expect(anthropicCurl).toContain('-H "anthropic-version: 2023-06-01"');
-  expect(anthropicCurl).toContain('"model":"gpt-4o"');
+  fireEvent.mouseDown(protocolSelect);
+  fireEvent.click(await screen.findByText('OpenAI Chat'));
+  await waitFor(() => {
+    expect(codeText()).toContain(
+      'curl -X POST https://api.example.com/v1/chat/completions'
+    );
+  });
+  expect(codeText()).toContain('"messages":[{"role":"user","content":"Hello"}]');
+
+  fireEvent.mouseDown(protocolSelect);
+  fireEvent.click(await screen.findByText('Anthropic Messages'));
+  await waitFor(() => {
+    expect(codeText()).toContain(
+      'curl -X POST https://api.example.com/v1/messages'
+    );
+  });
+  expect(codeText()).toContain('-H "x-api-key: $API_KEY"');
+  expect(codeText()).toContain('-H "anthropic-version: 2023-06-01"');
 
   const copyButtons = details.getAllByRole('button', { name: '复制 curl' });
-  expect(copyButtons).toHaveLength(3);
+  expect(copyButtons).toHaveLength(1);
   const writeText = vi
     .fn<(text: string) => Promise<void>>()
     .mockResolvedValue();
@@ -296,9 +409,13 @@ it('点击卡片打开详情抽屉展示模型详情与三种官方协议 curl �
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledTimes(1);
     });
-    expect(writeText.mock.calls[0][0]).toContain('/v1/chat/completions');
+    expect(writeText.mock.calls[0][0]).toContain('/v1/messages');
+    expect(writeText.mock.calls[0][0]).toContain(
+      '-H "x-api-key: $API_KEY"'
+    );
+    expect(writeText.mock.calls[0][0]).not.toContain('sk-mf-...');
     expect(
-      await screen.findByText('已复制 OpenAI Chat curl 示例')
+      await screen.findByText('已复制占位示例，粘贴完整 Key 后复制将自动替换')
     ).toBeInTheDocument();
     expect(
       document.querySelector('.ant-notification-bottomRight')
@@ -370,7 +487,7 @@ it('卡片与详情抽屉支持复制模型名称且卡片复制不打开抽屉'
 
 it('供应商筛选胶囊按 provider_id 去重展示全部供应商，选择切换仅显示对应模型且选项不消失', async () => {
   const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  const setupRequests = setupModelsBackend([
+  const { modelRequests: setupRequests } = setupModelsBackend([
     openaiModel,
     anthropicModel,
     makeModel({
@@ -617,12 +734,11 @@ it('详情抽屉对未内置模板的协议提示待补充，对空协议展示�
   renderPortal('/models');
   expect(await screen.findByText('ark-model')).toBeInTheDocument();
   expect(await screen.findByText('plain-model')).toBeInTheDocument();
-  expect(screen.getByText('火山方舟 Chat')).toBeInTheDocument();
+  expect(screen.queryByText('火山方舟 Chat')).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByText('ark-model'));
   let dialog = await screen.findByRole('dialog');
   expect(within(dialog).getByText('火山方舟 Chat')).toBeInTheDocument();
-  expect(within(dialog).getByText('ark_chat')).toBeInTheDocument();
   expect(
     within(dialog).getByText('该协议请求示例待补充')
   ).toBeInTheDocument();
@@ -641,6 +757,134 @@ it('详情抽屉对未内置模板的协议提示待补充，对空协议展示�
     within(dialog).queryByRole('button', { name: '复制 curl' })
   ).not.toBeInTheDocument();
 
+  await closeDrawer();
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 60000);
+
+it('API Key 下拉懒加载展示 key 摘要，粘贴完整 Key 后复制替换占位并仅在内存保存', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const { keyRequests } = setupModelsBackend([openaiModel], {
+    keys: [
+      makeKey({ id: 'key-1', name: '生产 Key', key_prefix: 'sk-mf-abc123' }),
+      makeKey({ id: 'key-2', name: '测试 Key', key_prefix: 'sk-mf-def456' })
+    ]
+  });
+  window.localStorage.setItem('mf_portal_token', 'member-token');
+  const TEST_SECRET = 'sk-mf-secret-test-0123456789';
+  const writeText = vi
+    .fn<(text: string) => Promise<void>>()
+    .mockResolvedValue();
+  const originalClipboard = navigator.clipboard;
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText }
+  });
+  try {
+    renderPortal('/models');
+    expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
+    expect(keyRequests).toEqual([]);
+
+    fireEvent.click(screen.getByText('gpt-4o'));
+    const dialog = await screen.findByRole('dialog');
+    const details = within(dialog);
+    expect(keyRequests).toEqual([]);
+
+    const keySelect = details.getByRole('combobox', { name: 'API Key' });
+    fireEvent.mouseDown(keySelect);
+    await waitFor(() => {
+      expect(keyRequests).toHaveLength(1);
+    });
+    const parsed = new URL(keyRequests[0], 'http://portal.test');
+    expect(parsed.pathname).toBe('/api/portal/v1/keys');
+    expect(parsed.searchParams.get('page')).toBe('1');
+    expect(parsed.searchParams.get('page_size')).toBe('100');
+    expect(parsed.searchParams.get('status')).toBe('active');
+    fireEvent.click(await screen.findByText('生产 Key · sk-mf-abc123…'));
+    await waitFor(() => {
+      const selectedItem = details
+        .getByRole('combobox', { name: 'API Key' })
+        .closest('.ant-select')
+        ?.querySelector('.ant-select-selection-item');
+      expect(selectedItem?.textContent).toContain('生产 Key · sk-mf-abc123…');
+    });
+
+    const pasteInput = details.getByLabelText('临时粘贴完整 API Key');
+    expect(pasteInput).toHaveAttribute('type', 'password');
+    expect(pasteInput).toHaveAttribute('placeholder', '粘贴完整 API Key（仅当前页面内存，不落盘）');
+    expect(pasteInput).toHaveAttribute('autocomplete', 'off');
+
+    // 已选 Key 但未粘贴：复制占位示例并给出 warning 文案。
+    fireEvent.click(details.getByRole('button', { name: '复制 curl' }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    expect(writeText.mock.calls[0][0]).toContain('$API_KEY');
+    expect(writeText.mock.calls[0][0]).not.toContain(TEST_SECRET);
+    expect(
+      await screen.findByText('已复制占位示例，粘贴完整 Key 后复制将自动替换')
+    ).toBeInTheDocument();
+
+    writeText.mockClear();
+    fireEvent.change(pasteInput, { target: { value: TEST_SECRET } });
+    fireEvent.click(details.getByRole('button', { name: '复制 curl' }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    const copied = writeText.mock.calls[0][0];
+    expect(copied).toContain(TEST_SECRET);
+    expect(copied).not.toContain('$API_KEY');
+    expect(copied).toContain(
+      `-H "Authorization: Bearer ${TEST_SECRET}"`
+    );
+    expect(
+      await screen.findByText('已复制 OpenAI Responses curl 示例')
+    ).toBeInTheDocument();
+    for (const storage of [window.localStorage, window.sessionStorage]) {
+      for (let index = 0; index < storage.length; index += 1) {
+        const key = storage.key(index);
+        const value = key === null ? '' : storage.getItem(key) ?? '';
+        expect(key ?? '').not.toContain(TEST_SECRET);
+        expect(value).not.toContain(TEST_SECRET);
+      }
+    }
+
+    await closeDrawer();
+    fireEvent.click(screen.getByText('gpt-4o'));
+    const reopened = await screen.findByRole('dialog');
+    expect(
+      within(reopened).getByLabelText('临时粘贴完整 API Key')
+    ).toHaveValue('');
+  } finally {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: originalClipboard
+    });
+  }
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 60000);
+
+it('API Key 下拉加载失败或为空时展示暂无可选 Key 且无 console 报错', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const { keyRequests } = setupModelsBackend([openaiModel], {
+    keysStatus: 500
+  });
+  window.localStorage.setItem('mf_portal_token', 'member-token');
+
+  renderPortal('/models');
+  expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('gpt-4o'));
+  const dialog = await screen.findByRole('dialog');
+  const details = within(dialog);
+  fireEvent.mouseDown(details.getByRole('combobox', { name: 'API Key' }));
+  await waitFor(() => {
+    expect(keyRequests).toHaveLength(1);
+  });
+  expect(await screen.findByText('暂无可选 Key')).toBeInTheDocument();
+  expect(
+    details.queryByRole('button', { name: '复制 curl' })
+  ).toBeInTheDocument();
   await closeDrawer();
   expect(errorSpy).not.toHaveBeenCalled();
   errorSpy.mockRestore();

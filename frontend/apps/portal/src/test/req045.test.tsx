@@ -54,7 +54,31 @@ const listedModel: PortalModel = {
   max_context_tokens: 128000,
   max_output_tokens: 8192,
   thinking_enabled: true,
-  reasoning_efforts: ['high', 'low', 'max']
+  reasoning_efforts: ['high', 'low', 'max'],
+  pricing: {
+    currency: 'CNY',
+    default_level: 'default',
+    input_per_million_micro: 2_000_000,
+    output_per_million_micro: 10_000_000,
+    starting: false,
+    levels: [{ key: 'default', when: {} }],
+    items: [
+      {
+        item_code: 'text_input',
+        name: '文本输入',
+        unit: 'token',
+        per_units: 1_000_000,
+        prices: { default: 2_000_000 }
+      },
+      {
+        item_code: 'text_output',
+        name: '文本输出',
+        unit: 'token',
+        per_units: 1_000_000,
+        prices: { default: 10_000_000 }
+      }
+    ]
+  }
 };
 
 const disabledModel: PortalModel = {
@@ -183,20 +207,21 @@ it('模型广场展示已上架模型及能力信息，成员菜单含模型广�
   expect(screen.getAllByText('→')).toHaveLength(2);
   expect(screen.getAllByText('文本').length).toBeGreaterThanOrEqual(2);
   expect(screen.getByText('图片')).toBeInTheDocument();
-  expect(screen.getByText('结构化输出：支持')).toBeInTheDocument();
-  expect(screen.getByText('工具：支持')).toBeInTheDocument();
-  expect(screen.getByText('思考模式：开启')).toBeInTheDocument();
+  expect(screen.getByText('工具')).toBeInTheDocument();
+  expect(screen.getByText('结构化输出')).toBeInTheDocument();
+  expect(screen.getByText('思考')).toBeInTheDocument();
   expect(screen.getByText('推理强度：low · high · max')).toBeInTheDocument();
-  expect(screen.getAllByText('上下文')).toHaveLength(3);
-  expect(screen.getAllByText('最大输出')).toHaveLength(2);
+  expect(screen.getAllByText('上下文')).toHaveLength(1);
   expect(screen.getByText('128k')).toBeInTheDocument();
-  expect(screen.getByText('8.2k')).toBeInTheDocument();
-  expect(screen.getAllByText('支持协议')).toHaveLength(2);
+  expect(screen.getByText('输入：¥2 / M Tokens')).toBeInTheDocument();
+  expect(screen.getByText('输出：¥10 / M Tokens')).toBeInTheDocument();
   expect(await screen.findByText('qwen-max')).toBeInTheDocument();
-  expect(screen.getByText('思考模式：关闭')).toBeInTheDocument();
   expect(screen.getByText('推理强度：medium · max')).toBeInTheDocument();
   expect(screen.getByText('32.8k')).toBeInTheDocument();
-  expect(screen.getByText('4.1k')).toBeInTheDocument();
+  expect(screen.getByText('价格待配置')).toBeInTheDocument();
+  expect(screen.queryByText('最大输出')).not.toBeInTheDocument();
+  expect(screen.queryByText('支持协议')).not.toBeInTheDocument();
+  expect(screen.getAllByRole('button', { name: /查看详情/ })).toHaveLength(2);
   const menuLabels = screen
     .getAllByRole('menuitem')
     .map((item) => item.textContent?.trim());

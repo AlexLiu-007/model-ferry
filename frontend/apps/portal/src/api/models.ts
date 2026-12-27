@@ -4,6 +4,29 @@ export type PortalModelModality = 'text' | 'image' | 'audio' | 'video';
 
 export type ReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
+export interface PortalPricingLevel {
+  key: string;
+  when: Record<string, unknown>;
+}
+
+export interface PortalPricingItem {
+  item_code: string;
+  name: string;
+  unit: string;
+  per_units: number;
+  prices: Record<string, number>;
+}
+
+export interface PortalModelPricing {
+  currency: string;
+  default_level: string;
+  input_per_million_micro: number | null;
+  output_per_million_micro: number | null;
+  starting?: boolean;
+  levels: PortalPricingLevel[];
+  items: PortalPricingItem[];
+}
+
 export interface PortalModel {
   id: string;
   name: string;
@@ -20,6 +43,7 @@ export interface PortalModel {
   max_output_tokens?: number | null;
   thinking_enabled: boolean;
   reasoning_efforts: ReasoningEffort[];
+  pricing?: PortalModelPricing | null;
 }
 
 export interface PortalModelListResponse {
