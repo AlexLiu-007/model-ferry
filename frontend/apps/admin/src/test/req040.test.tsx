@@ -256,6 +256,16 @@ it('路由目标支持上游协议多选（默认 openai_chat）并在列表展�
   renderWithProviders(<RouteTargetsPage />);
   expect(await screen.findByText('OpenAI Chat')).toBeInTheDocument();
   expect(screen.getByText('Seedream 图片')).toBeInTheDocument();
+  expect(screen.getByText('channel-a')).toBeInTheDocument();
+  expect(screen.queryByText(/api\.deepseek\.com/)).not.toBeInTheDocument();
+  expect(screen.queryByText('deepseek-chat')).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('columnheader', { name: '上游模型' })
+  ).not.toBeInTheDocument();
+  expect(screen.getByLabelText('搜索路由目标')).toHaveAttribute(
+    'placeholder',
+    '搜索模型别名/渠道'
+  );
 
   fireEvent.click(screen.getByRole('button', { name: '新建路由目标' }));
   const dialog = within(await screen.findByRole('dialog'));
