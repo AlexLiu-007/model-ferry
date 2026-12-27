@@ -183,14 +183,39 @@ function ModalityTags({
   );
 }
 
+function ModelNameCopyButton({
+  modelName,
+  onCopy
+}: {
+  modelName: string;
+  onCopy: (modelName: string) => void;
+}) {
+  return (
+    <Button
+      type="text"
+      size="small"
+      className="model-plaza-copy-btn"
+      icon={<CopyOutlined aria-hidden="true" />}
+      aria-label={`复制模型名称 ${modelName}`}
+      title="复制模型名称"
+      onClick={(event) => {
+        event.stopPropagation();
+        onCopy(modelName);
+      }}
+    />
+  );
+}
+
 function ModelDetailDrawer({
   model,
   onClose,
-  onCopy
+  onCopy,
+  onCopyModelName
 }: {
   model: PortalModel | null;
   onClose: () => void;
   onCopy: (protocol: string, curl: string) => void;
+  onCopyModelName: (modelName: string) => void;
 }) {
   const protocols = model?.protocols ?? [];
 
@@ -206,7 +231,13 @@ function ModelDetailDrawer({
         <Space direction="vertical" size={16} style={{ width: '100%' }}>
           <Descriptions column={1} bordered size="small">
             <Descriptions.Item label="模型名称">
-              {model.name}
+              <Space size={4}>
+                <span>{model.name}</span>
+                <ModelNameCopyButton
+                  modelName={model.name}
+                  onCopy={onCopyModelName}
+                />
+              </Space>
             </Descriptions.Item>
             <Descriptions.Item label="供应商">
               {supplierName(model)}
@@ -350,6 +381,22 @@ export function ModelPlazaPage() {
     );
   };
 
+  const handleCopyModelName = async (modelName: string) => {
+    if (!navigator.clipboard?.writeText) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(modelName);
+      notification.success({
+        message: '已复制模型名称',
+        placement: 'bottomRight',
+        duration: 2
+      });
+    } catch {
+      // 复制失败时静默降级，用户可手动选择模型名称复制。
+    }
+  };
+
   const handleCopyCurl = async (protocol: string, curl: string) => {
     if (!navigator.clipboard?.writeText) {
       return;
@@ -438,12 +485,18 @@ export function ModelPlazaPage() {
                       </Button>
                     </div>
                     <div>
-                      <Typography.Title
-                        level={4}
-                        className="model-plaza-card__title"
-                      >
-                        {model.name}
-                      </Typography.Title>
+                      <div className="model-plaza-card__title-row">
+                        <Typography.Title
+                          level={4}
+                          className="model-plaza-card__title"
+                        >
+                          {model.name}
+                        </Typography.Title>
+                        <ModelNameCopyButton
+                          modelName={model.name}
+                          onCopy={handleCopyModelName}
+                        />
+                      </div>
                       <Typography.Paragraph
                         className="model-plaza-card__description"
                         title={model.description || undefined}
@@ -516,6 +569,9 @@ export function ModelPlazaPage() {
         onClose={() => setSelectedModel(null)}
         onCopy={(protocol, curl) => {
           void handleCopyCurl(protocol, curl);
+        }}
+        onCopyModelName={(modelName) => {
+          void handleCopyModelName(modelName);
         }}
       />
     </PageContainer>
