@@ -173,7 +173,8 @@ impl ThinkingConfig {
         }
     }
 
-    /// 目标 effort（low/high/max）；budget 按档位回推，未指定默认 high。
+    /// 目标 effort（最终下发档位）：保留模型所选五档 low/medium/high/xhigh/max；
+    /// 仅 minimal→low、ultra→max、未知值→high。budget 按入口归一语义回推，未指定默认 high。
     pub fn effective_effort(&self) -> Option<String> {
         if !self.enabled {
             return None;
@@ -184,7 +185,7 @@ impl ThinkingConfig {
             .map(str::trim)
             .filter(|e| !e.is_empty())
         {
-            return Some(normalize_effort(effort).to_owned());
+            return Some(normalize_final_effort(effort).to_owned());
         }
         match self.budget_tokens {
             Some(budget) => Some(budget_to_effort(budget).to_owned()),
@@ -192,7 +193,7 @@ impl ThinkingConfig {
         }
     }
 
-    /// Anthropic thinking 预算；effort 按固定档位换算。
+    /// Anthropic thinking 预算（low=1024、medium=2048、high=4096、xhigh=8192、max=16384）。
     pub fn effective_budget(&self) -> Option<i64> {
         if !self.enabled {
             return None;
@@ -212,8 +213,8 @@ impl ThinkingConfig {
     }
 }
 
-/// ADR-008 §2.2.2 固定映射：minimal→low、low→low、medium→high、high→high、xhigh→high、
-/// max→max、ultra→max；未知值回退 high。
+/// ADR-008 §2.2.2 入口请求 effort 固定映射：minimal→low、low→low、medium→high、
+/// high→high、xhigh→high、max→max、ultra→max；未知值回退 high。
 pub fn normalize_effort(effort: &str) -> &'static str {
     match effort.trim().to_ascii_lowercase().as_str() {
         "minimal" | "low" => "low",
@@ -223,16 +224,32 @@ pub fn normalize_effort(effort: &str) -> &'static str {
     }
 }
 
-/// 归一 effort → Anthropic thinking 预算：low=1024、high=4096、max=16384。
+/// 模型最终所选档位的下游归一：保留五档 low/medium/high/xhigh/max；仅做别名/未知兜底。
+fn normalize_final_effort(effort: &str) -> &'static str {
+    match effort.trim().to_ascii_lowercase().as_str() {
+        "minimal" | "low" => "low",
+        "medium" => "medium",
+        "high" => "high",
+        "xhigh" => "xhigh",
+        "max" | "ultra" => "max",
+        _ => "high",
+    }
+}
+
+/// 最终 effort → Anthropic thinking 预算：low=1024、medium=2048、high=4096、xhigh=8192、
+/// max=16384（minimal→low、ultra→max、未知→high）。
 pub fn effort_to_budget(effort: &str) -> i64 {
-    match normalize_effort(effort) {
+    match normalize_final_effort(effort) {
         "low" => 1024,
+        "medium" => 2048,
+        "xhigh" => 8192,
         "max" => 16384,
         _ => 4096,
     }
 }
 
-/// Anthropic thinking 预算 → 归一 effort：≤1024→low、≤4096→high、>4096→max。
+/// 入口 Anthropic thinking 预算 → 请求侧归一 effort：≤1024→low、≤4096→high、>4096→max。
+/// 仅用于入口请求归一语义（最终模型档位下发见 `ThinkingConfig::effective_effort`）。
 pub fn budget_to_effort(budget: i64) -> &'static str {
     if budget <= 1024 {
         "low"
@@ -601,12 +618,13 @@ mod tests {
             assert_eq!(normalize_effort(raw), expected, "{raw}");
         }
         assert_eq!(effort_to_budget("low"), 1024);
-        assert_eq!(effort_to_budget("medium"), 4096);
+        assert_eq!(effort_to_budget("medium"), 2048);
         assert_eq!(effort_to_budget("high"), 4096);
-        assert_eq!(effort_to_budget("xhigh"), 4096);
+        assert_eq!(effort_to_budget("xhigh"), 8192);
         assert_eq!(effort_to_budget("max"), 16384);
         assert_eq!(effort_to_budget("minimal"), 1024);
         assert_eq!(effort_to_budget("ultra"), 16384);
+        assert_eq!(effort_to_budget("unknown"), 4096);
         assert_eq!(budget_to_effort(0), "low");
         assert_eq!(budget_to_effort(1024), "low");
         assert_eq!(budget_to_effort(1025), "high");
@@ -616,7 +634,11 @@ mod tests {
         assert_eq!(budget_to_effort(16384), "max");
         assert_eq!(
             ThinkingConfig::from_effort("medium").effective_budget(),
-            Some(4096)
+            Some(2048)
+        );
+        assert_eq!(
+            ThinkingConfig::from_effort("xhigh").effective_budget(),
+            Some(8192)
         );
         assert_eq!(
             ThinkingConfig::from_budget(4096)

@@ -5,9 +5,9 @@ use super::{
 };
 use crate::error::{ProtoError, ProtocolError};
 use crate::ir::{
-    arguments_to_string, map_usage_for, merge_usage_docs, parse_tool_arguments, raw_usage_is_empty,
-    ChatRequest, ChatResponse, ContentBlock, FinishReason, Message, Role, StreamEvent,
-    ThinkingConfig, Tool, ToolChoice, OPENAI_CHAT,
+    arguments_to_string, map_usage_for, merge_usage_docs, normalize_effort, parse_tool_arguments,
+    raw_usage_is_empty, ChatRequest, ChatResponse, ContentBlock, FinishReason, Message, Role,
+    StreamEvent, ThinkingConfig, Tool, ToolChoice, OPENAI_CHAT,
 };
 use serde_json::{json, Map, Value};
 
@@ -314,7 +314,7 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
         .get("reasoning_effort")
         .and_then(Value::as_str)
         .filter(|effort| !effort.trim().is_empty())
-        .map(ThinkingConfig::from_effort);
+        .map(|effort| ThinkingConfig::from_effort(normalize_effort(effort)));
     let stream = object
         .get("stream")
         .and_then(Value::as_bool)

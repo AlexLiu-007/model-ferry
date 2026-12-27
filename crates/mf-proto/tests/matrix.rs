@@ -924,9 +924,9 @@ fn thinking_round_trips_between_protocols() {
         );
     }
 
-    // effort 映射：medium/xhigh → high（预算 4096）。
+    // 入口请求 effort 固定映射：medium/xhigh → high（预算 4096），Chat/Responses 入口一致。
     for raw in ["medium", "high", "xhigh"] {
-        let request = entry::parse_request(
+        let chat_request = entry::parse_request(
             OPENAI_CHAT,
             &json!({
                 "model": "m",
@@ -935,7 +935,35 @@ fn thinking_round_trips_between_protocols() {
             }),
         )
         .unwrap();
-        let anthropic = upstream::build_request(ANTHROPIC_MESSAGES, &request, "up", false).unwrap();
+        assert_eq!(
+            chat_request
+                .thinking
+                .as_ref()
+                .and_then(ThinkingConfig::effective_effort)
+                .as_deref(),
+            Some("high"),
+            "chat entry effort {raw}"
+        );
+        let responses_request = entry::parse_request(
+            OPENAI_RESPONSES,
+            &json!({
+                "model": "m",
+                "input": "hi",
+                "reasoning": {"effort": raw}
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            responses_request
+                .thinking
+                .as_ref()
+                .and_then(ThinkingConfig::effective_effort)
+                .as_deref(),
+            Some("high"),
+            "responses entry effort {raw}"
+        );
+        let anthropic =
+            upstream::build_request(ANTHROPIC_MESSAGES, &chat_request, "up", false).unwrap();
         assert_eq!(
             anthropic["thinking"],
             json!({"type": "enabled", "budget_tokens": 4096}),
@@ -993,6 +1021,7 @@ fn anthropic_max_tokens_defaults_and_preserves_explicit_value() {
     };
     let body = upstream::build_request(ANTHROPIC_MESSAGES, &ir, "up", false).unwrap();
     assert_eq!(body["max_tokens"], 1024);
+    assert!(body.get("thinking").is_none());
     let mut with_max = ir.clone();
     with_max.max_tokens = Some(128);
     let body = upstream::build_request(ANTHROPIC_MESSAGES, &with_max, "up", false).unwrap();

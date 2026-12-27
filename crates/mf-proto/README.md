@@ -28,7 +28,8 @@ ModelFerry 多协议翻译纯库（REQ-041）：无 IO / 网络 / 时钟 / 随�
 | 流式 SSE | `choices[].delta` + 末尾 `data: [DONE]` | `response.created` / `output_text.delta` / `function_call_arguments.delta` / `output_item.done` / `response.completed` | `message_start` / `content_block_start` / `content_block_delta` / `content_block_stop` / `message_delta` / `message_stop` |
 | 错误体 | `{error:{message,type,param,code}}` | `{error:{message,type,param,code}}` | `{type:"error",error:{type,message}}` |
 
-- 思考档位映射（ADR-008 §2.2.2）：`normalize_effort` 固定映射 `minimal→low`、`low→low`、`medium→high`、`high→high`、`xhigh→high`、`max→max`、`ultra→max`（未知回退 `high`）；Anthropic 预算换算 `low=1024`、`high=4096`、`max=16384`，反向 `budget_to_effort` 为 `≤1024→low`、`≤4096→high`、`>4096→max`（medium 档等价 high，预算 4096）；`thinking.enabled=false` 不下发思考参数。
+- 思考档位映射（ADR-008 §2.2.2）区分「入口请求归一」与「模型最终档位下发」：入口适配器（Chat `reasoning_effort` / Responses `reasoning.effort`）解析时用 `normalize_effort` 固定映射 `minimal→low`、`low→low`、`medium→high`、`high→high`、`xhigh→high`、`max→max`、`ultra→max`（未知回退 `high`）；`ThinkingConfig::effective_effort` 对最终所选档位保留五档 `low/medium/high/xhigh/max`（仅 minimal→low、ultra→max、未知→high），Chat/Responses 上游原样下发 `reasoning_effort`/`reasoning.effort`，Anthropic 上游 `effort_to_budget` 换算 `low=1024`、`medium=2048`、`high=4096`、`xhigh=8192`、`max=16384`；`budget_to_effort` 仅用于入口 Anthropic budget 的请求归一语义（`≤1024→low`、`≤4096→high`、`>4096→max`）；`thinking.enabled=false` 不下发思考参数。
+- Anthropic Messages 上游 `build_request` 保证 `thinking.budget_tokens >= 1024` 且严格小于 `max_tokens`：显式 `max_tokens <= 1024` 时省略 `thinking` 字段（保留 `max_tokens`，不报错）；显式 `max_tokens > 1024` 且预算 ≥ `max_tokens` 时钳制 `budget_tokens = max_tokens - 1`；未显式提供 `max_tokens` 时设为 `budget_tokens + 1024`。
 - 工具参数保持原始 JSON（字符串无法解析时保留原字符串），`tool_result`/`function_call_output` 映射为 IR `ToolResult` 并在上游按消息角色重排（Chat `role=tool`、Responses `function_call_output` item、Anthropic user `tool_result` 块并合并相邻同角色消息）。Anthropic Messages 入口解析会将 `role:"user"` 中的 `tool_result` 拆分为独立 `Role::Tool` 消息（其余内容保留 user、保持顺序且不产生空 user 消息）；OpenAI Chat 上游构造对任意消息中的 `ToolResult` 也防御性拆分输出 `role:"tool"`（保持顺序、不产生空 user 消息）。
 - OpenAI Chat 流式上游请求在 `stream=true` 时自动注入 `stream_options: {"include_usage": true}`；若 `request.extra` 显式提供 `stream_options` 则保留其字段并补齐 `include_usage=true`。
 - canonical 上游 `build_request` 不静默丢弃未支持字段：`request.extra` 非空时返回 `ProtoError::UnsupportedCapability { field: 首个 key, protocol }`（OpenAI Chat 仅在 `stream=true` 时放行并消费 `stream_options`）。passthrough 路径不调用 `build_request`，仍保留未知字段。
@@ -61,9 +62,9 @@ ModelFerry 多协议翻译纯库（REQ-041）：无 IO / 网络 / 时钟 / 随�
 cargo test -p mf-proto
 ```
 
-`tests/matrix.rs` 覆盖：
+- `tests/matrix.rs` 覆盖：
 - 入口解析等价 IR（三协议 fixture：system/工具调用/工具结果/max_tokens/stop/thinking）；
-- 上游请求构造映射（system/tools/tool_choice/max_tokens/stop/thinking/stream；Responses `stop` 显式 `unsupported_capability`；Chat 流式 `stream_options.include_usage`、effort/budget 映射、`extra` 字段拒绝）；
+- 上游请求构造映射（system/tools/tool_choice/max_tokens/stop/thinking/stream；Responses `stop` 显式 `unsupported_capability`；Chat 流式 `stream_options.include_usage`、入口 effort/budget 归一与模型最终五档档位（medium/xhigh）下发、`extra` 字段拒绝、Anthropic `thinking.budget_tokens < max_tokens` 约束）；
 - 3×3 请求侧矩阵：三入口解析 → 三上游 `build_request`（含工具调用/工具结果、system、max_tokens、stop），锁定 Anthropic `tool_result` 拆分与 Chat `role:"tool"` 输出；
 - 3×3 非流式响应矩阵：原始 usage 捕获（自定义字段保留）+ 按入口协议渲染（chat/responses/anthropic 形状、finish_reason、usage 字段）；
 - 3×3 流式矩阵：上游 SSE 解码（文本/工具调用/usage/结束）→ 入口 SSE 编码（文本拼接、工具参数拼接、usage/终止事件）；

@@ -5,9 +5,9 @@ use super::{
 };
 use crate::error::{ProtoError, ProtocolError};
 use crate::ir::{
-    arguments_to_string, map_usage_for, merge_usage_docs, parse_tool_arguments, raw_usage_is_empty,
-    ChatRequest, ChatResponse, ContentBlock, FinishReason, Message, Role, StreamEvent,
-    ThinkingConfig, Tool, ToolChoice, OPENAI_RESPONSES,
+    arguments_to_string, map_usage_for, merge_usage_docs, normalize_effort, parse_tool_arguments,
+    raw_usage_is_empty, ChatRequest, ChatResponse, ContentBlock, FinishReason, Message, Role,
+    StreamEvent, ThinkingConfig, Tool, ToolChoice, OPENAI_RESPONSES,
 };
 use serde_json::{json, Map, Value};
 
@@ -374,7 +374,7 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|effort| !effort.is_empty())
-                .map(str::to_owned);
+                .map(|effort| normalize_effort(effort).to_owned());
             Some(ThinkingConfig {
                 enabled: true,
                 effort,

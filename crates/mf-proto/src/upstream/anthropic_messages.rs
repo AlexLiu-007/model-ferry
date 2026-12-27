@@ -127,14 +127,23 @@ pub fn build_request(
         .as_ref()
         .filter(|thinking| thinking.enabled);
     let mut max_tokens = request.max_tokens;
-    let thinking_value = thinking.map(|thinking| {
+    // Anthropic Messages 要求 `thinking.budget_tokens >= 1024` 且严格小于 `max_tokens`：
+    // - 显式 max_tokens <= 1024 无法容纳最小预算：省略 thinking（不报错）；
+    // - 显式 max_tokens > 1024 且 budget >= max_tokens：钳制 budget_tokens = max_tokens - 1；
+    // - 未显式 max_tokens：max_tokens = budget + 1024。
+    let thinking_value = thinking.and_then(|thinking| {
         let budget = thinking
             .effective_budget()
             .unwrap_or_else(|| crate::ir::effort_to_budget("high"));
-        if max_tokens.is_none() {
-            max_tokens = Some(budget + 1024);
-        }
-        json!({"type": "enabled", "budget_tokens": budget})
+        let budget_tokens = match max_tokens {
+            Some(limit) if limit <= 1024 => return None,
+            Some(limit) => budget.min(limit - 1),
+            None => {
+                max_tokens = Some(budget + 1024);
+                budget
+            }
+        };
+        Some(json!({"type": "enabled", "budget_tokens": budget_tokens}))
     });
     object.insert("max_tokens".to_owned(), json!(max_tokens.unwrap_or(1024)));
     if !system_parts.is_empty() {

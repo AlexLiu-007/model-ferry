@@ -2053,7 +2053,11 @@ async fn bugh074_thinking_effort_mapping_default_fallback_and_disable() {
     let trace = format!("trace-bug074-medium-{}", Uuid::new_v4().simple());
     let response = ctx
         .post_chat(
-            entry_body(OPENAI_CHAT, false, json!({"reasoning_effort": "medium"})),
+            entry_body(
+                OPENAI_CHAT,
+                false,
+                json!({"reasoning_effort": "medium", "max_tokens": 8192}),
+            ),
             &trace,
         )
         .await;
@@ -2124,7 +2128,10 @@ async fn bugh074_thinking_effort_mapping_default_fallback_and_disable() {
     ctx.apply_snapshot(route_anth.clone());
     let trace = format!("trace-bug074-default-{}", Uuid::new_v4().simple());
     let response = ctx
-        .post_chat(entry_body(OPENAI_CHAT, false, json!({})), &trace)
+        .post_chat(
+            entry_body(OPENAI_CHAT, false, json!({"max_tokens": 8192})),
+            &trace,
+        )
         .await;
     assert_eq!(response.status(), 200);
     assert_eq!(
@@ -2139,7 +2146,11 @@ async fn bugh074_thinking_effort_mapping_default_fallback_and_disable() {
     let trace = format!("trace-bug074-fallback-{}", Uuid::new_v4().simple());
     let response = ctx
         .post_chat(
-            entry_body(OPENAI_CHAT, false, json!({"reasoning_effort": "high"})),
+            entry_body(
+                OPENAI_CHAT,
+                false,
+                json!({"reasoning_effort": "high", "max_tokens": 4096}),
+            ),
             &trace,
         )
         .await;
