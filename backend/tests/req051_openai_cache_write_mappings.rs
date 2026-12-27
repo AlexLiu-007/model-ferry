@@ -1,6 +1,6 @@
 //! REQ-051 后端集成测试：迁移 0038（openai_chat / openai_responses 补齐
 //! cache_write_m / cache_write_h 并扣减 text_input 的 cache_write_tokens）。
-//! 覆盖 fresh 1..38、upgrade 1..37→38、0038 原文重跑×2 幂等、DB 模板与
+//! 覆盖 fresh 1..40、upgrade 1..37→38→40、0038/0040 原文重跑×2 幂等、DB 模板与
 //! `builtin_templates()` 一致、alias 覆盖行保留。
 //! 需要 PostgreSQL：设置 `MF_TEST_DATABASE_URL` 指向可建库的维护库；未设置时跳过。
 
@@ -97,6 +97,11 @@ fn migration_0038_sql() -> String {
         .expect("read 0038")
 }
 
+fn migration_0040_sql() -> String {
+    std::fs::read_to_string(migrations_dir().join("0040_preset_mapping_completeness.sql"))
+        .expect("read 0040")
+}
+
 fn builtin_map() -> BTreeMap<String, BTreeMap<String, Value>> {
     builtin_templates()
         .into_iter()
@@ -143,7 +148,8 @@ fn expected_openai_text_inputs() -> (Value, Value) {
             "sources": [
                 {"paths": ["usage.input_tokens"], "sign": 1},
                 {"paths": ["usage.input_tokens_details.cached_tokens"], "sign": -1, "optional": true},
-                {"paths": ["usage.input_tokens_details.cache_write_tokens"], "sign": -1, "optional": true}
+                {"paths": ["usage.input_tokens_details.cache_write_tokens"], "sign": -1, "optional": true},
+                {"paths": ["response.tool_usage.image_gen.input_tokens_details.text_tokens"], "sign": 1, "optional": true}
             ]
         }),
     )
@@ -175,12 +181,12 @@ async fn migration_0038_fresh_1_to_38_matches_builtin_and_idempotent() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=39).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=40).collect::<Vec<u32>>());
     let latest_version: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 39);
+    assert_eq!(latest_version, 40);
 
     let db = db_protocol_map(&pool).await;
     assert_eq!(db, builtin_map());
@@ -219,16 +225,16 @@ async fn migration_0038_fresh_1_to_38_matches_builtin_and_idempotent() {
         })
     );
 
-    // 0038 原文重跑×2 幂等。
+    // 0040 原文重跑×2 幂等。
     let count_before: i64 = sqlx::query_scalar("SELECT count(*) FROM usage_mappings")
         .fetch_one(&pool)
         .await
         .expect("count before");
     for _ in 0..2 {
-        sqlx::raw_sql(&migration_0038_sql())
+        sqlx::raw_sql(&migration_0040_sql())
             .execute(&pool)
             .await
-            .expect("re-apply 0038");
+            .expect("re-apply 0040");
     }
     assert_eq!(db_protocol_map(&pool).await, db);
     let count_after: i64 = sqlx::query_scalar("SELECT count(*) FROM usage_mappings")
@@ -283,7 +289,10 @@ async fn migration_0038_upgrade_from_37_preserves_alias_and_idempotent() {
             .expect("apply 0038");
 
         let after = db_protocol_map(&pool).await;
-        assert_eq!(after, builtin_map());
+        for protocol in ["openai_chat", "openai_responses"] {
+            assert!(after[protocol].contains_key("cache_write_m"), "{protocol}");
+            assert!(after[protocol].contains_key("cache_write_h"), "{protocol}");
+        }
         // 其它 5 个标准协议模板不受 0038 影响。
         for protocol in [
             "anthropic_messages",
@@ -322,6 +331,29 @@ async fn migration_0038_upgrade_from_37_preserves_alias_and_idempotent() {
             .await
             .expect("count after rerun");
         assert_eq!(count_after, count_before);
+
+        // 继续升级到 0040：模板与内置矩阵一致，重跑×2 幂等且 alias 覆盖保留。
+        sqlx::raw_sql(&migration_0040_sql())
+            .execute(&mut *connection)
+            .await
+            .expect("apply 0040");
+        assert_eq!(db_protocol_map(&pool).await, builtin_map());
+        let count_0040: i64 = sqlx::query_scalar("SELECT count(*) FROM usage_mappings")
+            .fetch_one(&mut *connection)
+            .await
+            .expect("count after 0040");
+        for _ in 0..2 {
+            sqlx::raw_sql(&migration_0040_sql())
+                .execute(&mut *connection)
+                .await
+                .expect("re-apply 0040");
+        }
+        assert_eq!(db_protocol_map(&pool).await, builtin_map());
+        let count_0040_after: i64 = sqlx::query_scalar("SELECT count(*) FROM usage_mappings")
+            .fetch_one(&mut *connection)
+            .await
+            .expect("count after 0040 rerun");
+        assert_eq!(count_0040_after, count_0040);
         let alias_rows: i64 =
             sqlx::query_scalar("SELECT count(*) FROM usage_mappings WHERE alias_id IS NOT NULL")
                 .fetch_one(&mut *connection)

@@ -12,6 +12,7 @@ import {
   Space,
   Table,
   Tag,
+  Tooltip,
   Typography,
   type TableProps
 } from 'antd';
@@ -251,6 +252,16 @@ export function BillingItemMappingDrawer({
     }
   );
 
+  const isNotApplicable = (protocolCode: string): boolean => {
+    const template = templateByCode.get(protocolCode);
+    if (!template) {
+      return false;
+    }
+    return !template.items.some(
+      (templateItem) => templateItem.item_code === itemCode
+    );
+  };
+
   const saveMutation = useMutation({
     mutationFn: ({
       record,
@@ -336,6 +347,13 @@ export function BillingItemMappingDrawer({
             itemMapping.alias_id === null
         );
         if (!mapping) {
+          if (isNotApplicable(record.code)) {
+            return (
+              <Tooltip title="官方标准协议 usage 无对应字段，可按需新增自定义映射">
+                <Tag>不适用</Tag>
+              </Tooltip>
+            );
+          }
           return <Tag>未映射</Tag>;
         }
         return (

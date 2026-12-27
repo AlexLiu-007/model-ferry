@@ -254,9 +254,9 @@ async fn req052_migration_0039_fresh_upgrade_rerun_idempotent() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=39).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=40).collect::<Vec<u32>>());
 
-    // ---------- fresh：内嵌迁移 1..39 ×2 幂等，列已不存在，触发器仍按 id 写配置版本 ----------
+    // ---------- fresh：内嵌迁移 1..40 ×2 幂等，列已不存在，触发器仍按 id 写配置版本 ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "fresh").await;
     mf_store::run_migrations(&pool)
         .await
@@ -268,7 +268,7 @@ async fn req052_migration_0039_fresh_upgrade_rerun_idempotent() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 39);
+    assert_eq!(latest_version, 40);
     {
         let mut connection = pool.acquire().await.expect("acquire");
         assert!(columns_exist(&mut connection).await.is_empty());

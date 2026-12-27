@@ -499,7 +499,7 @@ fn standard_template_matrices_evaluate_expected_quantities() {
     );
     assert_eq!(
         eval_item("openai_audio", "text_output", usage.clone()),
-        (qty(80), false)
+        (qty(50), false)
     );
     assert_eq!(
         eval_item("openai_audio", "audio_output_tokens", usage.clone()),
@@ -613,6 +613,11 @@ fn migration_0038_sql() -> String {
         .expect("read 0038")
 }
 
+fn migration_0040_sql() -> String {
+    std::fs::read_to_string(migrations_dir().join("0040_preset_mapping_completeness.sql"))
+        .expect("read 0040")
+}
+
 fn builtin_map() -> BTreeMap<String, BTreeMap<String, Value>> {
     builtin_templates()
         .into_iter()
@@ -683,7 +688,7 @@ async fn migration_0036_fresh_upgrade_idempotence_and_alias_preserved() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 39);
+    assert_eq!(latest_version, 40);
     assert_video_output_item(&pool).await;
     assert_eq!(db_protocol_map(&pool).await, builtin_map());
     let alias_rows: i64 =
@@ -784,12 +789,14 @@ async fn migration_0036_fresh_upgrade_idempotence_and_alias_preserved() {
         assert_eq!(count_after, count_before);
         assert_video_output_item(&pool).await;
 
-        // 继续升级到 0038：模板与内置矩阵一致，重跑两次幂等且保留 alias 覆盖。
+        // 继续升级到 0038：cache_write 行补齐且重跑两次幂等；再升级 0040 与内置矩阵一致。
         sqlx::raw_sql(&migration_0038_sql())
             .execute(&mut *connection)
             .await
             .expect("apply 0038");
-        assert_eq!(db_protocol_map(&pool).await, builtin_map());
+        let after_0038 = db_protocol_map(&pool).await;
+        assert!(after_0038["openai_chat"].contains_key("cache_write_m"));
+        assert!(after_0038["openai_responses"].contains_key("cache_write_h"));
         let count_0038: i64 = sqlx::query_scalar("SELECT count(*) FROM usage_mappings")
             .fetch_one(&pool)
             .await
@@ -800,18 +807,40 @@ async fn migration_0036_fresh_upgrade_idempotence_and_alias_preserved() {
                 .await
                 .expect("re-apply 0038");
         }
-        assert_eq!(db_protocol_map(&pool).await, builtin_map());
+        assert_eq!(db_protocol_map(&pool).await, after_0038);
         let count_0038_after: i64 = sqlx::query_scalar("SELECT count(*) FROM usage_mappings")
             .fetch_one(&pool)
             .await
             .expect("count after 0038 rerun");
         assert_eq!(count_0038_after, count_0038);
+
+        sqlx::raw_sql(&migration_0040_sql())
+            .execute(&mut *connection)
+            .await
+            .expect("apply 0040");
+        assert_eq!(db_protocol_map(&pool).await, builtin_map());
+        let count_0040: i64 = sqlx::query_scalar("SELECT count(*) FROM usage_mappings")
+            .fetch_one(&pool)
+            .await
+            .expect("count after 0040");
+        for _ in 0..2 {
+            sqlx::raw_sql(&migration_0040_sql())
+                .execute(&mut *connection)
+                .await
+                .expect("re-apply 0040");
+        }
+        assert_eq!(db_protocol_map(&pool).await, builtin_map());
+        let count_0040_after: i64 = sqlx::query_scalar("SELECT count(*) FROM usage_mappings")
+            .fetch_one(&pool)
+            .await
+            .expect("count after 0040 rerun");
+        assert_eq!(count_0040_after, count_0040);
         let alias_row_after: (String, Value) = sqlx::query_as(
             "SELECT item_code, config FROM usage_mappings WHERE alias_id IS NOT NULL",
         )
         .fetch_one(&mut *connection)
         .await
-        .expect("alias override preserved after 0038");
+        .expect("alias override preserved after 0040");
         assert_eq!(
             alias_row_after,
             ("text_output".to_owned(), json!({"constant": 7}))
