@@ -166,18 +166,25 @@ it('模型广场展示已上架模型及能力信息，成员菜单含模型广�
   expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'OpenAI' })).toBeInTheDocument();
   expect(screen.getByText('通用多模态模型')).toBeInTheDocument();
-  expect(screen.getAllByText('输入模态')).toHaveLength(2);
-  expect(screen.getAllByText('输出模态')).toHaveLength(2);
+  expect(screen.getAllByText('输入')).toHaveLength(2);
+  expect(screen.getAllByText('输出')).toHaveLength(2);
+  expect(screen.getAllByText('→')).toHaveLength(2);
   expect(screen.getAllByText('文本').length).toBeGreaterThanOrEqual(2);
   expect(screen.getByText('图片')).toBeInTheDocument();
   expect(screen.getByText('结构化输出：支持')).toBeInTheDocument();
   expect(screen.getByText('工具：支持')).toBeInTheDocument();
   expect(screen.getByText('思考模式：开启')).toBeInTheDocument();
   expect(screen.getByText('推理强度：low · high · max')).toBeInTheDocument();
+  expect(screen.getAllByText('上下文')).toHaveLength(2);
+  expect(screen.getAllByText('最大输出')).toHaveLength(2);
+  expect(screen.getByText('128k')).toBeInTheDocument();
+  expect(screen.getByText('8.2k')).toBeInTheDocument();
+  expect(screen.getAllByText('支持协议')).toHaveLength(2);
   expect(await screen.findByText('qwen-max')).toBeInTheDocument();
   expect(screen.getByText('思考模式：关闭')).toBeInTheDocument();
   expect(screen.getByText('推理强度：medium · max')).toBeInTheDocument();
-  expect(screen.getByText('最大上下文：128k · 最大输出：8.2k')).toBeInTheDocument();
+  expect(screen.getByText('32.8k')).toBeInTheDocument();
+  expect(screen.getByText('4.1k')).toBeInTheDocument();
   const menuLabels = screen
     .getAllByRole('menuitem')
     .map((item) => item.textContent?.trim());
