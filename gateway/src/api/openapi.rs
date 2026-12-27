@@ -13,7 +13,9 @@ pub fn openapi_document() -> Value {
         },
         "servers": [{"url": "/"}],
         "tags": [
-            {"name": "chat", "description": "OpenAI Chat Completions 兼容接口"},
+            {"name": "chat", "description": "OpenAI Chat Completions 兼容入口"},
+            {"name": "responses", "description": "OpenAI Responses 入口（同协议透传或跨协议翻译）"},
+            {"name": "messages", "description": "Anthropic Messages 入口（x-api-key 或 Bearer；同协议透传或跨协议翻译）"},
             {"name": "models", "description": "模型列表"},
             {"name": "health", "description": "健康检查"},
             {"name": "metrics", "description": "Prometheus 指标"},
@@ -24,7 +26,7 @@ pub fn openapi_document() -> Value {
                 "post": {
                     "tags": ["chat"],
                     "summary": "Chat Completions",
-                    "description": "OpenAI Chat Completions 兼容入口。`stream=true` 时返回 `text/event-stream`（SSE 逐块透传，并自动注入 `stream_options.include_usage=true` 若未显式设置）。鉴权：`Authorization: Bearer sk-mf-...`。",
+                    "description": "OpenAI Chat Completions 兼容入口。`stream=true` 时返回 `text/event-stream`（同协议透传或跨协议翻译；透传时自动注入 `stream_options.include_usage=true` 若未显式设置）。鉴权：`Authorization: Bearer sk-mf-...`。错误体：OpenAI `{error:{message,type,param,code}}`。",
                     "security": [{"bearerAuth": []}],
                     "requestBody": {
                         "required": true,
@@ -82,6 +84,120 @@ pub fn openapi_document() -> Value {
                     }
                 }
             },
+            "/v1/responses": {
+                "post": {
+                    "tags": ["responses"],
+                    "summary": "OpenAI Responses",
+                    "description": "OpenAI Responses 兼容入口。请求体使用 `input`/`instructions`/`max_output_tokens`/`tools`/`reasoning`；`stream=true` 时返回 Responses SSE 事件流（`response.created`/`response.output_text.delta`/`response.completed` 等）。若路由上游协议不含 `openai_responses`，网关按路由 `protocols` 顺序选择首个已实现上游协议经 IR 翻译；支持 `stop` 的路由/上游不满足时返回 400 `unsupported_capability`。鉴权：`Authorization: Bearer sk-mf-...`。错误体：OpenAI `{error:{message,type,param,code}}`。",
+                    "security": [{"bearerAuth": []}],
+                    "requestBody": {
+                        "required": true,
+                        "content": {
+                            "application/json": {
+                                "schema": {"$ref": "#/components/schemas/ResponsesRequest"},
+                                "example": {
+                                    "model": "test-model",
+                                    "instructions": "You are helpful.",
+                                    "input": "hello",
+                                    "max_output_tokens": 64,
+                                    "stream": false
+                                }
+                            }
+                        }
+                    },
+                    "responses": {
+                        "200": {
+                            "description": "成功响应：非流式 JSON 或 Responses SSE 事件流；`usage` 映射自上游原始 usage。",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/ResponsesResponse"},
+                                    "example": {
+                                        "id": "resp_1",
+                                        "object": "response",
+                                        "status": "completed",
+                                        "model": "upstream-model",
+                                        "output": [{
+                                            "type": "message",
+                                            "id": "msg_1",
+                                            "status": "completed",
+                                            "role": "assistant",
+                                            "content": [{"type": "output_text", "text": "hello", "annotations": []}]
+                                        }],
+                                        "output_text": "hello",
+                                        "usage": {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
+                                    }
+                                },
+                                "text/event-stream": {
+                                    "schema": {"type": "string", "description": "Responses SSE 事件流（`event: <type>\\ndata: {...}\\n\\n`，以 `response.completed` 收尾）。"},
+                                    "example": "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{...}}\n\n"
+                                }
+                            }
+                        },
+                        "400": {"$ref": "#/components/responses/BadRequest"},
+                        "401": {"$ref": "#/components/responses/Unauthorized"},
+                        "403": {"$ref": "#/components/responses/Forbidden"},
+                        "429": {"$ref": "#/components/responses/RateLimited"},
+                        "500": {"$ref": "#/components/responses/InternalError"},
+                        "501": {"description": "无可用协议路由（501 protocol_not_supported）"},
+                        "502": {"$ref": "#/components/responses/BadGateway"},
+                        "503": {"$ref": "#/components/responses/ServiceUnavailable"}
+                    }
+                }
+            },
+            "/v1/messages": {
+                "post": {
+                    "tags": ["messages"],
+                    "summary": "Anthropic Messages",
+                    "description": "Anthropic Messages 兼容入口。鉴权：`x-api-key: sk-mf-...`（推荐，兼容 `anthropic-version` 头）或 `Authorization: Bearer sk-mf-...`。请求体使用 `system`/`messages`/`max_tokens`/`stop_sequences`/`tools`/`thinking`；`stream=true` 返回 Anthropic SSE（`message_start`/`content_block_delta`/`message_delta`/`message_stop`）。错误体：`{type:\"error\",error:{type,message}}`。能力不支持返回 400（`unsupported_capability`）。",
+                    "security": [{"xApiKey": []}, {"bearerAuth": []}],
+                    "requestBody": {
+                        "required": true,
+                        "content": {
+                            "application/json": {
+                                "schema": {"$ref": "#/components/schemas/MessagesRequest"},
+                                "example": {
+                                    "model": "test-model",
+                                    "system": "You are helpful.",
+                                    "messages": [{"role": "user", "content": "hello"}],
+                                    "max_tokens": 64,
+                                    "stream": false
+                                }
+                            }
+                        }
+                    },
+                    "responses": {
+                        "200": {
+                            "description": "成功响应：非流式 JSON 或 Anthropic SSE 事件流；`usage` 映射自上游原始 usage。",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/MessagesResponse"},
+                                    "example": {
+                                        "id": "msg_1",
+                                        "type": "message",
+                                        "role": "assistant",
+                                        "model": "upstream-model",
+                                        "content": [{"type": "text", "text": "hello"}],
+                                        "stop_reason": "end_turn",
+                                        "stop_sequence": null,
+                                        "usage": {"input_tokens": 10, "output_tokens": 5}
+                                    }
+                                },
+                                "text/event-stream": {
+                                    "schema": {"type": "string", "description": "Anthropic SSE 事件流（`event: <type>\\ndata: {...}\\n\\n`，以 `message_stop` 收尾）。"}
+                                }
+                            }
+                        },
+                        "400": {"description": "参数错误或 unsupported_capability（Anthropic 错误体）"},
+                        "401": {"description": "无效或缺失 API Key（401 authentication_error）"},
+                        "403": {"description": "Key/模型白名单/入口协议禁用（403）"},
+                        "429": {"description": "限流或余额不足（429 rate_limit_error）"},
+                        "500": {"description": "内部错误（500 api_error）"},
+                        "501": {"description": "无可用协议路由（501 protocol_not_supported）"},
+                        "502": {"description": "上游失败（502 api_error）"},
+                        "503": {"description": "无快照/无可用渠道/计费后端不可用（503）"}
+                    }
+                }
+            },
             "/v1/models": {
                 "get": {
                     "tags": ["models"],
@@ -101,10 +217,11 @@ pub fn openapi_document() -> Value {
                                             "object": "model",
                                             "created": 1767225600,
                                             "owned_by": "tester",
-                                            "description": "test alias",
-                                            "thinking_enabled": true,
-                                            "reasoning_effort": "high"
-                                        }]
+                            "description": "test alias",
+                            "thinking_enabled": true,
+                            "reasoning_effort": "high",
+                            "supported_entry_protocols": ["openai_chat", "openai_responses", "anthropic_messages"]
+                        }]
                                     }
                                 }
                             }
@@ -209,6 +326,12 @@ pub fn openapi_document() -> Value {
                     "type": "http",
                     "scheme": "bearer",
                     "description": "sk-mf-... 虚拟 Key"
+                },
+                "xApiKey": {
+                    "type": "apiKey",
+                    "in": "header",
+                    "name": "x-api-key",
+                    "description": "Anthropic 客户端兼容：`x-api-key: sk-mf-...`（`/v1/messages`；仍兼容 `Authorization: Bearer`）"
                 }
             },
             "schemas": {
@@ -295,6 +418,97 @@ pub fn openapi_document() -> Value {
                         }
                     }
                 },
+                "ResponsesRequest": {
+                    "type": "object",
+                    "required": ["model", "input"],
+                    "additionalProperties": true,
+                    "properties": {
+                        "model": {"type": "string", "description": "对外模型别名"},
+                        "instructions": {"type": "string", "description": "系统提示（映射为 IR system）"},
+                        "input": {
+                            "oneOf": [
+                                {"type": "string"},
+                                {"type": "array", "items": {"type": "object"}}
+                            ],
+                            "description": "输入：字符串或 Responses input item 数组（message/function_call/function_call_output 等）"
+                        },
+                        "max_output_tokens": {"type": "integer", "minimum": 1},
+                        "temperature": {"type": "number"},
+                        "top_p": {"type": "number"},
+                        "stream": {"type": "boolean", "default": false},
+                        "tools": {"type": "array", "items": {"type": "object"}},
+                        "tool_choice": {},
+                        "reasoning": {"type": "object", "properties": {"effort": {"type": "string"}}}
+                    }
+                },
+                "ResponsesResponse": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "properties": {
+                        "id": {"type": "string"},
+                        "object": {"type": "string", "examples": ["response"]},
+                        "status": {"type": "string", "examples": ["completed", "incomplete"]},
+                        "model": {"type": "string"},
+                        "output": {"type": "array", "items": {"type": "object"}},
+                        "output_text": {"type": "string"},
+                        "usage": {
+                            "type": "object",
+                            "additionalProperties": true,
+                            "properties": {
+                                "input_tokens": {"type": "integer"},
+                                "output_tokens": {"type": "integer"},
+                                "total_tokens": {"type": "integer"}
+                            }
+                        }
+                    }
+                },
+                "MessagesRequest": {
+                    "type": "object",
+                    "required": ["model", "messages"],
+                    "additionalProperties": true,
+                    "properties": {
+                        "model": {"type": "string", "description": "对外模型别名"},
+                        "system": {
+                            "oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "object"}}]
+                        },
+                        "messages": {"type": "array", "items": {"type": "object"}},
+                        "max_tokens": {"type": "integer", "minimum": 1},
+                        "temperature": {"type": "number"},
+                        "top_p": {"type": "number"},
+                        "stop_sequences": {"type": "array", "items": {"type": "string"}},
+                        "stream": {"type": "boolean", "default": false},
+                        "tools": {"type": "array", "items": {"type": "object"}},
+                        "tool_choice": {"type": "object"},
+                        "thinking": {
+                            "type": "object",
+                            "properties": {
+                                "type": {"type": "string", "examples": ["enabled", "disabled"]},
+                                "budget_tokens": {"type": "integer"}
+                            }
+                        }
+                    }
+                },
+                "MessagesResponse": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "properties": {
+                        "id": {"type": "string"},
+                        "type": {"type": "string", "examples": ["message"]},
+                        "role": {"type": "string", "examples": ["assistant"]},
+                        "model": {"type": "string"},
+                        "content": {"type": "array", "items": {"type": "object"}},
+                        "stop_reason": {"type": ["string", "null"]},
+                        "stop_sequence": {"type": ["string", "null"]},
+                        "usage": {
+                            "type": "object",
+                            "additionalProperties": true,
+                            "properties": {
+                                "input_tokens": {"type": "integer"},
+                                "output_tokens": {"type": "integer"}
+                            }
+                        }
+                    }
+                },
                 "ModelList": {
                     "type": "object",
                     "required": ["object", "data"],
@@ -316,7 +530,12 @@ pub fn openapi_document() -> Value {
                         "owned_by": {"type": "string"},
                         "description": {"type": "string"},
                         "thinking_enabled": {"type": "boolean"},
-                        "reasoning_effort": {"type": "string"}
+                        "reasoning_effort": {"type": "string"},
+                        "supported_entry_protocols": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "模型对外支持的入口协议列表（来自 model_aliases.entry_protocols）"
+                        }
                     }
                 },
                 "ErrorResponse": {

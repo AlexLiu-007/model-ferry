@@ -7,12 +7,22 @@ pub const DEFAULT_MAX_TOKENS: i64 = 1024;
 
 /// 重写上游请求体：model=upstream_model；stream=true 且未设置 include_usage 时注入 true。
 pub fn rewrite_request_body(body: &Value, upstream_model: &str) -> Result<Value, ApiError> {
+    rewrite_passthrough_request("openai_chat", body, upstream_model)
+}
+
+/// 透传模式请求体重写：仅重写 `model`（保留未知字段）；
+/// `openai_chat` 流式未显式关闭 `include_usage` 时注入 `stream_options.include_usage=true`。
+pub fn rewrite_passthrough_request(
+    protocol: &str,
+    body: &Value,
+    upstream_model: &str,
+) -> Result<Value, ApiError> {
     let Some(object) = body.as_object() else {
         return Err(ApiError::bad_request("Request body must be a JSON object."));
     };
     let mut object = object.clone();
     object.insert("model".to_owned(), Value::String(upstream_model.to_owned()));
-    if object.get("stream").and_then(Value::as_bool) == Some(true) {
+    if protocol == "openai_chat" && object.get("stream").and_then(Value::as_bool) == Some(true) {
         let options = object
             .entry("stream_options".to_owned())
             .or_insert_with(|| Value::Object(Map::new()));

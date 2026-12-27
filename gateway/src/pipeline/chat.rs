@@ -1,4 +1,4 @@
-//! 请求管线主流程：解析 → 鉴权 → 限流 → 预检/预留 → 路由转发 → usage 采集 → 定价 → 结算 → 事件 → 响应。
+//! 请求管线主流程：解析 → 鉴权 → 限流 → 预检/预留 → 路由转发（透传/翻译）→ usage 采集 → 定价 → 结算 → 事件 → 响应。
 
 use super::guards::{InFlightGuard, ReservationGuard};
 use super::set_header;
@@ -8,24 +8,28 @@ use super::telemetry::{
     usage_token_counts, AttemptContext, AttemptRecord, EventFields,
 };
 use crate::api::error::ApiError;
-use crate::auth::{authenticate_key, check_model_allowed};
+use crate::auth::{authenticate_key_for_protocol, check_model_allowed};
 use crate::billing;
 use crate::ledger::{self, LedgerContext};
 use crate::observability::event::emit_usage_event;
 use crate::routing::ratelimit::check_rate_limits;
-use crate::routing::{build_candidates, build_upstream_headers, select_channel_key};
+use crate::routing::{
+    build_candidates, build_upstream_headers, select_channel_key, RouteTransform,
+};
 use crate::snapshot::{ChannelCfg, CompiledAlias, CompiledSnapshot};
 use crate::state::AppState;
 use crate::upstream::{
-    build_upstream_error, estimate_prompt_tokens, extract_non_stream_response, is_stream_request,
-    requested_max_tokens, resolve_usage, rewrite_request_body,
+    build_upstream_error, estimate_tokens_for_text, extract_non_stream_response, redact_text,
+    resolve_usage_for_protocol, rewrite_passthrough_request, DEFAULT_MAX_TOKENS,
 };
 use axum::body::Body;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use bytes::Bytes;
 use chrono::{DateTime, FixedOffset, Utc};
 use mf_billing::Meta;
+use mf_proto::ir::{ChatResponse, ContentBlock, FinishReason};
+use mf_proto::{ANTHROPIC_MESSAGES, OPENAI_CHAT, OPENAI_RESPONSES};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -100,12 +104,18 @@ fn extract_upstream_request_id(headers: &reqwest::header::HeaderMap) -> String {
     String::new()
 }
 
-fn build_upstream_url(channel: &ChannelCfg, secret: Option<&str>) -> Result<String, String> {
-    let base = channel.effective_base_url("openai_chat");
+fn build_upstream_url(
+    channel: &ChannelCfg,
+    secret: Option<&str>,
+    upstream_protocol: &str,
+) -> Result<String, String> {
+    let base = channel.effective_base_url(upstream_protocol);
     if base.is_empty() {
         return Err("channel base_url is empty".to_owned());
     }
-    let endpoint = format!("{}/chat/completions", base.trim_end_matches('/'));
+    let suffix = mf_proto::upstream::endpoint_suffix(upstream_protocol)
+        .ok_or_else(|| format!("unsupported upstream protocol: {upstream_protocol}"))?;
+    let endpoint = format!("{}/{}", base.trim_end_matches('/'), suffix);
     let mut url = reqwest::Url::parse(&endpoint).map_err(|err| err.to_string())?;
     {
         let mut pairs = url.query_pairs_mut();
@@ -156,14 +166,35 @@ fn upstream_failure_error(
     error
 }
 
-/// POST /v1/chat/completions 入口包装（统一记录错误指标）。
-pub async fn chat_completions(
+fn api_error_from_protocol_error(error: mf_proto::ProtocolError) -> ApiError {
+    let status = StatusCode::from_u16(error.http_status)
+        .ok()
+        .filter(|status| status.is_client_error() || status.is_server_error())
+        .unwrap_or(StatusCode::BAD_REQUEST);
+    ApiError {
+        status,
+        code: error.code,
+        message: redact_text(&error.message),
+        error_type: error.error_type,
+        param: error.param,
+        retry_after: (status.as_u16() == 429).then_some(60),
+        passthrough_body: None,
+        passthrough_content_type: None,
+    }
+}
+
+fn api_error_from_proto_error(error: mf_proto::ProtoError) -> ApiError {
+    api_error_from_protocol_error(error.to_protocol_error())
+}
+
+async fn entry_response(
     state: Arc<AppState>,
     headers: HeaderMap,
     body_bytes: Bytes,
+    entry_protocol: &str,
 ) -> Response {
     let model_label = extract_model_label(&body_bytes);
-    match handle_chat_completions(state.clone(), headers, &body_bytes).await {
+    match handle_entry(state.clone(), headers, &body_bytes, entry_protocol).await {
         Ok(response) => response,
         Err(error) => {
             state.metrics.record_request(
@@ -171,9 +202,28 @@ pub async fn chat_completions(
                 &model_label,
                 Some(&error.code),
             );
-            error.into_response()
+            error.into_protocol_response(entry_protocol)
         }
     }
+}
+
+/// `POST /v1/chat/completions`（OpenAI Chat 入口）。
+pub async fn chat_completions(
+    state: Arc<AppState>,
+    headers: HeaderMap,
+    body_bytes: Bytes,
+) -> Response {
+    entry_response(state, headers, body_bytes, OPENAI_CHAT).await
+}
+
+/// `POST /v1/responses`（OpenAI Responses 入口）。
+pub async fn responses(state: Arc<AppState>, headers: HeaderMap, body_bytes: Bytes) -> Response {
+    entry_response(state, headers, body_bytes, OPENAI_RESPONSES).await
+}
+
+/// `POST /v1/messages`（Anthropic Messages 入口）。
+pub async fn messages(state: Arc<AppState>, headers: HeaderMap, body_bytes: Bytes) -> Response {
+    entry_response(state, headers, body_bytes, ANTHROPIC_MESSAGES).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -181,6 +231,7 @@ pub(super) fn compute_and_commit_success(
     alias: &CompiledAlias,
     snapshot: &CompiledSnapshot,
     group_bp: i32,
+    upstream_protocol: &str,
     usage: Value,
     request_facts: Value,
     response_facts: Value,
@@ -191,6 +242,7 @@ pub(super) fn compute_and_commit_success(
         alias,
         snapshot,
         group_bp,
+        upstream_protocol,
         usage,
         request_facts,
         response_facts,
@@ -202,24 +254,55 @@ pub(super) fn compute_and_commit_success(
             ApiError::internal("Failed to serialize charge.")
         }),
         Err(err) => {
-            tracing::error!(error = %err, alias = %alias.name, "final pricing failed");
+            tracing::error!(error = %err, alias = %alias.name, protocol = upstream_protocol, "final pricing failed");
             Err(ApiError::internal("Failed to price the request."))
         }
     }
 }
 
+fn reserve_protocol_for(
+    candidates: &[crate::routing::RouteCandidate<'_>],
+    entry_protocol: &str,
+    ir: &mf_proto::ir::ChatRequest,
+) -> String {
+    candidates
+        .iter()
+        .find_map(|candidate| {
+            let upstream = candidate.transform.upstream_protocol(entry_protocol);
+            match candidate.transform {
+                RouteTransform::Passthrough => Some(upstream.to_owned()),
+                RouteTransform::Canonical { .. } => {
+                    mf_proto::capabilities::check_request(ir, entry_protocol, upstream)
+                        .ok()
+                        .map(|()| upstream.to_owned())
+                }
+            }
+        })
+        .or_else(|| {
+            candidates.first().map(|candidate| {
+                candidate
+                    .transform
+                    .upstream_protocol(entry_protocol)
+                    .to_owned()
+            })
+        })
+        .unwrap_or_else(|| entry_protocol.to_owned())
+}
+
 #[allow(clippy::too_many_arguments)]
-async fn handle_chat_completions(
+async fn handle_entry(
     state: Arc<AppState>,
     headers: HeaderMap,
     body_bytes: &[u8],
+    entry_protocol: &str,
 ) -> Result<Response, ApiError> {
     let t0 = Instant::now();
     let requested_at = Utc::now().fixed_offset();
     let snapshot = state.snapshot().ok_or_else(|| {
         ApiError::unavailable("gateway_unavailable", "Gateway snapshot is not loaded.")
     })?;
-    let (key, tenant) = authenticate_key(&snapshot, &headers, requested_at)?;
+    let (key, tenant) =
+        authenticate_key_for_protocol(&snapshot, &headers, requested_at, entry_protocol)?;
     let key = key.clone();
     let tenant = tenant.clone();
 
@@ -239,9 +322,12 @@ async fn handle_chat_completions(
         .to_owned();
     check_model_allowed(&key, &model)?;
 
-    let stream = is_stream_request(&body);
-    let prompt_estimate = estimate_prompt_tokens(&body);
-    let max_tokens = requested_max_tokens(&body);
+    // 入口协议 → IR（字段校验/能力声明；估算 prompt/max_tokens/stream）。
+    let ir = mf_proto::entry::parse_request(entry_protocol, &body)
+        .map_err(api_error_from_proto_error)?;
+    let stream = ir.stream;
+    let prompt_estimate = estimate_tokens_for_text(&ir.prompt_text());
+    let max_tokens = ir.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
     let tpm_tokens = prompt_estimate.saturating_add(max_tokens).max(0);
     let request_id = uuid::Uuid::new_v4().to_string();
     let trace_id = extract_trace_id(&headers);
@@ -268,18 +354,26 @@ async fn handle_chat_completions(
                 "The model does not exist.",
             )
         })?;
+    if !alias.supports_entry_protocol(entry_protocol) {
+        return Err(ApiError::forbidden(
+            "protocol_not_enabled",
+            "The model does not support the requested entry protocol.",
+        ));
+    }
     let candidates = {
         let mut rng = rand::thread_rng();
-        build_candidates(&snapshot, alias, requested_at, &mut rng)?
+        build_candidates(&snapshot, alias, entry_protocol, requested_at, &mut rng)?
     };
     let group_bp = billing::group_bp_for_tenant(&snapshot, &tenant);
 
-    // 定价预留估算 R
+    // 定价预留估算 R（按首条可用路由的上游协议价格表）
+    let reserve_protocol = reserve_protocol_for(&candidates, entry_protocol, &ir);
     let meta_base = billing::base_meta(&request_id, alias, &trace_id, requested_at);
     let reserve_micro = billing::compute_reserve_micro(
         alias,
         &snapshot,
         group_bp,
+        &reserve_protocol,
         prompt_estimate,
         max_tokens,
         &meta_base,
@@ -327,12 +421,27 @@ async fn handle_chat_completions(
     let mut last_error_class = "upstream_unavailable".to_owned();
     let mut last_context: Option<AttemptContext> = None;
     let mut last_upstream_request_id = String::new();
+    let mut last_upstream_protocol = entry_protocol.to_owned();
+    let mut last_api_error: Option<ApiError> = None;
+    let mut capability_error: Option<mf_proto::ProtocolError> = None;
 
     for candidate in &candidates {
         if attempt_count >= state.config.max_attempts {
             break;
         }
         let channel = candidate.channel;
+        let transform = candidate.transform;
+        let upstream_protocol = transform.upstream_protocol(entry_protocol).to_owned();
+        let passthrough = matches!(transform, RouteTransform::Passthrough);
+        last_upstream_protocol = upstream_protocol.clone();
+        if !passthrough {
+            if let Err(error) =
+                mf_proto::capabilities::check_request(&ir, entry_protocol, &upstream_protocol)
+            {
+                capability_error = Some(error.to_protocol_error());
+                continue;
+            }
+        }
         let Some(channel_key) = ({
             let mut rng = rand::thread_rng();
             select_channel_key(channel, requested_at, &mut rng).cloned()
@@ -344,6 +453,7 @@ async fn handle_chat_completions(
         let context = AttemptContext::from_candidate(candidate);
         last_context = Some(context.clone());
         last_upstream_request_id.clear();
+        last_api_error = None;
         let attempt_start = Instant::now();
 
         let push_attempt_error = |attempts: &mut Vec<AttemptRecord>,
@@ -395,7 +505,7 @@ async fn handle_chat_completions(
                 continue;
             }
         };
-        let url = match build_upstream_url(channel, Some(&secret)) {
+        let url = match build_upstream_url(channel, Some(&secret), &upstream_protocol) {
             Ok(url) => url,
             Err(err) => {
                 let duration_ms = since_ms(attempt_start, Instant::now());
@@ -415,10 +525,28 @@ async fn handle_chat_completions(
                 continue;
             }
         };
-        let rewritten = rewrite_request_body(&body, &context.upstream_model)?;
+        let rewritten = if passthrough {
+            rewrite_passthrough_request(&upstream_protocol, &body, &context.upstream_model)?
+        } else {
+            mf_proto::upstream::build_request(
+                &upstream_protocol,
+                &ir,
+                &context.upstream_model,
+                stream,
+            )
+            .map_err(api_error_from_proto_error)?
+        };
         let rewritten_bytes = serde_json::to_vec(&rewritten)
             .map_err(|_| ApiError::bad_request("Request body must be valid JSON."))?;
 
+        let mut upstream_headers = build_upstream_headers(channel, Some(&secret));
+        if upstream_protocol == ANTHROPIC_MESSAGES
+            && !upstream_headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("anthropic-version"))
+        {
+            upstream_headers.push(("anthropic-version".to_owned(), "2023-06-01".to_owned()));
+        }
         let mut builder = state
             .http
             .post(&url)
@@ -433,7 +561,7 @@ async fn handle_chat_completions(
             )
             .header("X-Trace-Id", &trace_id)
             .body(rewritten_bytes);
-        for (name, value) in build_upstream_headers(channel, Some(&secret)) {
+        for (name, value) in upstream_headers {
             builder = builder.header(&name, &value);
         }
         let t2 = Instant::now();
@@ -514,9 +642,23 @@ async fn handle_chat_completions(
             );
             last_error = upstream_error;
             last_status = Some(status.as_u16());
-            last_body = Some((body_bytes, content_type.clone()));
+            last_body = Some((body_bytes.clone(), content_type.clone()));
             last_error_class = class.to_owned();
             last_upstream_request_id = upstream_request_id.clone();
+            last_api_error = Some(if passthrough {
+                upstream_failure_error(
+                    Some(status.as_u16()),
+                    &last_error,
+                    Some((body_bytes, content_type.clone())),
+                )
+            } else {
+                let mapped =
+                    mf_proto::upstream::map_error(&upstream_protocol, status.as_u16(), &body_text);
+                let mut error = api_error_from_protocol_error(mapped);
+                error.status = status;
+                error.retry_after = (status.as_u16() == 429).then_some(60);
+                error
+            });
             if status.as_u16() == 429 || status.is_server_error() {
                 continue;
             }
@@ -548,6 +690,9 @@ async fn handle_chat_completions(
                 state: Arc::clone(&state),
                 snapshot: Arc::clone(&snapshot),
                 alias_name: alias.name.clone(),
+                entry_protocol: entry_protocol.to_owned(),
+                upstream_protocol: upstream_protocol.clone(),
+                passthrough,
                 group_bp,
                 meta_base: meta,
                 tenant_id: key.tenant_id.clone(),
@@ -663,13 +808,44 @@ async fn handle_chat_completions(
         let upstream_ttft_ms = since_ms(t2, t3);
         let bytes_in = upstream_body.len() as u64;
         let parsed: Option<Value> = serde_json::from_slice(&upstream_body).ok();
-        let (raw_usage, output_text, finish_reason) = parsed
+        let parsed_response = parsed
             .as_ref()
-            .map(extract_non_stream_response)
-            .unwrap_or((None, String::new(), None));
-        let raw_usage = raw_usage.unwrap_or_else(|| Value::Object(Map::new()));
-        let (effective_usage, estimated) =
-            resolve_usage(raw_usage.clone(), prompt_estimate, &output_text);
+            .and_then(|value| mf_proto::upstream::parse_response(&upstream_protocol, value).ok());
+        let raw_usage = parsed_response
+            .as_ref()
+            .map(|response| response.usage_raw.clone())
+            .filter(|usage| !mf_proto::ir::raw_usage_is_empty(usage))
+            .or_else(|| {
+                parsed
+                    .as_ref()
+                    .and_then(|value| value.get("usage"))
+                    .filter(|usage| !mf_proto::ir::raw_usage_is_empty(usage))
+                    .cloned()
+            })
+            .unwrap_or_else(|| Value::Object(Map::new()));
+        let output_text = parsed_response
+            .as_ref()
+            .map(ChatResponse::output_text)
+            .unwrap_or_else(|| {
+                parsed
+                    .as_ref()
+                    .map(|value| extract_non_stream_response(value).1)
+                    .unwrap_or_default()
+            });
+        let finish_reason = parsed_response
+            .as_ref()
+            .map(|response| response.finish_reason.to_openai())
+            .or_else(|| {
+                parsed
+                    .as_ref()
+                    .and_then(|value| extract_non_stream_response(value).2)
+            });
+        let (effective_usage, estimated) = resolve_usage_for_protocol(
+            &upstream_protocol,
+            raw_usage.clone(),
+            prompt_estimate,
+            &output_text,
+        );
 
         let mut meta = meta_base.clone();
         meta.upstream_model = context.upstream_model.clone();
@@ -694,6 +870,7 @@ async fn handle_chat_completions(
             alias,
             &snapshot,
             group_bp,
+            &upstream_protocol,
             effective_usage.clone(),
             request_facts.clone(),
             response_facts.clone(),
@@ -837,6 +1014,8 @@ async fn handle_chat_completions(
                         config_revision: snapshot.config_revision,
                         fx_revision: snapshot.fx_revision,
                         snapshot_hash: snapshot.snapshot_hash.clone(),
+                        entry_protocol: entry_protocol.to_owned(),
+                        protocol: upstream_protocol.clone(),
                         model_version: alias.active_version.clone(),
                         version_id: alias.active_version_id.clone(),
                     };
@@ -892,7 +1071,7 @@ async fn handle_chat_completions(
             gateway_node: state.config.node_id.clone(),
             inflight_at_start,
             perf,
-            raw_usage,
+            raw_usage: raw_usage.clone(),
             usage: effective_usage.clone(),
             request_facts,
             response_facts,
@@ -903,6 +1082,8 @@ async fn handle_chat_completions(
             config_revision: snapshot.config_revision,
             fx_revision: snapshot.fx_revision,
             snapshot_hash: snapshot.snapshot_hash.clone(),
+            entry_protocol: entry_protocol.to_owned(),
+            protocol: upstream_protocol.clone(),
             model_version: alias.active_version.clone(),
             version_id: alias.active_version_id.clone(),
         };
@@ -918,13 +1099,45 @@ async fn handle_chat_completions(
         );
         drop(inflight_guard);
 
-        let mut response = Response::new(Body::from(upstream_body));
-        *response.status_mut() = status;
-        if let Some(ct) = content_type.as_deref() {
-            set_header(&mut response, "content-type", ct);
+        let (response_bytes, response_content_type) = if passthrough {
+            (
+                upstream_body.clone(),
+                content_type.unwrap_or_else(|| "application/json".to_owned()),
+            )
         } else {
-            set_header(&mut response, "content-type", "application/json");
-        }
+            let mut chat_response = match parsed_response {
+                Some(response) => response,
+                None => ChatResponse {
+                    id: String::new(),
+                    model: String::new(),
+                    content: if output_text.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![ContentBlock::Text {
+                            text: output_text.clone(),
+                        }]
+                    },
+                    finish_reason: finish_reason
+                        .as_deref()
+                        .map(FinishReason::from_openai)
+                        .unwrap_or(FinishReason::Stop),
+                    usage_raw: Value::Null,
+                },
+            };
+            chat_response.usage_raw = if mf_proto::ir::raw_usage_is_empty(&raw_usage) {
+                effective_usage.clone()
+            } else {
+                raw_usage.clone()
+            };
+            let rendered = mf_proto::entry::render_response(entry_protocol, &chat_response)
+                .map_err(api_error_from_proto_error)?;
+            let bytes = serde_json::to_vec(&rendered)
+                .map_err(|_| ApiError::internal("Failed to serialize response."))?;
+            (Bytes::from(bytes), "application/json".to_owned())
+        };
+        let mut response = Response::new(Body::from(response_bytes));
+        *response.status_mut() = status;
+        set_header(&mut response, "content-type", &response_content_type);
         set_header(&mut response, "x-trace-id", &trace_id);
         if !upstream_request_id.is_empty() {
             set_header(&mut response, "x-request-id", &upstream_request_id);
@@ -1035,6 +1248,8 @@ async fn handle_chat_completions(
         config_revision: snapshot.config_revision,
         fx_revision: snapshot.fx_revision,
         snapshot_hash: snapshot.snapshot_hash.clone(),
+        entry_protocol: entry_protocol.to_owned(),
+        protocol: last_upstream_protocol,
         model_version: alias.active_version.clone(),
         version_id: alias.active_version_id.clone(),
     };
@@ -1046,5 +1261,13 @@ async fn handle_chat_completions(
     );
     drop(inflight_guard);
 
+    if attempts.is_empty() {
+        if let Some(protocol_error) = capability_error {
+            return Err(api_error_from_protocol_error(protocol_error));
+        }
+    }
+    if let Some(error) = last_api_error {
+        return Err(error);
+    }
     Err(upstream_failure_error(last_status, &last_error, last_body))
 }

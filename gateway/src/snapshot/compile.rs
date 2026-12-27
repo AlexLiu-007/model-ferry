@@ -122,8 +122,12 @@ pub struct CompiledAlias {
     pub active_version: String,
     pub thinking_enabled: bool,
     pub reasoning_effort: String,
+    pub entry_protocols: Vec<String>,
     pub currency: String,
+    /// 兼容旧逻辑/预留估算使用的 `openai_chat`（或 `default`）价格表。
     pub book: CompiledPriceBook,
+    /// 按上游协议编译的价格表（`mappings_by_protocol` 各协议键；缺失回退 `openai_chat`/`default`）。
+    pub books_by_protocol: HashMap<String, CompiledPriceBook>,
     pub routes: Vec<RouteTarget>,
     pub created_at: Option<i64>,
 }
@@ -132,6 +136,20 @@ impl CompiledAlias {
     /// 对外可路由（active + 有生效路由目标）。
     pub fn is_listed(&self) -> bool {
         self.status == "active" && !self.routes.is_empty()
+    }
+
+    /// 模型是否声明支持该入口协议。
+    pub fn supports_entry_protocol(&self, protocol: &str) -> bool {
+        self.entry_protocols.iter().any(|entry| entry == protocol)
+    }
+
+    /// 按上游协议选择价格表；缺失时回退 `openai_chat` → `default` → 旧 `book`。
+    pub fn book_for_protocol(&self, protocol: &str) -> &CompiledPriceBook {
+        self.books_by_protocol
+            .get(protocol)
+            .or_else(|| self.books_by_protocol.get("openai_chat"))
+            .or_else(|| self.books_by_protocol.get("default"))
+            .unwrap_or(&self.book)
     }
 }
 
@@ -182,28 +200,19 @@ fn decode_key_hash(raw: &str) -> Result<[u8; 32], String> {
     <[u8; 32]>::try_from(decoded.as_slice()).map_err(|_| "key_hash must be 32 bytes".to_owned())
 }
 
-fn compile_alias(alias: &SnapshotAlias) -> Result<CompiledAlias, String> {
-    if alias.name.trim().is_empty() {
-        return Err("alias name is empty".to_owned());
+fn protocol_mappings(alias: &SnapshotAlias, protocol: &str) -> BTreeMap<String, Value> {
+    // 按协议取映射；该协议缺失或为空时回退 openai_chat → default（仍为空则用 item.mapping）。
+    let source = [protocol, "openai_chat", "default"]
+        .into_iter()
+        .filter_map(|key| alias.mappings_by_protocol.get(key))
+        .filter_map(Value::as_object)
+        .find(|map| !map.is_empty());
+    let mut mappings = BTreeMap::new();
+    if let Some(source) = source {
+        for (item_code, value) in source {
+            mappings.insert(item_code.clone(), value.clone());
+        }
     }
-    let protocol_mappings = alias
-        .mappings_by_protocol
-        .get("openai_chat")
-        .and_then(Value::as_object)
-        .cloned()
-        .or_else(|| {
-            alias
-                .mappings_by_protocol
-                .get("default")
-                .and_then(Value::as_object)
-                .cloned()
-        })
-        .unwrap_or_default();
-    let mut mappings: BTreeMap<String, Value> = BTreeMap::new();
-    for (item_code, value) in &protocol_mappings {
-        mappings.insert(item_code.clone(), value.clone());
-    }
-    let mut items = Vec::with_capacity(alias.items.len());
     for item in &alias.items {
         if !mappings.contains_key(&item.item_code) {
             if let Some(mapping) = &item.mapping {
@@ -212,6 +221,44 @@ fn compile_alias(alias: &SnapshotAlias) -> Result<CompiledAlias, String> {
                 }
             }
         }
+    }
+    mappings
+}
+
+fn compile_book_for_protocol(
+    alias: &SnapshotAlias,
+    protocol: &str,
+    items: &[PriceItemConfig],
+    currency: &str,
+) -> Result<CompiledPriceBook, String> {
+    compile_price_book(&PriceBookConfig {
+        alias_id: if alias.alias_id.is_empty() {
+            None
+        } else {
+            Some(alias.alias_id.clone())
+        },
+        alias_name: alias.name.clone(),
+        currency: currency.to_owned(),
+        tier_scheme: alias.tier_scheme.clone(),
+        schedule: alias.schedule.clone(),
+        items: items.to_vec(),
+        mappings: protocol_mappings(alias, protocol),
+        config_revision: None,
+    })
+    .map_err(|err| {
+        format!(
+            "alias {} price book ({protocol}) invalid: {err}",
+            alias.name
+        )
+    })
+}
+
+fn compile_alias(alias: &SnapshotAlias) -> Result<CompiledAlias, String> {
+    if alias.name.trim().is_empty() {
+        return Err("alias name is empty".to_owned());
+    }
+    let mut items = Vec::with_capacity(alias.items.len());
+    for item in &alias.items {
         let cost_mapping = item.cost_mapping.clone().filter(|value| {
             !(value.is_null() || value.as_object().is_some_and(|obj| obj.is_empty()))
         });
@@ -244,21 +291,20 @@ fn compile_alias(alias: &SnapshotAlias) -> Result<CompiledAlias, String> {
     } else {
         alias.currency.clone()
     };
-    let book = compile_price_book(&PriceBookConfig {
-        alias_id: if alias.alias_id.is_empty() {
-            None
-        } else {
-            Some(alias.alias_id.clone())
-        },
-        alias_name: alias.name.clone(),
-        currency,
-        tier_scheme: alias.tier_scheme.clone(),
-        schedule: alias.schedule.clone(),
-        items,
-        mappings,
-        config_revision: None,
-    })
-    .map_err(|err| format!("alias {} price book invalid: {err}", alias.name))?;
+    let mut protocol_keys: std::collections::BTreeSet<String> =
+        alias.mappings_by_protocol.keys().cloned().collect();
+    protocol_keys.insert("openai_chat".to_owned());
+    let mut books_by_protocol = HashMap::with_capacity(protocol_keys.len());
+    for protocol in &protocol_keys {
+        books_by_protocol.insert(
+            protocol.clone(),
+            compile_book_for_protocol(alias, protocol, &items, &currency)?,
+        );
+    }
+    let book = books_by_protocol
+        .get("openai_chat")
+        .cloned()
+        .ok_or_else(|| format!("alias {} price book (openai_chat) missing", alias.name))?;
 
     let routes = alias
         .routes
@@ -287,8 +333,10 @@ fn compile_alias(alias: &SnapshotAlias) -> Result<CompiledAlias, String> {
         active_version: alias.active_version.clone(),
         thinking_enabled: alias.thinking_enabled,
         reasoning_effort: alias.reasoning_effort.clone(),
+        entry_protocols: alias.entry_protocols.clone(),
         currency: book.currency.clone(),
         book,
+        books_by_protocol,
         routes,
         created_at: alias
             .created_at

@@ -1,6 +1,6 @@
 # mf-gateway
 
-ModelFerry 数据面 MVP（REQ-037）：OpenAI 兼容入口 + 虚拟 Key 鉴权/限流 + 路由 fallback + usage/性能采集 + `mf-billing` 定价 + Redis 热账本 + 计费事件 + 快照热加载。
+ModelFerry 数据面网关：OpenAI Chat / OpenAI Responses / Anthropic Messages 三入口 + 多协议上游（`openai_chat` / `openai_responses` / `anthropic_messages`，同协议透传或经 `mf-proto` IR 翻译）+ 虚拟 Key 鉴权/限流 + 路由 fallback + usage/性能采集 + 按上游协议模板 `mf-billing` 定价 + Redis 热账本 + 计费事件 + 快照热加载。REQ-037 核心能力之上，REQ-041 增加多协议入口与协议转换。
 
 ## 目录结构与模块职责
 
@@ -11,16 +11,18 @@ gateway/src/
 ├── app.rs                       # 对外 HTTP 入口：`build_app(state)` 路由装配
 ├── api/
 │   ├── mod.rs
-│   ├── error.rs                 # ApiError（OpenAI 兼容错误体 / 上游错误体透传）
+│   ├── error.rs                 # ApiError（按入口协议格式输出：OpenAI `{error:{...}}` / Anthropic `{type:"error",error:{...}}`；同协议透传错误体原样输出）
 │   ├── openapi.rs               # OpenAPI 3.1.0 文档构建（serde_json 手写）
 │   └── routes/
 │       ├── mod.rs
 │       ├── health.rs            # GET /healthz /livez /readyz
 │       ├── metrics.rs           # GET /metrics（Prometheus 文本）
-│       ├── models.rs            # GET /v1/models
-│       ├── chat_completions.rs  # POST /v1/chat/completions
+│       ├── models.rs            # GET /v1/models（含 supported_entry_protocols）
+│       ├── chat_completions.rs  # POST /v1/chat/completions（OpenAI Chat 入口）
+│       ├── responses.rs         # POST /v1/responses（OpenAI Responses 入口）
+│       ├── messages.rs          # POST /v1/messages（Anthropic Messages 入口）
 │       └── docs.rs              # GET /docs /openapi.json /（302 → /docs）
-├── auth/mod.rs                  # 虚拟 Key 鉴权矩阵（status/审批/过期/租户/用户/白名单）
+├── auth/mod.rs                  # 虚拟 Key 鉴权矩阵（Bearer + Anthropic x-api-key 兼容；status/审批/过期/租户/用户/白名单）
 ├── billing/mod.rs               # mf_billing::price 集成（预留估算/结算 Charge/零 charge）
 ├── config/mod.rs                # GatewayConfig（env 解析与默认值）
 ├── infra/
@@ -33,29 +35,31 @@ gateway/src/
 │   ├── metrics.rs               # Prometheus 计数器/直方图/渲染
 │   └── event.rs                 # usage 事件 XADD `mf-usage:stream` 与 spool
 ├── pipeline/
-│   ├── mod.rs                   # 公开 chat_completions/models_response/estimate_tpm_tokens + 共享工具
-│   ├── chat.rs                  # 非流式主流程：解析→鉴权→限流→预留→路由转发→定价→结算→事件
-│   ├── stream.rs                # 流式 SSE 任务：逐 chunk 透传/取消上游/usage/结算/事件
+│   ├── mod.rs                   # 公开 chat_completions/responses/messages/models_response/estimate_tpm_tokens + 共享工具
+│   ├── chat.rs                  # 三入口共用主流程：IR 解析→鉴权→限流→预留→路由（透传/翻译）→定价→结算→事件
+│   ├── stream.rs                # 流式 SSE 任务：逐事件翻译或逐 chunk 透传/取消上游/原始 usage/结算/事件
 │   ├── telemetry.rs             # AttemptRecord/EventFields/perf 裁剪/事实与 token 统计
 │   ├── guards.rs                # InFlightGuard / ReservationGuard（Drop 异步退款）
 │   └── models.rs                # /v1/models 响应、estimate_tpm_tokens
 ├── routing/
-│   ├── mod.rs                   # 路由选择（priority/权重/渠道与密钥过滤/缓存解密/上游头）
+│   ├── mod.rs                   # 路由选择（priority/权重/渠道与密钥过滤/协议变换推导/缓存解密/上游头）
 │   └── ratelimit.rs             # RPM/TPM Redis Lua 滑动窗口限流
 ├── snapshot/
 │   ├── mod.rs                   # 模块重导出（保持 `gateway::snapshot::SnapshotPayload` 等路径）
 │   ├── dto.rs                   # SnapshotPayload 与 DTO（与 mf-admin 快照端点对齐）
-│   ├── compile.rs               # compile_snapshot：校验并编译价格表/路由/渠道/密钥/FX/节假日
+│   ├── compile.rs               # compile_snapshot：校验并编译价格表（books_by_protocol 多协议）/路由/渠道/密钥/FX/节假日
 │   └── client.rs                # fetch_snapshot（条件请求/304）与 send_heartbeat
 ├── state/mod.rs                 # AppState：快照 RwLock、HTTP client、Redis、PG、指标、密钥缓存
 └── upstream/
     ├── mod.rs                   # 重导出
-    ├── request.rs               # 请求体重写、prompt 估算、非流式响应提取
-    ├── sse.rs                   # SseParser/StreamAggregate/resolve_usage
+    ├── request.rs               # 请求体透传重写（按协议）、prompt 估算、非流式响应提取
+    ├── sse.rs                   # SseParser/StreamAggregate（三协议 IR 事件汇总）/按协议 resolve_usage
     └── error.rs                 # 上游错误摘要截断（≤2KB）与脱敏
 ```
 
-**入口链**：`main.rs`（读取 env → `AppState::new` → 拉取快照 → 启动后台刷新/心跳 → `build_app(state)` → `axum::serve` + 优雅停机）→ `app.rs::build_app`（装配 `/docs`、`/openapi.json`、`/`、健康/指标、`/v1/models`、`/v1/chat/completions`）→ `api/routes/*` 处理器（薄封装）→ `pipeline`（`chat.rs`/`stream.rs`/`models.rs`/`telemetry.rs`/`guards.rs`）→ `auth`/`routing`/`upstream`/`billing`/`ledger`/`observability`/`snapshot`。`lib.rs` 只做模块声明与 `pub use app::build_app`。
+协议转换/任意入口×上游适配器位于纯库 `crates/mf-proto`（IR + 三入口/三上游适配器；详见 `crates/mf-proto/README.md`），网关仅负责 HTTP/管线/计费/账本/事件。
+
+**入口链**：`main.rs`（读取 env → `AppState::new` → 拉取快照 → 启动后台刷新/心跳 → `build_app(state)` → `axum::serve` + 优雅停机）→ `app.rs::build_app`（装配 `/docs`、`/openapi.json`、`/`、健康/指标、`/v1/models`、`/v1/chat/completions`、`/v1/responses`、`/v1/messages`）→ `api/routes/*` 处理器（薄封装）→ `pipeline`（`chat.rs`/`stream.rs`/`models.rs`/`telemetry.rs`/`guards.rs`）→ `auth`/`routing`/`upstream`/`billing`/`ledger`/`observability`/`snapshot` + `mf-proto`（入口/上游适配器与 IR）。`lib.rs` 只做模块声明与 `pub use app::build_app`。
 
 ## 运行
 
@@ -89,8 +93,10 @@ cargo run -p gateway --bin mf-gateway
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `POST` | `/v1/chat/completions` | OpenAI Chat 兼容入口（`stream` true/false） |
-| `GET` | `/v1/models` | 当前 Key 可访问的 active 已上架模型（`allowed_models` 过滤；空数组拒绝所有模型） |
+| `POST` | `/v1/chat/completions` | OpenAI Chat 入口（`stream` true/false；同协议透传或跨协议翻译） |
+| `POST` | `/v1/responses` | OpenAI Responses 入口（`input`/`instructions`/`max_output_tokens`/`reasoning`；`stream` true/false） |
+| `POST` | `/v1/messages` | Anthropic Messages 入口（`x-api-key` 或 Bearer；`system`/`messages`/`max_tokens`/`stop_sequences`/`thinking`；`stream` true/false） |
+| `GET` | `/v1/models` | 当前 Key 可访问的 active 已上架模型（`allowed_models` 过滤；空数组拒绝所有模型；每项含 `supported_entry_protocols`） |
 | `GET` | `/healthz` / `/livez` | 进程存活（200） |
 | `GET` | `/readyz` | 已加载快照 → 200；无快照 → 503（fail-closed） |
 | `GET` | `/metrics` | Prometheus 文本（`mf_gateway_requests_total`/`errors_total`/`ttft_ms`/`duration_ms`/`upstream_ttft_ms`/`queue_ms`/`inflight`/`queue_depth`/`tokens_total`） |
@@ -101,13 +107,16 @@ cargo run -p gateway --bin mf-gateway
 ### API 文档（Swagger UI / OpenAPI）
 
 - `GET /docs`：200 `text/html; charset=utf-8`，通过 CDN 引入 `swagger-ui-dist@5` CSS/JS，`SwaggerUIBundle({ url: '/openapi.json', dom_id: '#swagger-ui', deepLinking: true, persistAuthorization: true, ... })`，页面标题 `ModelFerry Gateway Docs`，风格干净类似 FastAPI（隐藏默认 topbar、精简页脚）。
-- `GET /openapi.json`：OpenAPI `3.1.0` JSON；`info.title = "ModelFerry Gateway API"`、`info.version = CARGO_PKG_VERSION`、`servers: [{"url": "/"}]`、tags；paths 覆盖 `POST /v1/chat/completions`（Bearer；ChatCompletionRequest schema 含 `model`/`messages` 必填及 `stream`/`max_tokens`/`temperature`/`top_p`/`tools`/`tool_choice`/`stream_options.include_usage`，`additionalProperties: true`；200 同时声明 `application/json` 与 `text/event-stream`；400/401/403/429/500/502/503 引用 ErrorResponse）、`GET /v1/models`、`/healthz`、`/livez`、`/readyz`（200/503）、`/metrics`（`text/plain`）以及 `/docs`、`/openapi.json`；`components.securitySchemes.bearerAuth`（`type: http`, `scheme: bearer`）；包含 `ChatCompletionRequest`/`ChatCompletionResponse`/`ModelList`/`Model`/`ErrorResponse`/`HealthResponse` 等 schema 与 request/response 示例。
+- `GET /openapi.json`：OpenAPI `3.1.0` JSON；`info.title = "ModelFerry Gateway API"`、`info.version = CARGO_PKG_VERSION`、`servers: [{"url": "/"}]`、tags；paths 覆盖 `POST /v1/chat/completions`（Bearer；ChatCompletionRequest schema 含 `model`/`messages` 必填及 `stream`/`max_tokens`/`temperature`/`top_p`/`tools`/`tool_choice`/`stream_options.include_usage`，`additionalProperties: true`；200 同时声明 `application/json` 与 `text/event-stream`；400/401/403/429/500/502/503 引用 ErrorResponse）、`POST /v1/responses`（ResponsesRequest/ResponsesResponse 概要，Bearer）、`POST /v1/messages`（MessagesRequest/MessagesResponse 概要，`xApiKey`/`bearerAuth` 双安全方案）、`GET /v1/models`（Model 含 `supported_entry_protocols`）、`/healthz`、`/livez`、`/readyz`（200/503）、`/metrics`（`text/plain`）以及 `/docs`、`/openapi.json`；`components.securitySchemes` 含 `bearerAuth`（`type: http`, `scheme: bearer`）与 `xApiKey`（`type: apiKey`, `in: header`, `name: x-api-key`）；包含 `ChatCompletionRequest`/`ChatCompletionResponse`/`ResponsesRequest`/`ResponsesResponse`/`MessagesRequest`/`MessagesResponse`/`ModelList`/`Model`/`ErrorResponse`/`HealthResponse` 等 schema 与 request/response 示例。
 - `GET /`：302 `Location: /docs`。
 - 文档端点不鉴权、不访问快照；无快照时 `/docs`、`/openapi.json` 仍返回 200（`/readyz` 仍 503、业务仍 fail-closed）。
 
 ### 鉴权与错误体
 
-`Authorization: Bearer sk-mf-...`；按快照 `virtual_keys.key_hash`（SHA-256，hex/base64 兼容）查找。校验顺序：格式 → 哈希（401 `invalid_api_key`）→ `status=active`（403 `key_disabled`）→ `approval_status`（`key_pending_approval`/`key_rejected`）→ `expires_at`（`key_expired`）→ 租户 active（`tenant_disabled`）→ 创建者/分配用户 active（`user_disabled`）→ `allowed_models` 空或不含请求 model（403 `model_not_allowed`，大小写不敏感）。错误统一 OpenAI 兼容：`{"error":{"message","type","param","code"}}`。
+- OpenAI 入口（`/v1/chat/completions`、`/v1/responses`、`/v1/models`）：`Authorization: Bearer sk-mf-...`。
+- Anthropic 入口（`/v1/messages`）：优先 `x-api-key: sk-mf-...`（可附带 `anthropic-version`），兼容 `Authorization: Bearer sk-mf-...`。
+- 按快照 `virtual_keys.key_hash`（SHA-256，hex/base64 兼容）查找。校验顺序：格式 → 哈希（401 `invalid_api_key`）→ `status=active`（403 `key_disabled`）→ `approval_status`（`key_pending_approval`/`key_rejected`）→ `expires_at`（`key_expired`）→ 租户 active（`tenant_disabled`）→ 创建者/分配用户 active（`user_disabled`）→ `allowed_models` 空或不含请求 model（403 `model_not_allowed`，大小写不敏感）→ 模型 `entry_protocols` 包含本次入口协议（否则 403 `protocol_not_enabled`）。
+- 错误体按入口协议输出：OpenAI 入口 `{"error":{"message","type","param","code"}}`；Anthropic 入口 `{"type":"error","error":{"type","message"}}`（错误 type 按状态映射：400 `invalid_request_error` / 401 `authentication_error` / 403 `permission_error` / 404 `not_found_error` / 429 `rate_limit_error` / 5xx `api_error`）。同协议透传的上游错误体原样输出；跨协议翻译路径的上游错误映射为入口协议格式并脱敏凭据。
 
 ### 限流
 
@@ -118,25 +127,30 @@ cargo run -p gateway --bin mf-gateway
 
 - 模型别名必须 `status=active` 且有生效版本路由（快照已按 active 版本筛选），否则 404 `model_not_found`。
 - 路由按 `priority` 升序；同优先级按 `weight` 加权随机无放回；过滤停用渠道/不可用渠道密钥（`status=active`、`weight>0`、未过期）；无可用目标 503 `no_available_channel`。
-- 变换方式由入口协议与路由 `protocols` 自动推导（REQ-052，快照/配置不再有 `transform`）：入口协议 ∈ 路由 `protocols` → `passthrough` 透传；否则选择路由中首个已实现的上游协议做协议翻译（`routing::resolve_route_transform`）。
-- MVP 仅实现 `openai_chat` 入口与上游适配器：路由 `protocols` 不含 `openai_chat`（且入口不是 `openai_chat` 透传）时跳过；全部不支持返回 501 `protocol_not_supported`。历史快照中多余的 `transform`/`capabilities` 字段按 serde 默认忽略。
-- 上游 URL：`effective_base = protocol_base_urls["openai_chat"] ?? base_url`，`trim_end_matches('/') + "/chat/completions"`（不自动补 `/v1`）。
+- 变换方式由入口协议与路由 `protocols` 自动推导（REQ-052/REQ-041，快照/配置不再有 `transform`）：入口协议 ∈ 路由 `protocols` → `Passthrough`；否则按路由 `protocols` 顺序选择首个已实现的上游协议（`IMPLEMENTED_UPSTREAM_PROTOCOLS = ["openai_chat","openai_responses","anthropic_messages"]`）→ `Canonical { upstream_protocol }`；无可用协议时跳过该路由。
+- 翻译前执行能力矩阵校验（`mf-proto` entry ∩ upstream）：请求使用了上游/入口不支持的字段（如 `stop` × `openai_responses`）时跳过该候选路由；全部候选均不满足返回 400 `unsupported_capability`（`param` 为字段名），不静默丢字段。模型 `entry_protocols` 不包含入口协议 → 403 `protocol_not_enabled`。
+- 无任何可用路由返回 501 `protocol_not_supported`。历史快照中多余的 `transform`/`capabilities` 字段按 serde 默认忽略。
+- 上游 URL：`effective_base = protocol_base_urls[upstream_protocol] ?? base_url`，`trim_end_matches('/') + "/" + suffix`（不自动补 `/v1`）：`openai_chat` → `chat/completions`、`openai_responses` → `responses`、`anthropic_messages` → `v1/messages`。上游为 `anthropic_messages` 且渠道头未提供时补充 `anthropic-version: 2023-06-01`。
 - 认证头按渠道 `auth_type`（`bearer`/`api_key_header`/`none`）、`auth_header_name`、`auth_value_prefix` 与 `extra_headers` 生成；`secret_ciphertext` 以 `CHANNEL_SECRET_KEY` 做 AES-256-GCM `v1:` 解密（按 key id+密文内存缓存，不落日志/事件）。
-- 请求体：`model` 重写为路由 `upstream_model`；`stream=true` 且 `stream_options.include_usage` 未显式设置时注入 `true`；其他字段透传。
-- fallback：连接错误/超时/上游 429/5xx 尝试下一候选，最多 `GATEWAY_MAX_ATTEMPTS` 次；上游 4xx（除 429）不 fallback 并透传/归一错误体；全部失败返回最后上游状态（连接类错误 502）并归一错误体。
-- 流式：SSE 逐 chunk 无缓冲透传；客户端断开时丢弃上游响应（取消上游）并写 `canceled` 事件（无输出 refund；有部分输出按估算部分用量 commit）。
-- 错误摘要：`upstream_error{code,type,message,raw_excerpt,http_status}`，`raw_excerpt ≤ 2048` 字节并脱敏 `sk-*`/`Bearer`/URL 凭据。
+- 请求体：
+  - Passthrough（入口 == 上游）：仅重写 `model=upstream_model`，保留未知字段；`openai_chat` 流式未显式设置 `stream_options.include_usage` 时注入 `true`。
+  - Canonical（入口 != 上游）：`mf-proto` 入口解析 → IR → 能力校验 → 上游适配器构造请求（system/`max_tokens`/stop/tools/tool_choice/思考参数按协议映射）。
+- 响应：Passthrough 原样透传上游响应/SSE；Canonical 用 `mf-proto` 将上游响应/SSE 逐事件转换为入口协议格式（不整包缓冲）；流式终止帧（usage/结束标记）在编码器 `finish()` 输出，保证晚到 usage 完整带入。
+- fallback：连接错误/超时/上游 429/5xx 尝试下一候选，最多 `GATEWAY_MAX_ATTEMPTS` 次；上游 4xx（除 429）不 fallback；全部失败返回最后上游状态（连接类错误 502）并按入口协议输出错误。
+- 流式：SSE 逐事件/逐 chunk 转发；客户端断开时丢弃上游响应（取消上游）并写 `canceled` 事件（无输出 refund；有部分输出按估算部分用量 commit）。
+- 错误摘要：`upstream_error{code,type,message,raw_excerpt,http_status}`，`raw_excerpt ≤ 2048` 字节并脱敏 `sk-*`/`Bearer`/URL 凭据；翻译路径响应错误会再脱敏消息文本。
 
 ### usage / 上下文 / 性能
 
-- 原始 usage：非流式取响应 `usage`；流式按 `merge_stream_usage(last_non_null)` 合并各 chunk 的非空 `usage`；缺失时估算（prompt：请求文本、completion：输出文本，字符/4 向上取整，`estimated=true`）。
+- 入口请求解析为 `mf-proto` IR 后再估算/转发：prompt 估算取 IR 文本（system + 消息文本/工具参数/工具结果），`max_tokens` 取 IR（缺省 1024）；TPM 估算 = `prompt + max_tokens`。
+- 原始 usage：始终在翻译前从上游原始响应捕获（不裁剪自定义字段）——非流式取上游响应 `usage`；流式由 `mf-proto` 上游流式解码器的 `Usage` 事件收集并按 `merge_stream_usage(last_non_null)` 递归合并（Anthropic `message_start` 输入 + `message_delta` 输出等部分 usage 可正确合并）；缺失时按上游协议形状估算（chat `prompt_tokens`/`completion_tokens`，responses `input_tokens`/`output_tokens`，anthropic `input_tokens`/`output_tokens`，`estimated=true`）。
 - 上下文：`trace_id`（`X-Trace-Id` 合法透传或 UUID）、`alias/model`、`upstream_model`、`provider_id/code/name`（模型别名绑定供应商，非渠道）、`channel_id/name`、`upstream_request_id`（`x-request-id`/`request-id`）、`error_class`、`http_status`、`upstream_error`；同样写入每条 Charge 明细 `context`。
 - 性能：`queue_ms`（进入→完成鉴权/限流/预留/路由）、`upstream_ttft_ms`（最终 attempt 发送→首字节/chunk）、`ttft_ms`（进入→首 chunk/响应发往客户端）、`duration_ms`、`upstream_duration_ms`、`output_tps`（流式且输出>0：`completion_tokens / (duration_ms - ttft_ms)`）、`stream`、`attempt_count`、`gateway_node`、`inflight_at_start`；`perf{chunk_count,max_chunk_gap_ms,first_chunk_ms,retry_count,attempts[],bytes_in,bytes_out,client_abort,estimated,load_test}`（>1KB 自动裁剪并标 `truncated`）。
 
 ### 定价、热账本与事件
 
-- 请求开始 pin `Arc` 快照（`config_revision/fx_revision/snapshot_hash`）与 `requested_at`；使用 `mf_billing::price`（快照 alias 价格表 + `mappings_by_protocol["openai_chat"]` + 档位/时段/FX；`group_bp` 取租户 `group_id` 对应 `groups`，缺省 10000）。
-- 预留 `R = price({prompt_tokens: 估算 prompt, completion_tokens: max_tokens})`；结算 `A = charge.charge_cny_micro`。
+- 请求开始 pin `Arc` 快照（`config_revision/fx_revision/snapshot_hash`）与 `requested_at`；使用 `mf_billing::price` + 按上游协议选择的价格表 `CompiledAlias::book_for_protocol(upstream_protocol)`（快照 `mappings_by_protocol` 各协议映射编译为 `books_by_protocol`；缺失回退 `openai_chat` → `default` → 旧 `book`）+ 档位/时段/FX；`group_bp` 取租户 `group_id` 对应 `groups`，缺省 10000。入口协议不影响计费。
+- 预留 `R = price({prompt_tokens: 估算 prompt, completion_tokens: max_tokens, input_tokens, output_tokens})`（按首条能力可满足候选路由的上游协议价格表）；结算 `A = charge.charge_cny_micro`（按最终成功 attempt 的上游协议价格表）。
 - Redis 热账本（`mf-bal:{tenant}` 可用额 = balance+credit_limit-frozen，`mf-frozen:{tenant}`，`mf-gen-seq:{tenant}` 代际序列（INCR 无 TTL），`mf-gen:{tenant}` 当前代际（TTL 与热键一致并随操作刷新），`mf-rsv:{request_id}` hash（含 gen，TTL 900s，**仅作记录/清理**））：
   - 热键代际（generation）：每次热键缺失冷启动时 `INCR mf-gen-seq` 生成新代际并写入 `mf-gen`；热键存在时沿用当前代际并刷新 TTL；Lua 原子完成初始化/代际判定/结算；
   - reserve（strict）：热键缺失时读 PG `wallets` 冷启动，检查可用额，`bal -= R, frozen += R`，写 `mf-rsv`（含 gen），返回 `LedgerReservation { generation, amount_micro: R }`；不足 429 `quota_exhausted`（不调上游）；
@@ -149,13 +163,13 @@ cargo run -p gateway --bin mf-gateway
   - 由此同时保证 BUG-058（单请求热键过期）、BUG-059（rsv 过期）、BUG-063（并发长请求/热键被其他请求重建）结算数值正确；即使热键或 rsv TTL 被缩短为 1s，`bal` 最终为 `initial - ΣA`、`frozen = 0`；
   - soft 模式（`GATEWAY_STRICT_MODE=false`）不预留、不建 rsv，仅预检 `available > 0`；commit 时 `R` 按 0 处理，仅 `bal -= A`（gen 不匹配/缺失分支），frozen 保持不变（通常 0），成功请求余额 = `initial - A`（BUG-062）；
   - 热键每次预留/预检/结算/退款刷新 TTL（默认 300s，可配；`GATEWAY_RESERVE_TTL_SECONDS` 默认 900s）。
-- 事件：`XADD mf-usage:stream MAXLEN ~ 100000 * schema_version 1 request_id <id> payload <json>`；`payload` 为 schema v1：`{schema_version, request_id, trace_id, tenant_id, key_id, key_prefix, key_name, user_id, alias, model, upstream_model, provider_*, channel_*, status, outcome, error_class, http_status, upstream_request_id, upstream_error, error, context, requested_at, completed_at, stream, attempt_count, queue_ms, ttft_ms, upstream_ttft_ms, duration_ms, upstream_duration_ms, output_tps, gateway_node, inflight_at_start, perf, raw_usage, usage, request_facts, response_facts, charge, reserve_amount_micro, reserve_mode, overdraft, config_revision, fx_revision, snapshot_hash, entry_protocol, protocol, model_version, version_id}`。XADD 失败写 `{GATEWAY_SPOOL_DIR}/{request_id}.json` 并记录错误日志。
+- 事件：`XADD mf-usage:stream MAXLEN ~ 100000 * schema_version 1 request_id <id> payload <json>`；`payload` 为 schema v1（兼容新增字段）：`{schema_version, request_id, trace_id, tenant_id, key_id, key_prefix, key_name, user_id, alias, model, upstream_model, provider_*, channel_*, status, outcome, error_class, http_status, upstream_request_id, upstream_error, error, context, requested_at, completed_at, stream, attempt_count, queue_ms, ttft_ms, upstream_ttft_ms, duration_ms, upstream_duration_ms, output_tps, gateway_node, inflight_at_start, perf, raw_usage, usage, request_facts, response_facts, charge, reserve_amount_micro, reserve_mode, overdraft, config_revision, fx_revision, snapshot_hash, entry_protocol, protocol, model_version, version_id}`，其中 `entry_protocol` 为本次入口协议、`protocol` 为实际选中/成功 attempt 的上游协议（`context` 内亦含两字段）。XADD 失败写 `{GATEWAY_SPOOL_DIR}/{request_id}.json` 并记录错误日志。
 - 非流式 commit 失败（strict）：退款后仍构造并写入 `outcome=error`、`error_class=internal`、`http_status=503`、`error={code:"billing_unavailable",type:"billing_error",...}` 的事件（含 `charge`/`context`/`perf`/`reserve_*` 等可用字段），XADD 失败时同样落 spool，再返回 503 `billing_unavailable`（BUG-060）。
 
 ### 快照加载与热更新
 
 - 启动拉取 `GET {GATEWAY_INTERNAL_URL}/internal/gateway/v1/snapshot`（`X-Gateway-Token`）；有快照时带 `since_revision=<config_revision>&since_fx_revision=<fx_revision>`，304/`{not_modified:true}` 视为无变化。
-- 消费快照字段（与 `mf-admin` 对齐）：`schema_version/config_revision/fx_revision/snapshot_hash`、`aliases`（items 价格 + `routes`（`route_target_id/version_id/channel_id/upstream_model/protocols/priority/weight`，REQ-052 起无 `transform`/`capabilities`）+ `mappings_by_protocol["openai_chat"]` 原始映射配置）、`providers`、`channels`（`base_url`/`protocol_base_urls`/`auth_*`/`extra_headers`）、`channel_keys`（密文）、`virtual_keys`（`key_hash` hex/base64）、`tenants`、`users`、`groups`、`fx`、`holidays`、`settings`、`billing_items`。
+- 消费快照字段（与 `mf-admin` 对齐）：`schema_version/config_revision/fx_revision/snapshot_hash`、`aliases`（`entry_protocols`（serde 默认三协议：`openai_chat`/`openai_responses`/`anthropic_messages`）+ items 价格 + `routes`（`route_target_id/version_id/channel_id/upstream_model/protocols/priority/weight`，REQ-052 起无 `transform`/`capabilities`）+ `mappings_by_protocol`（按协议编译 `books_by_protocol`；缺失回退 `openai_chat`/`default`））、`providers`、`channels`（`base_url`/`protocol_base_urls`/`auth_*`/`extra_headers`）、`channel_keys`（密文）、`virtual_keys`（`key_hash` hex/base64）、`tenants`、`users`、`groups`、`fx`、`holidays`、`settings`、`billing_items`。
 - 启动后后台任务订阅 Redis `mf-cfg:rev` + 定时轮询；拉取/校验/编译失败保持旧快照并告警；无快照时 `/readyz` 503、业务 503 `gateway_unavailable`。
 - 每 `GATEWAY_HEARTBEAT_SECONDS` `POST {GATEWAY_INTERNAL_URL}/internal/gateway/v1/nodes/heartbeat` `{node_id, config_revision, fx_revision, started_at}`（失败仅 debug/忽略）。
 
@@ -175,13 +189,16 @@ export MF_TEST_REDIS_URL="redis://127.0.0.1:6380/0"                             
 cargo test -p gateway
 ```
 
-- 每个用例创建独立数据库 `mf_gw_req037_<uuid>` 并执行迁移 1..N（测试结束 `DROP DATABASE ... WITH (FORCE)`），租户/Key 使用随机 UUID 隔离 Redis 键与事件。
+- `gateway/tests/req041_multi_protocol.rs`：REQ-041 多协议集成测试（mock 上游三协议路径 `chat/completions`、`responses`、`v1/messages`），覆盖三入口×三上游 passthrough/canonical 非流式+流式、协议矩阵、不同上游协议 fallback、能力不满足跳过路由、按上游协议模板计费与事件 `entry_protocol`/`protocol`、原始 usage 捕获、`entry_protocols` 403、无可用路由 501、`x-api-key`/Bearer 认证、`/v1/models.supported_entry_protocols`、`protocol_base_urls` 覆盖、入口协议错误格式与凭据脱敏。
+- 每个用例创建独立数据库 `mf_gw_req037_<uuid>`/`mf_gw_req041_<uuid>` 并执行迁移 1..N（测试结束 `DROP DATABASE ... WITH (FORCE)`），租户/Key 使用随机 UUID 隔离 Redis 键与事件。
 - `MF_TEST_DATABASE_URL` 未设置或 Redis 不可达时集成用例打印 `skip` 并跳过，不阻塞无环境门禁。
 - 覆盖：非流式/流式成功（usage 原始 JSON、TTFT、`include_usage` 注入、model 重写、渠道密钥解密头）、429/500 fallback（仅最终成功计费、attempts 记录）、4xx 不 fallback + 错误脱敏、全失败退款与 `GATEWAY_MAX_ATTEMPTS` 上限、客户端断开（无输出 refund / 部分输出估算 commit + 上游取消）、余额不足 429 不调上游、RPM/TPM 429 + `Retry-After`、账本 reserve/commit/refund 数值与 PG 冷启动/孤儿 TTL、strict Redis 不可用 503 / soft spool、快照 pub/sub 热更新 + 在途请求 pin + 非法快照保持旧值 + 心跳、事件 XADD 字段与 `/metrics` 解析、`/v1/models` 与 HTTP 鉴权矩阵、并发 `inflight_at_start`/TTFT/计数、无快照 fail-closed、长请求热键 TTL=1s 过期后 commit/refund 数值正确、rsv TTL=1s 过期后 commit/refund 数值正确、两条并发长请求热键过期后结算、长请求在途热键被短请求重建后结算、soft 模式非流式/流式余额=initial-A、非流式 commit 失败仍写事件（XADD 失败落 spool，spool 用例使用基于 `MF_TEST_REDIS_URL` 派生的隔离 db）、`/docs` Swagger UI 页面、`/openapi.json`（openapi 3.1.0/paths/securitySchemes/schemas）、`/` 302 重定向（无快照也可用）。
 
-## 范围与限制（REQ-037 MVP）
+## 范围与限制（REQ-041 多协议 MVP）
 
-- 仅实现 `openai_chat` 入口与上游协议；`/v1/responses`、`/v1/messages` 与跨协议 IR 翻译由 REQ-041 实现。
+- 入口与上游适配器首批实现 `openai_chat` / `openai_responses` / `anthropic_messages`；Gemini/Bedrock 等上游、图片/视频/音频专用入口由后续 REQ 实现。
+- 能力矩阵覆盖文本/流式/基础工具/system/max_tokens/thinking；`stop` 在 `openai_responses` 不支持时明确返回 `unsupported_capability`；视觉/推理块按已实现映射处理。
+- 同协议且路由包含入口协议时始终走 passthrough（保留未知字段与原始响应/SSE）；跨协议走 canonical IR 翻译，响应/SSE 事件字段按入口协议格式生成（usage 映射仅用于展示，计费始终使用上游原始 usage + 上游协议价格表）。
 - 非流式请求若客户端在等待期间断开，连接由 axum 取消、预留由 Drop 守卫异步 refund；完整 `canceled` 事件以流式断开路径为准。
 - 网关不直接写 PG `wallets/quota_ledger/usage_*`；由 `mf-worker`（REQ-038）消费 `mf-usage:stream` 幂等落库与对账。
 - `mf-admin` 内部快照/心跳端点与迁移 0037 属 Admin 侧交付（同一 REQ-037）。

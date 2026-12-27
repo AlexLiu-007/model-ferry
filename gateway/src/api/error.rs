@@ -89,6 +89,35 @@ impl ApiError {
     pub fn upstream(status: StatusCode, message: &str) -> Self {
         Self::new(status, "upstream_error", message)
     }
+
+    pub fn to_protocol_error(&self) -> mf_proto::ProtocolError {
+        mf_proto::ProtocolError {
+            http_status: self.status.as_u16(),
+            code: self.code.clone(),
+            error_type: self.error_type.clone(),
+            message: self.message.clone(),
+            param: self.param.clone(),
+        }
+    }
+
+    /// 按入口协议格式输出错误（OpenAI `{error:{...}}` / Anthropic `{type:"error",error:{...}}`）。
+    /// 同协议透传的上游原始错误体（`passthrough_body`）保持原样输出。
+    pub fn into_protocol_response(self, entry_protocol: &str) -> Response {
+        if self.passthrough_body.is_some() {
+            return self.into_response();
+        }
+        let retry_after = self.retry_after;
+        let protocol_error = self.to_protocol_error();
+        let (status, body) = mf_proto::entry::render_error(entry_protocol, &protocol_error);
+        let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        let mut response = (status, Json(body)).into_response();
+        if let Some(seconds) = retry_after {
+            if let Ok(value) = HeaderValue::from_str(&seconds.to_string()) {
+                response.headers_mut().insert(header::RETRY_AFTER, value);
+            }
+        }
+        response
+    }
 }
 
 impl std::fmt::Display for ApiError {
