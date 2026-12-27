@@ -114,9 +114,12 @@ const attempt: UsageAttemptItem = {
   cost_micro: 1000000,
   upstream_cost_micro: 800000,
   ttft_ms: 90,
+  upstream_ttft_ms: 80,
+  queue_ms: 5,
   duration_ms: 700,
   error_message: '',
   raw_usage: {},
+  perf: {},
   created_at: '2026-12-25T01:00:01Z'
 };
 
@@ -124,7 +127,29 @@ const requestDetail = {
   ...requestItem,
   price_snapshot: {},
   raw_usage: {},
-  attempts: [attempt]
+  trace_id: 'trace-req-1',
+  upstream_model: 'gpt-4o-main',
+  provider_id: 'provider-1',
+  provider_code: 'openai',
+  upstream_request_id: 'upstream-req-1',
+  upstream_ttft_ms: 80,
+  queue_ms: 5,
+  gateway_node: 'gw-1',
+  inflight_at_start: 2,
+  perf: {},
+  config_revision: 12,
+  pricing_currency: 'USD',
+  fx_market_rate: 7.1,
+  fx_effective_rate: 7.242,
+  fx_markup_bp: 200,
+  fx_source: 'provider',
+  fx_fetched_at: '2026-12-25T00:59:00Z',
+  entry_protocol: 'openai_chat',
+  protocol: 'openai_chat',
+  model_version: 'v1',
+  version_id: 'version-1',
+  attempts: [attempt],
+  items: []
 };
 
 const reportItem = {
@@ -312,6 +337,11 @@ it('请求详情抽屉展示请求字段与上游尝试', async () => {
   expect(await screen.findByText('上游尝试')).toBeInTheDocument();
   expect(await screen.findByText('openai-backup')).toBeInTheDocument();
   expect(screen.getByText('gpt-4o-upstream')).toBeInTheDocument();
+  expect(screen.getByText('扣费明细')).toBeInTheDocument();
+  expect(screen.getByText('暂无扣费明细')).toBeInTheDocument();
+  expect(screen.getByText('链路与错误')).toBeInTheDocument();
+  expect(screen.getByText('性能')).toBeInTheDocument();
+  expect(screen.getByText('trace-req-1')).toBeInTheDocument();
   expect(detailUrls).toEqual(['/api/admin/v1/usage/requests/req-1']);
   expect(screen.queryByText('暂无上游尝试')).not.toBeInTheDocument();
 

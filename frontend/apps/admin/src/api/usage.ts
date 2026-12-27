@@ -51,16 +51,98 @@ export interface UsageAttemptItem {
   cost_micro: number;
   upstream_cost_micro: number;
   ttft_ms: number | null;
+  upstream_ttft_ms: number | null;
+  queue_ms: number;
   duration_ms: number;
   error_message: string;
   raw_usage: unknown;
+  perf: unknown;
+  created_at: string;
+}
+
+export interface UsageRequestItemDetail {
+  item_code: string;
+  alias_name: string;
+  upstream_model: string;
+  model_version: string;
+  entry_protocol: string;
+  protocol: string;
+  provider_id: string | null;
+  provider_code: string;
+  provider_name: string;
+  channel_id: string | null;
+  channel_name: string;
+  trace_id: string;
+  upstream_request_id: string;
+  error_class: string | null;
+  http_status: number | null;
+  upstream_error: unknown;
+  requested_at: string | null;
+  completed_at: string | null;
+  stream: boolean;
+  attempt_count: number;
+  queue_ms: number;
+  ttft_ms: number | null;
+  upstream_ttft_ms: number | null;
+  duration_ms: number;
+  upstream_duration_ms: number;
+  output_tps: number | null;
+  gateway_node: string;
+  inflight_at_start: number | null;
+  perf: unknown;
+  quantity_micro: number;
+  unit: string;
+  level_key: string;
+  unit_price_micro: number;
+  per_units: number;
+  time_rule_key: string | null;
+  time_multiplier_bp: number;
+  group_multiplier_bp: number;
+  pricing_currency: string;
+  amount_pricing_micro: number;
+  fx_rate_id: string | null;
+  fx_market_rate: number;
+  fx_effective_rate: number;
+  fx_markup_bp: number;
+  fx_source: string;
+  fx_fetched_at: string | null;
+  amount_market_cny_micro: number;
+  amount_cny_micro: number;
+  fx_cost_cny_micro: number;
+  cost_amount_pricing_micro: number;
+  cost_fx_rate: number;
+  cost_amount_cny_micro: number;
+  mapping_miss: boolean;
+  snapshot: unknown;
   created_at: string;
 }
 
 export interface UsageRequestDetail extends UsageRequestItem {
   price_snapshot: unknown;
   raw_usage: unknown;
+  trace_id: string;
+  upstream_model: string;
+  provider_id: string | null;
+  provider_code: string;
+  upstream_request_id: string;
+  upstream_ttft_ms: number | null;
+  queue_ms: number;
+  gateway_node: string;
+  inflight_at_start: number | null;
+  perf: unknown;
+  config_revision: number | null;
+  pricing_currency: string | null;
+  fx_market_rate: number | null;
+  fx_effective_rate: number | null;
+  fx_markup_bp: number | null;
+  fx_source: string | null;
+  fx_fetched_at: string | null;
+  entry_protocol: string;
+  protocol: string;
+  model_version: string;
+  version_id: string | null;
   attempts: UsageAttemptItem[];
+  items: UsageRequestItemDetail[];
 }
 
 export interface UsageRequestListResponse {

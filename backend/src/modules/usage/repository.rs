@@ -1,6 +1,6 @@
 use crate::modules::usage::dto::{
     OverviewTotalsRow, UsageAttemptItem, UsageDay, UsageReportRow, UsageRequestDetailRow,
-    UsageRequestItem,
+    UsageRequestItem, UsageRequestItemDetail,
 };
 use crate::modules::usage::validation::GroupBy;
 use chrono::{DateTime, Utc};
@@ -35,6 +35,14 @@ const ITEM_COLUMNS: &str = "r.request_id, r.tenant_id, t.name AS tenant_name, r.
      r.cache_write_tokens, r.reasoning_tokens, r.total_tokens, r.cost_micro, \
      r.upstream_cost_micro, r.currency, r.estimated, r.ttft_ms, r.duration_ms, r.attempt_count, \
      r.error_message, r.created_at";
+
+/// 详情扩展列：均为 `usage_requests` 实际存在的列（迁移 0029/0034/0041）；numeric 统一转 float8 以便反序列化。
+const DETAIL_EXTRA_COLUMNS: &str = "r.price_snapshot, r.raw_usage, r.trace_id, r.upstream_model, \
+     r.provider_id, r.provider_code, r.upstream_request_id, r.upstream_ttft_ms, r.queue_ms, \
+     r.gateway_node, r.inflight_at_start, r.perf, r.config_revision, r.pricing_currency, \
+     r.fx_market_rate::float8 AS fx_market_rate, r.fx_effective_rate::float8 AS fx_effective_rate, \
+     r.fx_markup_bp, r.fx_source, r.fx_fetched_at, r.entry_protocol, r.protocol, \
+     r.model_version, r.version_id";
 
 const REPORT_AGGREGATES: &str = "count(*) AS requests, \
      coalesce(sum(r.prompt_tokens), 0)::bigint AS prompt_tokens, \
@@ -133,7 +141,7 @@ pub async fn find_request(
     viewer: Option<Uuid>,
 ) -> Result<Option<UsageRequestDetailRow>, sqlx::Error> {
     let sql = format!(
-        "SELECT {ITEM_COLUMNS}, r.price_snapshot, r.raw_usage FROM usage_requests r \
+        "SELECT {ITEM_COLUMNS}, {DETAIL_EXTRA_COLUMNS} FROM usage_requests r \
          JOIN tenants t ON t.id = r.tenant_id \
          WHERE r.request_id = $1 \
            AND ($2::uuid IS NULL OR r.tenant_id = $2) \
@@ -156,8 +164,33 @@ pub async fn list_attempts(
         "SELECT attempt_index, channel_id, channel_name, upstream_model, status, error_class, \
              http_status, prompt_tokens, completion_tokens, cached_input_tokens, \
              cache_write_tokens, reasoning_tokens, total_tokens, cost_micro, upstream_cost_micro, \
-             ttft_ms, duration_ms, error_message, raw_usage, created_at \
+             ttft_ms, upstream_ttft_ms, queue_ms, duration_ms, error_message, raw_usage, perf, \
+             created_at \
          FROM usage_attempts WHERE request_id = $1 ORDER BY attempt_index ASC",
+    )
+    .bind(request_id)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn list_request_items(
+    pool: &PgPool,
+    request_id: &str,
+) -> Result<Vec<UsageRequestItemDetail>, sqlx::Error> {
+    sqlx::query_as::<_, UsageRequestItemDetail>(
+        "SELECT item_code, alias_name, upstream_model, model_version, entry_protocol, protocol, \
+             provider_id, provider_code, provider_name, channel_id, channel_name, trace_id, \
+             upstream_request_id, error_class, http_status, upstream_error, requested_at, \
+             completed_at, stream, attempt_count, queue_ms, ttft_ms, upstream_ttft_ms, \
+             duration_ms, upstream_duration_ms, output_tps::float8 AS output_tps, gateway_node, \
+             inflight_at_start, perf, quantity_micro, unit, level_key, unit_price_micro, \
+             per_units, time_rule_key, time_multiplier_bp, group_multiplier_bp, pricing_currency, \
+             amount_pricing_micro, fx_rate_id, fx_market_rate::float8 AS fx_market_rate, \
+             fx_effective_rate::float8 AS fx_effective_rate, fx_markup_bp, fx_source, \
+             fx_fetched_at, amount_market_cny_micro, amount_cny_micro, fx_cost_cny_micro, \
+             cost_amount_pricing_micro, cost_fx_rate::float8 AS cost_fx_rate, \
+             cost_amount_cny_micro, mapping_miss, snapshot, created_at \
+         FROM usage_request_items WHERE request_id = $1 ORDER BY item_code ASC, id ASC",
     )
     .bind(request_id)
     .fetch_all(pool)
