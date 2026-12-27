@@ -1,6 +1,6 @@
 //! 虚拟 Key 鉴权矩阵（格式 → 哈希查找 → 状态/审批/过期/租户/用户/模型白名单）。
 
-use crate::error::ApiError;
+use crate::api::error::ApiError;
 use crate::snapshot::{CompiledSnapshot, TenantCfg, VirtualKeyCfg};
 use axum::http::{header, HeaderMap};
 use chrono::{DateTime, FixedOffset};

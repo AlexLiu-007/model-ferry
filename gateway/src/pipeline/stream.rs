@@ -1,0 +1,408 @@
+//! 流式 SSE 响应任务：逐 chunk 转发、客户端断开取消上游、usage/性能采集、结算与事件。
+
+use super::chat::{compute_and_commit_success, elapsed_ms, since_ms};
+use super::guards::{InFlightGuard, ReservationGuard};
+use super::telemetry::{
+    build_perf_json, build_response_facts, compute_output_tps, usage_token_counts, AttemptRecord,
+    EventFields,
+};
+use crate::api::error::ApiError;
+use crate::billing;
+use crate::ledger::{self, LedgerContext, LedgerReservation};
+use crate::observability::event::emit_usage_event;
+use crate::snapshot::CompiledSnapshot;
+use crate::state::AppState;
+use crate::upstream::{build_upstream_error, resolve_usage, SseParser, StreamAggregate};
+use bytes::Bytes;
+use chrono::{DateTime, FixedOffset, Utc};
+use futures_util::StreamExt;
+use mf_billing::Meta;
+use serde_json::{json, Value};
+use std::sync::Arc;
+use std::time::Instant;
+use tokio::sync::mpsc;
+
+pub(crate) struct StreamTask {
+    pub(crate) state: Arc<AppState>,
+    pub(crate) snapshot: Arc<CompiledSnapshot>,
+    pub(crate) alias_name: String,
+    pub(crate) group_bp: i32,
+    pub(crate) meta_base: Meta,
+    pub(crate) tenant_id: String,
+    pub(crate) key_id: String,
+    pub(crate) key_prefix: String,
+    pub(crate) key_name: String,
+    pub(crate) user_id: Option<String>,
+    pub(crate) request_facts: Value,
+    pub(crate) prompt_estimate: i64,
+    pub(crate) requested_at: DateTime<FixedOffset>,
+    pub(crate) request_id: String,
+    pub(crate) trace_id: String,
+    pub(crate) t0: Instant,
+    pub(crate) t2: Instant,
+    pub(crate) t3: Instant,
+    pub(crate) queue_ms: i64,
+    pub(crate) inflight_at_start: i64,
+    pub(crate) attempts: Vec<AttemptRecord>,
+    pub(crate) attempt_count: usize,
+    pub(crate) reserved_micro: i64,
+    pub(crate) ledger_reservation: LedgerReservation,
+    pub(crate) reserve_mode: String,
+    pub(crate) ledger: LedgerContext,
+    pub(crate) upstream_request_id: String,
+    pub(crate) upstream_status: u16,
+    pub(crate) upstream_model: String,
+    pub(crate) channel_id: String,
+    pub(crate) channel_name: String,
+    pub(crate) provider_id: Option<String>,
+    pub(crate) provider_code: String,
+    pub(crate) provider_name: String,
+    pub(crate) config_revision: i64,
+    pub(crate) fx_revision: i64,
+    pub(crate) snapshot_hash: String,
+    pub(crate) model_version: String,
+    pub(crate) version_id: Option<String>,
+    pub(crate) load_test: bool,
+    pub(crate) response: reqwest::Response,
+    pub(crate) tx: mpsc::Sender<Result<Bytes, std::io::Error>>,
+    pub(crate) inflight_guard: InFlightGuard,
+    pub(crate) reservation_guard: ReservationGuard,
+}
+
+impl StreamTask {
+    pub(crate) async fn run(mut self) {
+        let mut upstream = self.response.bytes_stream();
+        let mut parser = SseParser::new();
+        let mut aggregate = StreamAggregate::default();
+        let mut first_chunk_at: Option<Instant> = None;
+        let mut first_forward_at: Option<Instant> = None;
+        let mut last_chunk_at: Option<Instant> = None;
+        let mut max_chunk_gap_ms: i64 = 0;
+        let mut raw_chunks: u64 = 0;
+        let mut bytes_in: u64 = 0;
+        let mut bytes_out: u64 = 0;
+        let mut client_abort = false;
+        let mut stream_error: Option<String> = None;
+        let tx_closed = self.tx.clone();
+
+        loop {
+            tokio::select! {
+                _ = tx_closed.closed() => {
+                    // 客户端已断开：立即取消上游（即使上游尚未发送下一 chunk）
+                    client_abort = true;
+                    break;
+                }
+                next = upstream.next() => {
+                    match next {
+                        None => break,
+                        Some(Err(err)) => {
+                            stream_error = Some(err.to_string());
+                            break;
+                        }
+                        Some(Ok(chunk)) => {
+                            let now = Instant::now();
+                            if first_chunk_at.is_none() {
+                                first_chunk_at = Some(now);
+                            }
+                            bytes_in += chunk.len() as u64;
+                            if self.tx.send(Ok(chunk.clone())).await.is_err() {
+                                // 客户端已断开：丢弃本 chunk（不计入输出），取消上游
+                                client_abort = true;
+                                break;
+                            }
+                            if let Some(previous) = last_chunk_at {
+                                let gap = since_ms(previous, now);
+                                if gap > max_chunk_gap_ms {
+                                    max_chunk_gap_ms = gap;
+                                }
+                            }
+                            last_chunk_at = Some(now);
+                            raw_chunks += 1;
+                            bytes_out += chunk.len() as u64;
+                            if first_forward_at.is_none() {
+                                first_forward_at = Some(Instant::now());
+                            }
+                            for event in parser.push_chunk(&chunk) {
+                                aggregate.ingest(&event);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !client_abort && stream_error.is_none() {
+            for event in parser.finish() {
+                aggregate.ingest(&event);
+            }
+        }
+        drop(upstream);
+        drop(self.tx);
+
+        let completed_at = Utc::now().fixed_offset();
+        let duration_ms = elapsed_ms(self.t0);
+        let ttft_ms = first_forward_at.map(|at| since_ms(self.t0, at));
+        let upstream_ttft_ms = first_chunk_at.map(|at| since_ms(self.t2, at));
+        let upstream_duration_ms = last_chunk_at
+            .map(|at| since_ms(self.t2, at))
+            .unwrap_or_else(|| since_ms(self.t2, self.t3));
+        let output_text = aggregate.output_text.clone();
+        let raw_usage = aggregate.merged_raw_usage();
+        let (_, raw_completion, _) = usage_token_counts(&raw_usage);
+        let has_output = !output_text.is_empty() || raw_completion > 0;
+        let chunk_count = aggregate.chunk_count.max(raw_chunks);
+
+        let (outcome, error_class, upstream_error): (&'static str, Option<String>, Value) =
+            if client_abort {
+                (
+                    "canceled",
+                    Some("client_canceled".to_owned()),
+                    build_upstream_error(None, "", Some("client disconnected")),
+                )
+            } else if let Some(err) = &stream_error {
+                (
+                    "error",
+                    Some("stream_broken".to_owned()),
+                    build_upstream_error(Some(self.upstream_status), "", Some(err)),
+                )
+            } else {
+                ("success", None, json!({}))
+            };
+
+        let billable = outcome == "success" || (outcome != "success" && has_output);
+        let (effective_usage, estimated, charge_json, actual_micro, overdraft) = if billable {
+            let (usage, estimated) =
+                resolve_usage(raw_usage.clone(), self.prompt_estimate, &output_text);
+            let mut meta = self.meta_base.clone();
+            meta.requested_at = Some(self.requested_at);
+            meta.completed_at = Some(completed_at);
+            meta.estimated = estimated;
+            meta.error_class = error_class.clone();
+            meta.http_status = Some(self.upstream_status);
+            meta.upstream_error = upstream_error.clone();
+            let response_facts = build_response_facts(
+                aggregate.finish_reason.as_deref(),
+                estimated,
+                &output_text,
+                &usage,
+            );
+            let alias = self
+                .snapshot
+                .aliases
+                .get(&self.alias_name.to_ascii_lowercase());
+            let charge_result = match alias {
+                Some(alias) => compute_and_commit_success(
+                    alias,
+                    &self.snapshot,
+                    self.group_bp,
+                    usage.clone(),
+                    self.request_facts.clone(),
+                    response_facts,
+                    meta,
+                    self.requested_at,
+                ),
+                None => Err(ApiError::internal("Model alias missing from snapshot.")),
+            };
+            match charge_result {
+                Ok(charge_json) => {
+                    let actual = charge_json
+                        .get("charge_cny_micro")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
+                    let mut overdraft = false;
+                    match ledger::commit(
+                        &self.state.redis,
+                        self.state.db.as_ref(),
+                        &self.ledger,
+                        &self.tenant_id,
+                        &self.request_id,
+                        &self.ledger_reservation,
+                        actual,
+                    )
+                    .await
+                    {
+                        Ok(result) => {
+                            overdraft = result.overdraft;
+                            self.reservation_guard.disarm();
+                        }
+                        Err(err) => {
+                            tracing::error!(error = %err, request_id = %self.request_id, "stream ledger commit failed");
+                            if self.ledger.strict {
+                                let _ = ledger::refund(
+                                    &self.state.redis,
+                                    self.state.db.as_ref(),
+                                    &self.ledger,
+                                    &self.tenant_id,
+                                    &self.request_id,
+                                    &self.ledger_reservation,
+                                )
+                                .await;
+                            }
+                            self.reservation_guard.disarm();
+                        }
+                    }
+                    (usage, estimated, charge_json, actual, overdraft)
+                }
+                Err(err) => {
+                    tracing::error!(error = %err, request_id = %self.request_id, "stream pricing failed");
+                    if self.ledger.strict {
+                        let _ = ledger::refund(
+                            &self.state.redis,
+                            self.state.db.as_ref(),
+                            &self.ledger,
+                            &self.tenant_id,
+                            &self.request_id,
+                            &self.ledger_reservation,
+                        )
+                        .await;
+                    }
+                    self.reservation_guard.disarm();
+                    let zero_charge = alias
+                        .map(|alias| billing::zero_charge_json(alias, &self.snapshot, false))
+                        .unwrap_or(Value::Null);
+                    (json!({}), false, zero_charge, 0, false)
+                }
+            }
+        } else {
+            if self.ledger.strict {
+                if let Err(err) = ledger::refund(
+                    &self.state.redis,
+                    self.state.db.as_ref(),
+                    &self.ledger,
+                    &self.tenant_id,
+                    &self.request_id,
+                    &self.ledger_reservation,
+                )
+                .await
+                {
+                    tracing::warn!(error = %err, request_id = %self.request_id, "stream ledger refund failed");
+                }
+            }
+            self.reservation_guard.disarm();
+            let zero_charge = self
+                .snapshot
+                .aliases
+                .get(&self.alias_name.to_ascii_lowercase())
+                .map(|alias| billing::zero_charge_json(alias, &self.snapshot, false))
+                .unwrap_or(Value::Null);
+            (json!({}), false, zero_charge, 0, false)
+        };
+        let _ = actual_micro;
+
+        let (prompt_tokens, completion_tokens, _) = usage_token_counts(&effective_usage);
+        let output_tps = if outcome == "success" || has_output {
+            compute_output_tps(true, completion_tokens, duration_ms, ttft_ms)
+        } else {
+            None
+        };
+        let response_facts = build_response_facts(
+            aggregate.finish_reason.as_deref(),
+            estimated,
+            &output_text,
+            &effective_usage,
+        );
+
+        // 追加最终 attempt 记录
+        let final_attempt_status = if outcome == "success" {
+            "success"
+        } else {
+            "error"
+        };
+        self.attempts.push(AttemptRecord {
+            attempt_index: self.attempt_count.max(1),
+            channel_id: self.channel_id.clone(),
+            channel_name: self.channel_name.clone(),
+            upstream_model: self.upstream_model.clone(),
+            status: final_attempt_status.to_owned(),
+            error_class: error_class.clone(),
+            http_status: Some(self.upstream_status),
+            error_message: if error_class.is_some() {
+                upstream_error
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .map(|m| crate::upstream::truncate_utf8(m, 512))
+            } else {
+                None
+            },
+            ttft_ms,
+            upstream_ttft_ms,
+            duration_ms: upstream_duration_ms,
+            queue_ms: self.queue_ms,
+            perf: json!({}),
+        });
+        let perf = build_perf_json(
+            chunk_count,
+            max_chunk_gap_ms,
+            first_forward_at.map(|at| since_ms(self.t0, at)),
+            &self.attempts,
+            bytes_in,
+            bytes_out,
+            client_abort,
+            estimated,
+            self.load_test,
+        );
+
+        let event = EventFields {
+            request_id: self.request_id.clone(),
+            trace_id: self.trace_id.clone(),
+            tenant_id: self.tenant_id.clone(),
+            key_id: self.key_id.clone(),
+            key_prefix: self.key_prefix.clone(),
+            key_name: self.key_name.clone(),
+            user_id: self.user_id.clone(),
+            alias: self.alias_name.clone(),
+            model: self.alias_name.clone(),
+            upstream_model: self.upstream_model.clone(),
+            provider_id: self.provider_id.clone(),
+            provider_code: self.provider_code.clone(),
+            provider_name: self.provider_name.clone(),
+            channel_id: Some(self.channel_id.clone()),
+            channel_name: self.channel_name.clone(),
+            outcome,
+            error_class: error_class.clone(),
+            http_status: Some(self.upstream_status),
+            upstream_request_id: self.upstream_request_id.clone(),
+            upstream_error: upstream_error.clone(),
+            requested_at: self.requested_at,
+            completed_at,
+            stream: true,
+            attempt_count: self.attempt_count.max(1) as i64,
+            queue_ms: self.queue_ms,
+            ttft_ms,
+            upstream_ttft_ms,
+            duration_ms,
+            upstream_duration_ms,
+            output_tps,
+            gateway_node: self.state.config.node_id.clone(),
+            inflight_at_start: self.inflight_at_start,
+            perf,
+            raw_usage,
+            usage: effective_usage.clone(),
+            request_facts: self.request_facts.clone(),
+            response_facts,
+            charge: charge_json,
+            reserve_amount_micro: self.reserved_micro,
+            reserve_mode: self.reserve_mode.clone(),
+            overdraft,
+            config_revision: self.config_revision,
+            fx_revision: self.fx_revision,
+            snapshot_hash: self.snapshot_hash.clone(),
+            model_version: self.model_version.clone(),
+            version_id: self.version_id.clone(),
+        };
+        emit_usage_event(&self.state, &self.request_id, &event.into_json()).await;
+
+        self.state
+            .metrics
+            .record_request(outcome, &self.alias_name, error_class.as_deref());
+        self.state.metrics.record_tokens("input", prompt_tokens);
+        self.state
+            .metrics
+            .record_tokens("output", completion_tokens);
+        self.state.metrics.observe_timing(
+            ttft_ms.map(|v| v.max(0) as u64),
+            upstream_ttft_ms.map(|v| v.max(0) as u64),
+            duration_ms.max(0) as u64,
+        );
+        drop(self.inflight_guard);
+    }
+}

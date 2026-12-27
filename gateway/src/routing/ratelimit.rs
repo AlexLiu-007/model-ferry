@@ -1,8 +1,8 @@
 //! RPM/TPM 滑动窗口限流（Redis Lua）。
 
+use crate::api::error::ApiError;
 use crate::config::GatewayConfig;
-use crate::error::ApiError;
-use crate::redis_client::RedisHandle;
+use crate::infra::redis::RedisHandle;
 use crate::snapshot::VirtualKeyCfg;
 use chrono::Utc;
 use redis::Script;

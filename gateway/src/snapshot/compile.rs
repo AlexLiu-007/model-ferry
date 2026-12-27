@@ -1,0 +1,508 @@
+//! 快照校验与编译：DTO → 不可变 `CompiledSnapshot`（含 `mf_billing::CompiledPriceBook`）。
+
+use super::dto::*;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+use chrono::{DateTime, FixedOffset, NaiveDate};
+use mf_billing::{
+    compile_price_book, CompiledPriceBook, FxRate, FxSnapshot, HolidaySet, PriceBookConfig,
+    PriceItemConfig, Rate,
+};
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap};
+
+#[derive(Clone, Debug)]
+pub struct RouteTarget {
+    pub route_target_id: String,
+    pub version_id: Option<String>,
+    pub channel_id: String,
+    pub upstream_model: String,
+    pub protocols: Vec<String>,
+    pub priority: i32,
+    pub weight: i32,
+    pub transform: String,
+    pub capabilities: Vec<String>,
+}
+
+impl RouteTarget {
+    pub fn effective_protocols(&self) -> Vec<String> {
+        if self.protocols.is_empty() {
+            default_openai_protocols()
+        } else {
+            self.protocols.clone()
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ChannelKeyCfg {
+    pub id: String,
+    pub channel_id: String,
+    pub secret_ciphertext: String,
+    pub status: String,
+    pub weight: i32,
+    pub expires_at: Option<DateTime<FixedOffset>>,
+}
+
+impl ChannelKeyCfg {
+    pub fn is_usable(&self, now: DateTime<FixedOffset>) -> bool {
+        self.status == "active"
+            && self.weight > 0
+            && self.expires_at.map(|exp| exp > now).unwrap_or(true)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ChannelCfg {
+    pub id: String,
+    pub name: String,
+    pub base_url: String,
+    pub protocol_base_urls: BTreeMap<String, String>,
+    pub status: String,
+    pub auth_type: String,
+    pub auth_header_name: String,
+    pub auth_value_prefix: String,
+    pub auth_query_name: String,
+    pub extra_headers: Vec<(String, String)>,
+    pub extra_query: Vec<(String, String)>,
+    pub keys: Vec<ChannelKeyCfg>,
+}
+
+impl ChannelCfg {
+    pub fn is_active(&self) -> bool {
+        self.status == "active"
+    }
+
+    pub fn effective_base_url(&self, protocol: &str) -> String {
+        self.protocol_base_urls
+            .get(protocol)
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| self.base_url.trim().to_owned())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct VirtualKeyCfg {
+    pub id: String,
+    pub tenant_id: String,
+    pub created_by: String,
+    pub assigned_user_id: Option<String>,
+    pub name: String,
+    pub key_hash: [u8; 32],
+    pub key_prefix: String,
+    pub status: String,
+    pub approval_status: String,
+    pub allowed_models: Vec<String>,
+    pub rpm_limit: Option<i64>,
+    pub tpm_limit: Option<i64>,
+    pub expires_at: Option<DateTime<FixedOffset>>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TenantCfg {
+    pub status: String,
+    pub group_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct UserCfg {
+    pub status: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct CompiledAlias {
+    pub alias_id: String,
+    pub name: String,
+    pub owned_by: String,
+    pub description: String,
+    pub status: String,
+    pub provider_id: Option<String>,
+    pub provider_code: String,
+    pub provider_name: String,
+    pub active_version_id: Option<String>,
+    pub active_version: String,
+    pub thinking_enabled: bool,
+    pub reasoning_effort: String,
+    pub currency: String,
+    pub book: CompiledPriceBook,
+    pub routes: Vec<RouteTarget>,
+    pub created_at: Option<i64>,
+}
+
+impl CompiledAlias {
+    /// 对外可路由（active + 有生效路由目标）。
+    pub fn is_listed(&self) -> bool {
+        self.status == "active" && !self.routes.is_empty()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct CompiledSnapshot {
+    pub config_revision: i64,
+    pub fx_revision: i64,
+    pub snapshot_hash: String,
+    pub aliases: HashMap<String, CompiledAlias>,
+    pub channels: HashMap<String, ChannelCfg>,
+    pub channel_keys_by_channel: HashMap<String, Vec<ChannelKeyCfg>>,
+    pub keys_by_hash: HashMap<[u8; 32], VirtualKeyCfg>,
+    pub tenants: HashMap<String, TenantCfg>,
+    pub users: HashMap<String, UserCfg>,
+    pub groups: HashMap<String, i64>,
+    pub fx: FxSnapshot,
+    pub holidays: HolidaySet,
+    pub settings: Value,
+}
+
+fn parse_optional_timestamp(
+    field: &str,
+    raw: &Option<String>,
+) -> Result<Option<DateTime<FixedOffset>>, String> {
+    match raw {
+        None => Ok(None),
+        Some(text) if text.trim().is_empty() => Ok(None),
+        Some(text) => DateTime::parse_from_rfc3339(text.trim())
+            .map(Some)
+            .map_err(|_| format!("invalid {field} timestamp: {text}")),
+    }
+}
+
+fn decode_key_hash(raw: &str) -> Result<[u8; 32], String> {
+    let raw = raw.trim();
+    if raw.len() == 64 && raw.chars().all(|c| c.is_ascii_hexdigit()) {
+        let mut key = [0u8; 32];
+        for (index, chunk) in raw.as_bytes().chunks(2).enumerate() {
+            let text = std::str::from_utf8(chunk).map_err(|_| "invalid key_hash hex")?;
+            key[index] = u8::from_str_radix(text, 16).map_err(|_| "invalid key_hash hex")?;
+        }
+        return Ok(key);
+    }
+    let decoded = STANDARD
+        .decode(raw)
+        .or_else(|_| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(raw))
+        .map_err(|_| "invalid key_hash encoding".to_owned())?;
+    <[u8; 32]>::try_from(decoded.as_slice()).map_err(|_| "key_hash must be 32 bytes".to_owned())
+}
+
+fn compile_alias(alias: &SnapshotAlias) -> Result<CompiledAlias, String> {
+    if alias.name.trim().is_empty() {
+        return Err("alias name is empty".to_owned());
+    }
+    let protocol_mappings = alias
+        .mappings_by_protocol
+        .get("openai_chat")
+        .and_then(Value::as_object)
+        .cloned()
+        .or_else(|| {
+            alias
+                .mappings_by_protocol
+                .get("default")
+                .and_then(Value::as_object)
+                .cloned()
+        })
+        .unwrap_or_default();
+    let mut mappings: BTreeMap<String, Value> = BTreeMap::new();
+    for (item_code, value) in &protocol_mappings {
+        mappings.insert(item_code.clone(), value.clone());
+    }
+    let mut items = Vec::with_capacity(alias.items.len());
+    for item in &alias.items {
+        if !mappings.contains_key(&item.item_code) {
+            if let Some(mapping) = &item.mapping {
+                if !mapping.is_null() {
+                    mappings.insert(item.item_code.clone(), mapping.clone());
+                }
+            }
+        }
+        let cost_mapping = item.cost_mapping.clone().filter(|value| {
+            !(value.is_null() || value.as_object().is_some_and(|obj| obj.is_empty()))
+        });
+        items.push(PriceItemConfig {
+            item_code: item.item_code.clone(),
+            unit: item.unit.clone(),
+            category: item.category.clone(),
+            per_units: if item.per_units == 0 {
+                default_per_units()
+            } else {
+                item.per_units
+            },
+            prices: item.prices.clone(),
+            cost_prices: item.cost_prices.clone(),
+            cost_mode: if item.cost_mode.is_empty() {
+                default_cost_mode()
+            } else {
+                item.cost_mode.clone()
+            },
+            cost_mapping,
+            status: if item.status.is_empty() {
+                "active".to_owned()
+            } else {
+                item.status.clone()
+            },
+        });
+    }
+    let currency = if alias.currency.is_empty() {
+        "USD".to_owned()
+    } else {
+        alias.currency.clone()
+    };
+    let book = compile_price_book(&PriceBookConfig {
+        alias_id: if alias.alias_id.is_empty() {
+            None
+        } else {
+            Some(alias.alias_id.clone())
+        },
+        alias_name: alias.name.clone(),
+        currency,
+        tier_scheme: alias.tier_scheme.clone(),
+        schedule: alias.schedule.clone(),
+        items,
+        mappings,
+        config_revision: None,
+    })
+    .map_err(|err| format!("alias {} price book invalid: {err}", alias.name))?;
+
+    let routes = alias
+        .routes
+        .iter()
+        .map(|route| RouteTarget {
+            route_target_id: route.route_target_id.clone(),
+            version_id: route.version_id.clone(),
+            channel_id: route.channel_id.clone(),
+            upstream_model: route.upstream_model.clone(),
+            protocols: route.protocols.clone(),
+            priority: route.priority.unwrap_or_else(default_priority),
+            weight: route.weight.unwrap_or_else(default_weight),
+            transform: if route.transform.is_empty() {
+                default_transform()
+            } else {
+                route.transform.clone()
+            },
+            capabilities: route.capabilities.clone(),
+        })
+        .collect();
+
+    Ok(CompiledAlias {
+        alias_id: alias.alias_id.clone(),
+        name: alias.name.clone(),
+        owned_by: alias.owned_by.clone(),
+        description: alias.description.clone(),
+        status: alias.status.clone(),
+        provider_id: alias.provider_id.clone(),
+        provider_code: alias.provider_code.clone(),
+        provider_name: alias.provider_name.clone(),
+        active_version_id: alias.active_version_id.clone(),
+        active_version: alias.active_version.clone(),
+        thinking_enabled: alias.thinking_enabled,
+        reasoning_effort: alias.reasoning_effort.clone(),
+        currency: book.currency.clone(),
+        book,
+        routes,
+        created_at: alias
+            .created_at
+            .as_deref()
+            .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
+            .map(|dt| dt.timestamp()),
+    })
+}
+
+pub fn compile_snapshot(payload: &SnapshotPayload) -> Result<CompiledSnapshot, String> {
+    if payload.schema_version != 0 && payload.schema_version != 1 {
+        return Err(format!(
+            "unsupported snapshot schema_version {}",
+            payload.schema_version
+        ));
+    }
+    if payload.aliases.is_empty() && payload.virtual_keys.is_empty() && payload.channels.is_empty()
+    {
+        return Err("snapshot contains no aliases/channels/virtual_keys".to_owned());
+    }
+    let mut aliases = HashMap::new();
+    for alias in &payload.aliases {
+        let compiled = compile_alias(alias)?;
+        aliases.insert(compiled.name.to_ascii_lowercase(), compiled);
+    }
+
+    let mut channels: HashMap<String, ChannelCfg> = HashMap::new();
+    for channel in &payload.channels {
+        channels.insert(
+            channel.id.clone(),
+            ChannelCfg {
+                id: channel.id.clone(),
+                name: channel.name.clone(),
+                base_url: channel.base_url.clone(),
+                protocol_base_urls: channel.protocol_base_urls.clone(),
+                status: if channel.status.is_empty() {
+                    "active".to_owned()
+                } else {
+                    channel.status.clone()
+                },
+                auth_type: if channel.auth_type.is_empty() {
+                    "bearer".to_owned()
+                } else {
+                    channel.auth_type.clone()
+                },
+                auth_header_name: if channel.auth_header_name.is_empty() {
+                    "Authorization".to_owned()
+                } else {
+                    channel.auth_header_name.clone()
+                },
+                auth_value_prefix: if channel.auth_type.is_empty()
+                    && channel.auth_value_prefix.is_empty()
+                {
+                    "Bearer ".to_owned()
+                } else {
+                    channel.auth_value_prefix.clone()
+                },
+                auth_query_name: channel.auth_query_name.clone(),
+                extra_headers: channel
+                    .extra_headers
+                    .iter()
+                    .filter(|pair| !pair.name.is_empty())
+                    .map(|pair| (pair.name.clone(), pair.value.clone()))
+                    .collect(),
+                extra_query: channel
+                    .extra_query
+                    .iter()
+                    .filter(|pair| !pair.name.is_empty())
+                    .map(|pair| (pair.name.clone(), pair.value.clone()))
+                    .collect(),
+                keys: Vec::new(),
+            },
+        );
+    }
+    let mut channel_keys_by_channel: HashMap<String, Vec<ChannelKeyCfg>> = HashMap::new();
+    for key in &payload.channel_keys {
+        let compiled = ChannelKeyCfg {
+            id: key.id.clone(),
+            channel_id: key.channel_id.clone(),
+            secret_ciphertext: key.secret_ciphertext.clone(),
+            status: if key.status.is_empty() {
+                "active".to_owned()
+            } else {
+                key.status.clone()
+            },
+            weight: key.weight.unwrap_or_else(default_weight),
+            expires_at: parse_optional_timestamp("channel_key.expires_at", &key.expires_at)?,
+        };
+        channel_keys_by_channel
+            .entry(key.channel_id.clone())
+            .or_default()
+            .push(compiled);
+    }
+    for (channel_id, keys) in &channel_keys_by_channel {
+        if let Some(channel) = channels.get_mut(channel_id) {
+            channel.keys = keys.clone();
+        }
+    }
+
+    let mut keys_by_hash = HashMap::new();
+    for key in &payload.virtual_keys {
+        let hash = decode_key_hash(&key.key_hash)
+            .map_err(|err| format!("virtual key {} invalid key_hash: {err}", key.id))?;
+        let cfg = VirtualKeyCfg {
+            id: key.id.clone(),
+            tenant_id: key.tenant_id.clone(),
+            created_by: key.created_by.clone(),
+            assigned_user_id: key.assigned_user_id.clone(),
+            name: key.name.clone(),
+            key_hash: hash,
+            key_prefix: key.key_prefix.clone(),
+            status: if key.status.is_empty() {
+                "active".to_owned()
+            } else {
+                key.status.clone()
+            },
+            approval_status: if key.approval_status.is_empty() {
+                "approved".to_owned()
+            } else {
+                key.approval_status.clone()
+            },
+            allowed_models: key.allowed_models.clone(),
+            rpm_limit: key.rpm_limit,
+            tpm_limit: key.tpm_limit,
+            expires_at: parse_optional_timestamp("virtual_key.expires_at", &key.expires_at)?,
+        };
+        keys_by_hash.insert(hash, cfg);
+    }
+
+    let mut tenants = HashMap::new();
+    for tenant in &payload.tenants {
+        tenants.insert(
+            tenant.id.clone(),
+            TenantCfg {
+                status: if tenant.status.is_empty() {
+                    "active".to_owned()
+                } else {
+                    tenant.status.clone()
+                },
+                group_id: tenant.group_id.clone(),
+            },
+        );
+    }
+    let mut users = HashMap::new();
+    for user in &payload.users {
+        users.insert(
+            user.id.clone(),
+            UserCfg {
+                status: if user.status.is_empty() {
+                    "active".to_owned()
+                } else {
+                    user.status.clone()
+                },
+            },
+        );
+    }
+    let groups: HashMap<String, i64> = payload
+        .groups
+        .iter()
+        .map(|(id, bp)| (id.clone(), *bp))
+        .collect();
+
+    let mut fx = FxSnapshot::empty();
+    fx.revision = Some(payload.fx_revision);
+    for (currency, rate) in &payload.fx {
+        let market = Rate::parse_json(&rate.market_rate)
+            .map_err(|err| format!("fx {currency} market_rate invalid: {err}"))?;
+        let mut compiled = FxRate::new(market, rate.markup_bp)
+            .map_err(|err| format!("fx {currency} invalid: {err}"))?;
+        if let Some(effective) = &rate.effective_rate {
+            if !effective.is_null() {
+                let parsed = Rate::parse_json(effective)
+                    .map_err(|err| format!("fx {currency} effective_rate invalid: {err}"))?;
+                compiled.effective_rate = parsed;
+            }
+        }
+        let fetched_at = parse_optional_timestamp("fx.fetched_at", &rate.fetched_at)?;
+        fx.insert(
+            currency.clone(),
+            compiled.with_metadata(rate.rate_id.clone(), rate.source.clone(), fetched_at),
+        );
+    }
+
+    let mut dates = Vec::new();
+    for values in payload.holidays.values() {
+        for raw in values {
+            if let Ok(date) = NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d") {
+                dates.push(date);
+            }
+        }
+    }
+    let holidays = HolidaySet::from_dates(dates);
+
+    Ok(CompiledSnapshot {
+        config_revision: payload.config_revision,
+        fx_revision: payload.fx_revision,
+        snapshot_hash: payload.snapshot_hash.clone(),
+        aliases,
+        channels,
+        channel_keys_by_channel,
+        keys_by_hash,
+        tenants,
+        users,
+        groups,
+        fx,
+        holidays,
+        settings: payload.settings.clone(),
+    })
+}

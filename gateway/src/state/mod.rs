@@ -1,9 +1,9 @@
 //! 网关共享状态：快照（读多写少原子替换）、HTTP 客户端、Redis、PG、指标、密钥缓存。
 
 use crate::config::GatewayConfig;
-use crate::metrics::Metrics;
-use crate::redis_client::RedisHandle;
-use crate::route::SecretCache;
+use crate::infra::redis::RedisHandle;
+use crate::observability::metrics::Metrics;
+use crate::routing::SecretCache;
 use crate::snapshot::{
     compile_snapshot, fetch_snapshot, send_heartbeat, CompiledSnapshot, HeartbeatBody,
     SnapshotFetchError, SnapshotPayload,
