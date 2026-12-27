@@ -127,7 +127,7 @@ cargo run -p gateway --bin mf-gateway
 
 - 模型别名必须 `status=active` 且有生效版本路由（快照已按 active 版本筛选），否则 404 `model_not_found`。
 - 路由按 `priority` 升序；同优先级按 `weight` 加权随机无放回；过滤停用渠道/不可用渠道密钥（`status=active`、`weight>0`、未过期）；无可用目标 503 `no_available_channel`。
-- 变换方式由入口协议与路由 `protocols` 自动推导（REQ-052/REQ-041，快照/配置不再有 `transform`）：入口协议 ∈ 路由 `protocols` → `Passthrough`；否则按路由 `protocols` 顺序遍历已实现上游协议（`IMPLEMENTED_UPSTREAM_PROTOCOLS = ["openai_chat","openai_responses","anthropic_messages"]`），选首个通过能力校验 `check_request(ir, entry, upstream)` 的协议生成 `Canonical { upstream_protocol }`（同一路由内首个协议不兼容时继续尝试后续协议，全部不满足才跳过该路由）；无任何已实现协议时跳过该路由。预留/定价协议（`reserve_protocol_for`）复用同一选择结果。
+- 变换方式由入口协议与路由 `protocols` 自动推导（REQ-052/REQ-041/REQ-059，快照/配置不再有 `transform`）：入口协议 ∈ 路由 `protocols` → `Passthrough`（即使配置了 `normalize_targets` 仍透传）；否则若 `normalize_targets[入口协议]` 存在且目标协议 ∈ 路由 `protocols`、已实现并通过能力校验 `check_request(ir, entry, upstream)`，优先选该目标生成 `Canonical { upstream_protocol }`；否则按路由 `protocols` 顺序遍历已实现上游协议（`IMPLEMENTED_UPSTREAM_PROTOCOLS = ["openai_chat","openai_responses","anthropic_messages"]`），选首个通过能力校验 `check_request(ir, entry, upstream)` 的协议（目标协议能力不满足或不在 `protocols` 时回退此规则；全部不满足保留首个已实现协议作为回退，由管线返回 400 `unsupported_capability`；无任何已实现协议时跳过该路由）。预留/定价协议（`reserve_protocol_for`）复用候选路由的同一选择结果。
 - 翻译前/中执行能力矩阵校验（`mf-proto` entry ∩ upstream）：请求使用了上游/入口不支持的字段（如 `stop` × `openai_responses`）时跳过该候选路由；canonical 翻译路径遇到 IR 未映射的顶层未知字段（如 Chat `response_format`、Anthropic `top_k`/`metadata`、Responses `text.format`）返回 400 `unsupported_capability`（`param` 为字段名，按入口协议错误格式）且不调用上游；全部候选均不满足返回 400 `unsupported_capability`，不静默丢字段。模型 `entry_protocols` 不包含入口协议 → 403 `protocol_not_enabled`。
 - 无任何可用路由返回 501 `protocol_not_supported`。历史快照中多余的 `transform`/`capabilities` 字段按 serde 默认忽略。
 - 上游 URL：`effective_base = protocol_base_urls[upstream_protocol] ?? base_url`，`trim_end_matches('/') + "/" + suffix`（不自动补 `/v1`）：`openai_chat` → `chat/completions`、`openai_responses` → `responses`、`anthropic_messages` → `v1/messages`。上游为 `anthropic_messages` 且渠道头未提供时补充 `anthropic-version: 2023-06-01`。
@@ -169,7 +169,7 @@ cargo run -p gateway --bin mf-gateway
 ### 快照加载与热更新
 
 - 启动拉取 `GET {GATEWAY_INTERNAL_URL}/internal/gateway/v1/snapshot`（`X-Gateway-Token`）；有快照时带 `since_revision=<config_revision>&since_fx_revision=<fx_revision>`，304/`{not_modified:true}` 视为无变化。
-- 消费快照字段（与 `mf-admin` 对齐）：`schema_version/config_revision/fx_revision/snapshot_hash`、`aliases`（`entry_protocols`（serde 默认三协议：`openai_chat`/`openai_responses`/`anthropic_messages`）+ `thinking_enabled`/`reasoning_efforts`（schema 默认 `["low","medium","high","xhigh","max"]`，旧快照缺字段兼容）+ items 价格 + `routes`（`route_target_id/version_id/channel_id/upstream_model/protocols/priority/weight`，REQ-052 起无 `transform`/`capabilities`）+ `mappings_by_protocol`（按协议编译 `books_by_protocol`；缺失回退 `openai_chat`/`default`））、`providers`、`channels`（`base_url`/`protocol_base_urls`/`auth_*`/`extra_headers`）、`channel_keys`（密文）、`virtual_keys`（`key_hash` hex/base64）、`tenants`、`users`、`groups`、`fx`、`holidays`、`settings`、`billing_items`。
+- 消费快照字段（与 `mf-admin` 对齐）：`schema_version/config_revision/fx_revision/snapshot_hash`、`aliases`（`entry_protocols`（serde 默认三协议：`openai_chat`/`openai_responses`/`anthropic_messages`）+ `thinking_enabled`/`reasoning_efforts`（schema 默认 `["low","medium","high","xhigh","max"]`，旧快照缺字段兼容）+ items 价格 + `routes`（`route_target_id/version_id/channel_id/upstream_model/protocols/normalize_targets/priority/weight`，REQ-052 起无 `transform`/`capabilities`；REQ-059 起 `normalize_targets` 为 `{入口协议: 目标上游协议}`，缺省 `{}`）+ `mappings_by_protocol`（按协议编译 `books_by_protocol`；缺失回退 `openai_chat`/`default`））、`providers`、`channels`（`base_url`/`protocol_base_urls`/`auth_*`/`extra_headers`）、`channel_keys`（密文）、`virtual_keys`（`key_hash` hex/base64）、`tenants`、`users`、`groups`、`fx`、`holidays`、`settings`、`billing_items`。
 - 启动后后台任务订阅 Redis `mf-cfg:rev` + 定时轮询；拉取/校验/编译失败保持旧快照并告警；无快照时 `/readyz` 503、业务 503 `gateway_unavailable`。
 - 每 `GATEWAY_HEARTBEAT_SECONDS` `POST {GATEWAY_INTERNAL_URL}/internal/gateway/v1/nodes/heartbeat` `{node_id, config_revision, fx_revision, started_at}`（失败仅 debug/忽略）。
 
@@ -193,6 +193,12 @@ cargo test -p gateway
 - 每个用例创建独立数据库 `mf_gw_req037_<uuid>`/`mf_gw_req041_<uuid>` 并执行迁移 1..N（测试结束 `DROP DATABASE ... WITH (FORCE)`），租户/Key 使用随机 UUID 隔离 Redis 键与事件。
 - `MF_TEST_DATABASE_URL` 未设置或 Redis 不可达时集成用例打印 `skip` 并跳过，不阻塞无环境门禁。
 - 覆盖：非流式/流式成功（usage 原始 JSON、TTFT、`include_usage` 注入、model 重写、渠道密钥解密头）、429/500 fallback（仅最终成功计费、attempts 记录）、4xx 不 fallback + 错误脱敏、全失败退款与 `GATEWAY_MAX_ATTEMPTS` 上限、客户端断开（无输出 refund / 部分输出估算 commit + 上游取消）、余额不足 429 不调上游、RPM/TPM 429 + `Retry-After`、账本 reserve/commit/refund 数值与 PG 冷启动/孤儿 TTL、strict Redis 不可用 503 / soft spool、快照 pub/sub 热更新 + 在途请求 pin + 非法快照保持旧值 + 心跳、事件 XADD 字段与 `/metrics` 解析、`/v1/models` 与 HTTP 鉴权矩阵、并发 `inflight_at_start`/TTFT/计数、无快照 fail-closed、长请求热键 TTL=1s 过期后 commit/refund 数值正确、rsv TTL=1s 过期后 commit/refund 数值正确、两条并发长请求热键过期后结算、长请求在途热键被短请求重建后结算、soft 模式非流式/流式余额=initial-A、非流式 commit 失败仍写事件（XADD 失败落 spool，spool 用例使用基于 `MF_TEST_REDIS_URL` 派生的隔离 db）、`/docs` Swagger UI 页面、`/openapi.json`（openapi 3.1.0/paths/securitySchemes/schemas）、`/` 302 重定向（无快照也可用）。
+
+## 路由目标归一化目标上游协议（REQ-059）
+
+- 快照 `routes[]` 新增 `normalize_targets`（`BTreeMap<String,String>`，serde 默认空对象，旧快照缺字段兼容）；`RouteTarget` 携带该字段用于路由协议选择。
+- 路由选择：入口协议 P ∈ route.protocols → 透传不变；P ∉ route.protocols → 若 `normalize_targets[P]` 对应目标协议 ∈ route.protocols、属于已实现上游协议且通过 `check_request`，优先使用该目标协议做 canonical 翻译；否则回退按 route.protocols 顺序选首个已实现且能力满足的协议（全部不满足保留首个已实现协议回退，无任何已实现协议则跳过路由）。预留/计费价格表（`reserve_protocol_for` 与最终 attempt 的 `upstream_protocol`）复用同一候选选择结果。
+- 测试：`gateway/tests/req041_multi_protocol.rs::route_normalize_targets_selects_configured_upstream_protocol` 覆盖：`protocols=[openai_chat,openai_responses]` 入口 `anthropic_messages` 配置 `{"anthropic_messages":"openai_responses"}` → 上游走 `/responses`（验证请求体 `input`、事件 `entry_protocol/protocol` 与按 `openai_responses` 价格表计费）；未配置 → 走首个 `openai_chat`；配置目标不在 `protocols` 或能力不满足（`stop_sequences` × `openai_responses`）→ 回退 `openai_chat`；入口协议在 `protocols` 中时即使配置 `normalize_targets` 仍透传并保留未知字段；`gateway/src/routing/mod.rs` 单测覆盖同一选择逻辑。
 
 ## 范围与限制（REQ-041 多协议 MVP）
 

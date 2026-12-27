@@ -269,7 +269,10 @@ it('路由目标支持上游协议多选（默认 openai_chat）并在列表展�
 
   fireEvent.click(screen.getByRole('button', { name: '新建路由目标' }));
   const dialog = within(await screen.findByRole('dialog'));
-  expect(dialog.getByTitle('OpenAI Chat')).toBeInTheDocument();
+  const protocolSelect = dialog
+    .getByRole('combobox', { name: '上游协议' })
+    .closest('.ant-select') as HTMLElement;
+  expect(within(protocolSelect).getByTitle('OpenAI Chat')).toBeInTheDocument();
   expect(dialog.queryByText('变换方式')).not.toBeInTheDocument();
   expect(dialog.queryByText('能力覆盖（可选）')).not.toBeInTheDocument();
   expect(dialog.getByText('渠道 1')).toBeInTheDocument();
@@ -289,7 +292,8 @@ it('路由目标支持上游协议多选（默认 openai_chat）并在列表展�
     version_id: 'ver-1',
     channel_id: 'channel-a',
     upstream_model: 'deepseek-chat',
-    protocols: ['openai_chat', 'anthropic_messages']
+    protocols: ['openai_chat', 'anthropic_messages'],
+    normalize_targets: { openai_responses: 'openai_chat' }
   });
   expect(createBodies[0]).not.toHaveProperty('transform');
   expect(createBodies[0]).not.toHaveProperty('capabilities');

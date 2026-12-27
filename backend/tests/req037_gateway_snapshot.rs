@@ -261,7 +261,7 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=43).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=44).collect::<Vec<u32>>());
 
     // ---------- 全新库：内嵌迁移 1..41 重复执行幂等 ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "fresh").await;
@@ -275,7 +275,7 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 43);
+    assert_eq!(latest_version, 44);
 
     {
         let mut connection = pool.acquire().await.expect("acquire");
@@ -1218,6 +1218,7 @@ async fn gateway_snapshot_content_hash_and_revision_semantics() {
     );
     assert_eq!(route["priority"], 10);
     assert_eq!(route["weight"], 20);
+    assert_eq!(route["normalize_targets"], json!({}));
     assert!(route.get("transform").is_none());
     assert!(route.get("capabilities").is_none());
 

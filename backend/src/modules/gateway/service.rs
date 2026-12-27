@@ -203,6 +203,7 @@ impl GatewayService {
                     channel_id: route.channel_id,
                     upstream_model: route.upstream_model,
                     protocols: route.protocols,
+                    normalize_targets: route.normalize_targets,
                     priority: route.priority,
                     weight: route.weight,
                 })

@@ -638,6 +638,7 @@ it('路由目标列表展示版本列与版本筛选，新建路由目标默认�
       channel_base_url: 'https://api.openai.com',
       upstream_model: 'gpt-4o-v1',
       protocols: ['openai_chat'],
+      normalize_targets: {},
       priority: 100,
       weight: 1,
       created_at: '2026-12-25T01:00:00Z',
@@ -655,6 +656,7 @@ it('路由目标列表展示版本列与版本筛选，新建路由目标默认�
       channel_base_url: 'https://api.openai.com',
       upstream_model: 'gpt-4o-v2',
       protocols: ['openai_chat'],
+      normalize_targets: {},
       priority: 100,
       weight: 1,
       created_at: '2026-12-26T01:00:00Z',
@@ -769,7 +771,8 @@ it('路由目标列表展示版本列与版本筛选，新建路由目标默认�
     version_id: 'ver-2',
     channel_id: 'channel-1',
     upstream_model: 'gpt-4o-v2-new',
-    protocols: ['openai_chat']
+    protocols: ['openai_chat'],
+    normalize_targets: { anthropic_messages: 'openai_chat' }
   });
   expect(postBodies[0]).not.toHaveProperty('alias_id');
   expect(postBodies[0]).not.toHaveProperty('transform');

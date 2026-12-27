@@ -127,6 +127,10 @@ impl RouteTargetsService {
             }
             None => vec![DEFAULT_PROTOCOL.to_owned()],
         };
+        let normalize_targets = request.normalize_targets.unwrap_or_default();
+        if !validation::normalize_targets_are_valid(&normalize_targets, &protocols) {
+            return Err(DomainError::InvalidRequest);
+        }
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
         if !repository::alias_exists(&mut transaction, alias_id)
             .await
@@ -171,6 +175,7 @@ impl RouteTargetsService {
                 priority: priority as i32,
                 weight: weight as i32,
                 protocols: &protocols,
+                normalize_targets: &normalize_targets,
             },
         )
         .await
@@ -201,6 +206,7 @@ impl RouteTargetsService {
                 "priority": created.priority,
                 "weight": created.weight,
                 "protocols": &created.protocols,
+                "normalize_targets": &created.normalize_targets,
             }),
             request_id: Some(request_id),
             ip_address: client_ip,
@@ -250,6 +256,7 @@ impl RouteTargetsService {
             }
             None => None,
         };
+        let normalize_targets = request.normalize_targets;
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
         if !repository::lock_route_target(&mut transaction, alias_id, target_id)
             .await
@@ -267,6 +274,16 @@ impl RouteTargetsService {
                 .await
                 .map_err(DomainError::internal)?
         {
+            return Err(DomainError::InvalidRequest);
+        }
+        let effective_protocols = protocols.as_deref().unwrap_or(&current.protocols);
+        let effective_normalize_targets = normalize_targets
+            .as_ref()
+            .unwrap_or(&current.normalize_targets);
+        if !validation::normalize_targets_are_valid(
+            effective_normalize_targets,
+            effective_protocols,
+        ) {
             return Err(DomainError::InvalidRequest);
         }
         let effective_upstream = upstream_model.as_deref().unwrap_or(&current.upstream_model);
@@ -292,6 +309,7 @@ impl RouteTargetsService {
                 priority: request.priority.map(|value| value as i32),
                 weight: request.weight.map(|value| value as i32),
                 protocols: protocols.as_deref(),
+                normalize_targets: normalize_targets.as_ref(),
             },
         )
         .await
@@ -323,6 +341,9 @@ impl RouteTargetsService {
         if protocols.is_some() {
             changed_fields.push("protocols");
         }
+        if normalize_targets.is_some() {
+            changed_fields.push("normalize_targets");
+        }
         let audit = AuditEntry {
             actor_type: "admin",
             actor_id: Some(actor_id),
@@ -338,6 +359,7 @@ impl RouteTargetsService {
                 "priority": updated.priority,
                 "weight": updated.weight,
                 "protocols": &updated.protocols,
+                "normalize_targets": &updated.normalize_targets,
                 "changed_fields": changed_fields,
             }),
             request_id: Some(request_id),
@@ -385,6 +407,7 @@ impl RouteTargetsService {
                 "channel_id": current.channel_id,
                 "upstream_model": &current.upstream_model,
                 "protocols": &current.protocols,
+                "normalize_targets": &current.normalize_targets,
             }),
             request_id: Some(request_id),
             ip_address: client_ip,

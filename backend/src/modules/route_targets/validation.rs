@@ -3,6 +3,10 @@ pub const MAX_PRIORITY: i64 = 1000;
 pub const MAX_WEIGHT: i64 = 1000;
 
 use crate::modules::protocols::protocol_is_valid;
+use std::collections::BTreeMap;
+
+pub const NORMALIZE_ENTRY_PROTOCOLS: [&str; 3] =
+    ["openai_chat", "openai_responses", "anthropic_messages"];
 
 pub fn normalize_protocols(protocols: &[String]) -> Option<Vec<String>> {
     if protocols.is_empty() {
@@ -18,6 +22,20 @@ pub fn normalize_protocols(protocols: &[String]) -> Option<Vec<String>> {
         }
     }
     Some(normalized)
+}
+
+/// 校验归一化映射：key 必须为入口协议白名单成员；value 非空且属于该路由的 `protocols`。
+pub fn normalize_targets_are_valid(
+    normalize_targets: &BTreeMap<String, String>,
+    protocols: &[String],
+) -> bool {
+    normalize_targets
+        .iter()
+        .all(|(entry_protocol, target_protocol)| {
+            NORMALIZE_ENTRY_PROTOCOLS.contains(&entry_protocol.as_str())
+                && !target_protocol.is_empty()
+                && protocols.iter().any(|protocol| protocol == target_protocol)
+        })
 }
 
 pub fn upstream_model_is_valid(upstream_model: &str) -> bool {
@@ -87,5 +105,38 @@ mod tests {
             normalize_protocols(&["openai_chat".to_owned()]),
             Some(vec!["openai_chat".to_owned()])
         );
+    }
+
+    #[test]
+    fn route_target_normalize_targets_enforce_entry_whitelist_and_protocols() {
+        let protocols = vec!["openai_chat".to_owned(), "openai_responses".to_owned()];
+        let mut valid = BTreeMap::new();
+        valid.insert(
+            "anthropic_messages".to_owned(),
+            "openai_responses".to_owned(),
+        );
+        assert!(normalize_targets_are_valid(&valid, &protocols));
+        assert!(normalize_targets_are_valid(&BTreeMap::new(), &protocols));
+
+        let mut bad_entry = BTreeMap::new();
+        bad_entry.insert(
+            "gemini_generate_content".to_owned(),
+            "openai_chat".to_owned(),
+        );
+        assert!(!normalize_targets_are_valid(&bad_entry, &protocols));
+
+        let mut target_not_declared = BTreeMap::new();
+        target_not_declared.insert(
+            "anthropic_messages".to_owned(),
+            "anthropic_messages".to_owned(),
+        );
+        assert!(!normalize_targets_are_valid(
+            &target_not_declared,
+            &protocols
+        ));
+
+        let mut empty_target = BTreeMap::new();
+        empty_target.insert("anthropic_messages".to_owned(), String::new());
+        assert!(!normalize_targets_are_valid(&empty_target, &protocols));
     }
 }

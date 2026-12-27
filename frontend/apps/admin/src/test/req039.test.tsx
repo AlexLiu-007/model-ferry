@@ -576,7 +576,11 @@ it('路由目标渠道下拉列出全部 active 渠道且不显示供应商', as
     upstream_model: 'gpt-4o-2024-08-06',
     priority: 100,
     weight: 1,
-    protocols: ['openai_chat']
+    protocols: ['openai_chat'],
+    normalize_targets: {
+      openai_responses: 'openai_chat',
+      anthropic_messages: 'openai_chat'
+    }
   });
   expect(createBodies[0]).not.toHaveProperty('transform');
   expect(createBodies[0]).not.toHaveProperty('capabilities');
@@ -704,7 +708,11 @@ it('路由目标抽屉按渠道行依次创建多条路由目标', async () => {
     upstream_model: 'gpt-4o-2024-08-06',
     priority: 10,
     weight: 7,
-    protocols: ['openai_chat']
+    protocols: ['openai_chat'],
+    normalize_targets: {
+      openai_responses: 'openai_chat',
+      anthropic_messages: 'openai_chat'
+    }
   });
   expect(createBodies[1]).toEqual({
     version_id: 'ver-1',
@@ -712,7 +720,11 @@ it('路由目标抽屉按渠道行依次创建多条路由目标', async () => {
     upstream_model: 'gpt-4o-2024-08-06',
     priority: 11,
     weight: 1,
-    protocols: ['openai_chat']
+    protocols: ['openai_chat'],
+    normalize_targets: {
+      openai_responses: 'openai_chat',
+      anthropic_messages: 'openai_chat'
+    }
   });
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

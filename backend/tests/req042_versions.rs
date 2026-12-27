@@ -345,7 +345,7 @@ async fn req042_migration_fresh_upgrade_backfill_indexes_and_constraints() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=43).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=44).collect::<Vec<u32>>());
 
     // ---------- 场景 A：1..33 既有数据 → 0034 回填 + 约束 + 幂等 ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "upgrade").await;
@@ -1092,13 +1092,18 @@ async fn req042_alias_normalization_immutability_and_version_api() {
             "upstream_model": "upstream-v1",
             "priority": 10,
             "weight": 5,
-            "protocols": ["anthropic_messages", "openai_chat"]
+            "protocols": ["anthropic_messages", "openai_chat"],
+            "normalize_targets": {"openai_responses": "openai_chat"}
         })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{v1_target}");
     assert_eq!(v1_target["version_id"], v1_id.as_str());
     assert_eq!(v1_target["version"], "v1");
+    assert_eq!(
+        v1_target["normalize_targets"],
+        json!({"openai_responses": "openai_chat"})
+    );
     let v1_target_id = v1_target["id"].as_str().expect("v1 target id").to_owned();
 
     let tier_scheme = json!({
@@ -1220,8 +1225,8 @@ async fn req042_alias_normalization_immutability_and_version_api() {
     assert_ne!(copied_route.0.to_string(), v1_target_id);
     assert_eq!(copied_route.1.to_string(), v2_id);
     assert_eq!(copied_route.2.to_string(), channel_a);
-    let copied_route_fields: (String, i32, i32, Vec<String>) = sqlx::query_as(
-        "SELECT upstream_model, priority, weight, protocols \
+    let copied_route_fields: (String, i32, i32, Vec<String>, Value) = sqlx::query_as(
+        "SELECT upstream_model, priority, weight, protocols, normalize_targets \
          FROM route_targets WHERE version_id = $1",
     )
     .bind(Uuid::parse_str(&v2_id).expect("v2 uuid"))
@@ -1234,7 +1239,8 @@ async fn req042_alias_normalization_immutability_and_version_api() {
             "upstream-v1".to_owned(),
             10,
             5,
-            vec!["anthropic_messages".to_owned(), "openai_chat".to_owned()]
+            vec!["anthropic_messages".to_owned(), "openai_chat".to_owned()],
+            json!({"openai_responses": "openai_chat"})
         )
     );
     let copied_price: (Uuid, String, Option<Uuid>, Value) = sqlx::query_as(

@@ -179,6 +179,7 @@ pub struct SnapshotAliasRoute {
     pub channel_id: Uuid,
     pub upstream_model: String,
     pub protocols: Vec<String>,
+    pub normalize_targets: BTreeMap<String, String>,
     pub priority: i32,
     pub weight: i32,
 }

@@ -196,6 +196,7 @@ const baseTarget: RouteTargetListItem = {
   channel_base_url: 'https://api.openai.com',
   upstream_model: 'gpt-4o-2024-08-06',
   protocols: ['openai_chat'],
+  normalize_targets: {},
   priority: 100,
   weight: 1,
   created_at: '2026-12-25T01:00:00Z',
@@ -871,7 +872,8 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
     upstream_model: 'gpt-4o-mini',
     priority: 100,
     weight: 1,
-    protocols: ['openai_chat']
+    protocols: ['openai_chat'],
+    normalize_targets: { anthropic_messages: 'openai_chat' }
   });
   expect(postBodies[0]).not.toHaveProperty('alias_id');
   expect(postBodies[0]).not.toHaveProperty('transform');
@@ -931,7 +933,9 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
     channel_id: 'channel-1',
     upstream_model: 'gpt-4o-edited',
     priority: 100,
-    weight: 1
+    weight: 1,
+    protocols: ['openai_chat'],
+    normalize_targets: { anthropic_messages: 'openai_chat' }
   });
   expect(patchBodies[0]).not.toHaveProperty('alias_id');
   expect(patchBodies[0]).not.toHaveProperty('transform');
