@@ -2,7 +2,9 @@ use crate::modules::common::like_pattern;
 use crate::modules::protocols::PROTOCOL_CODES;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
+use serde_json::{json, Value};
 use sqlx::{FromRow, PgConnection};
+use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
 
 #[derive(Clone, Debug, FromRow, Serialize)]
@@ -50,6 +52,46 @@ pub struct PortalModelSummary {
     pub reasoning_efforts: Vec<String>,
     pub entry_protocols: Vec<String>,
     pub protocols: Vec<String>,
+    #[sqlx(skip)]
+    pub pricing: Option<PortalModelPricing>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PortalModelPricing {
+    pub currency: String,
+    pub default_level: String,
+    pub input_per_million_micro: Option<i64>,
+    pub output_per_million_micro: Option<i64>,
+    pub starting: bool,
+    pub levels: Vec<PortalPricingLevel>,
+    pub items: Vec<PortalPricingItem>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PortalPricingLevel {
+    pub key: String,
+    pub when: Value,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PortalPricingItem {
+    pub item_code: String,
+    pub name: String,
+    pub unit: String,
+    pub per_units: i64,
+    pub prices: BTreeMap<String, i64>,
+}
+
+#[derive(Debug, FromRow)]
+struct PortalPricingRow {
+    alias_id: Uuid,
+    currency: String,
+    tier_scheme: Value,
+    item_code: Option<String>,
+    item_name: Option<String>,
+    item_unit: Option<String>,
+    per_units: Option<i64>,
+    prices: Option<Value>,
 }
 
 pub struct NewModelAlias<'a> {
@@ -173,7 +215,7 @@ pub async fn list_active_portal_models(
          ORDER BY a.name ASC, a.id ASC",
     )
     .bind(provider_id)
-    .fetch_all(connection)
+    .fetch_all(&mut *connection)
     .await?;
     for item in &mut items {
         item.protocols.sort_by(|left, right| {
@@ -182,7 +224,205 @@ pub async fn list_active_portal_models(
                 .then_with(|| left.cmp(right))
         });
     }
+    let alias_ids: Vec<Uuid> = items.iter().map(|item| item.id).collect();
+    let mut pricing = load_portal_model_pricing(connection, &alias_ids).await?;
+    for item in &mut items {
+        item.pricing = pricing.remove(&item.id);
+    }
     Ok(items)
+}
+
+async fn load_portal_model_pricing(
+    connection: &mut PgConnection,
+    alias_ids: &[Uuid],
+) -> Result<HashMap<Uuid, PortalModelPricing>, sqlx::Error> {
+    if alias_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    // 仅取 active 版本的别名级价格表与 active 的非渠道价格明细；不读取成本价。
+    let rows = sqlx::query_as::<_, PortalPricingRow>(
+        "SELECT a.id AS alias_id, p.currency, p.tier_scheme, \
+                i.item_code, bi.name AS item_name, bi.unit AS item_unit, \
+                i.per_units, i.prices \
+         FROM model_aliases a \
+         JOIN model_versions v ON v.alias_id = a.id AND v.status = 'active' \
+         JOIN model_prices p ON p.version_id = v.id \
+         LEFT JOIN model_price_items i \
+           ON i.price_id = p.id AND i.channel_id IS NULL AND i.status = 'active' \
+         LEFT JOIN billing_items bi ON bi.code = i.item_code \
+         WHERE a.id = ANY($1) \
+         ORDER BY a.id ASC, i.item_code ASC",
+    )
+    .bind(alias_ids)
+    .fetch_all(connection)
+    .await?;
+
+    let mut builders: HashMap<Uuid, PricingBuilder> = HashMap::new();
+    for row in rows {
+        let builder = builders
+            .entry(row.alias_id)
+            .or_insert_with(|| PricingBuilder {
+                currency: row.currency.clone(),
+                tier_scheme: row.tier_scheme.clone(),
+                items: HashMap::new(),
+            });
+        let Some(item_code) = row.item_code else {
+            continue;
+        };
+        let Some(per_units) = row.per_units.filter(|value| *value > 0) else {
+            continue;
+        };
+        let prices = row
+            .prices
+            .as_ref()
+            .map(parse_pricing_map)
+            .unwrap_or_default();
+        if prices.is_empty() {
+            continue;
+        }
+        builder.items.insert(
+            item_code.clone(),
+            PortalPricingItem {
+                name: row.item_name.unwrap_or_else(|| item_code.clone()),
+                unit: row.item_unit.unwrap_or_else(|| "custom".to_owned()),
+                item_code,
+                per_units,
+                prices,
+            },
+        );
+    }
+
+    Ok(builders
+        .into_iter()
+        .filter_map(|(alias_id, builder)| builder.build().map(|pricing| (alias_id, pricing)))
+        .collect())
+}
+
+struct PricingBuilder {
+    currency: String,
+    tier_scheme: Value,
+    items: HashMap<String, PortalPricingItem>,
+}
+
+impl PricingBuilder {
+    fn build(self) -> Option<PortalModelPricing> {
+        if self.items.is_empty() {
+            return None;
+        }
+        let levels = pricing_levels(&self.tier_scheme);
+        let default_level = default_pricing_level(&levels);
+        let mut items: Vec<PortalPricingItem> = self.items.into_values().collect();
+        items.sort_by(|left, right| {
+            pricing_item_order(&left.item_code)
+                .cmp(&pricing_item_order(&right.item_code))
+                .then_with(|| left.item_code.cmp(&right.item_code))
+        });
+        let default_price = |code: &str| {
+            let item = items.iter().find(|item| item.item_code == code)?;
+            let price = select_level_price(&item.prices, &default_level)?;
+            convert_to_per_million(price, item.per_units)
+        };
+        let input_per_million_micro = default_price("text_input");
+        let output_per_million_micro = default_price("text_output");
+        let starting = levels.len() > 1;
+        Some(PortalModelPricing {
+            currency: self.currency,
+            default_level,
+            input_per_million_micro,
+            output_per_million_micro,
+            starting,
+            levels,
+            items,
+        })
+    }
+}
+
+fn parse_pricing_map(value: &Value) -> BTreeMap<String, i64> {
+    value
+        .as_object()
+        .map(|object| {
+            object
+                .iter()
+                .filter_map(|(key, price)| {
+                    let micro = price.as_i64()?;
+                    (micro >= 0).then(|| (key.clone(), micro))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn pricing_levels(tier_scheme: &Value) -> Vec<PortalPricingLevel> {
+    let levels: Vec<PortalPricingLevel> = tier_scheme
+        .get("levels")
+        .and_then(Value::as_array)
+        .map(|levels| {
+            levels
+                .iter()
+                .filter_map(|level| {
+                    let key = level.get("key").and_then(Value::as_str)?.trim();
+                    if key.is_empty() {
+                        return None;
+                    }
+                    let when = level
+                        .get("when")
+                        .filter(|when| when.is_object())
+                        .cloned()
+                        .unwrap_or_else(|| json!({}));
+                    Some(PortalPricingLevel {
+                        key: key.to_owned(),
+                        when,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if levels.is_empty() {
+        vec![PortalPricingLevel {
+            key: "default".to_owned(),
+            when: json!({}),
+        }]
+    } else {
+        levels
+    }
+}
+
+fn default_pricing_level(levels: &[PortalPricingLevel]) -> String {
+    levels
+        .iter()
+        .rev()
+        .find(|level| level.when.as_object().is_some_and(|when| when.is_empty()))
+        .map(|level| level.key.clone())
+        .unwrap_or_else(|| "default".to_owned())
+}
+
+fn select_level_price(prices: &BTreeMap<String, i64>, default_level: &str) -> Option<i64> {
+    prices
+        .get(default_level)
+        .copied()
+        .or_else(|| prices.get("default").copied())
+        .or_else(|| prices.values().next().copied())
+}
+
+fn convert_to_per_million(price_micro: i64, per_units: i64) -> Option<i64> {
+    if per_units <= 0 {
+        return None;
+    }
+    let numerator = i128::from(price_micro).checked_mul(1_000_000)?;
+    let denominator = i128::from(per_units);
+    let rounded = (numerator + denominator / 2) / denominator;
+    i64::try_from(rounded).ok()
+}
+
+fn pricing_item_order(code: &str) -> u8 {
+    match code {
+        "text_input" => 0,
+        "text_output" => 1,
+        "cache_read" => 2,
+        "cache_write_m" => 3,
+        "cache_write_h" => 4,
+        _ => 5,
+    }
 }
 
 fn protocol_order(code: &str) -> usize {
