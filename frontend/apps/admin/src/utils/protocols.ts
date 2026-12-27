@@ -39,3 +39,29 @@ export const PROTOCOL_LABELS: Record<string, string> = Object.fromEntries(
 
 export const protocolLabel = (code: string): string =>
   PROTOCOL_LABELS[code] ?? code;
+
+const MAPPING_PROTOCOL_CODES: Record<string, string> = {
+  openai_chat: 'openai_chat',
+  deepseek_chat: 'openai_chat',
+  moonshot_chat: 'openai_chat',
+  dashscope_chat: 'openai_chat',
+  ark_chat: 'openai_chat',
+  zhipu_chat: 'openai_chat',
+  minimax_chat: 'openai_chat',
+  openrouter_chat: 'openai_chat',
+  xai_chat: 'openai_chat',
+  openai_responses: 'openai_responses',
+  openai_realtime: 'openai_responses',
+  anthropic_messages: 'anthropic_messages',
+  moonshot_messages: 'anthropic_messages',
+  minimax_messages: 'anthropic_messages',
+  gemini_generate_content: 'gemini_generate_content',
+  ark_video: 'gemini_generate_content',
+  bedrock_converse: 'bedrock_converse',
+  openai_images: 'openai_images',
+  ark_images: 'openai_images',
+  openai_audio: 'openai_audio'
+};
+
+export const mappingProtocolCode = (code: string): string | undefined =>
+  MAPPING_PROTOCOL_CODES[code];

@@ -163,6 +163,17 @@ const chooseOption = async (ariaLabel: string, optionTitle: string) => {
   fireEvent.click(option);
 };
 
+const chooseSearchOption = async (ariaLabel: string, optionTitle: string) => {
+  const combobox = screen.getByRole('combobox', { name: ariaLabel });
+  fireEvent.mouseDown(combobox);
+  fireEvent.change(combobox, { target: { value: optionTitle } });
+  const options = await screen.findAllByTitle(optionTitle);
+  const option = options.filter((element) =>
+    element.classList.contains('ant-select-item-option')
+  );
+  fireEvent.click(option[option.length - 1] ?? options[options.length - 1]);
+};
+
 const stubApi = (options: {
   previewRequests: unknown[];
   previewHandler: (
@@ -413,6 +424,119 @@ it('试算切换 OpenAI Responses 自动填入该协议 usage 示例并提交 Re
   expect(errorSpy).not.toHaveBeenCalled();
   errorSpy.mockRestore();
 }, 60000);
+
+const vendorProtocolCases = [
+  {
+    protocol: 'openai_realtime',
+    label: 'OpenAI Realtime',
+    usage: {
+      input_tokens: 1000,
+      output_tokens: 500,
+      input_tokens_details: {
+        cached_tokens: 100,
+        cache_write_tokens: 200,
+        cache_write_tokens_details: {
+          ttl_30m_tokens: 150,
+          ttl_12h_tokens: 50
+        }
+      },
+      output_tokens_details: { reasoning_tokens: 100 }
+    }
+  },
+  {
+    protocol: 'moonshot_messages',
+    label: 'Kimi Messages',
+    usage: {
+      input_tokens: 1000,
+      output_tokens: 500,
+      cache_read_input_tokens: 100,
+      cache_creation: {
+        ephemeral_5m_input_tokens: 150,
+        ephemeral_1h_input_tokens: 50
+      },
+      output_tokens_details: { thinking_tokens: 100 }
+    }
+  },
+  {
+    protocol: 'minimax_messages',
+    label: 'MiniMax Messages',
+    usage: {
+      input_tokens: 1000,
+      output_tokens: 500,
+      cache_read_input_tokens: 100,
+      cache_creation: {
+        ephemeral_5m_input_tokens: 150,
+        ephemeral_1h_input_tokens: 50
+      },
+      output_tokens_details: { thinking_tokens: 100 }
+    }
+  },
+  {
+    protocol: 'ark_images',
+    label: 'Seedream 图片',
+    usage: {
+      input_tokens: 1000,
+      input_tokens_details: { image_tokens: 200 },
+      output_tokens: 500
+    }
+  },
+  {
+    protocol: 'ark_video',
+    label: '视频',
+    usage: {
+      promptTokenCount: 1000,
+      cachedContentTokenCount: 100,
+      candidatesTokenCount: 500,
+      thoughtsTokenCount: 100
+    }
+  },
+  {
+    protocol: 'deepseek_chat',
+    label: 'DeepSeek Chat',
+    usage: {
+      prompt_tokens: 1000,
+      completion_tokens: 500
+    }
+  }
+];
+
+it.each(vendorProtocolCases)(
+  '试算选择厂商协议 $protocol（$label）自动填入对应标准 usage 模板并提交',
+  async ({ protocol, label, usage }) => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const previewRequests: unknown[] = [];
+    stubApi({
+      previewRequests,
+      previewHandler: () => jsonResponse(previewResponse)
+    });
+
+    renderPriceDrawer();
+    const dialog = await openPreviewDrawer();
+    const usageInput = within(dialog).getByLabelText(
+      'usage JSON'
+    ) as HTMLTextAreaElement;
+
+    await chooseSearchOption('试算协议', label);
+    await waitFor(() => expect(JSON.parse(usageInput.value)).toEqual(usage));
+    if (protocol === 'deepseek_chat') {
+      expect(usageInput.value).toContain('prompt_tokens');
+    } else {
+      expect(usageInput.value).not.toContain('prompt_tokens');
+    }
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /^开始试算$/ }));
+    await waitFor(() => expect(previewRequests).toHaveLength(1));
+    expect(previewRequests[0]).toEqual({
+      alias_id: 'alias-1',
+      version_id: 'ver-1',
+      protocol,
+      usage
+    });
+    expect(errorSpy).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
+  },
+  60000
+);
 
 it('试算手工编辑 usage 后切换协议不覆盖，填入示例重置为当前协议模板', async () => {
   const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
