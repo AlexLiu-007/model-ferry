@@ -81,6 +81,7 @@ interface RouteTargetFormDrawerProps {
   editTargets?: RouteTargetSummary[];
   editLoading?: boolean;
   editError?: string | null;
+  onRetryEdit?: () => void;
   submitting: boolean;
   onCancel: () => void;
   onSubmit: (values: RouteTargetFormValues) => Promise<void>;
@@ -143,6 +144,7 @@ export function RouteTargetFormDrawer({
   editTargets,
   editLoading = false,
   editError = null,
+  onRetryEdit,
   submitting,
   onCancel,
   onSubmit
@@ -323,7 +325,8 @@ export function RouteTargetFormDrawer({
       });
   }, [channels, editTargets, rows]);
 
-  const showEditLoading = isEdit && editLoading && !editTargets;
+  const editLocked = isEdit && !editTargets;
+  const showEditLoading = editLocked && editLoading;
   const activeDialogRecordName =
     selectedAlias?.name ??
     (record?.alias_id === aliasId ? record?.alias_name : undefined);
@@ -366,15 +369,20 @@ export function RouteTargetFormDrawer({
   };
 
   const handleAddRow = () => {
+    if (editLocked) {
+      return;
+    }
     const lastRow = rows[rows.length - 1];
-    const lastPriority =
-      typeof lastRow?.priority === 'number' ? lastRow.priority : 100;
+    const nextPriority =
+      lastRow && typeof lastRow.priority === 'number'
+        ? lastRow.priority + 1
+        : 100;
     setRows((currentRows) => [
       ...currentRows,
       createDraftRow(
         nextRowKey(),
         selectedAlias?.name ?? '',
-        { priority: lastPriority + 1 }
+        { priority: nextPriority }
       )
     ]);
     setFormErrors([]);
@@ -478,7 +486,7 @@ export function RouteTargetFormDrawer({
   };
 
   const handleSubmit = () => {
-    if (isEdit && showEditLoading) {
+    if (editLocked) {
       return;
     }
     const validatedChannels = validate();
@@ -547,7 +555,7 @@ export function RouteTargetFormDrawer({
           <Button
             type="primary"
             loading={submitting}
-            disabled={selectedAliasHasNoVersions || showEditLoading}
+            disabled={selectedAliasHasNoVersions || editLocked}
             onClick={handleSubmit}
           >
             {isEdit ? '保存修改' : '创建'}
@@ -630,6 +638,17 @@ export function RouteTargetFormDrawer({
             showIcon
             style={{ marginBottom: 12 }}
             message={editError}
+            action={
+              onRetryEdit ? (
+                <Button
+                  size="small"
+                  loading={editLoading}
+                  onClick={onRetryEdit}
+                >
+                  重试
+                </Button>
+              ) : undefined
+            }
           />
         )}
         {formErrors.length > 0 && (
@@ -827,7 +846,12 @@ export function RouteTargetFormDrawer({
               </div>
             );
           })}
-          <Button type="dashed" block onClick={handleAddRow}>
+          <Button
+            type="dashed"
+            block
+            disabled={editLocked}
+            onClick={handleAddRow}
+          >
             添加渠道
           </Button>
         </Spin>
