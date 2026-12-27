@@ -25,7 +25,11 @@ import { listModelVersions } from '../../api/modelVersions';
 import type { ModelPriceSummary } from '../../api/prices';
 import { describeApiError } from '../../app/feedback';
 import { formatMicroCnyExact } from '../../utils/money';
-import { PROTOCOL_OPTIONS, protocolLabel } from '../../utils/protocols';
+import {
+  mappingProtocolCode,
+  PROTOCOL_OPTIONS,
+  protocolLabel
+} from '../../utils/protocols';
 
 interface BillingPreviewDrawerProps {
   record: ModelPriceSummary;
@@ -101,13 +105,15 @@ const STANDARD_USAGE_TEMPLATES: Record<string, Record<string, unknown>> = {
   }
 };
 
-const usageTemplateFor = (protocol: string | undefined): string =>
-  JSON.stringify(
-    (protocol && STANDARD_USAGE_TEMPLATES[protocol]) ||
+const usageTemplateFor = (protocol: string | undefined): string => {
+  const standard = protocol ? mappingProtocolCode(protocol) : undefined;
+  return JSON.stringify(
+    (standard && STANDARD_USAGE_TEMPLATES[standard]) ||
       STANDARD_USAGE_TEMPLATES.openai_chat,
     null,
     2
   );
+};
 
 const USAGE_TEMPLATE = usageTemplateFor('openai_chat');
 
