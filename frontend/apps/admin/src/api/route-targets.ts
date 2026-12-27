@@ -15,6 +15,7 @@ export interface RouteTargetSummary {
   priority: number;
   weight: number;
   protocols: string[];
+  normalize_targets?: Record<string, string>;
   created_at: string;
   updated_at: string;
 }
@@ -35,6 +36,7 @@ export interface RouteTargetListItem {
   channel_base_url: string;
   upstream_model: string;
   protocols: string[];
+  normalize_targets?: Record<string, string>;
   priority: number;
   weight: number;
   created_at: string;
@@ -64,6 +66,7 @@ export interface CreateRouteTargetInput {
   priority?: number;
   weight?: number;
   protocols?: string[];
+  normalize_targets?: Record<string, string>;
 }
 
 export interface UpdateRouteTargetInput {
@@ -72,6 +75,7 @@ export interface UpdateRouteTargetInput {
   priority?: number;
   weight?: number;
   protocols?: string[];
+  normalize_targets?: Record<string, string>;
 }
 
 const targetsPath = (aliasId: string): string =>

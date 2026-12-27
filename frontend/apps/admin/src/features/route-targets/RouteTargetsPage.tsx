@@ -31,10 +31,23 @@ import { describeApiError, showApiError } from '../../app/feedback';
 import { protocolLabel } from '../../utils/protocols';
 import {
   RouteTargetFormDrawer,
+  normalizeTargetsForRow,
   type RouteTargetFormRecord,
   type RouteTargetFormValues
 } from '../models/RouteTargetFormDrawer';
-import { PAGE_SIZE_OPTIONS } from '../models/constants';
+import { DEFAULT_ENTRY_PROTOCOLS, PAGE_SIZE_OPTIONS } from '../models/constants';
+
+const sameNormalizeTargets = (
+  left: Record<string, string>,
+  right: Record<string, string>
+): boolean => {
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  return (
+    leftKeys.length === rightKeys.length &&
+    leftKeys.every((key) => left[key] === right[key])
+  );
+};
 
 const targetChanged = (
   original: RouteTargetSummary,
@@ -44,7 +57,9 @@ const targetChanged = (
     priority: number;
     weight: number;
     protocols: string[];
-  }
+    normalize_targets: Record<string, string>;
+  },
+  entryProtocols: readonly string[]
 ): boolean =>
   original.channel_id !== next.channel_id ||
   original.upstream_model !== next.upstream_model ||
@@ -53,6 +68,14 @@ const targetChanged = (
   original.protocols.length !== next.protocols.length ||
   original.protocols.some(
     (protocol, index) => protocol !== next.protocols[index]
+  ) ||
+  !sameNormalizeTargets(
+    normalizeTargetsForRow(
+      original.protocols,
+      entryProtocols,
+      original.normalize_targets
+    ),
+    next.normalize_targets
   );
 
 export function RouteTargetsPage() {
@@ -147,6 +170,13 @@ export function RouteTargetsPage() {
     }) => {
       if (record) {
         const aliasId = record.alias_id;
+        const alias = aliasesQuery.data?.items.find(
+          (item) => item.id === record.alias_id
+        );
+        const entryProtocols =
+          alias && alias.entry_protocols.length > 0
+            ? alias.entry_protocols
+            : DEFAULT_ENTRY_PROTOCOLS;
         const initialById = new Map(
           initialTargets.map((target) => [target.id, target])
         );
@@ -169,10 +199,11 @@ export function RouteTargetsPage() {
             upstream_model: row.upstream_model.trim(),
             priority: row.priority,
             weight: row.weight,
-            protocols: row.protocols
+            protocols: row.protocols,
+            normalize_targets: row.normalize_targets
           };
           const original = initialById.get(row.existing_id);
-          if (original && !targetChanged(original, next)) {
+          if (original && !targetChanged(original, next, entryProtocols)) {
             continue;
           }
           await updateRouteTarget(aliasId, row.existing_id, next);
@@ -187,7 +218,8 @@ export function RouteTargetsPage() {
             upstream_model: row.upstream_model.trim(),
             priority: row.priority,
             weight: row.weight,
-            protocols: row.protocols
+            protocols: row.protocols,
+            normalize_targets: row.normalize_targets
           });
         }
         return undefined;
@@ -199,7 +231,8 @@ export function RouteTargetsPage() {
           upstream_model: row.upstream_model.trim(),
           priority: row.priority,
           weight: row.weight,
-          protocols: row.protocols
+          protocols: row.protocols,
+          normalize_targets: row.normalize_targets
         });
       }
       return undefined;

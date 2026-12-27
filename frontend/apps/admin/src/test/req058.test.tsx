@@ -122,6 +122,7 @@ const makeTarget = (
   channel_base_url: 'https://a.example.com/v1',
   upstream_model: 'gpt-4o',
   protocols: ['openai_chat'],
+  normalize_targets: {},
   priority: 100,
   weight: 1,
   created_at: '2026-12-25T01:00:00Z',
@@ -158,6 +159,18 @@ const toggleMultiOption = async (ariaLabel: string, optionTitle: string) => {
     ) ?? options[0];
   fireEvent.click(option);
   fireEvent.keyDown(combobox, { key: 'Escape' });
+};
+
+const selectedOptionTitle = (
+  container: HTMLElement,
+  ariaLabel: string
+): string | null => {
+  const combobox = within(container).getByRole('combobox', { name: ariaLabel });
+  const select = combobox.closest('.ant-select');
+  return (
+    select?.querySelector('.ant-select-selection-item')?.getAttribute('title') ??
+    null
+  );
 };
 
 const stubBaseFetch = (
@@ -250,6 +263,12 @@ it('创建多渠道路由抽屉实时展示透传/归一化预览并按行提交
   expect(preview1.getByLabelText('OpenAI Chat 透传')).toBeInTheDocument();
   expect(preview1.getByLabelText('OpenAI Responses 透传')).toBeInTheDocument();
   expect(preview1.getByLabelText('Anthropic Messages 归一化')).toBeInTheDocument();
+  expect(
+    selectedOptionTitle(
+      dialog.getByTestId('route-target-preview-1'),
+      'Anthropic Messages 归一化目标协议'
+    )
+  ).toBe('OpenAI Chat');
 
   fireEvent.click(dialog.getByRole('button', { name: '添加渠道' }));
   await waitFor(() =>
@@ -266,7 +285,9 @@ it('创建多渠道路由抽屉实时展示透传/归一化预览并按行提交
   expect(preview2.getByLabelText('OpenAI Chat 透传')).toBeInTheDocument();
   expect(preview2.getByLabelText('OpenAI Responses 透传')).toBeInTheDocument();
   expect(preview2.getByLabelText('Anthropic Messages 透传')).toBeInTheDocument();
-  expect(preview2.queryByLabelText(/归一化/)).not.toBeInTheDocument();
+  expect(
+    preview2.queryByRole('combobox', { name: /归一化目标协议/ })
+  ).not.toBeInTheDocument();
 
   fireEvent.click(dialog.getByRole('button', { name: /^创\s*建$/ }));
   await waitFor(() => expect(postBodies).toHaveLength(2));
@@ -276,7 +297,8 @@ it('创建多渠道路由抽屉实时展示透传/归一化预览并按行提交
     upstream_model: 'gpt-4o',
     priority: 100,
     weight: 1,
-    protocols: ['openai_chat', 'openai_responses']
+    protocols: ['openai_chat', 'openai_responses'],
+    normalize_targets: { anthropic_messages: 'openai_chat' }
   });
   expect(postBodies[1]).toEqual({
     version_id: 'ver-1',
@@ -284,7 +306,8 @@ it('创建多渠道路由抽屉实时展示透传/归一化预览并按行提交
     upstream_model: 'gpt-4o',
     priority: 101,
     weight: 1,
-    protocols: ['openai_chat', 'openai_responses', 'anthropic_messages']
+    protocols: ['openai_chat', 'openai_responses', 'anthropic_messages'],
+    normalize_targets: {}
   });
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -324,6 +347,12 @@ it('模型 entry_protocols 为子集时协议预览仅展示对应对外协议',
   const preview = within(dialog.getByTestId('route-target-preview-1'));
   expect(preview.getByLabelText('OpenAI Chat 透传')).toBeInTheDocument();
   expect(preview.getByLabelText('Anthropic Messages 归一化')).toBeInTheDocument();
+  expect(
+    selectedOptionTitle(
+      dialog.getByTestId('route-target-preview-1'),
+      'Anthropic Messages 归一化目标协议'
+    )
+  ).toBe('OpenAI Chat');
   expect(preview.queryByText('OpenAI Responses')).not.toBeInTheDocument();
   expect(preview.queryByLabelText(/OpenAI Responses/)).not.toBeInTheDocument();
   expect(errorSpy).not.toHaveBeenCalled();
@@ -525,7 +554,8 @@ it('编辑加载该版本全部路由目标：DELETE 先行并复用被删行渠
     upstream_model: 'gpt-4o-a-new',
     priority: 10,
     weight: 1,
-    protocols: ['openai_chat', 'openai_responses']
+    protocols: ['openai_chat', 'openai_responses'],
+    normalize_targets: { anthropic_messages: 'openai_chat' }
   });
   expect(postBodies[0]).toEqual({
     version_id: 'ver-1',
@@ -533,7 +563,11 @@ it('编辑加载该版本全部路由目标：DELETE 先行并复用被删行渠
     upstream_model: 'gpt-4o-b',
     priority: 31,
     weight: 1,
-    protocols: ['openai_chat']
+    protocols: ['openai_chat'],
+    normalize_targets: {
+      openai_responses: 'openai_chat',
+      anthropic_messages: 'openai_chat'
+    }
   });
   expect(deleteUrls).toEqual(['/api/admin/v1/models/alias-1/targets/target-2']);
   expect(postConflictCount).toBe(0);
@@ -744,7 +778,11 @@ it('编辑加载失败时禁用保存与添加，点击重试成功后可保存'
     channel_id: 'channel-a',
     upstream_model: 'gpt-4o-a-retried',
     priority: 10,
-    weight: 1
+    weight: 1,
+    normalize_targets: {
+      openai_responses: 'openai_chat',
+      anthropic_messages: 'openai_chat'
+    }
   });
   expect(postBodies).toHaveLength(0);
   expect(deleteUrls).toHaveLength(0);
@@ -814,6 +852,268 @@ it('编辑加载空路由目标列表后添加首行优先级默认 100', async 
   );
   expect(dialog.getByLabelText('路由优先级')).toHaveValue('100');
   expect(dialog.getByRole('button', { name: '删除渠道' })).toBeDisabled();
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 120000);
+
+it('归一化目标协议可选：Chat+Responses 渠道 Messages 默认 Chat，改选 Responses 后预览与创建 POST 提交映射', async () => {
+  const errorSpy = vi
+    .spyOn(console, 'error')
+    .mockImplementation(() => undefined);
+  const postBodies: Record<string, unknown>[] = [];
+  vi.stubGlobal(
+    'fetch',
+    stubBaseFetch((url, method, init) => {
+      if (url.startsWith('/api/admin/v1/route-targets?')) {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+      }
+      if (url === '/api/admin/v1/models/alias-1/targets' && method === 'POST') {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        postBodies.push(body);
+        return jsonResponse(
+          makeTarget({
+            id: 'target-created',
+            channel_id: String(body.channel_id),
+            upstream_model: String(body.upstream_model),
+            protocols: body.protocols as string[],
+            normalize_targets: body.normalize_targets as Record<string, string>
+          }),
+          201
+        );
+      }
+      return undefined;
+    })
+  );
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  renderAdmin('/route-targets?alias_id=alias-1');
+  expect(
+    await screen.findByRole('heading', { name: '路由目标' })
+  ).toBeInTheDocument();
+  expect(await screen.findByText('暂无路由目标')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '新建路由目标' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  await waitFor(() =>
+    expect(dialog.getByTitle('v1（生效）')).toBeInTheDocument()
+  );
+  await chooseOption('路由渠道', 'channel-a（a.example.com）');
+  await toggleMultiOption('上游协议', 'OpenAI Responses');
+
+  const preview1 = dialog.getByTestId('route-target-preview-1');
+  expect(
+    selectedOptionTitle(preview1, 'Anthropic Messages 归一化目标协议')
+  ).toBe('OpenAI Chat');
+
+  await chooseOption('Anthropic Messages 归一化目标协议', 'OpenAI Responses');
+  expect(
+    selectedOptionTitle(preview1, 'Anthropic Messages 归一化目标协议')
+  ).toBe('OpenAI Responses');
+
+  fireEvent.click(dialog.getByRole('button', { name: /^创\s*建$/ }));
+  await waitFor(() => expect(postBodies).toHaveLength(1));
+  expect(postBodies[0]).toEqual({
+    version_id: 'ver-1',
+    channel_id: 'channel-a',
+    upstream_model: 'gpt-4o',
+    priority: 100,
+    weight: 1,
+    protocols: ['openai_chat', 'openai_responses'],
+    normalize_targets: { anthropic_messages: 'openai_responses' }
+  });
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  );
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 120000);
+
+it('行上游协议变更时清理失效归一化映射并回退首个协议', async () => {
+  const errorSpy = vi
+    .spyOn(console, 'error')
+    .mockImplementation(() => undefined);
+  const postBodies: Record<string, unknown>[] = [];
+  vi.stubGlobal(
+    'fetch',
+    stubBaseFetch((url, method, init) => {
+      if (url.startsWith('/api/admin/v1/route-targets?')) {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+      }
+      if (url === '/api/admin/v1/models/alias-1/targets' && method === 'POST') {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        postBodies.push(body);
+        return jsonResponse(
+          makeTarget({
+            id: 'target-created',
+            protocols: body.protocols as string[],
+            normalize_targets: body.normalize_targets as Record<string, string>
+          }),
+          201
+        );
+      }
+      return undefined;
+    })
+  );
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  renderAdmin('/route-targets?alias_id=alias-1');
+  expect(
+    await screen.findByRole('heading', { name: '路由目标' })
+  ).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole('button', { name: '新建路由目标' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  await waitFor(() =>
+    expect(dialog.getByTitle('v1（生效）')).toBeInTheDocument()
+  );
+  await chooseOption('路由渠道', 'channel-a（a.example.com）');
+  await toggleMultiOption('上游协议', 'OpenAI Responses');
+  await chooseOption('Anthropic Messages 归一化目标协议', 'OpenAI Responses');
+  const preview1 = dialog.getByTestId('route-target-preview-1');
+  expect(
+    selectedOptionTitle(preview1, 'Anthropic Messages 归一化目标协议')
+  ).toBe('OpenAI Responses');
+
+  await toggleMultiOption('上游协议', 'OpenAI Responses');
+  expect(
+    selectedOptionTitle(preview1, 'Anthropic Messages 归一化目标协议')
+  ).toBe('OpenAI Chat');
+
+  fireEvent.click(dialog.getByRole('button', { name: /^创\s*建$/ }));
+  await waitFor(() => expect(postBodies).toHaveLength(1));
+  expect(postBodies[0]).toEqual({
+    version_id: 'ver-1',
+    channel_id: 'channel-a',
+    upstream_model: 'gpt-4o',
+    priority: 100,
+    weight: 1,
+    protocols: ['openai_chat'],
+    normalize_targets: {
+      openai_responses: 'openai_chat',
+      anthropic_messages: 'openai_chat'
+    }
+  });
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  );
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 120000);
+
+it('编辑回显 normalize_targets，改选后仅对变化行 PATCH 携带归一化映射', async () => {
+  const errorSpy = vi
+    .spyOn(console, 'error')
+    .mockImplementation(() => undefined);
+  const patchBodies: Record<string, unknown>[] = [];
+  let targets: RouteTargetListItem[] = [
+    makeTarget({
+      id: 'target-1',
+      channel_id: 'channel-a',
+      channel_name: 'channel-a',
+      upstream_model: 'gpt-4o-a',
+      protocols: ['openai_chat', 'openai_responses'],
+      normalize_targets: { anthropic_messages: 'openai_responses' },
+      priority: 10,
+      weight: 1
+    }),
+    makeTarget({
+      id: 'target-2',
+      channel_id: 'channel-b',
+      channel_name: 'channel-b',
+      channel_base_url: 'https://b.example.com/v1',
+      upstream_model: 'gpt-4o-b',
+      protocols: ['openai_chat', 'openai_responses'],
+      normalize_targets: { anthropic_messages: 'openai_responses' },
+      priority: 20,
+      weight: 1
+    })
+  ];
+  vi.stubGlobal(
+    'fetch',
+    stubBaseFetch((url, method, init) => {
+      if (url.startsWith('/api/admin/v1/route-targets?')) {
+        return jsonResponse({
+          items: targets,
+          total: targets.length,
+          page: 1,
+          page_size: 20
+        });
+      }
+      if (
+        url.startsWith('/api/admin/v1/models/alias-1/targets?') &&
+        method === 'GET'
+      ) {
+        return jsonResponse({
+          items: targets.map((target) => ({
+            ...target,
+            provider_code: 'openai',
+            channel_status: 'active'
+          }))
+        });
+      }
+      if (
+        url === '/api/admin/v1/models/alias-1/targets/target-1' &&
+        method === 'PATCH'
+      ) {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        patchBodies.push(body);
+        targets = targets.map((target) =>
+          target.id === 'target-1'
+            ? {
+                ...target,
+                protocols: body.protocols as string[],
+                normalize_targets: body.normalize_targets as Record<
+                  string,
+                  string
+                >
+              }
+            : target
+        );
+        return jsonResponse(targets.find((target) => target.id === 'target-1'));
+      }
+      return undefined;
+    })
+  );
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  renderAdmin('/route-targets?alias_id=alias-1');
+  expect(
+    await screen.findByRole('heading', { name: '路由目标' })
+  ).toBeInTheDocument();
+  const firstRow = (await screen.findAllByText('channel-a'))[0].closest('tr');
+  if (!firstRow) {
+    throw new Error('target row missing');
+  }
+  fireEvent.click(within(firstRow).getByRole('button', { name: '编辑' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  await waitFor(() =>
+    expect(dialog.getByTestId('route-target-channel-row-2')).toBeInTheDocument()
+  );
+  expect(
+    selectedOptionTitle(
+      dialog.getByTestId('route-target-preview-1'),
+      'Anthropic Messages 归一化目标协议'
+    )
+  ).toBe('OpenAI Responses');
+  expect(
+    selectedOptionTitle(
+      dialog.getByTestId('route-target-preview-2'),
+      'Anthropic Messages 归一化目标协议 2'
+    )
+  ).toBe('OpenAI Responses');
+
+  await chooseOption('Anthropic Messages 归一化目标协议', 'OpenAI Chat');
+  fireEvent.click(dialog.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
+  await waitFor(() => expect(patchBodies).toHaveLength(1));
+  expect(patchBodies[0]).toEqual({
+    channel_id: 'channel-a',
+    upstream_model: 'gpt-4o-a',
+    priority: 10,
+    weight: 1,
+    protocols: ['openai_chat', 'openai_responses'],
+    normalize_targets: { anthropic_messages: 'openai_chat' }
+  });
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  );
   expect(errorSpy).not.toHaveBeenCalled();
   errorSpy.mockRestore();
 }, 120000);

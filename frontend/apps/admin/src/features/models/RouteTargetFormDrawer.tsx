@@ -37,6 +37,7 @@ export interface RouteTargetFormRecord {
   priority: number;
   weight: number;
   protocols: string[];
+  normalize_targets?: Record<string, string>;
 }
 
 export interface RouteTargetChannelRow {
@@ -46,6 +47,7 @@ export interface RouteTargetChannelRow {
   priority: number;
   weight: number;
   protocols: string[];
+  normalize_targets: Record<string, string>;
 }
 
 export interface RouteTargetFormValues {
@@ -62,6 +64,7 @@ interface DraftChannelRow {
   priority: number | null;
   weight: number | null;
   protocols: string[];
+  normalize_targets: Record<string, string>;
 }
 
 interface RowErrors {
@@ -119,6 +122,42 @@ function fieldLabel(base: string, index: number): string {
   return index === 0 ? base : `${base} ${index + 1}`;
 }
 
+export const normalizeTargetsForRow = (
+  protocols: readonly string[],
+  entryProtocols: readonly string[],
+  normalizeTargets?: Record<string, string>
+): Record<string, string> => {
+  if (protocols.length === 0) {
+    return {};
+  }
+  const fallback = protocols[0];
+  const normalized: Record<string, string> = {};
+  for (const entryProtocol of entryProtocols) {
+    if (protocols.includes(entryProtocol)) {
+      continue;
+    }
+    const selected = normalizeTargets?.[entryProtocol];
+    normalized[entryProtocol] =
+      selected && protocols.includes(selected) ? selected : fallback;
+  }
+  return normalized;
+};
+
+function pruneNormalizeTargets(
+  normalizeTargets: Record<string, string>,
+  protocols: readonly string[]
+): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const [entryProtocol, targetProtocol] of Object.entries(
+    normalizeTargets
+  )) {
+    if (protocols.includes(targetProtocol)) {
+      next[entryProtocol] = targetProtocol;
+    }
+  }
+  return next;
+}
+
 function createDraftRow(
   key: string,
   upstreamModel: string,
@@ -131,6 +170,7 @@ function createDraftRow(
     priority: 100,
     weight: 1,
     protocols: [DEFAULT_PROTOCOL],
+    normalize_targets: {},
     ...overrides
   };
 }
@@ -268,7 +308,8 @@ export function RouteTargetFormDrawer({
           channel_id: target.channel_id,
           priority: target.priority,
           weight: target.weight,
-          protocols: [...target.protocols]
+          protocols: [...target.protocols],
+          normalize_targets: { ...(target.normalize_targets ?? {}) }
         })
       )
     );
@@ -481,7 +522,12 @@ export function RouteTargetFormDrawer({
       upstream_model: row.upstream_model.trim(),
       priority: row.priority as number,
       weight: row.weight as number,
-      protocols: row.protocols
+      protocols: row.protocols,
+      normalize_targets: normalizeTargetsForRow(
+        row.protocols,
+        entryProtocols,
+        row.normalize_targets
+      )
     }));
   };
 
@@ -500,7 +546,7 @@ export function RouteTargetFormDrawer({
     });
   };
 
-  const renderRowPreview = (row: DraftChannelRow | undefined) => {
+  const renderRowPreview = (row: DraftChannelRow | undefined, index: number) => {
     const protocols = row?.protocols ?? [];
     if (protocols.length === 0) {
       return (
@@ -523,6 +569,15 @@ export function RouteTargetFormDrawer({
               </Space>
             );
           }
+          const selectedTarget = row?.normalize_targets[entryProtocol];
+          const targetProtocol =
+            selectedTarget && protocols.includes(selectedTarget)
+              ? selectedTarget
+              : firstProtocol;
+          const targetOptions = protocols.map((protocol) => ({
+            label: protocolLabel(protocol),
+            value: protocol
+          }));
           return (
             <Space key={entryProtocol} size={4}>
               <Typography.Text>{label}</Typography.Text>
@@ -531,9 +586,23 @@ export function RouteTargetFormDrawer({
                   归一化
                 </Tag>
               </Tooltip>
-              <Typography.Text type="secondary">
-                → {protocolLabel(firstProtocol)}
-              </Typography.Text>
+              <Typography.Text type="secondary">→</Typography.Text>
+              <Select
+                size="small"
+                style={{ minWidth: 140 }}
+                aria-label={fieldLabel(`${label} 归一化目标协议`, index)}
+                value={targetProtocol}
+                options={targetOptions}
+                onChange={(value: string) =>
+                  updateRow(index, (current) => ({
+                    ...current,
+                    normalize_targets: {
+                      ...current.normalize_targets,
+                      [entryProtocol]: value
+                    }
+                  }))
+                }
+              />
             </Space>
           );
         })}
@@ -774,10 +843,17 @@ export function RouteTargetFormDrawer({
                       aria-label={fieldLabel('上游协议', index)}
                       placeholder="选择上游协议"
                       onChange={(value: string[] | undefined) =>
-                        updateRow(index, (current) => ({
-                          ...current,
-                          protocols: value ?? []
-                        }))
+                        updateRow(index, (current) => {
+                          const nextProtocols = value ?? [];
+                          return {
+                            ...current,
+                            protocols: nextProtocols,
+                            normalize_targets: pruneNormalizeTargets(
+                              current.normalize_targets,
+                              nextProtocols
+                            )
+                          };
+                        })
                       }
                     />
                   </Form.Item>
@@ -841,7 +917,9 @@ export function RouteTargetFormDrawer({
                   <Typography.Text type="secondary" strong>
                     协议变换预览：
                   </Typography.Text>
-                  <div style={{ marginTop: 4 }}>{renderRowPreview(row)}</div>
+                  <div style={{ marginTop: 4 }}>
+                    {renderRowPreview(row, index)}
+                  </div>
                 </div>
               </div>
             );
