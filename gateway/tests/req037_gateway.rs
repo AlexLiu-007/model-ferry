@@ -2739,6 +2739,10 @@ async fn docs_openapi_and_root_redirect_work_without_snapshot() {
     assert!(html.contains("/openapi.json"));
     assert!(html.contains("ModelFerry Gateway Docs"));
     assert!(html.contains("SwaggerUIBundle"));
+    assert!(
+        html.contains("rel=\"icon\"") && html.contains("href=\"data:,\""),
+        "docs HTML must declare an inline data favicon to avoid /favicon.ico 404"
+    );
 
     let openapi_response = client
         .get(format!("{gateway_url}/openapi.json"))
