@@ -173,6 +173,12 @@ async fn req056_portal_pricing_summary_and_details() {
     .fetch_one(&pool)
     .await
     .expect("channel");
+    let deepseek_schedule_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM billing_schedules WHERE name = 'DeepSeek 分时（工作日高峰）'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("deepseek schedule preset");
 
     let mut tx = pool.begin().await.expect("tx");
 
@@ -220,6 +226,13 @@ async fn req056_portal_pricing_summary_and_details() {
         None,
     )
     .await;
+    // deepseek-flash 关联 DeepSeek 分时规则；gpt-6-2-sol 不关联（schedule=null）。
+    sqlx::query("UPDATE model_prices SET schedule_id = $1 WHERE id = $2")
+        .bind(deepseek_schedule_id)
+        .bind(cny_price)
+        .execute(&mut *tx)
+        .await
+        .expect("attach deepseek schedule");
     // 禁用明细与非别名级（channel_id 非空）明细均忽略。
     insert_item(
         &mut tx,
@@ -426,6 +439,32 @@ async fn req056_portal_pricing_summary_and_details() {
     assert!(items[0].get("cost_prices").is_none());
     assert!(items[0].get("cost_mode").is_none());
     assert!(items[0].get("cost_mapping").is_none());
+    let schedule = &pricing["schedule"];
+    assert_eq!(schedule["name"], "DeepSeek 分时（工作日高峰）");
+    assert_eq!(
+        schedule["description"],
+        "高峰 2 倍（工作日 09:00-12:00、14:00-18:00），其余时段按基础价（空闲价）1×"
+    );
+    assert_eq!(schedule["timezone"], "Asia/Shanghai");
+    assert_eq!(
+        schedule["rules"],
+        json!([
+            {"key": "peak-am", "when": {"days": "mon-fri", "time": ["09:00-12:00"]}, "multiplier_bp": 20000},
+            {"key": "peak-pm", "when": {"days": "mon-fri", "time": ["14:00-18:00"]}, "multiplier_bp": 20000}
+        ])
+    );
+    let schedule_object = schedule.as_object().expect("schedule object");
+    assert_eq!(schedule_object.len(), 4);
+    for internal in [
+        "id",
+        "holiday_calendar",
+        "created_by",
+        "updated_by",
+        "created_at",
+        "updated_at",
+    ] {
+        assert!(schedule_object.get(internal).is_none(), "{internal}");
+    }
 
     // USD 多档位默认 short-context 价格 + 完整 levels/items
     let usd = portal_item(&portal, "gpt-6-2-sol");
@@ -435,6 +474,8 @@ async fn req056_portal_pricing_summary_and_details() {
     assert_eq!(pricing["input_per_million_micro"], 2_000_000);
     assert_eq!(pricing["output_per_million_micro"], 10_000_000);
     assert_eq!(pricing["starting"], true);
+    assert!(pricing.get("schedule").is_some(), "schedule field present");
+    assert!(pricing["schedule"].is_null(), "{usd}");
     assert_eq!(
         pricing["levels"],
         json!([
@@ -476,6 +517,7 @@ async fn req056_portal_pricing_summary_and_details() {
     // 无价格 → null
     let no_price = portal_item(&portal, "no-price-model");
     assert!(no_price["pricing"].is_null(), "{no_price}");
+    assert!(no_price.get("pricing").is_some());
 
     // 有价格表但无有效明细 → 视为无价返回 null
     let empty = portal_item(&portal, "empty-price-model");

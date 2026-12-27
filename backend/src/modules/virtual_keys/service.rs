@@ -1,11 +1,13 @@
 use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
 use crate::modules::auth::service::AuthenticatedAdmin;
+use crate::modules::channels::crypto;
 use crate::modules::common::DomainError;
 use crate::modules::portal_auth::dto::AuthenticatedPortalUser;
 use crate::modules::portal_auth::error::PortalError;
 use crate::modules::portal_auth::service::ROLE_OWNER;
 use crate::modules::virtual_keys::dto::{
-    CreateKeyRequest, KeyCreatedResponse, KeyDetailResponse, KeyListResponse, UpdateKeyRequest,
+    CreateKeyRequest, KeyCreatedResponse, KeyDetailResponse, KeyListResponse, KeySecretResponse,
+    UpdateKeyRequest,
 };
 use crate::modules::virtual_keys::repository::{self, KeySummary};
 use crate::modules::virtual_keys::validation;
@@ -21,6 +23,7 @@ pub const AUDIT_VIRTUAL_KEY_UPDATED: &str = "virtual_key_updated";
 pub const AUDIT_VIRTUAL_KEY_DELETED: &str = "virtual_key_deleted";
 pub const AUDIT_VIRTUAL_KEY_APPROVED: &str = "virtual_key_approved";
 pub const AUDIT_VIRTUAL_KEY_REJECTED: &str = "virtual_key_rejected";
+pub const AUDIT_VIRTUAL_KEY_SECRET_REVEALED: &str = "virtual_key_secret_revealed";
 
 const MAX_PAGE_SIZE: i64 = 100;
 const ACTOR_PORTAL_USER: &str = "portal_user";
@@ -29,12 +32,14 @@ const TARGET_TYPE: &str = "virtual_key";
 
 pub struct VirtualKeysService {
     pool: PgPool,
+    virtual_key_key: std::sync::Arc<[u8; crypto::KEY_BYTES]>,
 }
 
 impl VirtualKeysService {
     pub fn new(state: &AppState) -> Self {
         Self {
             pool: state.db.writer().clone(),
+            virtual_key_key: state.virtual_key_key.clone(),
         }
     }
 
@@ -75,6 +80,8 @@ impl VirtualKeysService {
         let tpm_limit = request.tpm_limit;
         let approval_status = validation::initial_approval_status(&actor.role);
         let (secret, key_prefix, key_hash) = validation::generate_key();
+        let key_ciphertext = crypto::encrypt_secret(&self.virtual_key_key, &secret)
+            .map_err(PortalError::internal)?;
 
         let mut transaction = self.pool.begin().await.map_err(PortalError::internal)?;
         repository::lock_tenant(&mut transaction, actor.tenant_id)
@@ -105,6 +112,7 @@ impl VirtualKeysService {
             &name,
             &key_hash,
             &key_prefix,
+            Some(key_ciphertext.as_str()),
             &allowed_models,
             rpm_limit,
             tpm_limit,
@@ -214,6 +222,58 @@ impl VirtualKeysService {
             return Err(PortalError::NotFound);
         }
         Ok(KeyDetailResponse { key })
+    }
+
+    pub async fn reveal(
+        &self,
+        actor: &AuthenticatedPortalUser,
+        key_id: Uuid,
+        request_id: &str,
+        client_ip: Option<IpAddr>,
+    ) -> Result<KeySecretResponse, PortalError> {
+        let mut transaction = self.pool.begin().await.map_err(PortalError::internal)?;
+        let key = repository::find_key_secret(&mut transaction, actor.tenant_id, key_id)
+            .await
+            .map_err(PortalError::internal)?
+            .ok_or(PortalError::NotFound)?;
+        if !validation::visible_to(
+            &actor.role,
+            actor.user_id,
+            key.created_by,
+            key.assigned_user_id,
+        ) {
+            return Err(PortalError::NotFound);
+        }
+        let ciphertext = key
+            .key_ciphertext
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .ok_or(PortalError::KeySecretUnavailable)?;
+        let secret = crypto::decrypt_secret(&self.virtual_key_key, ciphertext)
+            .map_err(PortalError::internal)?;
+        let audit = AuditEntry {
+            actor_type: ACTOR_PORTAL_USER,
+            actor_id: Some(actor.user_id),
+            action: AUDIT_VIRTUAL_KEY_SECRET_REVEALED,
+            target_type: TARGET_TYPE,
+            target_id: Some(key_id.to_string()),
+            detail: json!({
+                "tenant_id": actor.tenant_id,
+                "key_id": key_id,
+                "name": &key.name,
+                "key_prefix": &key.key_prefix,
+            }),
+            request_id: Some(request_id),
+            ip_address: client_ip,
+        };
+        insert_audit_on(&mut transaction, &audit)
+            .await
+            .map_err(PortalError::internal)?;
+        transaction.commit().await.map_err(PortalError::internal)?;
+        Ok(KeySecretResponse {
+            id: key_id,
+            key: secret,
+        })
     }
 
     pub async fn update(

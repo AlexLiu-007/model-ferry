@@ -269,6 +269,6 @@ async fn migrations_0027_to_0029_backfill_and_migrator_idempotence() {
         .fetch_one(&pool)
         .await
         .expect("latest migration version");
-    assert_eq!(latest_version, 41);
+    assert_eq!(latest_version, 42);
     drop_isolated_database(&maintenance_url, pool, &db_name).await;
 }

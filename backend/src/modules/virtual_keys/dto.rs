@@ -99,6 +99,12 @@ pub struct KeyDetailResponse {
 }
 
 #[derive(Serialize)]
+pub struct KeySecretResponse {
+    pub id: Uuid,
+    pub key: String,
+}
+
+#[derive(Serialize)]
 pub struct KeyListResponse {
     pub items: Vec<KeySummary>,
     pub total: i64,

@@ -9,6 +9,7 @@ use crate::modules::virtual_keys::validation;
 use crate::state::AppState;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Extension, Json, Path, Query, State};
+use axum::http::header::CACHE_CONTROL;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -19,6 +20,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/", get(list).post(create))
         .route("/{id}", get(detail).patch(update).delete(delete_key))
+        .route("/{id}/secret", get(secret))
         .route("/{id}/approve", post(approve))
         .route("/{id}/reject", post(reject))
 }
@@ -81,6 +83,26 @@ async fn detail(
     let service = VirtualKeysService::new(&state);
     match service.detail(&auth.0, key_id).await {
         Ok(response) => Json(response).into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
+}
+
+async fn secret(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    Extension(client_ip): Extension<ClientIp>,
+    auth: PortalAuth,
+    path: Result<Path<Uuid>, PathRejection>,
+) -> Response {
+    let Ok(Path(key_id)) = path else {
+        return PortalError::InvalidRequest.into_response(&request_id.0);
+    };
+    let service = VirtualKeysService::new(&state);
+    match service
+        .reveal(&auth.0, key_id, &request_id.0, client_ip.0)
+        .await
+    {
+        Ok(response) => ([(CACHE_CONTROL, "no-store")], Json(response)).into_response(),
         Err(error) => error.into_response(&request_id.0),
     }
 }
