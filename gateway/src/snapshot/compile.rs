@@ -218,13 +218,30 @@ fn protocol_mappings(alias: &SnapshotAlias, protocol: &str) -> BTreeMap<String, 
     for item in &alias.items {
         if !mappings.contains_key(&item.item_code) {
             if let Some(mapping) = &item.mapping {
-                if !mapping.is_null() {
+                if is_raw_mapping_config(mapping) {
                     mappings.insert(item.item_code.clone(), mapping.clone());
                 }
             }
         }
     }
     mappings
+}
+
+/// `items[].mapping` 在新版快照中可能是后端编译后的 AST（含 `always_missing`/`terms` 等字段）；
+/// 这种形状不能再交给 `compile_mapping` 二次编译，缺失项应按无映射处理。
+fn is_raw_mapping_config(mapping: &Value) -> bool {
+    if mapping.is_null() {
+        return false;
+    }
+    if let Some(object) = mapping.as_object() {
+        if object.is_empty() {
+            return false;
+        }
+        if object.contains_key("always_missing") || object.contains_key("terms") {
+            return false;
+        }
+    }
+    true
 }
 
 fn compile_book_for_protocol(
@@ -552,4 +569,49 @@ pub fn compile_snapshot(payload: &SnapshotPayload) -> Result<CompiledSnapshot, S
         holidays,
         settings: payload.settings.clone(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn alias_with_item_mapping(mapping: Value) -> SnapshotAlias {
+        serde_json::from_value(json!({
+            "name": "test-model",
+            "mappings_by_protocol": {
+                "openai_audio": {"text_input": "usage.prompt_tokens"}
+            },
+            "items": [{
+                "item_code": "cache_read",
+                "mapping": mapping
+            }]
+        }))
+        .expect("deserialize alias fixture")
+    }
+
+    #[test]
+    fn protocol_mappings_skips_compiled_ast_fallback() {
+        let alias = alias_with_item_mapping(json!({
+            "always_missing": false,
+            "terms": [],
+            "scale_num": 1,
+            "scale_den": 1,
+            "clamp_min": 0
+        }));
+        let mappings = protocol_mappings(&alias, "openai_audio");
+        assert_eq!(mappings.len(), 1);
+        assert!(!mappings.contains_key("cache_read"));
+    }
+
+    #[test]
+    fn protocol_mappings_keeps_raw_config_fallback() {
+        let alias = alias_with_item_mapping(json!({
+            "optional": true,
+            "sources": [{"paths": ["usage.prompt_tokens_details.cached_tokens"], "sign": 1}]
+        }));
+        let mappings = protocol_mappings(&alias, "openai_audio");
+        assert_eq!(mappings.len(), 2);
+        assert!(mappings.contains_key("cache_read"));
+    }
 }

@@ -285,6 +285,20 @@ function formatMultiplierBp(value: unknown): string {
   return String(Number((bp / 10000).toFixed(2)));
 }
 
+function formatScheduleHoliday(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const mode = value.trim().toLowerCase();
+  if (mode === 'only') {
+    return '仅节假日';
+  }
+  if (mode === 'exclude') {
+    return '非节假日';
+  }
+  return null;
+}
+
 function formatScheduleRules(rules: unknown): string[] {
   const list = Array.isArray(rules) ? rules : [];
   const lines: string[] = [];
@@ -302,13 +316,20 @@ function formatScheduleRules(rules: unknown): string[] {
         : {};
     const days = formatScheduleDays(when.days);
     const times = formatScheduleTimes(when.time);
-    const unconditional = days === null && times === null;
+    const holiday = formatScheduleHoliday(when.holiday);
+    const unconditional = days === null && times === null && holiday === null;
     if (unconditional) {
       hasUnconditional = true;
     }
-    const whenLabel = unconditional
+    const baseLabel = unconditional
       ? '其他时段'
       : [days, times].filter((part): part is string => part !== null).join(' ');
+    const whenLabel =
+      holiday === null
+        ? baseLabel
+        : baseLabel.length > 0
+          ? `${baseLabel}（${holiday}）`
+          : holiday;
     const multiplier = formatMultiplierBp(rule.multiplier_bp);
     const appliesTo =
       typeof rule.applies_to === 'string' && rule.applies_to.length > 0
