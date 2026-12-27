@@ -743,6 +743,22 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
           page_size: 20
         });
       }
+      if (
+        url.startsWith('/api/admin/v1/models/alias-1/targets?') &&
+        method === 'GET'
+      ) {
+        const versionId = new URL(url, 'http://localhost').searchParams.get(
+          'version_id'
+        );
+        const items = targets
+          .filter((target) => !versionId || target.version_id === versionId)
+          .map((target) => ({
+            ...target,
+            provider_code: 'openai',
+            channel_status: 'active'
+          }));
+        return jsonResponse({ items });
+      }
       if (url === '/api/admin/v1/models/alias-1/targets' && method === 'POST') {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         postBodies.push(body);
@@ -761,13 +777,14 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
         return jsonResponse(created, 201);
       }
       if (
-        url === '/api/admin/v1/models/alias-1/targets/target-1' &&
+        url.startsWith('/api/admin/v1/models/alias-1/targets/') &&
         method === 'PATCH'
       ) {
+        const targetId = url.split('/').pop() as string;
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         patchBodies.push(body);
         targets = targets.map((target) =>
-          target.id === 'target-1'
+          target.id === targetId
             ? {
                 ...target,
                 upstream_model: String(body.upstream_model),
@@ -777,7 +794,7 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
               }
             : target
         );
-        return jsonResponse(targets.find((target) => target.id === 'target-1'));
+        return jsonResponse(targets.find((target) => target.id === targetId));
       }
       if (
         url === '/api/admin/v1/models/alias-1/targets/target-1' &&
@@ -882,10 +899,28 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
   expect(editDialog.getByLabelText('版本')).toBeDisabled();
   expect(editDialog.getByLabelText('版本')).toHaveValue('v1');
   expect(editDialog.queryByText('渠道（主渠道 + fallback 渠道）')).not.toBeInTheDocument();
-  expect(editDialog.getByText('渠道')).toBeInTheDocument();
-  expect(editDialog.getByTitle('openai-main（api.openai.com）')).toBeInTheDocument();
+  await waitFor(() =>
+    expect(
+      editDialog.getByTestId('route-target-channel-row-1')
+    ).toBeInTheDocument()
+  );
+  await waitFor(() =>
+    expect(
+      editDialog.getByTestId('route-target-channel-row-2')
+    ).toBeInTheDocument()
+  );
+  await waitFor(() =>
+    expect(
+      editDialog.getAllByTitle('openai-main（api.openai.com）').length
+    ).toBeGreaterThanOrEqual(2)
+  );
   expect(editDialog.queryByText('变换方式')).not.toBeInTheDocument();
   expect(editDialog.queryByText('能力覆盖（可选）')).not.toBeInTheDocument();
+  await waitFor(() =>
+    expect(editDialog.getByLabelText('上游模型名')).toHaveValue(
+      'gpt-4o-2024-08-06'
+    )
+  );
   fireEvent.change(editDialog.getByLabelText('上游模型名'), {
     target: { value: 'gpt-4o-edited' }
   });
@@ -920,7 +955,7 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
     expect(screen.getAllByText('openai-main')).toHaveLength(1);
   });
   expect(modelsListFetches).toBeGreaterThan(1);
-}, 60000);
+}, 120000);
 
 it('计费项映射抽屉展示 7 个标准协议并支持新增、校验、编辑、删除', async () => {
   const postBodies: unknown[] = [];

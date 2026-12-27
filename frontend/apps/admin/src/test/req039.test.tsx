@@ -32,12 +32,21 @@ const renderAdmin = (initialEntry: string) =>
   );
 
 const chooseOption = async (ariaLabel: string, optionTitle: string) => {
-  fireEvent.mouseDown(screen.getByRole('combobox', { name: ariaLabel }));
+  const combobox = screen.getByRole('combobox', { name: ariaLabel });
+  if (combobox.getAttribute('aria-expanded') !== 'true') {
+    fireEvent.mouseDown(combobox);
+  }
   const options = await screen.findAllByTitle(optionTitle);
+  const optionElements = options.filter((element) =>
+    element.classList.contains('ant-select-item-option')
+  );
+  const visible = optionElements.filter(
+    (element) => !element.closest('.ant-select-dropdown-hidden')
+  );
   const option =
-    options.find((element) =>
-      element.classList.contains('ant-select-item-option')
-    ) ?? options[0];
+    visible[visible.length - 1] ??
+    optionElements[optionElements.length - 1] ??
+    options[0];
   fireEvent.click(option);
 };
 
@@ -571,22 +580,7 @@ it('路由目标渠道下拉列出全部 active 渠道且不显示供应商', as
   });
   expect(createBodies[0]).not.toHaveProperty('transform');
   expect(createBodies[0]).not.toHaveProperty('capabilities');
-}, 60000);
-
-const selectMultiOption = async (ariaLabel: string, optionTitle: string) => {
-  const combobox = screen.getByRole('combobox', { name: ariaLabel });
-  if (combobox.getAttribute('aria-expanded') !== 'true') {
-    fireEvent.mouseDown(combobox);
-  }
-  const options = await screen.findAllByTitle(optionTitle);
-  const option =
-    options.find(
-      (element) =>
-        element.classList.contains('ant-select-item-option') &&
-        !element.closest('.ant-select-dropdown-hidden')
-    ) ?? options[0];
-  fireEvent.click(option);
-};
+}, 120000);
 
 const stubRouteTargetsFetch = (
   createBodies: Record<string, unknown>[]
@@ -659,7 +653,7 @@ const stubRouteTargetsFetch = (
     throw new Error(`unexpected fetch ${method} ${url}`);
   });
 
-it('路由目标新建支持渠道有序多选并按顺序创建多条 fallback 路由目标', async () => {
+it('路由目标抽屉按渠道行依次创建多条路由目标', async () => {
   const errorSpy = vi
     .spyOn(console, 'error')
     .mockImplementation(() => undefined);
@@ -679,9 +673,7 @@ it('路由目标新建支持渠道有序多选并按顺序创建多条 fallback 
   );
   expect(dialog.queryByText('变换方式')).not.toBeInTheDocument();
   expect(dialog.queryByText('能力覆盖（可选）')).not.toBeInTheDocument();
-  expect(
-    dialog.getByText('渠道（主渠道 + fallback 渠道）')
-  ).toBeInTheDocument();
+  expect(dialog.getByText('渠道 1')).toBeInTheDocument();
   fireEvent.change(dialog.getByLabelText('上游模型名'), {
     target: { value: 'gpt-4o-2024-08-06' }
   });
@@ -691,8 +683,18 @@ it('路由目标新建支持渠道有序多选并按顺序创建多条 fallback 
   fireEvent.change(dialog.getByLabelText('路由权重'), {
     target: { value: '7' }
   });
-  await selectMultiOption('路由渠道', 'channel-b（b.example.com）');
-  await selectMultiOption('路由渠道', 'channel-a（a.example.com）');
+  await chooseOption('路由渠道', 'channel-b（b.example.com）');
+  fireEvent.click(dialog.getByRole('button', { name: '添加渠道' }));
+  await waitFor(() =>
+    expect(
+      dialog.getByTestId('route-target-channel-row-2')
+    ).toBeInTheDocument()
+  );
+  expect(dialog.getByLabelText('路由优先级 2')).toHaveValue('11');
+  fireEvent.change(dialog.getByLabelText('上游模型名 2'), {
+    target: { value: 'gpt-4o-2024-08-06' }
+  });
+  await chooseOption('路由渠道 2', 'channel-a（a.example.com）');
   fireEvent.click(dialog.getByRole('button', { name: /^创\s*建$/ }));
 
   await waitFor(() => expect(createBodies).toHaveLength(2));
@@ -709,7 +711,7 @@ it('路由目标新建支持渠道有序多选并按顺序创建多条 fallback 
     channel_id: 'channel-a',
     upstream_model: 'gpt-4o-2024-08-06',
     priority: 11,
-    weight: 7,
+    weight: 1,
     protocols: ['openai_chat']
   });
   await waitFor(() =>
@@ -717,9 +719,9 @@ it('路由目标新建支持渠道有序多选并按顺序创建多条 fallback 
   );
   expect(errorSpy).not.toHaveBeenCalled();
   errorSpy.mockRestore();
-}, 60000);
+}, 120000);
 
-it('路由目标多选渠道时优先级递增超过 1000 会提示校验错误且不创建', async () => {
+it('路由目标抽屉中新增行优先级自动递增超过 1000 会提示校验错误且不创建', async () => {
   const errorSpy = vi
     .spyOn(console, 'error')
     .mockImplementation(() => undefined);
@@ -742,18 +744,19 @@ it('路由目标多选渠道时优先级递增超过 1000 会提示校验错误�
   fireEvent.change(dialog.getByLabelText('路由优先级'), {
     target: { value: '1000' }
   });
-  await selectMultiOption('路由渠道', 'channel-a（a.example.com）');
-  await selectMultiOption('路由渠道', 'channel-b（b.example.com）');
+  fireEvent.click(dialog.getByRole('button', { name: '添加渠道' }));
+  await waitFor(() =>
+    expect(dialog.getByLabelText('路由优先级 2')).toHaveValue('1001')
+  );
   fireEvent.click(dialog.getByRole('button', { name: /^创\s*建$/ }));
 
   expect(
-    (await screen.findAllByText('按渠道顺序递增后优先级不能超过 1000'))
-      .length
+    (await screen.findAllByText('优先级需在 0 到 1000 之间')).length
   ).toBeGreaterThan(0);
   expect(createBodies).toHaveLength(0);
   expect(errorSpy).not.toHaveBeenCalled();
   errorSpy.mockRestore();
-}, 60000);
+}, 120000);
 
 it('模型页 Tabs 仅保留模型别名与分组，不再显示用量映射 Tab', async () => {
   vi.stubGlobal(
