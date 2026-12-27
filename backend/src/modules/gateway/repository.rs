@@ -174,11 +174,9 @@ pub async fn config_revision(pool: &PgPool) -> Result<i64, sqlx::Error> {
 }
 
 pub async fn fx_revision(pool: &PgPool) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT COALESCE(FLOOR(EXTRACT(EPOCH FROM MAX(created_at)))::bigint, 0) FROM fx_rates",
-    )
-    .fetch_one(pool)
-    .await
+    sqlx::query_scalar("SELECT COALESCE((SELECT revision FROM fx_state WHERE id = 1), 0)")
+        .fetch_one(pool)
+        .await
 }
 
 pub async fn list_snapshot_aliases(pool: &PgPool) -> Result<Vec<AliasRow>, sqlx::Error> {

@@ -424,7 +424,7 @@ async fn migration_0040_fresh_1_to_40_matches_builtin() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 42);
+    assert_eq!(latest_version, 43);
     assert_eq!(db_protocol_map(&pool).await, builtin_map());
     let alias_rows: i64 =
         sqlx::query_scalar("SELECT count(*) FROM usage_mappings WHERE alias_id IS NOT NULL")

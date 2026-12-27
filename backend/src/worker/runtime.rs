@@ -1,0 +1,244 @@
+//! `mf-worker` 主循环：stream 消费 + 周期 FX 检查 + 周期对账 + 可选 spool 补投 + 优雅停机。
+
+use crate::worker::config::WorkerConfig;
+use crate::worker::consumer::{self, ConsumerSettings, ConsumerStats};
+use crate::worker::fx::FxRunner;
+use crate::worker::reconcile;
+use crate::worker::redis_util;
+use crate::worker::spool;
+use anyhow::{Context, Result};
+use sqlx::PgPool;
+use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::watch;
+
+#[derive(Debug, Clone, Default)]
+pub struct WorkerRunSummary {
+    pub stats: ConsumerStats,
+    pub fx_ticks: u64,
+    pub reconcile_ticks: u64,
+}
+
+/// 启动 `mf-worker`：连接 Redis、确保 consumer group、启动周期任务并消费流；
+/// `shutdown` resolve 后完成当前批次并退出（同时停止周期任务）。
+pub async fn run_worker<F>(
+    pool: PgPool,
+    config: WorkerConfig,
+    shutdown: F,
+) -> Result<WorkerRunSummary>
+where
+    F: Future<Output = ()> + Send,
+{
+    let redis_client =
+        redis::Client::open(config.redis_url.as_str()).context("open worker redis client")?;
+    let mut conn = redis_util::connect(&redis_client).await?;
+    let settings = ConsumerSettings::from_config(&config);
+    consumer::ensure_group(&mut conn, &settings.stream, &settings.group).await?;
+    tracing::info!(
+        stream = %settings.stream,
+        group = %settings.group,
+        consumer = %settings.consumer,
+        batch_size = settings.batch_size,
+        block_ms = settings.block_ms,
+        retry_max = settings.retry_max,
+        claim_idle_ms = settings.claim_idle_ms,
+        fx_check_seconds = config.fx_check_seconds,
+        reconcile_seconds = config.reconcile_seconds,
+        spool_dir = ?config.spool_dir,
+        "mf-worker started"
+    );
+
+    let fx_runner = FxRunner::new(config.fx_http_timeout_seconds).map_err(anyhow::Error::msg)?;
+    let (cancel_tx, cancel_rx) = watch::channel(false);
+    let fx_ticks = Arc::new(AtomicU64::new(0));
+    let reconcile_ticks = Arc::new(AtomicU64::new(0));
+
+    let fx_handle = spawn_fx_task(
+        pool.clone(),
+        redis_client.clone(),
+        fx_runner,
+        config.fx_check_seconds.max(1),
+        cancel_rx.clone(),
+        Arc::clone(&fx_ticks),
+    );
+    let reconcile_handle = spawn_reconcile_task(
+        pool.clone(),
+        redis_client.clone(),
+        config.reconcile_seconds.max(1),
+        cancel_rx.clone(),
+        Arc::clone(&reconcile_ticks),
+    );
+
+    let mut stats = ConsumerStats::default();
+    tokio::pin!(shutdown);
+    loop {
+        if *cancel_rx.borrow() {
+            break;
+        }
+        if let Err(err) =
+            consumer::retry_pending_once(&pool, &mut conn, &settings, &mut stats).await
+        {
+            tracing::warn!(error = %err, "retry pending usage entries failed");
+        }
+        if let Some(spool_dir) = config.spool_dir.as_ref() {
+            match spool::scan_spool_once(&mut conn, spool_dir, &settings.stream).await {
+                Ok(report) => {
+                    if report.ingested > 0 {
+                        stats.spooled += report.ingested as u64;
+                        tracing::info!(
+                            scanned = report.scanned,
+                            ingested = report.ingested,
+                            invalid = report.invalid,
+                            failed = report.failed,
+                            "spool replay pass completed"
+                        );
+                    }
+                }
+                Err(err) => tracing::warn!(error = %err, "spool scan failed"),
+            }
+        }
+
+        let read_future = consumer::read_batch(&mut conn, &settings);
+        let entries = tokio::select! {
+            biased;
+            _ = &mut shutdown => {
+                tracing::info!("mf-worker shutdown requested; stopping before next batch");
+                let _ = cancel_tx.send(true);
+                break;
+            }
+            result = read_future => match result {
+                Ok(entries) => entries,
+                Err(err) => {
+                    tracing::warn!(error = %err, "XREADGROUP failed; backing off");
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    continue;
+                }
+            }
+        };
+
+        // 优雅停机：完成当前批次后再退出。
+        for entry in entries {
+            match consumer::process_entry(&pool, &mut conn, &settings, entry, &mut stats).await {
+                Ok(_) => {}
+                Err(err) => {
+                    stats.failed += 1;
+                    tracing::error!(error = %err, "process usage stream entry failed");
+                }
+            }
+        }
+        if let Err(err) =
+            consumer::retry_pending_once(&pool, &mut conn, &settings, &mut stats).await
+        {
+            tracing::warn!(error = %err, "retry pending usage entries failed");
+        }
+    }
+
+    let _ = cancel_tx.send(true);
+    fx_handle.abort();
+    reconcile_handle.abort();
+    let _ = fx_handle.await;
+    let _ = reconcile_handle.await;
+
+    let summary = WorkerRunSummary {
+        stats,
+        fx_ticks: fx_ticks.load(Ordering::Relaxed),
+        reconcile_ticks: reconcile_ticks.load(Ordering::Relaxed),
+    };
+    tracing::info!(
+        processed = summary.stats.processed,
+        duplicates = summary.stats.duplicates,
+        failed = summary.stats.failed,
+        dead_lettered = summary.stats.dead_lettered,
+        claimed = summary.stats.claimed,
+        spooled = summary.stats.spooled,
+        "mf-worker stopped"
+    );
+    Ok(summary)
+}
+
+fn spawn_fx_task(
+    pool: PgPool,
+    redis_client: redis::Client,
+    mut runner: FxRunner,
+    interval_seconds: u64,
+    mut cancel_rx: watch::Receiver<bool>,
+    ticks: Arc<AtomicU64>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_secs(interval_seconds));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                biased;
+                _ = cancel_rx.changed() => break,
+                _ = ticker.tick() => {
+                    if *cancel_rx.borrow() {
+                        break;
+                    }
+                    ticks.fetch_add(1, Ordering::Relaxed);
+                    match runner.run_once(&pool, &redis_client).await {
+                        Ok(outcome) => {
+                            if outcome.fetched || outcome.recalculated {
+                                tracing::info!(
+                                    fetched = outcome.fetched,
+                                    recalculated = outcome.recalculated,
+                                    rows = outcome.rows_written,
+                                    revision = ?outcome.revision,
+                                    stale = outcome.stale,
+                                    "fx check tick applied"
+                                );
+                            } else {
+                                tracing::debug!(
+                                    fetch_failed = outcome.fetch_failed,
+                                    stale = outcome.stale,
+                                    "fx check tick completed without writes"
+                                );
+                            }
+                        }
+                        Err(err) => tracing::warn!(error = %err, "fx check tick failed"),
+                    }
+                }
+            }
+        }
+    })
+}
+
+fn spawn_reconcile_task(
+    pool: PgPool,
+    redis_client: redis::Client,
+    interval_seconds: u64,
+    mut cancel_rx: watch::Receiver<bool>,
+    ticks: Arc<AtomicU64>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_secs(interval_seconds));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                biased;
+                _ = cancel_rx.changed() => break,
+                _ = ticker.tick() => {
+                    if *cancel_rx.borrow() {
+                        break;
+                    }
+                    ticks.fetch_add(1, Ordering::Relaxed);
+                    match reconcile::reconcile_once(&pool, &redis_client).await {
+                        Ok(report) => {
+                            tracing::info!(
+                                wallets_scanned = report.wallets_scanned,
+                                redis_repaired = report.redis_repaired,
+                                invariant_mismatches = report.invariant_mismatches,
+                                orphans_reclaimed = report.orphans_reclaimed,
+                                usage_mismatches = report.usage_mismatches,
+                                "reconcile tick completed"
+                            );
+                        }
+                        Err(err) => tracing::warn!(error = %err, "reconcile tick failed"),
+                    }
+                }
+            }
+        }
+    })
+}

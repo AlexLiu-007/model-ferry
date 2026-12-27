@@ -1282,6 +1282,8 @@ dependencies = [
  "mf-obs",
  "mf-store",
  "rand 0.8.8",
+ "redis",
+ "reqwest",
  "ring",
  "rsa",
  "serde",

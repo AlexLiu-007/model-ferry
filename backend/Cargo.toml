@@ -17,16 +17,18 @@ edition.workspace = true
  mf-obs.workspace = true
  mf-store.workspace = true
  rand.workspace = true
+ redis = { version = "1", default-features = false, features = ["tokio-comp"] }
+ reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
  ring.workspace = true
  rsa.workspace = true
  serde.workspace = true
  serde_json.workspace = true
  sha2.workspace = true
  sqlx.workspace = true
-thiserror.workspace = true
-tokio.workspace = true
-tracing.workspace = true
-uuid.workspace = true
+ thiserror.workspace = true
+ tokio = { workspace = true, features = ["fs", "sync", "rt"] }
+ tracing.workspace = true
+ uuid.workspace = true
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

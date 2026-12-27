@@ -1,0 +1,424 @@
+//! REQ-038 worker 对账集成测试：Redis 热键修复、钱包/账本不变量告警、孤儿预留回收（幂等）、
+//! 最近 24h 用量请求与明细金额不一致告警。
+//! 需要 PostgreSQL（`MF_TEST_DATABASE_URL`）与 Redis（`MF_TEST_REDIS_URL`/`REDIS_URL`，默认 6380）。
+
+#![recursion_limit = "256"]
+
+mod worker_support;
+
+use chrono::Utc;
+use mf_admin::worker::reconcile::{reconcile_once, ReconcileReport};
+use mf_admin::worker::redis_util;
+use redis::aio::MultiplexedConnection;
+use uuid::Uuid;
+use worker_support as support;
+
+#[derive(Debug, sqlx::FromRow)]
+struct OrphanLedgerRow {
+    idempotency_key: String,
+    kind: String,
+    amount: i64,
+    balance_after: i64,
+    frozen_delta: i64,
+    note: String,
+    operator_type: String,
+    operator_id: String,
+}
+
+async fn set_value(conn: &mut MultiplexedConnection, key: &str, value: i64) {
+    let _: String = redis::cmd("SET")
+        .arg(key)
+        .arg(value)
+        .query_async(conn)
+        .await
+        .expect("redis SET");
+}
+
+async fn get_value(conn: &mut MultiplexedConnection, key: &str) -> Option<i64> {
+    let raw: Option<String> = redis::cmd("GET")
+        .arg(key)
+        .query_async(conn)
+        .await
+        .expect("redis GET");
+    raw.and_then(|value| value.trim().parse::<i64>().ok())
+}
+
+async fn exists(conn: &mut MultiplexedConnection, key: &str) -> bool {
+    let count: i64 = redis::cmd("EXISTS")
+        .arg(key)
+        .query_async(conn)
+        .await
+        .expect("redis EXISTS");
+    count > 0
+}
+
+async fn set_rsv(
+    conn: &mut MultiplexedConnection,
+    request_id: &str,
+    tenant_id: Uuid,
+    amount: i64,
+    expires_at_ms: i64,
+    ttl_seconds: Option<i64>,
+) {
+    let key = format!("mf-rsv:{request_id}");
+    let _: i64 = redis::cmd("HSET")
+        .arg(&key)
+        .arg("tenant_id")
+        .arg(tenant_id.to_string())
+        .arg("amount")
+        .arg(amount)
+        .arg("mode")
+        .arg("strict")
+        .arg("gen")
+        .arg("1")
+        .arg("expires_at")
+        .arg(expires_at_ms)
+        .arg("created_at")
+        .arg(expires_at_ms - 900_000)
+        .query_async(conn)
+        .await
+        .expect("HSET rsv");
+    match ttl_seconds {
+        Some(ttl) => {
+            let _: i64 = redis::cmd("EXPIRE")
+                .arg(&key)
+                .arg(ttl)
+                .query_async(conn)
+                .await
+                .expect("EXPIRE rsv");
+        }
+        None => {
+            let _: i64 = redis::cmd("PERSIST")
+                .arg(&key)
+                .query_async(conn)
+                .await
+                .expect("PERSIST rsv");
+        }
+    }
+}
+
+fn assert_no_wallet_invariant_mismatch(report: &ReconcileReport) {
+    assert_eq!(
+        report.invariant_mismatches, 0,
+        "unexpected invariant mismatches: {:?}",
+        report.warnings
+    );
+}
+
+#[tokio::test]
+async fn reconcile_repairs_redis_hot_keys_and_reports_invariant_mismatch() {
+    let Some(fixture) = support::setup_pg("reconcile_main").await else {
+        eprintln!("skipping worker_reconcile main test: MF_TEST_DATABASE_URL not set");
+        return;
+    };
+    let Some(redis_lease) = support::acquire_redis().await else {
+        fixture.cleanup().await;
+        eprintln!("skipping worker_reconcile main test: Redis unreachable");
+        return;
+    };
+    let pool = &fixture.pool;
+    let redis = redis_lease.client();
+    let mut conn = redis_util::connect(redis).await.expect("redis conn");
+    let seed = support::seed_tenant(pool, "reconcile-main", 500_000, 100_000, 50_000).await;
+    let tenant = seed.tenant_id.to_string();
+    let bal_key = format!("mf-bal:{tenant}");
+    let frozen_key = format!("mf-frozen:{tenant}");
+    let gen_key = format!("mf-gen:{tenant}");
+
+    // 故意制造偏离：bal 错误、frozen 缺失；mf-gen 必须保持不动。
+    set_value(&mut conn, &bal_key, 999).await;
+    let _: i64 = redis::cmd("DEL")
+        .arg(&frozen_key)
+        .query_async(&mut conn)
+        .await
+        .expect("DEL frozen");
+    let _: String = redis::cmd("SET")
+        .arg(&gen_key)
+        .arg("keep-me")
+        .query_async(&mut conn)
+        .await
+        .expect("SET gen");
+
+    let report = reconcile_once(pool, redis).await.expect("reconcile");
+    assert!(report.wallets_scanned >= 1);
+    assert_eq!(report.redis_repaired, 2, "warnings={:?}", report.warnings);
+    assert_no_wallet_invariant_mismatch(&report);
+    assert_eq!(report.orphans_reclaimed, 0);
+    assert_eq!(report.usage_mismatches, 0);
+    let available = 500_000 + 50_000 - 100_000;
+    assert_eq!(get_value(&mut conn, &bal_key).await, Some(available));
+    assert_eq!(get_value(&mut conn, &frozen_key).await, Some(100_000));
+    let gen_value: String = redis::cmd("GET")
+        .arg(&gen_key)
+        .query_async(&mut conn)
+        .await
+        .expect("GET gen");
+    assert_eq!(gen_value, "keep-me");
+
+    // 修复后再次对账：无修复、无不一致。
+    let clean = reconcile_once(pool, redis).await.expect("clean reconcile");
+    assert_eq!(clean.redis_repaired, 0);
+    assert_no_wallet_invariant_mismatch(&clean);
+
+    // 破坏钱包/账本不变量（PG 为准修 Redis，并告警）。
+    sqlx::query("UPDATE wallets SET balance = 600_000 WHERE id = $1")
+        .bind(seed.wallet_id)
+        .execute(pool)
+        .await
+        .expect("break invariant");
+    set_value(&mut conn, &bal_key, 1).await;
+    let broken = reconcile_once(pool, redis).await.expect("broken reconcile");
+    assert_eq!(broken.redis_repaired, 1, "warnings={:?}", broken.warnings);
+    assert!(broken.invariant_mismatches >= 1);
+    assert!(
+        broken
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("invariant mismatch")),
+        "warnings={:?}",
+        broken.warnings
+    );
+    assert_eq!(
+        get_value(&mut conn, &bal_key).await,
+        Some(600_000 + 50_000 - 100_000)
+    );
+    assert_eq!(get_value(&mut conn, &frozen_key).await, Some(100_000));
+
+    redis_lease.cleanup().await;
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+async fn orphan_reservation_reclaimed_idempotently_and_live_rsv_kept() {
+    let Some(fixture) = support::setup_pg("reconcile_orphan").await else {
+        eprintln!("skipping worker_reconcile orphan test: MF_TEST_DATABASE_URL not set");
+        return;
+    };
+    let Some(redis_lease) = support::acquire_redis().await else {
+        fixture.cleanup().await;
+        eprintln!("skipping worker_reconcile orphan test: Redis unreachable");
+        return;
+    };
+    let pool = &fixture.pool;
+    let redis = redis_lease.client();
+    let mut conn = redis_util::connect(redis).await.expect("redis conn");
+    let seed = support::seed_tenant(pool, "reconcile-orphan", 400_000, 300_000, 0).await;
+    let tenant = seed.tenant_id.to_string();
+    let bal_key = format!("mf-bal:{tenant}");
+    let frozen_key = format!("mf-frozen:{tenant}");
+    set_value(&mut conn, &bal_key, 100_000).await;
+    set_value(&mut conn, &frozen_key, 300_000).await;
+
+    let now_ms = Utc::now().timestamp_millis();
+    // 过期（expires_at 已过，TTL 仍在）的孤儿预留。
+    set_rsv(
+        &mut conn,
+        "req-orphan-1",
+        seed.tenant_id,
+        200_000,
+        now_ms - 1_000,
+        Some(900),
+    )
+    .await;
+    // 缺少 TTL（PERSIST）的孤儿预留。
+    set_rsv(
+        &mut conn,
+        "req-orphan-ttl",
+        seed.tenant_id,
+        50_000,
+        now_ms + 900_000,
+        None,
+    )
+    .await;
+    // 仍在有效期内的预留：不得回收。
+    set_rsv(
+        &mut conn,
+        "req-live",
+        seed.tenant_id,
+        25_000,
+        now_ms + 900_000,
+        Some(900),
+    )
+    .await;
+
+    let report = reconcile_once(pool, redis)
+        .await
+        .expect("reconcile orphans");
+    assert_eq!(
+        report.orphans_reclaimed, 2,
+        "warnings={:?}",
+        report.warnings
+    );
+    assert_eq!(report.orphan_skips, 0);
+    assert_no_wallet_invariant_mismatch(&report);
+    assert_eq!(report.usage_mismatches, 0);
+
+    // 钱包与账本：frozen 300k - 200k - 50k = 50k；balance 不变。
+    assert_eq!(
+        support::wallet_state(pool, seed.wallet_id).await,
+        (400_000, 50_000, 2)
+    );
+    let ledger: Vec<OrphanLedgerRow> = sqlx::query_as(
+        "SELECT idempotency_key, kind, amount, balance_after, frozen_delta, note, \
+                COALESCE(operator_type, '') AS operator_type, \
+                COALESCE(operator_id, '') AS operator_id \
+         FROM quota_ledger WHERE ref_id = ANY($1) ORDER BY idempotency_key",
+    )
+    .bind(vec!["req-orphan-1".to_owned(), "req-orphan-ttl".to_owned()])
+    .fetch_all(pool)
+    .await
+    .expect("orphan ledger rows");
+    assert_eq!(ledger.len(), 2);
+    assert_eq!(ledger[0].idempotency_key, "usage:req-orphan-1:refund");
+    assert_eq!(ledger[0].kind, "refund");
+    assert_eq!(ledger[0].amount, 0);
+    assert_eq!(ledger[0].balance_after, 400_000);
+    assert_eq!(ledger[0].frozen_delta, -200_000);
+    assert_eq!(ledger[0].note, "orphan reservation");
+    assert_eq!(ledger[0].operator_type, "system");
+    assert_eq!(ledger[0].operator_id, "mf-worker");
+    assert_eq!(ledger[1].idempotency_key, "usage:req-orphan-ttl:refund");
+    assert_eq!(ledger[1].kind, "refund");
+    assert_eq!(ledger[1].amount, 0);
+    assert_eq!(ledger[1].balance_after, 400_000);
+    assert_eq!(ledger[1].frozen_delta, -50_000);
+    assert_eq!(ledger[1].note, "orphan reservation");
+    let frozen_after_values: Vec<i64> = sqlx::query_scalar(
+        "SELECT frozen_after FROM quota_ledger WHERE ref_id = ANY($1) ORDER BY frozen_after",
+    )
+    .bind(vec!["req-orphan-1".to_owned(), "req-orphan-ttl".to_owned()])
+    .fetch_all(pool)
+    .await
+    .expect("frozen_after values");
+    assert_eq!(frozen_after_values.len(), 2);
+    assert_eq!(frozen_after_values[0], 50_000);
+    assert!(frozen_after_values[1] > 50_000);
+
+    // 不变量：balance == Σ amount、frozen == Σ frozen_delta。
+    let (sum_amount, sum_frozen): (i64, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(amount), 0)::bigint, COALESCE(SUM(frozen_delta), 0)::bigint \
+         FROM quota_ledger WHERE wallet_id = $1",
+    )
+    .bind(seed.wallet_id)
+    .fetch_one(pool)
+    .await
+    .expect("ledger sums");
+    assert_eq!((sum_amount, sum_frozen), (400_000, 50_000));
+
+    // Redis 修复：bal 100k + 200k + 50k = 350k、frozen 50k；孤儿 rsv 删除、有效 rsv 保留。
+    assert_eq!(get_value(&mut conn, &bal_key).await, Some(350_000));
+    assert_eq!(get_value(&mut conn, &frozen_key).await, Some(50_000));
+    assert!(!exists(&mut conn, "mf-rsv:req-orphan-1").await);
+    assert!(!exists(&mut conn, "mf-rsv:req-orphan-ttl").await);
+    assert!(exists(&mut conn, "mf-rsv:req-live").await);
+
+    // 幂等重复：相同 request_id 的孤儿预留再次出现（已写 refund 账本）→ 跳过钱包变更，仅清理 rsv/修复。
+    set_rsv(
+        &mut conn,
+        "req-orphan-1",
+        seed.tenant_id,
+        200_000,
+        now_ms - 1_000,
+        Some(900),
+    )
+    .await;
+    let repeat = reconcile_once(pool, redis).await.expect("repeat reconcile");
+    assert_eq!(repeat.orphans_reclaimed, 0);
+    assert!(repeat.orphan_skips >= 1);
+    assert_no_wallet_invariant_mismatch(&repeat);
+    assert_eq!(
+        support::wallet_state(pool, seed.wallet_id).await,
+        (400_000, 50_000, 2)
+    );
+    let refund_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM quota_ledger WHERE idempotency_key = 'usage:req-orphan-1:refund'",
+    )
+    .fetch_one(pool)
+    .await
+    .expect("refund count");
+    assert_eq!(refund_count, 1);
+    assert!(!exists(&mut conn, "mf-rsv:req-orphan-1").await);
+    assert_eq!(get_value(&mut conn, &bal_key).await, Some(350_000));
+    assert_eq!(get_value(&mut conn, &frozen_key).await, Some(50_000));
+
+    // 无孤儿时再次运行：无副作用。
+    let final_pass = reconcile_once(pool, redis).await.expect("final reconcile");
+    assert_eq!(final_pass.orphans_reclaimed, 0);
+    assert_eq!(final_pass.orphan_skips, 0);
+    assert_eq!(
+        support::wallet_state(pool, seed.wallet_id).await,
+        (400_000, 50_000, 2)
+    );
+
+    redis_lease.cleanup().await;
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+async fn usage_request_items_mismatch_detected_within_24h() {
+    let Some(fixture) = support::setup_pg("reconcile_usage").await else {
+        eprintln!("skipping worker_reconcile usage mismatch test: MF_TEST_DATABASE_URL not set");
+        return;
+    };
+    let Some(redis_lease) = support::acquire_redis().await else {
+        fixture.cleanup().await;
+        eprintln!("skipping worker_reconcile usage mismatch test: Redis unreachable");
+        return;
+    };
+    let pool = &fixture.pool;
+    let redis = redis_lease.client();
+    let seed = support::seed_tenant(pool, "reconcile-usage", 0, 0, 0).await;
+    sqlx::query(
+        "INSERT INTO usage_requests (request_id, tenant_id, status, cost_micro, upstream_cost_micro, created_at) \
+         VALUES ('req-mismatch', $1, 'success', 123, 456, now()), \
+                ('req-ok', $1, 'success', 0, 0, now())",
+    )
+    .bind(seed.tenant_id)
+    .execute(pool)
+    .await
+    .expect("seed usage requests");
+
+    let report = reconcile_once(pool, redis)
+        .await
+        .expect("reconcile mismatch");
+    assert_eq!(report.usage_mismatches, 1, "warnings={:?}", report.warnings);
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("req-mismatch")),
+        "warnings={:?}",
+        report.warnings
+    );
+    assert_no_wallet_invariant_mismatch(&report);
+
+    // 补齐明细且金额仍不一致 → 继续告警。
+    sqlx::query(
+        "INSERT INTO usage_request_items (\
+            request_id, tenant_id, item_code, unit, per_units, pricing_currency, \
+            amount_cny_micro, cost_amount_cny_micro\
+         ) VALUES ('req-mismatch', $1, 'text_input', 'token', 1000000, 'CNY', 100, 400)",
+    )
+    .bind(seed.tenant_id)
+    .execute(pool)
+    .await
+    .expect("seed item");
+    let still = reconcile_once(pool, redis)
+        .await
+        .expect("reconcile still mismatched");
+    assert_eq!(still.usage_mismatches, 1);
+
+    // 修正明细金额 → 不再告警。
+    sqlx::query(
+        "UPDATE usage_request_items SET amount_cny_micro = 123, cost_amount_cny_micro = 456 \
+         WHERE request_id = 'req-mismatch'",
+    )
+    .execute(pool)
+    .await
+    .expect("fix item amounts");
+    let fixed = reconcile_once(pool, redis).await.expect("reconcile fixed");
+    assert_eq!(fixed.usage_mismatches, 0, "warnings={:?}", fixed.warnings);
+
+    redis_lease.cleanup().await;
+    fixture.cleanup().await;
+}
