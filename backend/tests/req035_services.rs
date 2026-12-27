@@ -265,7 +265,7 @@ async fn req035_services_crud_validation_audit_and_units() {
         .iter()
         .find(|template| template.protocol_code == "openai_chat")
         .expect("openai_chat template");
-    assert_eq!(openai_template.items.len(), 10);
+    assert_eq!(openai_template.items.len(), 11);
     assert_eq!(openai_template.label, "OpenAI Chat");
     assert!(templates
         .protocols
@@ -472,7 +472,7 @@ async fn req035_services_crud_validation_audit_and_units() {
         )
         .await
         .expect("apply template");
-    assert_eq!(applied.applied, 10);
+    assert_eq!(applied.applied, 11);
     assert_eq!(applied.protocol_code, "openai_chat");
     let applied_again = mappings
         .apply_template(
@@ -486,7 +486,7 @@ async fn req035_services_crud_validation_audit_and_units() {
         )
         .await
         .expect("re-apply protocol template");
-    assert_eq!(applied_again.applied, 10);
+    assert_eq!(applied_again.applied, 11);
     assert_eq!(applied_again.protocol_code, "openai_chat");
 
     // 从协议模板生成 alias 覆盖（幂等）。
@@ -502,7 +502,7 @@ async fn req035_services_crud_validation_audit_and_units() {
         )
         .await
         .expect("apply alias template");
-    assert_eq!(applied_alias.applied, 10);
+    assert_eq!(applied_alias.applied, 11);
     assert_eq!(applied_alias.protocol_code, "openai_chat");
     let applied_alias_again = mappings
         .apply_template(
@@ -516,7 +516,7 @@ async fn req035_services_crud_validation_audit_and_units() {
         )
         .await
         .expect("re-apply alias template");
-    assert_eq!(applied_alias_again.applied, 10);
+    assert_eq!(applied_alias_again.applied, 11);
 
     // 未知协议 / 缺少协议 / 未知 alias → 400。
     assert!(matches!(
@@ -577,8 +577,8 @@ async fn req035_services_crud_validation_audit_and_units() {
         )
         .await
         .expect("list protocol mappings");
-    // 10 个模板项 + 额外 video_output_tokens 项
-    assert_eq!(protocol_list.total, 11);
+    // 11 个模板项 + 额外 video_output_tokens 项
+    assert_eq!(protocol_list.total, 12);
     assert!(protocol_list
         .items
         .iter()
@@ -598,7 +598,7 @@ async fn req035_services_crud_validation_audit_and_units() {
         )
         .await
         .expect("list alias mappings");
-    assert_eq!(alias_list.total, 10);
+    assert_eq!(alias_list.total, 11);
     assert!(alias_list
         .items
         .iter()

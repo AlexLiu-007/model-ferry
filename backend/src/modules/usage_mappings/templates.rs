@@ -132,6 +132,16 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                     "audio_output_tokens",
                     optional_path("usage.completion_tokens_details.audio_tokens"),
                 ),
+                item(
+                    "web_search",
+                    with_optional(linear(vec![source(
+                        1,
+                        &[
+                            "usage.server_tool_use.web_search_requests",
+                            "response.tool_usage.web_search.num_requests",
+                        ],
+                    )])),
+                ),
                 item("request", constant_request()),
             ],
         ),
@@ -144,6 +154,10 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                         source(1, &["usage.input_tokens"]),
                         optional_source(-1, &["usage.input_tokens_details.cached_tokens"]),
                         optional_source(-1, &["usage.input_tokens_details.cache_write_tokens"]),
+                        optional_source(
+                            1,
+                            &["response.tool_usage.image_gen.input_tokens_details.text_tokens"],
+                        ),
                     ]),
                 ),
                 item(
@@ -171,7 +185,30 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                     linear(vec![
                         source(1, &["usage.output_tokens"]),
                         optional_source(-1, &["usage.output_tokens_details.reasoning_tokens"]),
+                        optional_source(
+                            1,
+                            &["response.tool_usage.image_gen.output_tokens_details.text_tokens"],
+                        ),
                     ]),
+                ),
+                item(
+                    "image_input_tokens",
+                    optional_path(
+                        "response.tool_usage.image_gen.input_tokens_details.image_tokens",
+                    ),
+                ),
+                item(
+                    "image_output_tokens",
+                    optional_path(
+                        "response.tool_usage.image_gen.output_tokens_details.image_tokens",
+                    ),
+                ),
+                item(
+                    "image_output_count",
+                    with_optional(linear(vec![array_source(
+                        1,
+                        json!({"path": "response.output", "where": {"type": "image_generation_call"}, "agg": "count"}),
+                    )])),
                 ),
                 item(
                     "reasoning_output",
@@ -179,7 +216,13 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                 ),
                 item(
                     "web_search",
-                    optional_path("usage.server_tool_use.web_search_requests"),
+                    with_optional(linear(vec![source(
+                        1,
+                        &[
+                            "response.tool_usage.web_search.num_requests",
+                            "usage.server_tool_use.web_search_requests",
+                        ],
+                    )])),
                 ),
                 item("request", constant_request()),
             ],
@@ -330,6 +373,13 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                     "reasoning_output",
                     optional_path("usage.thoughtsTokenCount"),
                 ),
+                item(
+                    "web_search",
+                    with_optional(linear(vec![array_source(
+                        1,
+                        json!({"path": "response.candidates[0].groundingMetadata.webSearchQueries", "agg": "count"}),
+                    )])),
+                ),
                 item("request", constant_request()),
             ],
         ),
@@ -377,7 +427,20 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                     "image_input_tokens",
                     optional_path("usage.input_tokens_details.image_tokens"),
                 ),
-                item("image_output_tokens", optional_path("usage.output_tokens")),
+                item(
+                    "image_output_tokens",
+                    with_optional(linear(vec![source(
+                        1,
+                        &[
+                            "usage.output_tokens_details.image_tokens",
+                            "usage.output_tokens",
+                        ],
+                    )])),
+                ),
+                item(
+                    "text_output",
+                    optional_path("usage.output_tokens_details.text_tokens"),
+                ),
                 item(
                     "image_output_count",
                     with_optional(linear(vec![array_source(
@@ -396,9 +459,10 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                     json!({
                         "sources": [
                             {"paths": ["usage.input_token_details.text_tokens"], "sign": 1, "optional": true},
-                            {"paths": ["usage.input_token_details.text_tokens", "usage.input_tokens"], "sign": 1},
+                            {"paths": ["usage.input_token_details.text_tokens", "usage.input_tokens"], "sign": 1, "optional": true},
                             {"paths": ["usage.input_token_details.text_tokens", "usage.input_token_details.audio_tokens"], "sign": -1, "optional": true}
                         ],
+                        "optional": true,
                         "clamp_min": 0
                     }),
                 ),
@@ -407,7 +471,18 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                     optional_path("usage.input_token_details.audio_tokens"),
                 ),
                 item("audio_input_seconds", optional_path("usage.seconds")),
-                item("text_output", path("usage.output_tokens")),
+                item(
+                    "text_output",
+                    json!({
+                        "sources": [
+                            {"paths": ["usage.output_token_details.text_tokens"], "sign": 1, "optional": true},
+                            {"paths": ["usage.output_token_details.text_tokens", "usage.output_tokens"], "sign": 1, "optional": true},
+                            {"paths": ["usage.output_token_details.text_tokens", "usage.output_token_details.audio_tokens"], "sign": -1, "optional": true}
+                        ],
+                        "optional": true,
+                        "clamp_min": 0
+                    }),
+                ),
                 item(
                     "audio_output_tokens",
                     optional_path("usage.output_token_details.audio_tokens"),
@@ -527,6 +602,7 @@ mod tests {
                 "cache_write_h",
                 "reasoning_output",
                 "audio_output_tokens",
+                "web_search",
                 "request",
             ])
         );
@@ -538,6 +614,9 @@ mod tests {
                 "cache_write_m",
                 "cache_write_h",
                 "text_output",
+                "image_input_tokens",
+                "image_output_tokens",
+                "image_output_count",
                 "reasoning_output",
                 "web_search",
                 "request",
@@ -569,6 +648,7 @@ mod tests {
                 "audio_output_tokens",
                 "video_output_tokens",
                 "reasoning_output",
+                "web_search",
                 "request",
             ])
         );
@@ -589,6 +669,7 @@ mod tests {
                 "text_input",
                 "image_input_tokens",
                 "image_output_tokens",
+                "text_output",
                 "image_output_count",
                 "request",
             ])

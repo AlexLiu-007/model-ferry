@@ -926,7 +926,18 @@ it('计费项映射抽屉展示 7 个标准协议并支持新增、校验、编�
               protocol_code: 'openai_chat',
               label: 'OpenAI Chat',
               items: [{ item_code: 'text_input', config: 'usage.prompt_tokens' }]
-            }
+            },
+            ...[
+              'openai_responses',
+              'anthropic_messages',
+              'gemini_generate_content',
+              'bedrock_converse',
+              'openai_images',
+              'openai_audio'
+            ].map((protocolCode) => ({
+              protocol_code: protocolCode,
+              items: [{ item_code: 'text_input', config: 'usage.prompt_tokens' }]
+            }))
           ]
         });
       }

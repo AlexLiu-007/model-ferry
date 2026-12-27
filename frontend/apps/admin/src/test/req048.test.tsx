@@ -73,6 +73,28 @@ const billingItems = [
     status: 'active' as const,
     created_at: '2026-12-25T01:00:00Z',
     updated_at: '2026-12-25T01:00:00Z'
+  },
+  {
+    id: 'bi-3',
+    code: 'image_input_count',
+    name: '图片输入次数',
+    unit: 'image' as const,
+    category: 'input' as const,
+    description: '',
+    status: 'active' as const,
+    created_at: '2026-12-25T01:00:00Z',
+    updated_at: '2026-12-25T01:00:00Z'
+  },
+  {
+    id: 'bi-4',
+    code: 'custom_billing_item',
+    name: '自定义计费项',
+    unit: 'custom' as const,
+    category: 'fixed' as const,
+    description: '自定义计费项',
+    status: 'active' as const,
+    created_at: '2026-12-25T01:00:00Z',
+    updated_at: '2026-12-25T01:00:00Z'
   }
 ];
 
@@ -175,14 +197,22 @@ it('REQ-048 计费项列表含视频输出，映射抽屉与表单仅展示 7 �
               protocol_code: protocolCode,
               label,
               items:
-                protocolCode === 'openai_chat'
-                  ? [
+                protocolCode === 'deepseek_chat'
+                  ? []
+                  : [
                       {
                         item_code: 'text_input',
                         config: 'usage.prompt_tokens'
-                      }
+                      },
+                      ...(protocolCode === 'gemini_generate_content'
+                        ? [
+                            {
+                              item_code: 'video_output_tokens',
+                              config: 'usage.candidatesTokensDetails'
+                            }
+                          ]
+                        : [])
                     ]
-                  : []
             })
           )
         });
@@ -281,6 +311,144 @@ it('REQ-048 计费项列表含视频输出，映射抽屉与表单仅展示 7 �
   await waitFor(() =>
     expect(screen.queryByText('新增用量映射')).not.toBeInTheDocument()
   );
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 60000);
+
+it('REQ-055 映射抽屉按协议模板区分不适用与未映射且保留新增映射', async () => {
+  const errorSpy = vi
+    .spyOn(console, 'error')
+    .mockImplementation(() => undefined);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/admin/v1/auth/me') {
+        return jsonResponse(superAdmin);
+      }
+      if (url === '/api/admin/v1/settings') {
+        return jsonResponse({ items: [] });
+      }
+      if (url.startsWith('/api/admin/v1/billing-items?')) {
+        return jsonResponse({
+          items: billingItems,
+          total: billingItems.length,
+          page: 1,
+          page_size: 20
+        });
+      }
+      if (url === '/api/admin/v1/usage-mappings/templates') {
+        return jsonResponse({
+          protocols: standardProtocols.map((protocolCode) => ({
+            protocol_code: protocolCode,
+            label: templateLabels[protocolCode],
+            items: [
+              { item_code: 'text_input', config: 'usage.prompt_tokens' },
+              ...(protocolCode === 'gemini_generate_content'
+                ? [
+                    {
+                      item_code: 'video_output_tokens',
+                      config: 'usage.candidatesTokensDetails'
+                    }
+                  ]
+                : [])
+            ]
+          }))
+        });
+      }
+      if (url.startsWith('/api/admin/v1/usage-mappings?')) {
+        return jsonResponse({
+          items: [],
+          total: 0,
+          page: 1,
+          page_size: 100
+        });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    })
+  );
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  renderAdmin('/billing-items');
+  await screen.findByRole('heading', { name: '计费项' });
+  const videoRow = (await screen.findByText('video_output_tokens')).closest(
+    'tr'
+  );
+  if (!videoRow) {
+    throw new Error('video_output_tokens row missing');
+  }
+  const customRow = (await screen.findByText('custom_billing_item')).closest(
+    'tr'
+  );
+  if (!customRow) {
+    throw new Error('custom_billing_item row missing');
+  }
+  const imageCountRow = (await screen.findByText('image_input_count')).closest(
+    'tr'
+  );
+  if (!imageCountRow) {
+    throw new Error('image_input_count row missing');
+  }
+  fireEvent.click(within(videoRow).getByRole('button', { name: '映射' }));
+
+  const drawerTitle = await screen.findByText(
+    '用量映射 · 视频输出(video_output_tokens)'
+  );
+  const drawer = drawerTitle.closest('.ant-drawer') as HTMLElement;
+  const drawerView = within(drawer);
+  await waitFor(() => expect(drawerView.getAllByText('不适用')).toHaveLength(6));
+  expect(drawerView.getAllByText('未映射')).toHaveLength(1);
+
+  const chatRow = drawerView.getByText('OpenAI Chat').closest('tr');
+  if (!chatRow) {
+    throw new Error('openai chat row missing');
+  }
+  expect(within(chatRow).getByText('不适用')).toBeInTheDocument();
+  expect(within(chatRow).getByText('—')).toBeInTheDocument();
+  expect(
+    within(chatRow).getByRole('button', { name: '新增映射' })
+  ).toBeInTheDocument();
+
+  const geminiRow = drawerView
+    .getByText('Gemini generateContent')
+    .closest('tr');
+  if (!geminiRow) {
+    throw new Error('gemini row missing');
+  }
+  expect(within(geminiRow).getByText('未映射')).toBeInTheDocument();
+  expect(
+    within(geminiRow).getByRole('button', { name: '新增映射' })
+  ).toBeInTheDocument();
+
+  // 自定义计费项不在预置项集合：7 个协议均显示未映射。
+  fireEvent.click(within(customRow).getByRole('button', { name: '映射' }));
+  const customTitle = await screen.findByText(
+    '用量映射 · 自定义计费项(custom_billing_item)'
+  );
+  const customDrawer = customTitle.closest('.ant-drawer') as HTMLElement;
+  const customView = within(customDrawer);
+  await waitFor(() =>
+    expect(customView.getAllByText('未映射')).toHaveLength(7)
+  );
+  expect(customView.queryByText('不适用')).not.toBeInTheDocument();
+  expect(
+    customView.getAllByRole('button', { name: '新增映射' })
+  ).toHaveLength(7);
+
+  // 官方无字段的预置项（如 image_input_count）：7 个协议均显示不适用。
+  fireEvent.click(within(imageCountRow).getByRole('button', { name: '映射' }));
+  const countTitle = await screen.findByText(
+    '用量映射 · 图片输入次数(image_input_count)'
+  );
+  const countDrawer = countTitle.closest('.ant-drawer') as HTMLElement;
+  const countView = within(countDrawer);
+  await waitFor(() =>
+    expect(countView.getAllByText('不适用')).toHaveLength(7)
+  );
+  expect(countView.queryByText('未映射')).not.toBeInTheDocument();
+  expect(
+    countView.getAllByRole('button', { name: '新增映射' })
+  ).toHaveLength(7);
   expect(errorSpy).not.toHaveBeenCalled();
   errorSpy.mockRestore();
 }, 60000);
