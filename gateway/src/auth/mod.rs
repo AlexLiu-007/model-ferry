@@ -30,13 +30,44 @@ pub fn extract_bearer(headers: &HeaderMap) -> Option<&str> {
     }
 }
 
+/// Anthropic 入口兼容头：`x-api-key: sk-mf-...`。
+pub fn extract_x_api_key(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get("x-api-key")?
+        .to_str()
+        .ok()
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+}
+
+/// 按入口协议提取 Key token：`anthropic_messages` 优先 `x-api-key`（兼容 Bearer）；其余仅 Bearer。
+pub fn extract_entry_token<'a>(headers: &'a HeaderMap, entry_protocol: &str) -> Option<&'a str> {
+    if entry_protocol == "anthropic_messages" {
+        if let Some(token) = extract_x_api_key(headers) {
+            return Some(token);
+        }
+    }
+    extract_bearer(headers)
+}
+
 /// 仅按 Key 状态鉴权（不校验模型白名单）。
 pub fn authenticate_key<'a>(
     snapshot: &'a CompiledSnapshot,
     headers: &HeaderMap,
     now: DateTime<FixedOffset>,
 ) -> Result<(&'a VirtualKeyCfg, &'a TenantCfg), ApiError> {
-    let token = extract_bearer(headers).ok_or_else(ApiError::invalid_api_key)?;
+    authenticate_key_for_protocol(snapshot, headers, now, "openai_chat")
+}
+
+/// 按入口协议提取 Key 并鉴权（Anthropic 支持 `x-api-key` / `Authorization: Bearer`）。
+pub fn authenticate_key_for_protocol<'a>(
+    snapshot: &'a CompiledSnapshot,
+    headers: &HeaderMap,
+    now: DateTime<FixedOffset>,
+    entry_protocol: &str,
+) -> Result<(&'a VirtualKeyCfg, &'a TenantCfg), ApiError> {
+    let token =
+        extract_entry_token(headers, entry_protocol).ok_or_else(ApiError::invalid_api_key)?;
     if !token.starts_with(KEY_PREFIX) {
         return Err(ApiError::invalid_api_key());
     }

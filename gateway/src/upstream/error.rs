@@ -4,6 +4,11 @@ use serde_json::{json, Value};
 
 pub const MAX_RAW_EXCERPT_BYTES: usize = 2048;
 
+/// 对外暴露文本脱敏（用于翻译路径的上游错误消息）。
+pub fn redact_text(input: &str) -> String {
+    redact_excerpt(input)
+}
+
 fn redact_excerpt(input: &str) -> String {
     let redacted = mf_obs::redact_credentials(input);
     let mut output = String::with_capacity(redacted.len());

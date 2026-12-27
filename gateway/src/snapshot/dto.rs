@@ -29,6 +29,13 @@ pub(crate) fn default_true() -> bool {
 pub(crate) fn default_openai_protocols() -> Vec<String> {
     vec!["openai_chat".to_owned()]
 }
+pub(crate) fn default_entry_protocols() -> Vec<String> {
+    vec![
+        "openai_chat".to_owned(),
+        "openai_responses".to_owned(),
+        "anthropic_messages".to_owned(),
+    ]
+}
 pub(crate) fn default_priority() -> i32 {
     100
 }
@@ -104,6 +111,8 @@ pub struct SnapshotAlias {
     pub thinking_enabled: bool,
     #[serde(default)]
     pub reasoning_effort: String,
+    #[serde(default = "default_entry_protocols")]
+    pub entry_protocols: Vec<String>,
     #[serde(default)]
     pub currency: String,
     #[serde(default)]

@@ -661,6 +661,7 @@ dependencies = [
  "futures-util",
  "mf-billing",
  "mf-obs",
+ "mf-proto",
  "mf-store",
  "rand 0.8.8",
  "redis",
@@ -1319,6 +1320,15 @@ version = "0.1.0"
 dependencies = [
  "thiserror",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "mf-proto"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]

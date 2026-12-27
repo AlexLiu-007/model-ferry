@@ -26,7 +26,8 @@ pub fn models_response(
                 "owned_by": if alias.owned_by.is_empty() { "model-ferry" } else { alias.owned_by.as_str() },
                 "description": alias.description,
                 "thinking_enabled": alias.thinking_enabled,
-                "reasoning_effort": alias.reasoning_effort
+                "reasoning_effort": alias.reasoning_effort,
+                "supported_entry_protocols": alias.entry_protocols
             })
         })
         .collect();

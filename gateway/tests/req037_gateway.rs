@@ -877,6 +877,7 @@ fn build_snapshot(
             "active_version": "v1",
             "thinking_enabled": true,
             "reasoning_effort": "high",
+            "entry_protocols": ["openai_chat", "openai_responses", "anthropic_messages"],
             "currency": "USD",
             "tier_scheme": {"levels": []},
             "schedule": {},
@@ -2080,9 +2081,9 @@ async fn protocol_not_supported_and_http_auth_matrix() {
         .unwrap();
     assert_eq!(models["data"].as_array().unwrap().len(), 0);
 
-    // 路由协议不支持 → 501 protocol_not_supported
+    // 路由协议均未实现 → 501 protocol_not_supported
     let proto_opts = TestOptions {
-        routes: vec![(0, "upstream-model", 10, 1, vec!["anthropic_messages"])],
+        routes: vec![(0, "upstream-model", 10, 1, vec!["gemini_generate_content"])],
         ..TestOptions::default()
     };
     let Some(ctx2) = TestEnv::start(proto_opts).await else {

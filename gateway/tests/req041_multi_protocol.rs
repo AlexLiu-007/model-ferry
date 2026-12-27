@@ -1,0 +1,1871 @@
+//! REQ-041 网关集成测试：三入口（chat/responses/messages）× 三上游协议（mock 上游），
+//! passthrough / canonical 翻译（非流式 + 流式）、多协议路由/fallback、按上游协议计费与事件、
+//! entry_protocols 禁用、无可用路由、x-api-key 认证、/v1/models supported_entry_protocols、
+//! 原始 usage 捕获与入口协议错误格式。
+
+use axum::body::Body;
+use axum::extract::{Path, State};
+use axum::http::{header, HeaderMap};
+use axum::response::Response;
+use axum::routing::post;
+use axum::{Json, Router};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+use bytes::Bytes;
+use futures_util::StreamExt;
+use gateway::build_app;
+use gateway::config::GatewayConfig;
+use gateway::infra::redis::RedisHandle;
+use gateway::snapshot::SnapshotPayload;
+use gateway::state::AppState;
+use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
+use ring::rand::{SecureRandom, SystemRandom};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::PgPool;
+use std::collections::HashMap;
+use std::str::FromStr;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::net::TcpListener;
+use tokio::sync::mpsc;
+use tokio_stream::wrappers::ReceiverStream;
+use uuid::Uuid;
+
+const TEST_KEY: [u8; 32] = [9u8; 32];
+const OPENAI_CHAT: &str = "openai_chat";
+const OPENAI_RESPONSES: &str = "openai_responses";
+const ANTHROPIC_MESSAGES: &str = "anthropic_messages";
+const RESERVE_EXPECTED: i64 = 928;
+
+// ---------- 基础工具 ----------
+
+fn encrypt_secret(key: &[u8; 32], plaintext: &str) -> String {
+    let unbound = UnboundKey::new(&AES_256_GCM, key).expect("key");
+    let sealing_key = LessSafeKey::new(unbound);
+    let mut nonce_bytes = [0u8; 12];
+    SystemRandom::new().fill(&mut nonce_bytes).expect("nonce");
+    let nonce = Nonce::assume_unique_for_key(nonce_bytes);
+    let mut out = plaintext.as_bytes().to_vec();
+    sealing_key
+        .seal_in_place_append_tag(nonce, Aad::empty(), &mut out)
+        .expect("seal");
+    let mut payload = nonce_bytes.to_vec();
+    payload.extend_from_slice(&out);
+    format!("v1:{}", STANDARD.encode(payload))
+}
+
+fn sha256_hex(text: &str) -> String {
+    let digest = Sha256::digest(text.as_bytes());
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn test_redis_url() -> String {
+    std::env::var("MF_TEST_REDIS_URL")
+        .or_else(|_| std::env::var("REDIS_URL"))
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "redis://127.0.0.1:6380/0".to_owned())
+}
+
+async fn redis_reachable(url: &str) -> bool {
+    tokio::time::timeout(Duration::from_secs(2), async {
+        let Ok(handle) = RedisHandle::new(url) else {
+            return false;
+        };
+        handle.ping().await
+    })
+    .await
+    .unwrap_or(false)
+}
+
+async fn spawn_router(app: Router) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    format!("http://{addr}")
+}
+
+fn test_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .expect("client")
+}
+
+fn value_string(value: &redis::Value) -> Option<String> {
+    match value {
+        redis::Value::BulkString(bytes) => Some(String::from_utf8_lossy(bytes).into_owned()),
+        redis::Value::SimpleString(text) => Some(text.clone()),
+        redis::Value::Int(value) => Some(value.to_string()),
+        redis::Value::VerbatimString { text, .. } => Some(text.clone()),
+        _ => None,
+    }
+}
+
+fn parse_xrange(value: redis::Value) -> Vec<(String, HashMap<String, String>)> {
+    let mut out = Vec::new();
+    let redis::Value::Array(entries) = value else {
+        return out;
+    };
+    for entry in entries {
+        let redis::Value::Array(parts) = entry else {
+            continue;
+        };
+        if parts.len() < 2 {
+            continue;
+        }
+        let id = value_string(&parts[0]).unwrap_or_default();
+        let mut fields = HashMap::new();
+        match &parts[1] {
+            redis::Value::Array(items) => {
+                let mut index = 0;
+                while index + 1 < items.len() {
+                    if let (Some(key), Some(value)) =
+                        (value_string(&items[index]), value_string(&items[index + 1]))
+                    {
+                        fields.insert(key, value);
+                    }
+                    index += 2;
+                }
+            }
+            redis::Value::Map(pairs) => {
+                for (key, value) in pairs {
+                    if let (Some(key), Some(value)) = (value_string(key), value_string(value)) {
+                        fields.insert(key, value);
+                    }
+                }
+            }
+            _ => {}
+        }
+        out.push((id, fields));
+    }
+    out
+}
+
+async fn xrange_all(redis: &RedisHandle) -> Vec<(String, HashMap<String, String>)> {
+    let Ok(mut conn) = redis.connection().await else {
+        return Vec::new();
+    };
+    let reply: Result<redis::Value, _> = redis::cmd("XRANGE")
+        .arg("mf-usage:stream")
+        .arg("-")
+        .arg("+")
+        .query_async(&mut conn)
+        .await;
+    match reply {
+        Ok(value) => parse_xrange(value),
+        Err(_) => Vec::new(),
+    }
+}
+
+async fn events_for_trace(redis: &RedisHandle, trace: &str) -> Vec<(String, Value)> {
+    let mut out = Vec::new();
+    for (id, fields) in xrange_all(redis).await {
+        let Some(payload) = fields.get("payload") else {
+            continue;
+        };
+        let Ok(event) = serde_json::from_str::<Value>(payload) else {
+            continue;
+        };
+        if event.get("trace_id").and_then(Value::as_str) == Some(trace) {
+            out.push((id, event));
+        }
+    }
+    out
+}
+
+async fn wait_event(redis: &RedisHandle, trace: &str, timeout: Duration) -> (String, Value) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(found) = events_for_trace(redis, trace).await.into_iter().last() {
+            return found;
+        }
+        if Instant::now() >= deadline {
+            panic!("timed out waiting for usage event with trace {trace}");
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+async fn redis_del(redis: &RedisHandle, keys: &[String]) {
+    let Ok(mut conn) = redis.connection().await else {
+        return;
+    };
+    let mut cmd = redis::cmd("DEL");
+    for key in keys {
+        cmd.arg(key);
+    }
+    let _: Result<i64, _> = cmd.query_async(&mut conn).await;
+}
+
+async fn redis_get_i64(redis: &RedisHandle, key: &str) -> Option<i64> {
+    let mut conn = redis.connection().await.ok()?;
+    let value: Option<String> = redis::cmd("GET")
+        .arg(key)
+        .query_async(&mut conn)
+        .await
+        .ok()?;
+    value.and_then(|text| text.parse::<i64>().ok())
+}
+
+// ---------- 隔离 PG ----------
+
+struct IsolatedDb {
+    admin_url: String,
+    db_name: String,
+    db_url: String,
+    pool: PgPool,
+}
+
+impl IsolatedDb {
+    async fn create(admin_url: &str) -> Self {
+        let db_name = format!("mf_gw_req041_{}", Uuid::new_v4().simple());
+        let admin = PgPoolOptions::new()
+            .max_connections(1)
+            .connect(admin_url)
+            .await
+            .expect("connect maintenance PG");
+        sqlx::query(&format!("CREATE DATABASE \"{db_name}\""))
+            .execute(&admin)
+            .await
+            .expect("create isolated db");
+        admin.close().await;
+
+        let mut parsed = reqwest::Url::parse(admin_url).expect("parse admin url");
+        parsed.set_path(&format!("/{db_name}"));
+        let db_url = parsed.to_string();
+
+        let options = PgConnectOptions::from_str(&db_url).expect("parse db url");
+        let pool = PgPoolOptions::new()
+            .max_connections(4)
+            .connect_with(options)
+            .await
+            .expect("connect isolated db");
+        mf_store::run_migrations(&pool)
+            .await
+            .expect("run migrations");
+        Self {
+            admin_url: admin_url.to_owned(),
+            db_name,
+            db_url,
+            pool,
+        }
+    }
+
+    async fn drop_database(&self) {
+        if let Ok(admin) = PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&self.admin_url)
+            .await
+        {
+            let _ = sqlx::query(&format!(
+                "DROP DATABASE IF EXISTS \"{}\" WITH (FORCE)",
+                self.db_name
+            ))
+            .execute(&admin)
+            .await;
+            admin.close().await;
+        }
+    }
+}
+
+// ---------- Mock 上游（三协议） ----------
+
+#[derive(Clone, Debug)]
+enum Behavior {
+    Ok,
+    Status(u16, String),
+}
+
+#[derive(Default)]
+struct MockShared {
+    behaviors: Mutex<HashMap<String, Behavior>>,
+    calls: Mutex<HashMap<String, usize>>,
+    protocols: Mutex<HashMap<String, Vec<String>>>,
+    requests: Mutex<HashMap<String, Vec<Value>>>,
+    auth_headers: Mutex<HashMap<String, Vec<String>>>,
+}
+
+#[derive(Clone)]
+struct MockUpstream {
+    base_url: String,
+    shared: Arc<MockShared>,
+}
+
+impl MockUpstream {
+    async fn start() -> Self {
+        let shared = Arc::new(MockShared::default());
+        let app = Router::new()
+            .route("/mock/{channel}/chat/completions", post(mock_chat))
+            .route("/mock/{channel}/responses", post(mock_responses))
+            .route("/mock/{channel}/v1/messages", post(mock_messages))
+            .with_state(Arc::clone(&shared));
+        let base_url = spawn_router(app).await;
+        Self { base_url, shared }
+    }
+
+    fn set_behavior(&self, channel: &str, behavior: Behavior) {
+        self.shared
+            .behaviors
+            .lock()
+            .unwrap()
+            .insert(channel.to_owned(), behavior);
+    }
+
+    fn calls(&self, channel: &str) -> usize {
+        self.shared
+            .calls
+            .lock()
+            .unwrap()
+            .get(channel)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn protocols(&self, channel: &str) -> Vec<String> {
+        self.shared
+            .protocols
+            .lock()
+            .unwrap()
+            .get(channel)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn requests(&self, channel: &str) -> Vec<Value> {
+        self.shared
+            .requests
+            .lock()
+            .unwrap()
+            .get(channel)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn auth_headers(&self, channel: &str) -> Vec<String> {
+        self.shared
+            .auth_headers
+            .lock()
+            .unwrap()
+            .get(channel)
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
+async fn mock_chat(
+    State(shared): State<Arc<MockShared>>,
+    Path(channel): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    mock_handler(shared, channel, OPENAI_CHAT, headers, body).await
+}
+
+async fn mock_responses(
+    State(shared): State<Arc<MockShared>>,
+    Path(channel): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    mock_handler(shared, channel, OPENAI_RESPONSES, headers, body).await
+}
+
+async fn mock_messages(
+    State(shared): State<Arc<MockShared>>,
+    Path(channel): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    mock_handler(shared, channel, ANTHROPIC_MESSAGES, headers, body).await
+}
+
+fn chat_usage(stream: bool) -> Value {
+    json!({
+        "prompt_tokens": 100,
+        "completion_tokens": 50,
+        "total_tokens": 150,
+        "prompt_tokens_details": {"cached_tokens": 0},
+        "completion_tokens_details": {"reasoning_tokens": 0},
+        "custom": {"stream": stream, "source": "chat"}
+    })
+}
+
+fn responses_usage(stream: bool) -> Value {
+    json!({
+        "input_tokens": 200,
+        "output_tokens": 150,
+        "total_tokens": 350,
+        "output_tokens_details": {"reasoning_tokens": 50},
+        "custom": {"stream": stream, "source": "responses"}
+    })
+}
+
+fn anthropic_usage(stream: bool) -> Value {
+    json!({
+        "input_tokens": 300,
+        "output_tokens": 150,
+        "cache_read_input_tokens": 5,
+        "custom": {"stream": stream, "source": "anthropic"}
+    })
+}
+
+fn sse_chunk(payload: &str) -> Bytes {
+    Bytes::from(format!("data: {payload}\n\n"))
+}
+
+fn sse_event(name: &str, payload: &Value) -> Bytes {
+    Bytes::from(format!("event: {name}\ndata: {payload}\n\n"))
+}
+
+fn short_name(protocol: &str) -> &'static str {
+    match protocol {
+        OPENAI_CHAT => "chat",
+        OPENAI_RESPONSES => "responses",
+        _ => "anthropic",
+    }
+}
+
+fn non_stream_payload(protocol: &str, model: &str) -> Value {
+    let text = format!("hello from {}", short_name(protocol));
+    match protocol {
+        OPENAI_CHAT => json!({
+            "id": "chatcmpl-up",
+            "object": "chat.completion",
+            "model": model,
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": text},
+                "finish_reason": "stop"
+            }],
+            "usage": chat_usage(false)
+        }),
+        OPENAI_RESPONSES => json!({
+            "id": "resp-up",
+            "object": "response",
+            "status": "completed",
+            "model": model,
+            "output": [{
+                "type": "message",
+                "id": "msg_up",
+                "role": "assistant",
+                "status": "completed",
+                "content": [{"type": "output_text", "text": text}]
+            }],
+            "output_text": text,
+            "usage": responses_usage(false)
+        }),
+        _ => json!({
+            "id": "msg-up",
+            "type": "message",
+            "role": "assistant",
+            "model": model,
+            "content": [{"type": "text", "text": text}],
+            "stop_reason": "end_turn",
+            "stop_sequence": null,
+            "usage": anthropic_usage(false)
+        }),
+    }
+}
+
+fn stream_chunks(protocol: &str, model: &str) -> Vec<Bytes> {
+    let first = "hello ";
+    let second = match protocol {
+        OPENAI_CHAT => "from chat",
+        OPENAI_RESPONSES => "from responses",
+        _ => "from anthropic",
+    };
+    match protocol {
+        OPENAI_CHAT => vec![
+            sse_chunk(
+                &json!({
+                    "id": "chatcmpl-s", "model": model,
+                    "choices": [{"index": 0, "delta": {"role": "assistant", "content": first}, "finish_reason": null}]
+                })
+                .to_string(),
+            ),
+            sse_chunk(
+                &json!({
+                    "id": "chatcmpl-s", "model": model,
+                    "choices": [{"index": 0, "delta": {"content": second}, "finish_reason": "stop"}]
+                })
+                .to_string(),
+            ),
+            sse_chunk(
+                &json!({
+                    "id": "chatcmpl-s", "model": model,
+                    "choices": [],
+                    "usage": chat_usage(true)
+                })
+                .to_string(),
+            ),
+            sse_chunk("[DONE]"),
+        ],
+        OPENAI_RESPONSES => {
+            let mut usage = responses_usage(true);
+            if let Some(object) = usage.as_object_mut() {
+                object.remove("custom");
+            }
+            let mut usage_with_custom = usage.clone();
+            usage_with_custom["custom"] = json!({"stream": true, "source": "responses"});
+            vec![
+                sse_event(
+                    "response.created",
+                    &json!({
+                        "type": "response.created", "sequence_number": 0,
+                        "response": {"id": "resp-s", "object": "response", "status": "in_progress", "model": model, "output": []}
+                    }),
+                ),
+                sse_event(
+                    "response.output_text.delta",
+                    &json!({
+                        "type": "response.output_text.delta", "sequence_number": 1,
+                        "item_id": "msg_s", "output_index": 0, "content_index": 0, "delta": first
+                    }),
+                ),
+                sse_event(
+                    "response.output_text.delta",
+                    &json!({
+                        "type": "response.output_text.delta", "sequence_number": 2,
+                        "item_id": "msg_s", "output_index": 0, "content_index": 0, "delta": second
+                    }),
+                ),
+                sse_event(
+                    "response.completed",
+                    &json!({
+                        "type": "response.completed", "sequence_number": 3,
+                        "response": {
+                            "id": "resp-s", "object": "response", "status": "completed", "model": model,
+                            "output": [{"type": "message", "id": "msg_s", "role": "assistant", "status": "completed",
+                                "content": [{"type": "output_text", "text": format!("{first}{second}")}]}],
+                            "usage": usage_with_custom
+                        }
+                    }),
+                ),
+            ]
+        }
+        _ => {
+            let mut start_usage = anthropic_usage(true);
+            start_usage["output_tokens"] = json!(1);
+            vec![
+                sse_event(
+                    "message_start",
+                    &json!({
+                        "type": "message_start",
+                        "message": {
+                            "id": "msg-s", "type": "message", "role": "assistant", "model": model,
+                            "content": [], "usage": start_usage
+                        }
+                    }),
+                ),
+                sse_event(
+                    "content_block_start",
+                    &json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+                ),
+                sse_event(
+                    "content_block_delta",
+                    &json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": first}}),
+                ),
+                sse_event(
+                    "content_block_delta",
+                    &json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": second}}),
+                ),
+                sse_event(
+                    "content_block_stop",
+                    &json!({"type": "content_block_stop", "index": 0}),
+                ),
+                sse_event(
+                    "message_delta",
+                    &json!({
+                        "type": "message_delta",
+                        "delta": {"stop_reason": "end_turn"},
+                        "usage": {"output_tokens": 150}
+                    }),
+                ),
+                sse_event("message_stop", &json!({"type": "message_stop"})),
+            ]
+        }
+    }
+}
+
+async fn mock_handler(
+    shared: Arc<MockShared>,
+    channel: String,
+    protocol: &'static str,
+    headers: HeaderMap,
+    body: Value,
+) -> Response {
+    {
+        let mut calls = shared.calls.lock().unwrap();
+        *calls.entry(channel.clone()).or_insert(0) += 1;
+    }
+    {
+        let mut protocols = shared.protocols.lock().unwrap();
+        protocols
+            .entry(channel.clone())
+            .or_default()
+            .push(protocol.to_owned());
+    }
+    {
+        let mut requests = shared.requests.lock().unwrap();
+        requests
+            .entry(channel.clone())
+            .or_default()
+            .push(body.clone());
+    }
+    if let Some(auth) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+    {
+        let mut auth_headers = shared.auth_headers.lock().unwrap();
+        auth_headers
+            .entry(channel.clone())
+            .or_default()
+            .push(auth.to_owned());
+    }
+    let behavior = shared
+        .behaviors
+        .lock()
+        .unwrap()
+        .get(&channel)
+        .cloned()
+        .unwrap_or(Behavior::Ok);
+    let upstream_model = body
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
+        .to_owned();
+    let stream = body.get("stream").and_then(Value::as_bool) == Some(true);
+
+    match behavior {
+        Behavior::Status(status, body_text) => Response::builder()
+            .status(status)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("x-request-id", format!("up-req-{channel}-{status}"))
+            .body(Body::from(body_text))
+            .unwrap(),
+        Behavior::Ok if stream => {
+            let chunks = stream_chunks(protocol, &upstream_model);
+            let (tx, rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(8);
+            tokio::spawn(async move {
+                for chunk in chunks {
+                    if tx.send(Ok(chunk)).await.is_err() {
+                        break;
+                    }
+                }
+            });
+            Response::builder()
+                .status(200)
+                .header(header::CONTENT_TYPE, "text/event-stream")
+                .header("x-request-id", format!("up-req-{channel}-stream"))
+                .body(Body::from_stream(ReceiverStream::new(rx)))
+                .unwrap()
+        }
+        Behavior::Ok => {
+            let payload = non_stream_payload(protocol, &upstream_model);
+            Response::builder()
+                .status(200)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-request-id", format!("up-req-{channel}"))
+                .body(Body::from(payload.to_string()))
+                .unwrap()
+        }
+    }
+}
+
+// ---------- 快照与 TestEnv ----------
+
+#[derive(Clone)]
+struct TestOptions {
+    routes: Vec<(usize, &'static str, i32, i32, Vec<&'static str>)>,
+    entry_protocols: Vec<&'static str>,
+    price_input: i64,
+    price_output: i64,
+    extra_models: Vec<&'static str>,
+}
+
+impl Default for TestOptions {
+    fn default() -> Self {
+        Self {
+            routes: vec![(0, "up-chat", 10, 1, vec![OPENAI_CHAT])],
+            entry_protocols: vec![OPENAI_CHAT, OPENAI_RESPONSES, ANTHROPIC_MESSAGES],
+            price_input: 1_000_000,
+            price_output: 2_000_000,
+            extra_models: Vec::new(),
+        }
+    }
+}
+
+const CHANNEL_DEFS: [(&str, &str, &str); 3] = [
+    ("ch-chat", "chat", "sk-up-chat-1234"),
+    ("ch-resp", "resp", "sk-up-resp-1234"),
+    ("ch-anth", "anth", "sk-up-anth-1234"),
+];
+
+fn build_snapshot(
+    opts: &TestOptions,
+    mock_base: &str,
+    tenant_id: &str,
+    user_id: &str,
+    key_id: &str,
+    key_token: &str,
+) -> Value {
+    let channels: Vec<Value> = CHANNEL_DEFS
+        .iter()
+        .map(|(id, path, _)| {
+            json!({
+                "id": id,
+                "name": id,
+                "base_url": format!("{mock_base}/mock/{path}"),
+                "protocol_base_urls": {},
+                "weight": 1,
+                "status": "active",
+                "auth_type": "bearer",
+                "auth_header_name": "Authorization",
+                "auth_value_prefix": "Bearer ",
+                "extra_headers": []
+            })
+        })
+        .collect();
+    let channel_keys: Vec<Value> = CHANNEL_DEFS
+        .iter()
+        .map(|(id, _, plain)| {
+            json!({
+                "id": format!("ck-{id}"),
+                "channel_id": id,
+                "label": "primary",
+                "secret_ciphertext": encrypt_secret(&TEST_KEY, plain),
+                "secret_last4": &plain[plain.len().saturating_sub(4)..],
+                "status": "active",
+                "weight": 1,
+                "expires_at": null
+            })
+        })
+        .collect();
+    let routes: Vec<Value> = opts
+        .routes
+        .iter()
+        .enumerate()
+        .map(
+            |(index, (channel_index, upstream_model, priority, weight, protocols))| {
+                let channel_id = CHANNEL_DEFS[*channel_index].0;
+                json!({
+                    "route_target_id": format!("rt-{index}"),
+                    "version_id": "ver-1",
+                    "channel_id": channel_id,
+                    "upstream_model": upstream_model,
+                    "protocols": protocols,
+                    "priority": priority,
+                    "weight": weight
+                })
+            },
+        )
+        .collect();
+    let mappings = json!({
+        "openai_chat": {
+            "text_input": {"sources": [{"paths": ["usage.prompt_tokens"], "sign": 1}]},
+            "text_output": {"sources": [{"paths": ["usage.completion_tokens"], "sign": 1}]}
+        },
+        "openai_responses": {
+            "text_input": {"sources": [{"paths": ["usage.input_tokens"], "sign": 1}]},
+            "text_output": {
+                "sources": [
+                    {"paths": ["usage.output_tokens"], "sign": 1},
+                    {"paths": ["usage.output_tokens_details.reasoning_tokens"], "sign": -1, "optional": true}
+                ]
+            }
+        },
+        "anthropic_messages": {
+            "text_input": {"sources": [{"paths": ["usage.input_tokens"], "sign": 1}]},
+            "text_output": {"sources": [{"paths": ["usage.output_tokens"], "sign": 1}]}
+        }
+    });
+    let items = json!([
+        {
+            "item_code": "text_input",
+            "unit": "token",
+            "category": "input",
+            "per_units": 1_000_000,
+            "prices": {"default": opts.price_input},
+            "cost_prices": {"default": 0},
+            "cost_mode": "computed",
+            "cost_mapping": {},
+            "status": "active"
+        },
+        {
+            "item_code": "text_output",
+            "unit": "token",
+            "category": "output",
+            "per_units": 1_000_000,
+            "prices": {"default": opts.price_output},
+            "cost_prices": {"default": 0},
+            "cost_mode": "computed",
+            "cost_mapping": {},
+            "status": "active"
+        }
+    ]);
+    let alias_entry = |name: &str, id: &str| -> Value {
+        json!({
+            "alias_id": id,
+            "name": name,
+            "owned_by": "tester",
+            "description": "test alias",
+            "status": "active",
+            "provider_id": "prov-1",
+            "provider_code": "prov",
+            "provider_name": "Provider One",
+            "active_version_id": "ver-1",
+            "active_version": "v1",
+            "thinking_enabled": true,
+            "reasoning_effort": "high",
+            "entry_protocols": opts.entry_protocols.clone(),
+            "currency": "USD",
+            "tier_scheme": {"levels": []},
+            "schedule": {},
+            "items": items.clone(),
+            "routes": routes.clone(),
+            "mappings_by_protocol": mappings.clone(),
+            "created_at": "2026-01-01T00:00:00Z"
+        })
+    };
+    let mut aliases = vec![alias_entry("test-model", "alias-test-model")];
+    for extra in &opts.extra_models {
+        aliases.push(alias_entry(extra, &format!("alias-{extra}")));
+    }
+    let effective_fx =
+        mf_billing::FxRate::new(mf_billing::Rate::parse_decimal("7.0").unwrap(), 200)
+            .unwrap()
+            .effective_rate
+            .format_decimal();
+    let mut allowed_models = vec!["test-model".to_owned()];
+    for extra in &opts.extra_models {
+        allowed_models.push((*extra).to_owned());
+    }
+    json!({
+        "schema_version": 1,
+        "config_revision": 1,
+        "fx_revision": 3,
+        "snapshot_hash": "hash-req041",
+        "aliases": aliases,
+        "providers": [{"id": "prov-1", "code": "prov", "name": "Provider One", "status": "active"}],
+        "channels": channels,
+        "channel_keys": channel_keys,
+        "virtual_keys": [{
+            "id": key_id,
+            "tenant_id": tenant_id,
+            "created_by": user_id,
+            "assigned_user_id": null,
+            "name": "test key",
+            "key_hash": sha256_hex(key_token),
+            "key_prefix": &key_token[..key_token.len().min(12)],
+            "status": "active",
+            "approval_status": "approved",
+            "allowed_models": allowed_models,
+            "rpm_limit": null,
+            "tpm_limit": null,
+            "expires_at": null
+        }],
+        "tenants": [{"id": tenant_id, "status": "active", "group_id": null}],
+        "users": [{"id": user_id, "tenant_id": tenant_id, "status": "active"}],
+        "groups": {},
+        "fx": {
+            "USD": {
+                "base_currency": "USD",
+                "quote_currency": "CNY",
+                "market_rate": "7.0",
+                "markup_bp": 200,
+                "effective_rate": effective_fx,
+                "rate_id": "fx-usd",
+                "source": "manual",
+                "fetched_at": "2026-01-01T00:00:00Z"
+            }
+        },
+        "holidays": {"calendar": []},
+        "settings": {},
+        "billing_items": []
+    })
+}
+
+struct TestEnv {
+    state: Arc<AppState>,
+    gateway_url: String,
+    client: reqwest::Client,
+    redis: RedisHandle,
+    db: IsolatedDb,
+    mock: MockUpstream,
+    snapshot_value: Value,
+    tenant_id: String,
+    key_id: String,
+    key_token: String,
+    balance: i64,
+}
+
+impl TestEnv {
+    async fn start(opts: TestOptions) -> Option<Self> {
+        let admin_db_url = std::env::var("MF_TEST_DATABASE_URL")
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())?;
+        let redis_url = test_redis_url();
+        if !redis_reachable(&redis_url).await {
+            eprintln!("skip integration test: Redis unreachable at {redis_url}");
+            return None;
+        }
+        let db = IsolatedDb::create(&admin_db_url).await;
+        let tenant_id = Uuid::new_v4().to_string();
+        let user_id = Uuid::new_v4().to_string();
+        let key_id = format!("key-{}", Uuid::new_v4().simple());
+        let key_token = format!("sk-mf-req041{}", Uuid::new_v4().simple());
+        let balance = 100_000_000i64;
+        let tenant_uuid = Uuid::parse_str(&tenant_id).unwrap();
+        let user_uuid = Uuid::parse_str(&user_id).unwrap();
+        sqlx::query("INSERT INTO tenants (id, name, slug, status) VALUES ($1, $2, $3, 'active')")
+            .bind(tenant_uuid)
+            .bind("REQ-041 Tenant")
+            .bind(format!("req041-{}", tenant_uuid.simple()))
+            .execute(&db.pool)
+            .await
+            .expect("insert tenant");
+        sqlx::query(
+            "INSERT INTO users (id, tenant_id, email, display_name, status) VALUES ($1, $2, $3, 'REQ041 User', 'active')",
+        )
+        .bind(user_uuid)
+        .bind(tenant_uuid)
+        .bind(format!("{}@example.test", user_uuid.simple()))
+        .execute(&db.pool)
+        .await
+        .expect("insert user");
+        sqlx::query(
+            "INSERT INTO wallets (tenant_id, balance, frozen, credit_limit) VALUES ($1, $2, 0, 0)",
+        )
+        .bind(tenant_uuid)
+        .bind(balance)
+        .execute(&db.pool)
+        .await
+        .expect("insert wallet");
+
+        let mock = MockUpstream::start().await;
+        let snapshot_value = build_snapshot(
+            &opts,
+            &mock.base_url,
+            &tenant_id,
+            &user_id,
+            &key_id,
+            &key_token,
+        );
+        let spool_dir =
+            std::env::temp_dir().join(format!("mf-req041-spool-{}", Uuid::new_v4().simple()));
+        let mut config = GatewayConfig::for_tests(redis_url.clone(), TEST_KEY);
+        config.database_url = Some(db.db_url.clone());
+        config.node_id = "test-node".to_owned();
+        config.spool_dir = spool_dir;
+        let state = AppState::new(config).await.expect("gateway state");
+        let payload: SnapshotPayload =
+            serde_json::from_value(snapshot_value.clone()).expect("snapshot payload");
+        state.apply_payload(&payload).expect("apply snapshot");
+        let gateway_url = spawn_router(build_app(Arc::clone(&state))).await;
+        let redis = RedisHandle::new(&redis_url).expect("redis handle");
+        Some(Self {
+            state,
+            gateway_url,
+            client: test_client(),
+            redis,
+            db,
+            mock,
+            snapshot_value,
+            tenant_id,
+            key_id,
+            key_token,
+            balance,
+        })
+    }
+
+    fn apply_snapshot(&self, snapshot: Value) {
+        let payload: SnapshotPayload = serde_json::from_value(snapshot).expect("snapshot payload");
+        self.state.apply_payload(&payload).expect("apply snapshot");
+    }
+
+    fn with_routes(&self, routes: Value) -> Value {
+        let mut snapshot = self.snapshot_value.clone();
+        snapshot["aliases"][0]["routes"] = routes;
+        snapshot
+    }
+
+    async fn post_chat(&self, body: Value, trace: &str) -> reqwest::Response {
+        self.client
+            .post(format!("{}/v1/chat/completions", self.gateway_url))
+            .bearer_auth(&self.key_token)
+            .header("X-Trace-Id", trace)
+            .json(&body)
+            .send()
+            .await
+            .expect("send chat")
+    }
+
+    async fn post_responses(&self, body: Value, trace: &str) -> reqwest::Response {
+        self.client
+            .post(format!("{}/v1/responses", self.gateway_url))
+            .bearer_auth(&self.key_token)
+            .header("X-Trace-Id", trace)
+            .json(&body)
+            .send()
+            .await
+            .expect("send responses")
+    }
+
+    async fn post_messages(&self, body: Value, trace: &str) -> reqwest::Response {
+        self.client
+            .post(format!("{}/v1/messages", self.gateway_url))
+            .header("x-api-key", &self.key_token)
+            .header("anthropic-version", "2023-06-01")
+            .header("X-Trace-Id", trace)
+            .json(&body)
+            .send()
+            .await
+            .expect("send messages")
+    }
+
+    async fn post_entry(
+        &self,
+        entry_protocol: &str,
+        body: Value,
+        trace: &str,
+    ) -> reqwest::Response {
+        match entry_protocol {
+            OPENAI_CHAT => self.post_chat(body, trace).await,
+            OPENAI_RESPONSES => self.post_responses(body, trace).await,
+            _ => self.post_messages(body, trace).await,
+        }
+    }
+
+    async fn bal(&self) -> Option<i64> {
+        redis_get_i64(&self.redis, &format!("mf-bal:{}", self.tenant_id)).await
+    }
+
+    async fn finish(&self) {
+        let keys = vec![
+            format!("mf-bal:{}", self.tenant_id),
+            format!("mf-frozen:{}", self.tenant_id),
+            format!("mf-gen:{}", self.tenant_id),
+            format!("mf-gen-seq:{}", self.tenant_id),
+            format!("mf-rl:{}:rpm", self.key_id),
+            format!("mf-rl:{}:tpm", self.key_id),
+        ];
+        redis_del(&self.redis, &keys).await;
+        if let Ok(mut conn) = self.redis.connection().await {
+            for (id, fields) in xrange_all(&self.redis).await {
+                let Some(payload) = fields.get("payload") else {
+                    continue;
+                };
+                let Ok(event) = serde_json::from_str::<Value>(payload) else {
+                    continue;
+                };
+                if event.get("tenant_id").and_then(Value::as_str) == Some(self.tenant_id.as_str()) {
+                    let _: Result<i64, _> = redis::cmd("XDEL")
+                        .arg("mf-usage:stream")
+                        .arg(&id)
+                        .query_async(&mut conn)
+                        .await;
+                }
+            }
+        }
+        self.db.drop_database().await;
+    }
+}
+
+fn entry_body(entry_protocol: &str, stream: bool, extra: Value) -> Value {
+    let mut body = match entry_protocol {
+        OPENAI_CHAT => json!({
+            "model": "test-model",
+            "messages": [{"role": "user", "content": "hello"}],
+            "max_tokens": 64,
+            "stream": stream
+        }),
+        OPENAI_RESPONSES => json!({
+            "model": "test-model",
+            "input": "hello",
+            "max_output_tokens": 64,
+            "stream": stream
+        }),
+        _ => json!({
+            "model": "test-model",
+            "max_tokens": 64,
+            "messages": [{"role": "user", "content": "hello"}],
+            "stream": stream
+        }),
+    };
+    if let (Some(target), Some(extra_obj)) = (body.as_object_mut(), extra.as_object()) {
+        for (key, value) in extra_obj {
+            target.insert(key.clone(), value.clone());
+        }
+    }
+    body
+}
+
+fn expected_charge(protocol: &str) -> i64 {
+    match protocol {
+        OPENAI_CHAT => 1428,
+        OPENAI_RESPONSES => 2856,
+        ANTHROPIC_MESSAGES => 4284,
+        other => panic!("unexpected protocol {other}"),
+    }
+}
+
+fn expected_usage(protocol: &str, stream: bool) -> Value {
+    match protocol {
+        OPENAI_CHAT => chat_usage(stream),
+        OPENAI_RESPONSES => responses_usage(stream),
+        _ => anthropic_usage(stream),
+    }
+}
+
+async fn read_stream_text(response: reqwest::Response) -> String {
+    assert_eq!(response.status(), 200);
+    let mut body = String::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        body.push_str(&String::from_utf8_lossy(&chunk.unwrap()));
+    }
+    body
+}
+
+fn parse_frames(rendered: &str) -> Vec<(Option<String>, Value)> {
+    let mut frames = Vec::new();
+    let mut event_name: Option<String> = None;
+    for line in rendered.lines() {
+        if let Some(rest) = line.strip_prefix("event:") {
+            event_name = Some(rest.trim().to_owned());
+        } else if let Some(rest) = line.strip_prefix("data:") {
+            let data = rest.trim();
+            if data == "[DONE]" {
+                frames.push((None, json!("[DONE]")));
+            } else if let Ok(value) = serde_json::from_str::<Value>(data) {
+                frames.push((event_name.clone(), value));
+            }
+            event_name = None;
+        }
+    }
+    frames
+}
+
+fn assert_entry_response_text(entry_protocol: &str, body: &Value, expected_text: &str) {
+    match entry_protocol {
+        OPENAI_CHAT => {
+            assert_eq!(body["object"], "chat.completion");
+            assert_eq!(body["choices"][0]["message"]["content"], expected_text);
+            assert_eq!(body["choices"][0]["finish_reason"], "stop");
+        }
+        OPENAI_RESPONSES => {
+            assert_eq!(body["object"], "response");
+            assert_eq!(body["status"], "completed");
+            assert_eq!(body["output_text"], expected_text);
+            assert!(body["output"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(
+                    |item| item["type"] == "message" && item["content"][0]["text"] == expected_text
+                ));
+        }
+        _ => {
+            assert_eq!(body["type"], "message");
+            assert_eq!(body["role"], "assistant");
+            assert!(body["content"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|block| block["type"] == "text" && block["text"] == expected_text));
+            assert_eq!(body["stop_reason"], "end_turn");
+        }
+    }
+}
+
+fn assert_stream_text(
+    entry_protocol: &str,
+    body: &str,
+    expected_text: &str,
+    expected_prompt: i64,
+    expected_completion: i64,
+) {
+    let frames = parse_frames(body);
+    assert!(!frames.is_empty(), "no SSE frames: {body}");
+    match entry_protocol {
+        OPENAI_CHAT => {
+            assert!(
+                frames.iter().any(|(_, data)| data == "[DONE]"),
+                "missing [DONE]: {body}"
+            );
+            let mut text = String::new();
+            let mut finish = Value::Null;
+            let mut usage = Value::Null;
+            for (_, data) in &frames {
+                if data == "[DONE]" {
+                    continue;
+                }
+                if let Some(choices) = data.get("choices").and_then(Value::as_array) {
+                    for choice in choices {
+                        if let Some(content) = choice
+                            .get("delta")
+                            .and_then(|delta| delta.get("content"))
+                            .and_then(Value::as_str)
+                        {
+                            text.push_str(content);
+                        }
+                        if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
+                            finish = json!(reason);
+                        }
+                    }
+                }
+                if let Some(value) = data.get("usage") {
+                    usage = value.clone();
+                }
+            }
+            assert_eq!(text, expected_text);
+            assert_eq!(finish, "stop");
+            assert_eq!(usage["prompt_tokens"], expected_prompt);
+            assert_eq!(usage["completion_tokens"], expected_completion);
+        }
+        OPENAI_RESPONSES => {
+            let mut text = String::new();
+            let mut completed = Value::Null;
+            for (event, data) in &frames {
+                match event.as_deref().unwrap_or("") {
+                    "response.output_text.delta" => {
+                        text.push_str(data["delta"].as_str().unwrap_or(""));
+                    }
+                    "response.completed" => completed = data["response"].clone(),
+                    _ => {}
+                }
+            }
+            assert_eq!(text, expected_text);
+            assert_eq!(completed["status"], "completed");
+            assert_eq!(completed["usage"]["input_tokens"], expected_prompt);
+            assert_eq!(completed["usage"]["output_tokens"], expected_completion);
+        }
+        _ => {
+            let mut text = String::new();
+            let mut start_usage = Value::Null;
+            let mut delta_usage = Value::Null;
+            let mut has_start = false;
+            let mut has_stop = false;
+            for (event, data) in &frames {
+                match event.as_deref().unwrap_or("") {
+                    "message_start" => {
+                        has_start = true;
+                        start_usage = data["message"]["usage"].clone();
+                    }
+                    "content_block_delta" => {
+                        if data["delta"]["type"] == "text_delta" {
+                            text.push_str(data["delta"]["text"].as_str().unwrap_or(""));
+                        }
+                    }
+                    "message_delta" => delta_usage = data["usage"].clone(),
+                    "message_stop" => has_stop = true,
+                    _ => {}
+                }
+            }
+            assert!(
+                has_start && has_stop,
+                "missing anthropic start/stop: {body}"
+            );
+            assert_eq!(text, expected_text);
+            let input_tokens = delta_usage["input_tokens"]
+                .as_i64()
+                .or_else(|| start_usage["input_tokens"].as_i64());
+            let output_tokens = delta_usage["output_tokens"]
+                .as_i64()
+                .or_else(|| start_usage["output_tokens"].as_i64());
+            assert_eq!(
+                input_tokens,
+                Some(expected_prompt),
+                "anthropic stream input usage: {body}"
+            );
+            assert_eq!(
+                output_tokens,
+                Some(expected_completion),
+                "anthropic stream output usage: {body}"
+            );
+        }
+    }
+}
+
+// ---------- 测试 ----------
+
+#[tokio::test]
+async fn passthrough_three_protocols_billing_events_and_models() {
+    let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
+        return;
+    };
+    let _ = &ctx.state;
+    let mut total_charge = 0i64;
+    let channels = [("chat", 0usize), ("resp", 1usize), ("anth", 2usize)];
+    for (entry_protocol, channel_index) in [
+        (OPENAI_CHAT, 0usize),
+        (OPENAI_RESPONSES, 1usize),
+        (ANTHROPIC_MESSAGES, 2usize),
+    ] {
+        let (channel_id, _, channel_secret) = CHANNEL_DEFS[channel_index];
+        let upstream_model = match entry_protocol {
+            OPENAI_CHAT => "up-chat",
+            OPENAI_RESPONSES => "up-resp",
+            _ => "up-anth",
+        };
+        let snapshot = ctx.with_routes(json!([{
+            "route_target_id": "rt-0",
+            "version_id": "ver-1",
+            "channel_id": channel_id,
+            "upstream_model": upstream_model,
+            "protocols": [entry_protocol],
+            "priority": 10,
+            "weight": 1
+        }]));
+        ctx.apply_snapshot(snapshot);
+        let channel = channels[channel_index].0;
+        let extra = json!({"unknown_field": {"keep": true}});
+        for stream in [false, true] {
+            let trace = format!(
+                "trace-pass-{entry_protocol}-{stream}-{}",
+                Uuid::new_v4().simple()
+            );
+            let response = ctx
+                .post_entry(
+                    entry_protocol,
+                    entry_body(entry_protocol, stream, extra.clone()),
+                    &trace,
+                )
+                .await;
+            assert_eq!(response.status(), 200, "{entry_protocol} stream={stream}");
+            let expected_text = format!("hello from {}", short_name(entry_protocol));
+            if stream {
+                let body = read_stream_text(response).await;
+                assert!(body.contains("hello ") && body.contains(short_name(entry_protocol)));
+                if entry_protocol == OPENAI_CHAT {
+                    assert!(body.contains("[DONE]"));
+                } else if entry_protocol == OPENAI_RESPONSES {
+                    assert!(body.contains("response.completed"));
+                } else {
+                    assert!(body.contains("message_stop"));
+                }
+            } else {
+                let body: Value = response.json().await.unwrap();
+                assert_entry_response_text(entry_protocol, &body, &expected_text);
+            }
+            // 透传：请求仅重写 model，未知字段保留。
+            let upstream_requests = ctx.mock.requests(channel);
+            let last_request = upstream_requests.last().expect("upstream request");
+            assert_eq!(last_request["model"], upstream_model);
+            assert_eq!(last_request["unknown_field"]["keep"], true);
+            assert_eq!(last_request["stream"], stream);
+            assert_eq!(
+                ctx.mock.auth_headers(channel).last().unwrap(),
+                &format!("Bearer {channel_secret}"),
+                "upstream auth_config must be used"
+            );
+            // 事件：entry_protocol / protocol / 原始 usage / 按上游协议模板计费。
+            let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+            assert_eq!(event["outcome"], "success", "{entry_protocol}");
+            assert_eq!(event["entry_protocol"], entry_protocol);
+            assert_eq!(event["protocol"], entry_protocol);
+            assert_eq!(event["stream"], stream);
+            assert_eq!(event["raw_usage"], expected_usage(entry_protocol, stream));
+            assert_eq!(event["raw_usage"]["custom"]["stream"], stream);
+            let charge = expected_charge(entry_protocol);
+            assert_eq!(
+                event["charge"]["charge_cny_micro"], charge,
+                "{entry_protocol} stream={stream}"
+            );
+            assert_eq!(event["reserve_amount_micro"], RESERVE_EXPECTED);
+            assert_eq!(event["attempt_count"], 1);
+            total_charge += charge;
+        }
+    }
+    assert_eq!(ctx.bal().await, Some(ctx.balance - total_charge));
+
+    // /v1/models 返回 supported_entry_protocols
+    let models: Value = ctx
+        .client
+        .get(format!("{}/v1/models", ctx.gateway_url))
+        .bearer_auth(&ctx.key_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        models["data"][0]["supported_entry_protocols"],
+        json!([OPENAI_CHAT, OPENAI_RESPONSES, ANTHROPIC_MESSAGES])
+    );
+
+    // protocol_base_urls 按上游协议覆盖 base_url（不自动补 /v1）。
+    let mut snapshot = ctx.with_routes(json!([{
+        "route_target_id": "rt-0",
+        "version_id": "ver-1",
+        "channel_id": "ch-chat",
+        "upstream_model": "up-multi",
+        "protocols": [OPENAI_CHAT, OPENAI_RESPONSES, ANTHROPIC_MESSAGES],
+        "priority": 10,
+        "weight": 1
+    }]));
+    snapshot["channels"][0]["protocol_base_urls"] = json!({
+        "openai_responses": format!("{}/mock/resp", ctx.mock.base_url),
+        "anthropic_messages": format!("{}/mock/anth", ctx.mock.base_url)
+    });
+    ctx.apply_snapshot(snapshot);
+    for (entry_protocol, expected_channel) in [
+        (OPENAI_CHAT, "chat"),
+        (OPENAI_RESPONSES, "resp"),
+        (ANTHROPIC_MESSAGES, "anth"),
+    ] {
+        let before = ctx.mock.protocols(expected_channel).len();
+        let trace = format!("trace-base-{entry_protocol}-{}", Uuid::new_v4().simple());
+        let response = ctx
+            .post_entry(
+                entry_protocol,
+                entry_body(entry_protocol, false, json!({})),
+                &trace,
+            )
+            .await;
+        assert_eq!(response.status(), 200, "{entry_protocol} base override");
+        let protocols = ctx.mock.protocols(expected_channel);
+        assert_eq!(protocols.len(), before + 1, "{entry_protocol}");
+        assert_eq!(protocols.last().unwrap(), entry_protocol);
+    }
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn canonical_translation_three_by_three_non_stream_and_stream() {
+    let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
+        return;
+    };
+    let _ = &ctx.state;
+    let mut expected_balance = ctx.balance;
+    let combos = [
+        (OPENAI_CHAT, 0usize, "up-chat", OPENAI_CHAT),
+        (OPENAI_RESPONSES, 0usize, "up-chat", OPENAI_CHAT),
+        (ANTHROPIC_MESSAGES, 0usize, "up-chat", OPENAI_CHAT),
+        (OPENAI_CHAT, 1usize, "up-resp", OPENAI_RESPONSES),
+        (OPENAI_RESPONSES, 1usize, "up-resp", OPENAI_RESPONSES),
+        (ANTHROPIC_MESSAGES, 1usize, "up-resp", OPENAI_RESPONSES),
+        (OPENAI_CHAT, 2usize, "up-anth", ANTHROPIC_MESSAGES),
+        (OPENAI_RESPONSES, 2usize, "up-anth", ANTHROPIC_MESSAGES),
+        (ANTHROPIC_MESSAGES, 2usize, "up-anth", ANTHROPIC_MESSAGES),
+    ];
+    for (entry_protocol, channel_index, upstream_model, upstream_protocol) in combos {
+        let same_protocol = entry_protocol == upstream_protocol;
+        let (channel_id, channel_segment, _) = CHANNEL_DEFS[channel_index];
+        // 同协议组合走透传；跨协议组合走 canonical 翻译。
+        let snapshot = ctx.with_routes(json!([{
+            "route_target_id": "rt-0",
+            "version_id": "ver-1",
+            "channel_id": channel_id,
+            "upstream_model": upstream_model,
+            "protocols": [upstream_protocol],
+            "priority": 10,
+            "weight": 1
+        }]));
+        ctx.apply_snapshot(snapshot);
+        let expected_text = format!("hello from {}", short_name(upstream_protocol));
+        for stream in [false, true] {
+            let label = format!("{entry_protocol}<-{upstream_protocol} stream={stream}");
+            let before_protocols = ctx.mock.protocols(channel_segment).len();
+            let trace = format!(
+                "trace-matrix-{entry_protocol}-{upstream_protocol}-{stream}-{}",
+                Uuid::new_v4().simple()
+            );
+            let response = ctx
+                .post_entry(
+                    entry_protocol,
+                    entry_body(entry_protocol, stream, json!({})),
+                    &trace,
+                )
+                .await;
+            assert_eq!(response.status(), 200, "{label}: same={same_protocol}");
+            if stream {
+                let body = read_stream_text(response).await;
+                let (prompt, completion) = match upstream_protocol {
+                    OPENAI_CHAT => (100i64, 50i64),
+                    OPENAI_RESPONSES => (200, 150),
+                    _ => (300, 150),
+                };
+                assert_stream_text(entry_protocol, &body, &expected_text, prompt, completion);
+            } else {
+                let body: Value = response.json().await.unwrap();
+                assert_entry_response_text(entry_protocol, &body, &expected_text);
+            }
+            let protocols = ctx.mock.protocols(channel_segment);
+            assert_eq!(protocols.len(), before_protocols + 1, "{label}");
+            assert_eq!(protocols.last().unwrap(), upstream_protocol, "{label}");
+            let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+            assert_eq!(event["outcome"], "success", "{label}");
+            assert_eq!(event["entry_protocol"], entry_protocol, "{label}");
+            assert_eq!(event["protocol"], upstream_protocol, "{label}");
+            assert_eq!(event["stream"], stream, "{label}");
+            assert_eq!(
+                event["raw_usage"],
+                expected_usage(upstream_protocol, stream),
+                "{label}"
+            );
+            let charge = expected_charge(upstream_protocol);
+            assert_eq!(event["charge"]["charge_cny_micro"], charge, "{label}");
+            assert_eq!(event["reserve_amount_micro"], RESERVE_EXPECTED, "{label}");
+            expected_balance -= charge;
+        }
+    }
+    assert_eq!(ctx.bal().await, Some(expected_balance));
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn fallback_across_upstream_protocols_and_protocol_selection() {
+    let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
+        return;
+    };
+    let _ = &ctx.state;
+    // route0：responses 上游（500 失败）→ route1：messages 上游（成功）
+    let snapshot = ctx.with_routes(json!([
+        {
+            "route_target_id": "rt-0",
+            "version_id": "ver-1",
+            "channel_id": "ch-resp",
+            "upstream_model": "up-resp",
+            "protocols": [OPENAI_RESPONSES],
+            "priority": 10,
+            "weight": 1
+        },
+        {
+            "route_target_id": "rt-1",
+            "version_id": "ver-1",
+            "channel_id": "ch-anth",
+            "upstream_model": "up-anth",
+            "protocols": [ANTHROPIC_MESSAGES],
+            "priority": 20,
+            "weight": 1
+        }
+    ]));
+    ctx.apply_snapshot(snapshot);
+    ctx.mock.set_behavior(
+        "resp",
+        Behavior::Status(
+            500,
+            r#"{"error":{"code":"server_error","type":"server_error","message":"boom"}}"#
+                .to_owned(),
+        ),
+    );
+    let trace = format!("trace-fallback-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_chat(entry_body(OPENAI_CHAT, false, json!({})), &trace)
+        .await;
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.unwrap();
+    assert_entry_response_text(OPENAI_CHAT, &body, "hello from anthropic");
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["outcome"], "success");
+    assert_eq!(event["entry_protocol"], OPENAI_CHAT);
+    assert_eq!(event["protocol"], ANTHROPIC_MESSAGES);
+    assert_eq!(event["channel_id"], "ch-anth");
+    assert_eq!(event["attempt_count"], 2);
+    assert_eq!(event["perf"]["attempts"].as_array().unwrap().len(), 2);
+    assert_eq!(event["perf"]["attempts"][0]["status"], "error");
+    assert_eq!(event["perf"]["attempts"][1]["status"], "success");
+    assert_eq!(
+        event["charge"]["charge_cny_micro"],
+        expected_charge(ANTHROPIC_MESSAGES)
+    );
+    assert_eq!(
+        event["raw_usage"],
+        expected_usage(ANTHROPIC_MESSAGES, false)
+    );
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn entry_protocol_disabled_and_no_route_and_capability_skip() {
+    let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
+        return;
+    };
+    let _ = &ctx.state;
+    // entry_protocols 仅 openai_chat → responses/messages 403 protocol_not_enabled（按入口协议格式）
+    let mut snapshot = ctx.snapshot_value.clone();
+    snapshot["aliases"][0]["entry_protocols"] = json!([OPENAI_CHAT]);
+    ctx.apply_snapshot(snapshot);
+    let trace = format!("trace-disabled-chat-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_chat(entry_body(OPENAI_CHAT, false, json!({})), &trace)
+        .await;
+    assert_eq!(response.status(), 200);
+    let trace = format!("trace-disabled-resp-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_responses(entry_body(OPENAI_RESPONSES, false, json!({})), &trace)
+        .await;
+    assert_eq!(response.status(), 403);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "protocol_not_enabled");
+    assert_eq!(
+        ctx.mock.calls("chat"),
+        1,
+        "disabled entry must not call upstream"
+    );
+    let trace = format!("trace-disabled-msg-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_messages(entry_body(ANTHROPIC_MESSAGES, false, json!({})), &trace)
+        .await;
+    assert_eq!(response.status(), 403);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["type"], "error");
+    assert_eq!(body["error"]["type"], "permission_error");
+    assert!(body["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("entry protocol"));
+    let models: Value = ctx
+        .client
+        .get(format!("{}/v1/models", ctx.gateway_url))
+        .bearer_auth(&ctx.key_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        models["data"][0]["supported_entry_protocols"],
+        json!([OPENAI_CHAT])
+    );
+
+    // 无可用路由 → 501 protocol_not_supported（按入口协议格式）
+    let snapshot = ctx.with_routes(json!([{
+        "route_target_id": "rt-0",
+        "version_id": "ver-1",
+        "channel_id": "ch-chat",
+        "upstream_model": "up-chat",
+        "protocols": ["gemini_generate_content"],
+        "priority": 10,
+        "weight": 1
+    }]));
+    ctx.apply_snapshot(snapshot);
+    let trace = format!("trace-noroute-chat-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_chat(entry_body(OPENAI_CHAT, false, json!({})), &trace)
+        .await;
+    assert_eq!(response.status(), 501);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "protocol_not_supported");
+    let trace = format!("trace-noroute-msg-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_messages(entry_body(ANTHROPIC_MESSAGES, false, json!({})), &trace)
+        .await;
+    assert_eq!(response.status(), 501);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["type"], "error");
+    assert_eq!(body["error"]["type"], "api_error");
+    assert!(!body["error"]["message"].as_str().unwrap().is_empty());
+
+    // 能力不满足跳过该路由：route0 responses 不支持 stop；route1 anthropic 支持 → 成功
+    let mut snapshot = ctx.with_routes(json!([
+        {
+            "route_target_id": "rt-0",
+            "version_id": "ver-1",
+            "channel_id": "ch-resp",
+            "upstream_model": "up-resp",
+            "protocols": [OPENAI_RESPONSES],
+            "priority": 10,
+            "weight": 1
+        },
+        {
+            "route_target_id": "rt-1",
+            "version_id": "ver-1",
+            "channel_id": "ch-anth",
+            "upstream_model": "up-anth",
+            "protocols": [ANTHROPIC_MESSAGES],
+            "priority": 20,
+            "weight": 1
+        }
+    ]));
+    snapshot["aliases"][0]["entry_protocols"] =
+        json!([OPENAI_CHAT, OPENAI_RESPONSES, ANTHROPIC_MESSAGES]);
+    snapshot["channels"][0]["status"] = json!("active");
+    ctx.apply_snapshot(snapshot);
+    let trace = format!("trace-skip-cap-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_chat(
+            entry_body(OPENAI_CHAT, false, json!({"stop": ["END"]})),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        ctx.mock.calls("resp"),
+        0,
+        "capability-incompatible route must be skipped"
+    );
+    assert_eq!(ctx.mock.calls("anth"), 1);
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["protocol"], ANTHROPIC_MESSAGES);
+    assert_eq!(
+        event["charge"]["charge_cny_micro"],
+        expected_charge(ANTHROPIC_MESSAGES)
+    );
+
+    // 仅剩不兼容路由（responses）→ 400 unsupported_capability（按入口协议格式，不调用上游）
+    let snapshot = ctx.with_routes(json!([{
+        "route_target_id": "rt-0",
+        "version_id": "ver-1",
+        "channel_id": "ch-resp",
+        "upstream_model": "up-resp",
+        "protocols": [OPENAI_RESPONSES],
+        "priority": 10,
+        "weight": 1
+    }]));
+    ctx.apply_snapshot(snapshot);
+    let before = ctx.mock.calls("resp");
+    let trace = format!("trace-cap-chat-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_chat(
+            entry_body(OPENAI_CHAT, false, json!({"stop": ["END"]})),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 400);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "unsupported_capability");
+    assert_eq!(body["error"]["param"], "stop");
+    let trace = format!("trace-cap-msg-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_messages(
+            entry_body(
+                ANTHROPIC_MESSAGES,
+                false,
+                json!({"stop_sequences": ["END"]}),
+            ),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 400);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["type"], "error");
+    assert_eq!(body["error"]["type"], "invalid_request_error");
+    assert!(body["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("unsupported_capability"));
+    assert_eq!(
+        ctx.mock.calls("resp"),
+        before,
+        "capability failure must not call upstream"
+    );
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn auth_x_api_key_and_entry_protocol_error_formats() {
+    let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
+        return;
+    };
+    let _ = &ctx.state;
+    // 默认路由 ch-chat/openai_chat：responses/messages 入口为 canonical 翻译。
+    // x-api-key 认证成功（Anthropic 入口）
+    let trace = format!("trace-auth-ok-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_messages(entry_body(ANTHROPIC_MESSAGES, false, json!({})), &trace)
+        .await;
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.unwrap();
+    assert_entry_response_text(ANTHROPIC_MESSAGES, &body, "hello from chat");
+    // Bearer 兼容 /v1/messages
+    let trace = format!("trace-auth-bearer-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .client
+        .post(format!("{}/v1/messages", ctx.gateway_url))
+        .bearer_auth(&ctx.key_token)
+        .header("X-Trace-Id", &trace)
+        .json(&entry_body(ANTHROPIC_MESSAGES, false, json!({})))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    // 无效 x-api-key → 401 Anthropic 错误体
+    let response = ctx
+        .client
+        .post(format!("{}/v1/messages", ctx.gateway_url))
+        .header("x-api-key", "sk-mf-invalid-key")
+        .json(&entry_body(ANTHROPIC_MESSAGES, false, json!({})))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 401);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["type"], "error");
+    assert_eq!(body["error"]["type"], "authentication_error");
+    assert!(!body["error"]["message"].as_str().unwrap().is_empty());
+
+    // OpenAI 入口鉴权失败 → OpenAI 错误体
+    for (path, payload) in [
+        (
+            "/v1/chat/completions",
+            entry_body(OPENAI_CHAT, false, json!({})),
+        ),
+        (
+            "/v1/responses",
+            entry_body(OPENAI_RESPONSES, false, json!({})),
+        ),
+    ] {
+        let response = ctx
+            .client
+            .post(format!("{}{path}", ctx.gateway_url))
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 401, "{path}");
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["error"]["code"], "invalid_api_key", "{path}");
+    }
+
+    // 上游 400 错误体按入口协议格式输出（翻译路径不原样透传上游错误体）
+    ctx.mock.set_behavior(
+        "chat",
+        Behavior::Status(
+            400,
+            r#"{"error":{"code":"upstream_bad","type":"invalid_request_error","message":"bad param sk-secret123456"}}"#
+                .to_owned(),
+        ),
+    );
+    let trace = format!("trace-err-msg-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_messages(entry_body(ANTHROPIC_MESSAGES, false, json!({})), &trace)
+        .await;
+    assert_eq!(response.status(), 400);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["type"], "error");
+    assert_eq!(body["error"]["type"], "invalid_request_error");
+    assert_eq!(body["error"]["message"], "bad param sk-***");
+    assert!(body.get("error").unwrap().get("code").is_none());
+
+    let trace = format!("trace-err-resp-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_responses(entry_body(OPENAI_RESPONSES, false, json!({})), &trace)
+        .await;
+    assert_eq!(response.status(), 400);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "upstream_bad");
+    assert_eq!(body["error"]["message"], "bad param sk-***");
+
+    // passthrough（同协议）保留上游原始错误体
+    let trace = format!("trace-err-chat-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_chat(entry_body(OPENAI_CHAT, false, json!({})), &trace)
+        .await;
+    assert_eq!(response.status(), 400);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "upstream_bad");
+    ctx.finish().await;
+}
