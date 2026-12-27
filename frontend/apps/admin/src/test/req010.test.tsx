@@ -134,8 +134,6 @@ const gptTarget: RouteTargetSummary = {
   upstream_model: 'gpt-4o-2024-08-06',
   priority: 100,
   weight: 1,
-  transform: 'passthrough',
-  capabilities: ['vision'],
   protocols: ['openai_chat'],
   created_at: '2026-12-25T01:00:00Z',
   updated_at: '2026-12-25T01:00:00Z'
@@ -263,10 +261,8 @@ const handleFetch = async (
           channel_base_url: 'https://api.openai.com',
           upstream_model: 'gpt-4o-2024-08-06',
           protocols: ['openai_chat'],
-          transform: 'passthrough',
           priority: 100,
           weight: 1,
-          capabilities: ['vision'],
           created_at: '2026-12-25T01:00:00Z',
           updated_at: '2026-12-25T01:00:00Z'
         }

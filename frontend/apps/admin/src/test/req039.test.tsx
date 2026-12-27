@@ -510,10 +510,9 @@ it('路由目标渠道下拉列出全部 active 渠道且不显示供应商', as
             provider_code: 'openai',
             channel_status: 'active',
             upstream_model: body.upstream_model,
+            protocols: body.protocols,
             priority: body.priority,
             weight: body.weight,
-            transform: body.transform,
-            capabilities: body.capabilities,
             created_at: '2026-12-25T01:00:00Z',
             updated_at: '2026-12-25T01:00:00Z'
           },
@@ -565,10 +564,192 @@ it('路由目标渠道下拉列出全部 active 渠道且不显示供应商', as
     upstream_model: 'gpt-4o-2024-08-06',
     priority: 100,
     weight: 1,
-    transform: 'passthrough',
-    capabilities: [],
     protocols: ['openai_chat']
   });
+  expect(createBodies[0]).not.toHaveProperty('transform');
+  expect(createBodies[0]).not.toHaveProperty('capabilities');
+}, 60000);
+
+const selectMultiOption = async (ariaLabel: string, optionTitle: string) => {
+  const combobox = screen.getByRole('combobox', { name: ariaLabel });
+  if (combobox.getAttribute('aria-expanded') !== 'true') {
+    fireEvent.mouseDown(combobox);
+  }
+  const options = await screen.findAllByTitle(optionTitle);
+  const option =
+    options.find(
+      (element) =>
+        element.classList.contains('ant-select-item-option') &&
+        !element.closest('.ant-select-dropdown-hidden')
+    ) ?? options[0];
+  fireEvent.click(option);
+};
+
+const stubRouteTargetsFetch = (
+  createBodies: Record<string, unknown>[]
+) =>
+  vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    if (url === '/api/admin/v1/auth/me') {
+      return jsonResponse(adminUser);
+    }
+    if (url.startsWith('/api/admin/v1/models?')) {
+      return jsonResponse({
+        items: [alias],
+        total: 1,
+        page: 1,
+        page_size: 100
+      });
+    }
+    if (url === '/api/admin/v1/models/alias-1/versions' && method === 'GET') {
+      return jsonResponse({
+        items: [
+          {
+            id: 'ver-1',
+            alias_id: 'alias-1',
+            version: 'v1',
+            description: '',
+            status: 'active',
+            activated_at: '2026-12-25T01:00:00Z',
+            route_count: 0,
+            price_summary: { has_price: false, currency: null, item_count: 0 },
+            created_at: '2026-12-25T01:00:00Z',
+            updated_at: '2026-12-25T01:00:00Z'
+          }
+        ]
+      });
+    }
+    if (url.startsWith('/api/admin/v1/channels?')) {
+      return jsonResponse({
+        items: channels,
+        total: channels.length,
+        page: 1,
+        page_size: 100
+      });
+    }
+    if (url.startsWith('/api/admin/v1/route-targets?')) {
+      return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+    }
+    if (url === '/api/admin/v1/models/alias-1/targets' && method === 'POST') {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      createBodies.push(body);
+      return jsonResponse(
+        {
+          id: `target-${createBodies.length}`,
+          alias_id: 'alias-1',
+          version_id: body.version_id,
+          channel_id: body.channel_id,
+          channel_name: 'channel',
+          provider_code: 'openai',
+          channel_status: 'active',
+          upstream_model: body.upstream_model,
+          protocols: body.protocols,
+          priority: body.priority,
+          weight: body.weight,
+          created_at: '2026-12-25T01:00:00Z',
+          updated_at: '2026-12-25T01:00:00Z'
+        },
+        201
+      );
+    }
+    throw new Error(`unexpected fetch ${method} ${url}`);
+  });
+
+it('路由目标新建支持渠道有序多选并按顺序创建多条 fallback 路由目标', async () => {
+  const errorSpy = vi
+    .spyOn(console, 'error')
+    .mockImplementation(() => undefined);
+  const createBodies: Record<string, unknown>[] = [];
+  vi.stubGlobal('fetch', stubRouteTargetsFetch(createBodies));
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  renderAdmin('/route-targets?alias_id=alias-1');
+  expect(
+    await screen.findByRole('heading', { name: '路由目标' })
+  ).toBeInTheDocument();
+  expect(await screen.findByText('暂无路由目标')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '新建路由目标' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  await waitFor(() =>
+    expect(dialog.getByTitle('v1（生效）')).toBeInTheDocument()
+  );
+  expect(dialog.queryByText('变换方式')).not.toBeInTheDocument();
+  expect(dialog.queryByText('能力覆盖（可选）')).not.toBeInTheDocument();
+  expect(
+    dialog.getByText('渠道（主渠道 + fallback 渠道）')
+  ).toBeInTheDocument();
+  fireEvent.change(dialog.getByLabelText('上游模型名'), {
+    target: { value: 'gpt-4o-2024-08-06' }
+  });
+  fireEvent.change(dialog.getByLabelText('路由优先级'), {
+    target: { value: '10' }
+  });
+  fireEvent.change(dialog.getByLabelText('路由权重'), {
+    target: { value: '7' }
+  });
+  await selectMultiOption('路由渠道', 'channel-b（b.example.com）');
+  await selectMultiOption('路由渠道', 'channel-a（a.example.com）');
+  fireEvent.click(dialog.getByRole('button', { name: /^创\s*建$/ }));
+
+  await waitFor(() => expect(createBodies).toHaveLength(2));
+  expect(createBodies[0]).toEqual({
+    version_id: 'ver-1',
+    channel_id: 'channel-b',
+    upstream_model: 'gpt-4o-2024-08-06',
+    priority: 10,
+    weight: 7,
+    protocols: ['openai_chat']
+  });
+  expect(createBodies[1]).toEqual({
+    version_id: 'ver-1',
+    channel_id: 'channel-a',
+    upstream_model: 'gpt-4o-2024-08-06',
+    priority: 11,
+    weight: 7,
+    protocols: ['openai_chat']
+  });
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  );
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 60000);
+
+it('路由目标多选渠道时优先级递增超过 1000 会提示校验错误且不创建', async () => {
+  const errorSpy = vi
+    .spyOn(console, 'error')
+    .mockImplementation(() => undefined);
+  const createBodies: Record<string, unknown>[] = [];
+  vi.stubGlobal('fetch', stubRouteTargetsFetch(createBodies));
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  renderAdmin('/route-targets?alias_id=alias-1');
+  expect(
+    await screen.findByRole('heading', { name: '路由目标' })
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '新建路由目标' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  await waitFor(() =>
+    expect(dialog.getByTitle('v1（生效）')).toBeInTheDocument()
+  );
+  fireEvent.change(dialog.getByLabelText('上游模型名'), {
+    target: { value: 'gpt-4o-2024-08-06' }
+  });
+  fireEvent.change(dialog.getByLabelText('路由优先级'), {
+    target: { value: '1000' }
+  });
+  await selectMultiOption('路由渠道', 'channel-a（a.example.com）');
+  await selectMultiOption('路由渠道', 'channel-b（b.example.com）');
+  fireEvent.click(dialog.getByRole('button', { name: /^创\s*建$/ }));
+
+  expect(
+    (await screen.findAllByText('按渠道顺序递增后优先级不能超过 1000'))
+      .length
+  ).toBeGreaterThan(0);
+  expect(createBodies).toHaveLength(0);
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
 }, 60000);
 
 it('模型页 Tabs 仅保留模型别名与分组，不再显示用量映射 Tab', async () => {

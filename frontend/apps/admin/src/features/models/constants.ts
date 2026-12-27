@@ -4,7 +4,6 @@ import type {
   ModelModality,
   ReasoningEffort
 } from '../../api/models';
-import type { RouteTargetTransform } from '../../api/route-targets';
 
 export const STATUS_LABELS = {
   active: '启用',
@@ -17,14 +16,6 @@ export const STATUS_OPTIONS: {
 }[] = [
   { label: STATUS_LABELS.active, value: 'active' },
   { label: STATUS_LABELS.disabled, value: 'disabled' }
-];
-
-export const TRANSFORM_OPTIONS: {
-  label: string;
-  value: RouteTargetTransform;
-}[] = [
-  { label: 'passthrough（透传）', value: 'passthrough' },
-  { label: 'canonical（归一）', value: 'canonical' }
 ];
 
 export const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
