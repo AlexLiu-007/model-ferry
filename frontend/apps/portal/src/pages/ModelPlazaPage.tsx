@@ -501,11 +501,7 @@ function ModelRestExample({
     const content = hasPastedKey
       ? example.split(PLACEHOLDER_API_KEY).join(pastedApiKey)
       : example;
-    onCopy(
-      selectedProtocol,
-      content,
-      !hasPastedKey && selectedKeyId !== undefined
-    );
+    onCopy(selectedProtocol, content, !hasPastedKey);
   };
 
   return (
@@ -983,7 +979,11 @@ export function ModelPlazaPage() {
                           {badge && (
                             <span
                               className="model-plaza-card__badge"
-                              title="模型上下文长度"
+                              title={
+                                contextBadge
+                                  ? '模型上下文长度'
+                                  : '思考模式：开启'
+                              }
                             >
                               {badge}
                             </span>

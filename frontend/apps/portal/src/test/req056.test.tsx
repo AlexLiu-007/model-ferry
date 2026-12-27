@@ -148,6 +148,16 @@ const noPriceModel: PortalModel = {
   pricing: null
 };
 
+const thinkingBadgeModel: PortalModel = {
+  ...baseModel,
+  id: 'alias-thinking',
+  name: 'thinking-only-model',
+  max_context_tokens: null,
+  thinking_enabled: true,
+  reasoning_efforts: ['high'],
+  pricing: null
+};
+
 const getCard = (modelName: string): HTMLElement => {
   const card = screen.getByText(modelName).closest('.ant-card');
   if (!(card instanceof HTMLElement)) {
@@ -181,7 +191,9 @@ it('卡片展示 CNY/USD 默认档位价格与无价占位，查看详情打开�
         });
       }
       if (url === '/api/portal/v1/models') {
-        return jsonResponse({ items: [cnyModel, usdModel, noPriceModel] });
+        return jsonResponse({
+          items: [cnyModel, usdModel, noPriceModel, thinkingBadgeModel]
+        });
       }
       throw new Error(`unexpected fetch ${url}`);
     })
@@ -192,15 +204,27 @@ it('卡片展示 CNY/USD 默认档位价格与无价占位，查看详情打开�
   expect(await screen.findByText('deepseek-flash')).toBeInTheDocument();
   expect(screen.getByText('gpt-6-2-sol')).toBeInTheDocument();
   expect(screen.getByText('no-price-model')).toBeInTheDocument();
+  expect(screen.getByText('thinking-only-model')).toBeInTheDocument();
 
   const cnyCard = within(getCard('deepseek-flash'));
   expect(cnyCard.getByText('输入：¥1 / M Tokens')).toBeInTheDocument();
   expect(cnyCard.getByText('输出：¥2 / M Tokens')).toBeInTheDocument();
+  expect(cnyCard.getByText('128k')).toHaveAttribute(
+    'title',
+    '模型上下文长度'
+  );
 
   const usdCard = within(getCard('gpt-6-2-sol'));
   expect(usdCard.getByText('输入：$2 / M Tokens')).toBeInTheDocument();
   expect(usdCard.getByText('输出：$10 / M Tokens')).toBeInTheDocument();
   expect(usdCard.queryByText(/起/)).not.toBeInTheDocument();
+
+  const thinkingBadge = getCard('thinking-only-model').querySelector(
+    '.model-plaza-card__badge'
+  );
+  expect(thinkingBadge).not.toBeNull();
+  expect(thinkingBadge).toHaveTextContent('思考');
+  expect(thinkingBadge).toHaveAttribute('title', '思考模式：开启');
 
   const noPriceCard = within(getCard('no-price-model'));
   expect(noPriceCard.getByText('价格待配置')).toBeInTheDocument();
@@ -276,6 +300,92 @@ it('卡片展示 CNY/USD 默认档位价格与无价占位，查看详情打开�
   expect(
     noPriceDetails.queryByRole('button', { name: '复制 curl' })
   ).not.toBeInTheDocument();
+  expect(errorSpy).not.toHaveBeenCalled();
+  errorSpy.mockRestore();
+}, 60000);
+
+it('未选 Key 且未粘贴直接复制保留 $API_KEY 并提示粘贴后自动替换，粘贴后复制成功替换为完整 Key', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const keyRequests: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/portal/v1/auth/me') {
+        return jsonResponse({
+          user: member,
+          tenant: {
+            id: 'tenant-1',
+            name: 'Acme',
+            slug: 'acme',
+            status: 'active'
+          }
+        });
+      }
+      if (url === '/api/portal/v1/wallet') {
+        return jsonResponse({
+          balance: 0,
+          currency: 'CNY',
+          updated_at: '2026-12-26T06:00:00Z'
+        });
+      }
+      if (url === '/api/portal/v1/models') {
+        return jsonResponse({ items: [cnyModel] });
+      }
+      if (url.startsWith('/api/portal/v1/keys?')) {
+        keyRequests.push(url);
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 100 });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    })
+  );
+  window.localStorage.setItem('mf_portal_token', 'member-token');
+  const TEST_SECRET = 'sk-mf-default-path-secret-987654';
+  const writeText = vi
+    .fn<(text: string) => Promise<void>>()
+    .mockResolvedValue();
+  const originalClipboard = navigator.clipboard;
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText }
+  });
+  try {
+    renderPortal('/models');
+    expect(await screen.findByText('deepseek-flash')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('deepseek-flash'));
+    const dialog = await screen.findByRole('dialog');
+    const details = within(dialog);
+
+    fireEvent.click(details.getByRole('button', { name: '复制 curl' }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    expect(writeText.mock.calls[0][0]).toContain('$API_KEY');
+    expect(writeText.mock.calls[0][0]).not.toContain(TEST_SECRET);
+    expect(
+      await screen.findByText('已复制占位示例，粘贴完整 Key 后复制将自动替换')
+    ).toBeInTheDocument();
+    expect(keyRequests).toEqual([]);
+
+    writeText.mockClear();
+    fireEvent.change(details.getByLabelText('临时粘贴完整 API Key'), {
+      target: { value: TEST_SECRET }
+    });
+    fireEvent.click(details.getByRole('button', { name: '复制 curl' }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    expect(writeText.mock.calls[0][0]).toContain(TEST_SECRET);
+    expect(writeText.mock.calls[0][0]).not.toContain('$API_KEY');
+    expect(
+      await screen.findByText('已复制 OpenAI Chat curl 示例')
+    ).toBeInTheDocument();
+  } finally {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: originalClipboard
+    });
+  }
   expect(errorSpy).not.toHaveBeenCalled();
   errorSpy.mockRestore();
 }, 60000);

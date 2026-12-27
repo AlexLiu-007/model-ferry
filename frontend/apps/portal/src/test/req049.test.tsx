@@ -415,7 +415,7 @@ it('点击卡片打开详情抽屉展示模型详情与三种官方协议 curl �
     );
     expect(writeText.mock.calls[0][0]).not.toContain('sk-mf-...');
     expect(
-      await screen.findByText('已复制 Anthropic Messages curl 示例')
+      await screen.findByText('已复制占位示例，粘贴完整 Key 后复制将自动替换')
     ).toBeInTheDocument();
     expect(
       document.querySelector('.ant-notification-bottomRight')
