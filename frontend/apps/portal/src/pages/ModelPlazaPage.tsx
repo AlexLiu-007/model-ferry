@@ -89,7 +89,7 @@ function formatReasoningEfforts(
   const ordered = REASONING_EFFORT_ORDER.filter((effort) =>
     selected.has(effort)
   );
-  return ordered.length > 0 ? ordered.join('/') : '—';
+  return ordered.length > 0 ? ordered.join(' · ') : '—';
 }
 
 function formatTokenCount(value: number | null | undefined): string {
@@ -481,11 +481,11 @@ export function ModelPlazaPage() {
                         思考模式：
                         {model.thinking_enabled === false ? '关闭' : '开启'}
                       </Tag>
-                      <Tag>
-                        推理强度：
-                        {formatReasoningEfforts(model.reasoning_efforts)}
-                      </Tag>
                     </Space>
+                    <Typography.Text type="secondary">
+                      推理强度：
+                      {formatReasoningEfforts(model.reasoning_efforts)}
+                    </Typography.Text>
                     <Typography.Text className="model-plaza-card__tokens">
                       最大上下文：
                       {formatTokenCount(model.max_context_tokens)}

@@ -173,10 +173,10 @@ it('模型广场展示已上架模型及能力信息，成员菜单含模型广�
   expect(screen.getByText('结构化输出：支持')).toBeInTheDocument();
   expect(screen.getByText('工具：支持')).toBeInTheDocument();
   expect(screen.getByText('思考模式：开启')).toBeInTheDocument();
-  expect(screen.getByText('推理强度：low/high/max')).toBeInTheDocument();
+  expect(screen.getByText('推理强度：low · high · max')).toBeInTheDocument();
   expect(await screen.findByText('qwen-max')).toBeInTheDocument();
   expect(screen.getByText('思考模式：关闭')).toBeInTheDocument();
-  expect(screen.getByText('推理强度：medium/max')).toBeInTheDocument();
+  expect(screen.getByText('推理强度：medium · max')).toBeInTheDocument();
   expect(screen.getByText('最大上下文：128k · 最大输出：8.2k')).toBeInTheDocument();
   const menuLabels = screen
     .getAllByRole('menuitem')

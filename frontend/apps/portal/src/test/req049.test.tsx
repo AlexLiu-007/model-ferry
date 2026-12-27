@@ -210,7 +210,7 @@ it('点击卡片打开详情抽屉展示模型详情与三种官方协议 curl �
   expect(details.getByText('思考模式')).toBeInTheDocument();
   expect(details.getByText('开启')).toBeInTheDocument();
   expect(details.getByText('推理强度')).toBeInTheDocument();
-  expect(details.getByText('low/high/max')).toBeInTheDocument();
+  expect(details.getByText('low · high · max')).toBeInTheDocument();
   expect(details.getByText('最大上下文')).toBeInTheDocument();
   expect(details.getByText('最大输出')).toBeInTheDocument();
   expect(details.getByText('128k')).toBeInTheDocument();
