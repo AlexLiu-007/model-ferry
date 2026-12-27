@@ -402,20 +402,20 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 
 ## 模型、路由、价格与分组（REQ-010）
 
-迁移 `0012_models_routes_prices.sql` 新增 `model_aliases`、`route_targets`、`model_prices`、`groups` 四表（`lower(name)` 唯一索引、`route_targets` 的 `(alias_id, channel_id, lower(upstream_model))` 唯一索引与 alias/channel 外键、priority/weight/transform/status/currency 与价格非负 CHECK、二级索引、中文注释）；`0001~0011` 未改动，不建 usage 表。后端模块为 `modules/models`、`modules/route_targets`、`modules/prices`、`modules/groups`，路由挂载在 `/api/admin/v1`，均要求任意 active 管理员（admin JWT），portal token 与无 token 一律 `401`。
+迁移 `0012_models_routes_prices.sql` 新增 `model_aliases`、`route_targets`、`model_prices`、`groups` 四表（`lower(name)` 唯一索引、`route_targets` 的 `(alias_id, channel_id, lower(upstream_model))` 唯一索引与 alias/channel 外键、priority/weight/status/currency 与价格非负 CHECK、二级索引、中文注释）；`0001~0011` 未改动，不建 usage 表。REQ-052 迁移 `0039_route_targets_drop_transform_capabilities.sql` 已删除 `route_targets` 原有的 `transform`/`capabilities` 列；变换方式由网关按入口协议是否在路由 `protocols` 中自动推导（在则透传，否则取首个已实现上游协议翻译），能力由模型级能力字段决定。后端模块为 `modules/models`、`modules/route_targets`、`modules/prices`、`modules/groups`，路由挂载在 `/api/admin/v1`，均要求任意 active 管理员（admin JWT），portal token 与无 token 一律 `401`。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET/POST | `/api/admin/v1/models` | 分页列表 `{items,total,page,page_size}`（`?keyword&status&page&page_size`，keyword 匹配 name/owned_by，items 含 `target_count`）；创建 `{name,owned_by?,description?,status?}`，`lower(name)` 冲突 `409` |
 | GET/PATCH/DELETE | `/api/admin/v1/models/{id}` | 详情；PATCH `{name?,owned_by?,description?,status?}`（空 body `400`）；存在路由目标或价格行删除 `409 conflict` |
-| GET/POST | `/api/admin/v1/models/{id}/targets` | 列表 `{items}`（含 `channel_name`/`provider_code`/`channel_status`，按 priority 升序；别名不存在 `404`）；创建 `{channel_id,upstream_model,priority?,weight?,transform?,capabilities?}`，别名/渠道不存在或不合法 `400`，同别名+渠道+小写上游模型冲突 `409` |
+| GET/POST | `/api/admin/v1/models/{id}/targets` | 列表 `{items}`（含 `version_id`/`version`/`channel_name`/`provider_code`/`channel_status`/`protocols`，按 priority 升序；别名不存在 `404`）；创建 `{channel_id,upstream_model,version_id?,priority?,weight?,protocols?}`，别名/渠道不存在或不合法 `400`，旧字段 `transform`/`capabilities` 返回 `400`，同版本+渠道+小写上游模型冲突 `409`；同一模型版本可创建多条不同渠道/优先级的路由目标 |
 | PATCH/DELETE | `/api/admin/v1/models/{id}/targets/{target_id}` | PATCH 全部字段可选（空 body `400`）；跨别名或不存在 `404`；DELETE `204`/`404` |
 | GET/POST | `/api/admin/v1/prices` | 分页列表（`?keyword&page&page_size`，keyword 匹配别名名/币种，items 含 `alias_name`）；创建 `{alias_id,currency?,sale_*,cost_*,per_request?,tiers?}`，别名不存在 `400`、同别名重复 `409` |
 | GET/PATCH/DELETE | `/api/admin/v1/prices/{id}` | 详情；PATCH 部分字段（空 body `400`）；删除 `204`/`404` |
 | GET/POST | `/api/admin/v1/groups` | 分页列表（`?keyword&status&page&page_size`）；创建 `{name,multiplier_bp,description?,status?}`，`lower(name)` 冲突 `409` |
 | GET/PATCH/DELETE | `/api/admin/v1/groups/{id}` | 详情；PATCH 部分字段（空 body `400`）；删除 `204`/`404` |
 
-- 校验：模型名/上游模型名 trim 后 1~128 字符，仅 `[A-Za-z0-9._:/-]`；`priority` 0~1000（默认 100，**数值升序 = 高优先级**）、`weight` 0~1000（默认 1）、`transform ∈ {passthrough(默认), canonical}`；`capabilities` 去重后 ≤20 项、每项 trim 后 1~64 字符（默认 `[]`）；`currency` 3 位大写字母（默认 `USD`）。
+- 校验：模型名/上游模型名 trim 后 1~128 字符，仅 `[A-Za-z0-9._:/-]`；`priority` 0~1000（默认 100，**数值升序 = 高优先级**）、`weight` 0~1000（默认 1）、`protocols` 有序非空协议白名单子集（默认 `["openai_chat"]`）；路由目标请求/响应已移除 `transform`/`capabilities`（旧字段在 `deny_unknown_fields` 下返回 `400`）；`currency` 3 位大写字母（默认 `USD`）。
 - 价格单位：全部整数微货币单位（1e-6 货币）——`sale_*_per_million`/`cost_*_per_million` 为每百万 token，`per_request` 为每次请求固定费；范围 0~1_000_000_000_000（如 `2500000` = 2.5 单位/百万 token）。`tiers` 为 JSON 数组（≤10 项，项为对象且值为 string/number/bool），MVP 仅存储与校验结构。
 - 分组：`multiplier_bp` 为万分比整数，`10000 = 1.0×`，范围 1~100000。
 - 审计：`model_alias_*`/`route_target_*`/`model_price_*`/`group_*`（各 created/updated/deleted，共 12 个），`target_type` 分别为 `model_alias`/`route_target`/`model_price`/`group`，全部带 `request_id` 与来源 `ip_address`，`detail` 含关键字段摘要与 `changed_fields`。
