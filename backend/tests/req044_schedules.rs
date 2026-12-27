@@ -524,7 +524,7 @@ async fn req044_migration_fresh_and_upgrade_backfill_idempotence() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 37);
+    assert_eq!(latest_version, 38);
     let seed_count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM billing_schedules WHERE name = 'DeepSeek 分时（工作日高峰）'",
     )

@@ -91,6 +91,7 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                         optional_source(-1, &["usage.prompt_tokens_details.cached_tokens"]),
                         optional_source(-1, &["usage.prompt_tokens_details.image_tokens"]),
                         optional_source(-1, &["usage.prompt_tokens_details.audio_tokens"]),
+                        optional_source(-1, &["usage.prompt_tokens_details.cache_write_tokens"]),
                     ]),
                 ),
                 item(
@@ -114,6 +115,16 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                     optional_path("usage.prompt_tokens_details.cached_tokens"),
                 ),
                 item(
+                    "cache_write_m",
+                    optional_path("usage.prompt_tokens_details.cache_write_tokens"),
+                ),
+                item(
+                    "cache_write_h",
+                    optional_path(
+                        "usage.prompt_tokens_details.cache_write_tokens_details.ttl_12h_tokens",
+                    ),
+                ),
+                item(
                     "reasoning_output",
                     optional_path("usage.completion_tokens_details.reasoning_tokens"),
                 ),
@@ -132,11 +143,28 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                     linear(vec![
                         source(1, &["usage.input_tokens"]),
                         optional_source(-1, &["usage.input_tokens_details.cached_tokens"]),
+                        optional_source(-1, &["usage.input_tokens_details.cache_write_tokens"]),
                     ]),
                 ),
                 item(
                     "cache_read",
                     optional_path("usage.input_tokens_details.cached_tokens"),
+                ),
+                item(
+                    "cache_write_m",
+                    with_optional(linear(vec![source(
+                        1,
+                        &[
+                            "usage.input_tokens_details.cache_write_tokens_details.ttl_30m_tokens",
+                            "usage.input_tokens_details.cache_write_tokens",
+                        ],
+                    )])),
+                ),
+                item(
+                    "cache_write_h",
+                    optional_path(
+                        "usage.input_tokens_details.cache_write_tokens_details.ttl_12h_tokens",
+                    ),
                 ),
                 item(
                     "text_output",
@@ -495,17 +523,20 @@ mod tests {
                 "image_input_tokens",
                 "audio_input_tokens",
                 "cache_read",
+                "cache_write_m",
+                "cache_write_h",
                 "reasoning_output",
                 "audio_output_tokens",
                 "request",
             ])
         );
-        assert!(!codes("openai_chat").contains("cache_write_m"));
         assert_eq!(
             codes("openai_responses"),
             HashSet::from([
                 "text_input",
                 "cache_read",
+                "cache_write_m",
+                "cache_write_h",
                 "text_output",
                 "reasoning_output",
                 "web_search",

@@ -52,16 +52,21 @@ fn qty(value: i64) -> i64 {
 
 #[test]
 fn standard_template_matrices_evaluate_expected_quantities() {
-    // openai_chat：带明细
+    // openai_chat：带明细（含 cache_write_tokens）
     let usage = json!({
         "prompt_tokens": 1000,
         "completion_tokens": 500,
-        "prompt_tokens_details": {"cached_tokens": 100, "image_tokens": 50, "audio_tokens": 20},
+        "prompt_tokens_details": {
+            "cached_tokens": 100,
+            "image_tokens": 50,
+            "audio_tokens": 20,
+            "cache_write_tokens": 70
+        },
         "completion_tokens_details": {"reasoning_tokens": 100, "audio_tokens": 30}
     });
     assert_eq!(
         eval_item("openai_chat", "text_input", usage.clone()),
-        (qty(830), false)
+        (qty(760), false)
     );
     assert_eq!(
         eval_item("openai_chat", "text_output", usage.clone()),
@@ -78,6 +83,14 @@ fn standard_template_matrices_evaluate_expected_quantities() {
     assert_eq!(
         eval_item("openai_chat", "cache_read", usage.clone()),
         (qty(100), false)
+    );
+    assert_eq!(
+        eval_item("openai_chat", "cache_write_m", usage.clone()),
+        (qty(70), false)
+    );
+    assert_eq!(
+        eval_item("openai_chat", "cache_write_h", usage.clone()),
+        (0, false)
     );
     assert_eq!(
         eval_item("openai_chat", "reasoning_output", usage.clone()),
@@ -104,6 +117,14 @@ fn standard_template_matrices_evaluate_expected_quantities() {
         (0, false)
     );
     assert_eq!(
+        eval_item("openai_chat", "cache_write_m", plain.clone()),
+        (0, false)
+    );
+    assert_eq!(
+        eval_item("openai_chat", "cache_write_h", plain.clone()),
+        (0, false)
+    );
+    assert_eq!(
         eval_item("openai_chat", "image_input_tokens", plain.clone()),
         (0, false)
     );
@@ -113,21 +134,33 @@ fn standard_template_matrices_evaluate_expected_quantities() {
     );
     assert_eq!(eval_item("openai_chat", "request", plain), (qty(1), false));
 
-    // openai_responses
+    // openai_responses：带 cache_write 明细（30m/12h）
     let usage = json!({
         "input_tokens": 1000,
-        "input_tokens_details": {"cached_tokens": 100},
+        "input_tokens_details": {
+            "cached_tokens": 100,
+            "cache_write_tokens": 200,
+            "cache_write_tokens_details": {"ttl_30m_tokens": 150, "ttl_12h_tokens": 50}
+        },
         "output_tokens": 500,
         "output_tokens_details": {"reasoning_tokens": 50},
         "server_tool_use": {"web_search_requests": 2}
     });
     assert_eq!(
         eval_item("openai_responses", "text_input", usage.clone()),
-        (qty(900), false)
+        (qty(700), false)
     );
     assert_eq!(
         eval_item("openai_responses", "cache_read", usage.clone()),
         (qty(100), false)
+    );
+    assert_eq!(
+        eval_item("openai_responses", "cache_write_m", usage.clone()),
+        (qty(150), false)
+    );
+    assert_eq!(
+        eval_item("openai_responses", "cache_write_h", usage.clone()),
+        (qty(50), false)
     );
     assert_eq!(
         eval_item("openai_responses", "text_output", usage.clone()),
@@ -144,6 +177,60 @@ fn standard_template_matrices_evaluate_expected_quantities() {
     assert_eq!(
         eval_item("openai_responses", "request", usage),
         (qty(1), false)
+    );
+
+    // openai_responses：无 cache_write_tokens_details 时回退 cache_write_tokens 总数
+    let no_cache_write_details = json!({
+        "input_tokens": 1000,
+        "input_tokens_details": {"cached_tokens": 100, "cache_write_tokens": 200},
+        "output_tokens": 500
+    });
+    assert_eq!(
+        eval_item(
+            "openai_responses",
+            "text_input",
+            no_cache_write_details.clone()
+        ),
+        (qty(700), false)
+    );
+    assert_eq!(
+        eval_item(
+            "openai_responses",
+            "cache_write_m",
+            no_cache_write_details.clone()
+        ),
+        (qty(200), false)
+    );
+    assert_eq!(
+        eval_item(
+            "openai_responses",
+            "cache_write_h",
+            no_cache_write_details.clone()
+        ),
+        (0, false)
+    );
+    assert_eq!(
+        eval_item("openai_responses", "cache_read", no_cache_write_details),
+        (qty(100), false)
+    );
+
+    // openai_responses：plain usage 无 mapping_miss，cache_write_m/h=0
+    let plain = json!({"input_tokens": 1000, "output_tokens": 500});
+    assert_eq!(
+        eval_item("openai_responses", "text_input", plain.clone()),
+        (qty(1000), false)
+    );
+    assert_eq!(
+        eval_item("openai_responses", "cache_write_m", plain.clone()),
+        (0, false)
+    );
+    assert_eq!(
+        eval_item("openai_responses", "cache_write_h", plain.clone()),
+        (0, false)
+    );
+    assert_eq!(
+        eval_item("openai_responses", "cache_read", plain),
+        (0, false)
     );
 
     // anthropic_messages
@@ -521,6 +608,11 @@ fn migration_0036_sql() -> String {
         .expect("read 0036")
 }
 
+fn migration_0038_sql() -> String {
+    std::fs::read_to_string(migrations_dir().join("0038_openai_cache_write_mappings.sql"))
+        .expect("read 0038")
+}
+
 fn builtin_map() -> BTreeMap<String, BTreeMap<String, Value>> {
     builtin_templates()
         .into_iter()
@@ -579,7 +671,7 @@ async fn migration_0036_fresh_upgrade_idempotence_and_alias_preserved() {
         return;
     };
 
-    // ---------- fresh：1..36 两次幂等 ----------
+    // ---------- fresh：1..38 两次幂等 ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "fresh").await;
     mf_store::run_migrations(&pool)
         .await
@@ -591,7 +683,7 @@ async fn migration_0036_fresh_upgrade_idempotence_and_alias_preserved() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 37);
+    assert_eq!(latest_version, 38);
     assert_video_output_item(&pool).await;
     assert_eq!(db_protocol_map(&pool).await, builtin_map());
     let alias_rows: i64 =
@@ -670,7 +762,7 @@ async fn migration_0036_fresh_upgrade_idempotence_and_alias_preserved() {
         );
 
         let before = db_protocol_map(&pool).await;
-        assert_eq!(before, builtin_map());
+        assert!(!before["openai_chat"].contains_key("cache_write_m"));
         let count_before: i64 = sqlx::query_scalar("SELECT count(*) FROM usage_mappings")
             .fetch_one(&pool)
             .await
@@ -691,6 +783,39 @@ async fn migration_0036_fresh_upgrade_idempotence_and_alias_preserved() {
             .expect("count after rerun");
         assert_eq!(count_after, count_before);
         assert_video_output_item(&pool).await;
+
+        // 继续升级到 0038：模板与内置矩阵一致，重跑两次幂等且保留 alias 覆盖。
+        sqlx::raw_sql(&migration_0038_sql())
+            .execute(&mut *connection)
+            .await
+            .expect("apply 0038");
+        assert_eq!(db_protocol_map(&pool).await, builtin_map());
+        let count_0038: i64 = sqlx::query_scalar("SELECT count(*) FROM usage_mappings")
+            .fetch_one(&pool)
+            .await
+            .expect("count after 0038");
+        for _ in 0..2 {
+            sqlx::raw_sql(&migration_0038_sql())
+                .execute(&mut *connection)
+                .await
+                .expect("re-apply 0038");
+        }
+        assert_eq!(db_protocol_map(&pool).await, builtin_map());
+        let count_0038_after: i64 = sqlx::query_scalar("SELECT count(*) FROM usage_mappings")
+            .fetch_one(&pool)
+            .await
+            .expect("count after 0038 rerun");
+        assert_eq!(count_0038_after, count_0038);
+        let alias_row_after: (String, Value) = sqlx::query_as(
+            "SELECT item_code, config FROM usage_mappings WHERE alias_id IS NOT NULL",
+        )
+        .fetch_one(&mut *connection)
+        .await
+        .expect("alias override preserved after 0038");
+        assert_eq!(
+            alias_row_after,
+            ("text_output".to_owned(), json!({"constant": 7}))
+        );
     }
     drop_isolated_database(&maintenance, pool, &db_name).await;
 }

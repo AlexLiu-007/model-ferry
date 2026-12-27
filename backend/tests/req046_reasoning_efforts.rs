@@ -309,7 +309,7 @@ async fn req046_migration_fresh_upgrade_check_comments_idempotence() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=37).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=38).collect::<Vec<u32>>());
 
     // ---------- 场景 A：全新库 1..35 + CHECK/默认/注释/重跑×2 幂等 ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "fresh").await;
