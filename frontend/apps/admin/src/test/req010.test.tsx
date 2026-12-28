@@ -3,13 +3,11 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
   within
 } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import type { ChannelSummary } from '../api/channels';
-import type { GroupSummary } from '../api/groups';
 import type { ModelAliasSummary } from '../api/models';
 import type { ModelPriceSummary } from '../api/prices';
 import type { RouteTargetSummary } from '../api/route-targets';
@@ -169,30 +167,9 @@ const price: ModelPriceSummary = {
   updated_at: '2026-12-25T01:00:00Z'
 };
 
-const group: GroupSummary = {
-  id: 'group-1',
-  name: 'vip',
-  multiplier_bp: 12000,
-  description: '',
-  status: 'active',
-  created_at: '2026-12-25T01:00:00Z',
-  updated_at: '2026-12-25T01:00:00Z'
-};
-
-const groupBasic: GroupSummary = {
-  id: 'group-2',
-  name: 'basic',
-  multiplier_bp: 8000,
-  description: '',
-  status: 'active',
-  created_at: '2026-12-25T01:00:00Z',
-  updated_at: '2026-12-25T01:00:00Z'
-};
-
 const handleFetch = async (
   input: RequestInfo | URL,
-  init?: RequestInit,
-  createdGroups?: unknown[]
+  init?: RequestInit
 ): Promise<Response> => {
   const url = String(input);
   const method = init?.method ?? 'GET';
@@ -331,32 +308,6 @@ const handleFetch = async (
   if (url === '/api/admin/v1/billing-schedules') {
     return jsonResponse({ items: [] });
   }
-  if (url.startsWith('/api/admin/v1/groups?')) {
-    return jsonResponse({
-      items: [group, groupBasic],
-      total: 2,
-      page: 1,
-      page_size: 20
-    });
-  }
-  if (url === '/api/admin/v1/groups' && method === 'POST') {
-    const body = JSON.parse(String(init?.body)) as {
-      name: string;
-      multiplier_bp: number;
-      description: string;
-      status: GroupSummary['status'];
-    };
-    createdGroups?.push(body);
-    return jsonResponse(
-      {
-        ...group,
-        id: 'group-2',
-        name: body.name,
-        multiplier_bp: body.multiplier_bp
-      },
-      201
-    );
-  }
   throw new Error(`unexpected fetch ${method} ${url}`);
 };
 
@@ -416,60 +367,6 @@ it('价格配置抽屉展示元单位辅助文案并校验金额格式', async (
       '第 1 行售价：金额需为 0 到 1000000000 元之间（最多 6 位小数）'
     )
   ).toBeInTheDocument();
-}, 60000);
-
-it('分组列表展示倍率并在提交时换算为万分比', async () => {
-  const createdGroups: unknown[] = [];
-  vi.stubGlobal(
-    'fetch',
-    vi.fn((input, init) => handleFetch(input, init, createdGroups))
-  );
-  window.localStorage.setItem('mf_admin_token', 'admin-token');
-
-  renderAdmin('/models');
-  expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
-
-  fireEvent.click(screen.getByRole('tab', { name: '租户分组' }));
-  expect(await screen.findByText('1.2×')).toBeInTheDocument();
-  expect(screen.getByText('0.8×')).toBeInTheDocument();
-  expect(screen.getByText('vip')).toBeInTheDocument();
-
-  fireEvent.click(screen.getByRole('button', { name: '新建分组' }));
-  fireEvent.change(await screen.findByLabelText('分组名称'), {
-    target: { value: 'staff' }
-  });
-  fireEvent.change(screen.getByLabelText('分组倍率'), {
-    target: { value: '1.5' }
-  });
-  fireEvent.click(screen.getByRole('button', { name: /^创\s*建$/ }));
-
-  await waitFor(() => expect(createdGroups).toHaveLength(1));
-  expect(createdGroups[0]).toEqual({
-    name: 'staff',
-    multiplier_bp: 15000,
-    description: '',
-    status: 'active'
-  });
-
-  await waitFor(() =>
-    expect(screen.queryByLabelText('分组名称')).not.toBeInTheDocument()
-  );
-  fireEvent.click(screen.getByRole('button', { name: '新建分组' }));
-  fireEvent.change(await screen.findByLabelText('分组名称'), {
-    target: { value: 'discount' }
-  });
-  fireEvent.change(screen.getByLabelText('分组倍率'), {
-    target: { value: '0.8' }
-  });
-  fireEvent.click(screen.getByRole('button', { name: /^创\s*建$/ }));
-
-  await waitFor(() => expect(createdGroups).toHaveLength(2));
-  expect(createdGroups[1]).toEqual({
-    name: 'discount',
-    multiplier_bp: 8000,
-    description: '',
-    status: 'active'
-  });
 }, 60000);
 
 it('模型列表无路由目标入口且独立页仍可按模型预选', async () => {

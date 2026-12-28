@@ -26,6 +26,20 @@ pub struct CreateTenantDiscountRequest {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct CreateTenantDiscountBatchRequest {
+    pub tenant_id: Uuid,
+    pub alias_ids: Vec<Uuid>,
+    #[serde(default)]
+    pub channel_id: Option<Uuid>,
+    #[serde(default)]
+    pub channel_key_id: Option<Uuid>,
+    pub discount_bp: i64,
+    #[serde(default)]
+    pub status: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateTenantDiscountRequest {
     #[serde(default)]
     pub tenant_id: Option<Uuid>,

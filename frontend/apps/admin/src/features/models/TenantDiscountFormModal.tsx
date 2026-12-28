@@ -12,7 +12,8 @@ import { MULTIPLIER_MAX, MULTIPLIER_MIN, STATUS_OPTIONS } from './constants';
 
 export interface TenantDiscountFormValues {
   tenant_id: string;
-  alias_id: string;
+  alias_id?: string;
+  alias_ids?: string[];
   channel_id?: string | null;
   channel_key_id?: string | null;
   discount: number;
@@ -67,6 +68,7 @@ export function TenantDiscountFormModal({
     form.setFieldsValue({
       tenant_id: record?.tenant_id,
       alias_id: record?.alias_id,
+      alias_ids: record ? [record.alias_id] : [],
       channel_id: record?.channel_id ?? undefined,
       channel_key_id: record?.channel_key_id ?? undefined,
       discount: (record?.discount_bp ?? 10000) / 10000,
@@ -78,7 +80,7 @@ export function TenantDiscountFormModal({
     <Modal
       open={open}
       width={640}
-      title={isEdit ? '编辑租户专属折扣' : '新建租户专属折扣'}
+      title={isEdit ? '编辑租户折扣' : '新建租户折扣'}
       okText={isEdit ? '保存修改' : '创建'}
       cancelText="取消"
       confirmLoading={submitting}
@@ -95,6 +97,7 @@ export function TenantDiscountFormModal({
         initialValues={{
           tenant_id: record?.tenant_id,
           alias_id: record?.alias_id,
+          alias_ids: record ? [record.alias_id] : [],
           channel_id: record?.channel_id ?? undefined,
           channel_key_id: record?.channel_key_id ?? undefined,
           discount: (record?.discount_bp ?? 10000) / 10000,
@@ -112,7 +115,7 @@ export function TenantDiscountFormModal({
           <Select
             showSearch
             optionFilterProp="label"
-            aria-label="租户专属折扣租户"
+            aria-label="租户折扣租户"
             loading={tenantsQuery.isLoading}
             options={(tenantsQuery.data?.items ?? []).map((tenant) => ({
               value: tenant.id,
@@ -121,33 +124,55 @@ export function TenantDiscountFormModal({
             placeholder="选择租户"
           />
         </Form.Item>
-        <Form.Item
-          label="模型"
-          name="alias_id"
-          rules={[{ required: true, message: '请选择模型' }]}
-        >
-          <Select
-            showSearch
-            optionFilterProp="label"
-            aria-label="租户专属折扣模型"
-            loading={modelsQuery.isLoading}
-            options={(modelsQuery.data?.items ?? []).map((model) => ({
-              value: model.id,
-              label: model.name
-            }))}
-            placeholder="选择模型"
-          />
-        </Form.Item>
+        {isEdit ? (
+          <Form.Item
+            label="模型"
+            name="alias_id"
+            rules={[{ required: true, message: '请选择模型' }]}
+          >
+            <Select
+              showSearch
+              optionFilterProp="label"
+              aria-label="租户折扣模型"
+              loading={modelsQuery.isLoading}
+              options={(modelsQuery.data?.items ?? []).map((model) => ({
+                value: model.id,
+                label: model.name
+              }))}
+              placeholder="选择模型"
+            />
+          </Form.Item>
+        ) : (
+          <Form.Item
+            label="模型"
+            name="alias_ids"
+            extra="可多选模型，一次为多个模型创建相同折扣"
+            rules={[{ required: true, message: '请选择模型' }]}
+          >
+            <Select
+              mode="multiple"
+              showSearch
+              optionFilterProp="label"
+              aria-label="租户折扣模型"
+              loading={modelsQuery.isLoading}
+              options={(modelsQuery.data?.items ?? []).map((model) => ({
+                value: model.id,
+                label: model.name
+              }))}
+              placeholder="选择模型（可多选）"
+            />
+          </Form.Item>
+        )}
         <Form.Item
           label="渠道（可选）"
           name="channel_id"
-          extra="不选表示不限渠道；选择后该租户的此模型只能走该上游渠道"
+          extra="不选表示不限渠道；选择后该租户的所选模型只能走该上游渠道"
         >
           <Select
             allowClear
             showSearch
             optionFilterProp="label"
-            aria-label="租户专属折扣渠道"
+            aria-label="租户折扣渠道"
             loading={channelsQuery.isLoading}
             options={(channelsQuery.data?.items ?? []).map((channel) => ({
               value: channel.id,
@@ -166,7 +191,7 @@ export function TenantDiscountFormModal({
             allowClear
             showSearch
             optionFilterProp="label"
-            aria-label="租户专属折扣上游Key"
+            aria-label="租户折扣上游Key"
             disabled={!channelId}
             loading={keysQuery.isLoading}
             options={(keysQuery.data?.items ?? []).map((key) => ({
@@ -177,9 +202,9 @@ export function TenantDiscountFormModal({
           />
         </Form.Item>
         <Form.Item
-          label="专属折扣"
+          label="折扣倍率"
           name="discount"
-          extra="1.0 表示无折扣；0.85 表示 85 折。命中租户专属折扣后，不再应用租户分组或模型默认折扣。"
+          extra="1.0 表示无折扣；0.85 表示 85 折。命中租户折扣后，不再应用模型默认折扣。"
           rules={[
             { required: true, message: '请输入折扣' },
             {
@@ -207,12 +232,12 @@ export function TenantDiscountFormModal({
             step={0.0001}
             precision={4}
             style={{ width: '100%' }}
-            aria-label="租户专属折扣倍率"
+            aria-label="租户折扣倍率"
             placeholder="1.0"
           />
         </Form.Item>
         <Form.Item label="状态" name="status" rules={[{ required: true }]}>
-          <Select options={STATUS_OPTIONS} aria-label="租户专属折扣状态" />
+          <Select options={STATUS_OPTIONS} aria-label="租户折扣状态" />
         </Form.Item>
       </Form>
     </Modal>

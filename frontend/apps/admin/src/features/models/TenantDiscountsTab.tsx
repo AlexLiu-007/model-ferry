@@ -13,7 +13,7 @@ import {
 } from 'antd';
 import { useState } from 'react';
 import {
-  createTenantDiscount,
+  createTenantDiscounts,
   deleteTenantDiscount,
   listTenantDiscounts,
   updateTenantDiscount,
@@ -51,7 +51,7 @@ export function TenantDiscountsTab() {
   });
 
   const saveMutation = useMutation({
-    mutationFn: ({
+    mutationFn: async ({
       record,
       values
     }: {
@@ -60,7 +60,7 @@ export function TenantDiscountsTab() {
     }) => {
       const discountBp = Math.round(values.discount * 10000);
       if (record) {
-        return updateTenantDiscount(record.id, {
+        await updateTenantDiscount(record.id, {
           tenant_id: values.tenant_id,
           alias_id: values.alias_id,
           channel_id: values.channel_id ?? null,
@@ -68,10 +68,11 @@ export function TenantDiscountsTab() {
           discount_bp: discountBp,
           status: values.status
         });
+        return;
       }
-      return createTenantDiscount({
+      await createTenantDiscounts({
         tenant_id: values.tenant_id,
-        alias_id: values.alias_id,
+        alias_ids: values.alias_ids ?? [],
         channel_id: values.channel_id ?? null,
         channel_key_id: values.channel_key_id ?? null,
         discount_bp: discountBp,
@@ -92,7 +93,7 @@ export function TenantDiscountsTab() {
     try {
       await saveMutation.mutateAsync({ record: editing, values });
       notification.success({
-        message: editing ? '租户专属折扣已更新' : '租户专属折扣已创建'
+        message: editing ? '租户折扣已更新' : '租户折扣已创建'
       });
       setFormOpen(false);
       setEditing(null);
@@ -101,7 +102,7 @@ export function TenantDiscountsTab() {
       showApiError(
         notification,
         error,
-        editing ? '更新租户专属折扣失败' : '创建租户专属折扣失败'
+        editing ? '更新租户折扣失败' : '创建租户折扣失败'
       );
     }
   };
@@ -109,10 +110,10 @@ export function TenantDiscountsTab() {
   const handleDelete = async (record: TenantDiscountSummary) => {
     try {
       await deleteMutation.mutateAsync(record.id);
-      notification.success({ message: '租户专属折扣已删除' });
+      notification.success({ message: '租户折扣已删除' });
       await invalidate();
     } catch (error) {
-      showApiError(notification, error, '删除租户专属折扣失败');
+      showApiError(notification, error, '删除租户折扣失败');
     }
   };
 
@@ -132,7 +133,7 @@ export function TenantDiscountsTab() {
       render: (value: string | null) => value || '不限'
     },
     {
-      title: '专属折扣',
+      title: '折扣',
       dataIndex: 'discount_bp',
       key: 'discount_bp',
       render: (value: number) => formatMultiplier(value)
@@ -163,7 +164,7 @@ export function TenantDiscountsTab() {
             编辑
           </Button>
           <Popconfirm
-            title="确认删除该租户专属折扣？"
+            title="确认删除该租户折扣？"
             okText="删除"
             cancelText="取消"
             okButtonProps={{ danger: true }}
@@ -179,7 +180,7 @@ export function TenantDiscountsTab() {
   ];
 
   const listError = listQuery.isError
-    ? describeApiError(listQuery.error, '加载租户专属折扣失败')
+    ? describeApiError(listQuery.error, '加载租户折扣失败')
     : null;
 
   return (
@@ -194,14 +195,14 @@ export function TenantDiscountsTab() {
             setPage(1);
           }}
           placeholder="搜索租户、模型、渠道或上游 Key"
-          aria-label="搜索租户专属折扣"
+          aria-label="搜索租户折扣"
           enterButton="搜索"
         />
         <Select
           allowClear
           value={status}
           placeholder="状态"
-          aria-label="筛选租户专属折扣状态"
+          aria-label="筛选租户折扣状态"
           options={STATUS_OPTIONS}
           onChange={(value) => {
             setStatus(value);
@@ -215,7 +216,7 @@ export function TenantDiscountsTab() {
             setFormOpen(true);
           }}
         >
-          新建专属折扣
+          新建租户折扣
         </Button>
       </div>
       {listError && (
@@ -232,7 +233,7 @@ export function TenantDiscountsTab() {
         columns={columns}
         dataSource={listQuery.data?.items ?? []}
         loading={listQuery.isFetching}
-        locale={{ emptyText: '暂无租户专属折扣' }}
+        locale={{ emptyText: '暂无租户折扣' }}
         pagination={{
           current: page,
           pageSize,

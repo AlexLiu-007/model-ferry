@@ -279,8 +279,7 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
   expect(tabs.map((tab) => tab.textContent)).toEqual([
     '模型别名',
     '模型折扣',
-    '租户专属折扣',
-    '租户分组'
+    '租户折扣'
   ]);
   expect(screen.queryByRole('tab', { name: '模型路由' })).not.toBeInTheDocument();
   expect(screen.queryByRole('tab', { name: '价格' })).not.toBeInTheDocument();

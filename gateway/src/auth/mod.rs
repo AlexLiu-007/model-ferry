@@ -206,13 +206,12 @@ mod tests {
             "channels": [{"id": "ch1", "name": "c1", "base_url": "http://localhost", "status": "active"}],
             "channel_keys": [],
             "virtual_keys": keys,
-            "tenants": [{"id": "t1", "status": "active", "group_id": null}],
+            "tenants": [{"id": "t1", "status": "active"}],
             "users": [
                 {"id": "u1", "status": "active"},
                 {"id": "u2", "status": "active"},
                 {"id": "u-disabled", "status": "disabled"}
             ],
-            "groups": {},
             "fx": {},
             "holidays": {},
             "settings": {}

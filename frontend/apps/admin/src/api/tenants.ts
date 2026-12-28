@@ -14,8 +14,6 @@ export interface TenantRecord {
   owner_display_name?: string | null;
   remark: string;
   balance: number;
-  group_id?: string | null;
-  group_name?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -41,7 +39,6 @@ export interface UpdateTenantInput {
   contact_phone?: string;
   remark?: string;
   status?: TenantStatus;
-  group_id?: string | null;
   restore_user_ids?: string[];
 }
 

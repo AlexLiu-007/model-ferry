@@ -49,9 +49,7 @@ export const formatSaleDiscountSource = (
 ): string => {
   switch (source) {
     case 'tenant_discount':
-      return '租户专属';
-    case 'tenant_group':
-      return '租户分组';
+      return '租户折扣';
     case 'model_discount':
       return '模型折扣';
     default:

@@ -125,7 +125,6 @@ pub struct SnapshotBody {
     pub billing_items: Vec<SnapshotBillingItem>,
     pub fx: BTreeMap<String, SnapshotFxRate>,
     pub holidays: SnapshotHolidays,
-    pub groups: BTreeMap<String, i32>,
     pub settings: BTreeMap<String, Value>,
 }
 
@@ -243,7 +242,6 @@ pub struct SnapshotVirtualKey {
 pub struct SnapshotTenant {
     pub id: Uuid,
     pub status: String,
-    pub group_id: Option<Uuid>,
 }
 
 #[derive(Debug, Serialize)]

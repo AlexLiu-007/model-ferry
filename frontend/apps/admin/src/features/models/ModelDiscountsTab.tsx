@@ -203,7 +203,7 @@ export function ModelDiscountsTab() {
           <Form.Item
             label="默认折扣"
             name="discount"
-            extra="1.0 表示无折扣；0.8 表示 8 折。仅在未命中租户专属折扣或租户分组时生效。"
+            extra="1.0 表示无折扣；0.8 表示 8 折。仅在未命中租户折扣时生效。"
             rules={[
               { required: true, message: '请输入折扣' },
               {

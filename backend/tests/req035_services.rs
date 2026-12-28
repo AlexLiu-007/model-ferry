@@ -24,8 +24,6 @@ use mf_admin::modules::recharge::dto::{
 use mf_admin::modules::recharge::service::RechargeService;
 use mf_admin::modules::settings::dto::UpdateSettingsRequest;
 use mf_admin::modules::settings::service::SettingsService;
-use mf_admin::modules::tenants::dto::UpdateTenantRequest;
-use mf_admin::modules::tenants::service::TenantsService;
 use mf_admin::modules::usage_mappings::dto::{
     ApplyTemplateRequest, ListUsageMappingsQuery, UpdateUsageMappingRequest,
     UpsertUsageMappingRequest,
@@ -472,7 +470,7 @@ async fn req035_services_crud_validation_audit_and_units() {
         )
         .await
         .expect("apply template");
-    assert_eq!(applied.applied, 11);
+    assert_eq!(applied.applied, 10);
     assert_eq!(applied.protocol_code, "openai_chat");
     let applied_again = mappings
         .apply_template(
@@ -486,7 +484,7 @@ async fn req035_services_crud_validation_audit_and_units() {
         )
         .await
         .expect("re-apply protocol template");
-    assert_eq!(applied_again.applied, 11);
+    assert_eq!(applied_again.applied, 10);
     assert_eq!(applied_again.protocol_code, "openai_chat");
 
     // 从协议模板生成 alias 覆盖（幂等）。
@@ -502,7 +500,7 @@ async fn req035_services_crud_validation_audit_and_units() {
         )
         .await
         .expect("apply alias template");
-    assert_eq!(applied_alias.applied, 11);
+    assert_eq!(applied_alias.applied, 10);
     assert_eq!(applied_alias.protocol_code, "openai_chat");
     let applied_alias_again = mappings
         .apply_template(
@@ -516,7 +514,7 @@ async fn req035_services_crud_validation_audit_and_units() {
         )
         .await
         .expect("re-apply alias template");
-    assert_eq!(applied_alias_again.applied, 11);
+    assert_eq!(applied_alias_again.applied, 10);
 
     // 未知协议 / 缺少协议 / 未知 alias → 400。
     assert!(matches!(
@@ -577,8 +575,8 @@ async fn req035_services_crud_validation_audit_and_units() {
         )
         .await
         .expect("list protocol mappings");
-    // 11 个模板项 + 额外 video_output_tokens 项
-    assert_eq!(protocol_list.total, 12);
+    // 10 个模板项 + 额外 video_output_tokens 项
+    assert_eq!(protocol_list.total, 11);
     assert!(protocol_list
         .items
         .iter()
@@ -598,7 +596,7 @@ async fn req035_services_crud_validation_audit_and_units() {
         )
         .await
         .expect("list alias mappings");
-    assert_eq!(alias_list.total, 11);
+    assert_eq!(alias_list.total, 10);
     assert!(alias_list
         .items
         .iter()
@@ -1225,51 +1223,6 @@ async fn req035_services_crud_validation_audit_and_units() {
     assert_eq!(usd.markup_bp, 200);
     assert_eq!(usd.source, "settings-recalc");
 
-    // ---------- tenants group_id ----------
-    let active_group: Uuid = sqlx::query_scalar(
-        "INSERT INTO groups (name, multiplier_bp, status) VALUES ('vip', 9000, 'active') RETURNING id",
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("active group");
-    let disabled_group: Uuid = sqlx::query_scalar(
-        "INSERT INTO groups (name, multiplier_bp, status) VALUES ('old', 10000, 'disabled') RETURNING id",
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("disabled group");
-    let tenant_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO tenants (name, slug) VALUES ('Grouped', 'grouped') RETURNING id",
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("tenant");
-    let tenants = TenantsService::new(&state);
-    let request: UpdateTenantRequest =
-        serde_json::from_value(json!({"group_id": active_group})).expect("group update");
-    let tenant = tenants
-        .update(admin_id, tenant_id, request, "req-ten-1", ip())
-        .await
-        .expect("assign group");
-    assert_eq!(tenant.group_id, Some(active_group));
-    assert_eq!(tenant.group_name.as_deref(), Some("vip"));
-    let disabled_request: UpdateTenantRequest =
-        serde_json::from_value(json!({"group_id": disabled_group})).expect("disabled group update");
-    assert!(matches!(
-        tenants
-            .update(admin_id, tenant_id, disabled_request, "req-ten-2", ip())
-            .await,
-        Err(DomainError::InvalidRequest)
-    ));
-    let clear_request: UpdateTenantRequest =
-        serde_json::from_value(json!({"group_id": null})).expect("clear group");
-    let cleared = tenants
-        .update(admin_id, tenant_id, clear_request, "req-ten-3", ip())
-        .await
-        .expect("clear group");
-    assert_eq!(cleared.group_id, None);
-    assert_eq!(cleared.group_name, None);
-
     // ---------- wallets / recharge micro-CNY ----------
     let admin = AuthenticatedAdmin {
         user: AdminUser {
@@ -1464,13 +1417,6 @@ async fn req035_services_crud_validation_audit_and_units() {
         .await
         .expect("reject order");
     assert_eq!(rejected.order.status, "rejected");
-
-    // 租户列表带分组字段（此时已清空）
-    let tenant_list = tenants
-        .list(1, 20, Some("Grouped".into()), None)
-        .await
-        .expect("tenant list");
-    assert_eq!(tenant_list.items[0].group_id, None);
 
     drop(state);
     cleanup(&maintenance, &db_name).await;

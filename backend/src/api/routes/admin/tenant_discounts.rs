@@ -4,7 +4,8 @@ use crate::api::routes::admin::AdminAuth;
 use crate::api::routes::parse_i64;
 use crate::modules::common::DomainError;
 use crate::modules::tenant_discounts::dto::{
-    CreateTenantDiscountRequest, ListTenantDiscountsQuery, UpdateTenantDiscountRequest,
+    CreateTenantDiscountBatchRequest, CreateTenantDiscountRequest, ListTenantDiscountsQuery,
+    UpdateTenantDiscountRequest,
 };
 use crate::modules::tenant_discounts::service::TenantDiscountsService;
 use crate::state::AppState;
@@ -12,13 +13,14 @@ use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Extension, Json, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::Router;
 use uuid::Uuid;
 
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/", get(list).post(create))
+        .route("/batch", post(create_batch))
         .route("/{id}", get(find).patch(update).delete(remove))
 }
 
@@ -58,6 +60,26 @@ async fn create(
     let service = TenantDiscountsService::new(&state);
     match service
         .create(admin.0.user.id, request, &request_id.0, client_ip.0)
+        .await
+    {
+        Ok(created) => (StatusCode::CREATED, Json(created)).into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
+}
+
+async fn create_batch(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    Extension(client_ip): Extension<ClientIp>,
+    admin: AdminAuth,
+    payload: Result<Json<CreateTenantDiscountBatchRequest>, JsonRejection>,
+) -> Response {
+    let Ok(Json(request)) = payload else {
+        return DomainError::InvalidRequest.into_response(&request_id.0);
+    };
+    let service = TenantDiscountsService::new(&state);
+    match service
+        .create_batch(admin.0.user.id, request, &request_id.0, client_ip.0)
         .await
     {
         Ok(created) => (StatusCode::CREATED, Json(created)).into_response(),

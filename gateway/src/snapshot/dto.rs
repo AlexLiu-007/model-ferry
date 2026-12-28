@@ -86,8 +86,6 @@ pub struct SnapshotPayload {
     #[serde(default)]
     pub users: Vec<SnapshotUser>,
     #[serde(default)]
-    pub groups: BTreeMap<String, i64>,
-    #[serde(default)]
     pub fx: BTreeMap<String, SnapshotFxRate>,
     #[serde(default)]
     pub holidays: BTreeMap<String, Vec<String>>,
@@ -301,8 +299,6 @@ pub struct SnapshotTenant {
     pub id: String,
     #[serde(default)]
     pub status: String,
-    #[serde(default)]
-    pub group_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Default)]

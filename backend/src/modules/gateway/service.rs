@@ -444,7 +444,6 @@ impl GatewayService {
             .map(|row| SnapshotTenant {
                 id: row.id,
                 status: row.status,
-                group_id: row.group_id,
             })
             .collect();
 
@@ -514,13 +513,6 @@ impl GatewayService {
                 .map_err(DomainError::internal)?,
         };
 
-        let groups = repository::list_groups(&self.pool)
-            .await
-            .map_err(DomainError::internal)?
-            .into_iter()
-            .map(|row| (row.id.to_string(), row.multiplier_bp))
-            .collect();
-
         let mut settings: BTreeMap<String, Value> = BTreeMap::new();
         for key in FX_SETTING_KEYS {
             settings.insert(
@@ -550,7 +542,6 @@ impl GatewayService {
             billing_items,
             fx,
             holidays,
-            groups,
             settings,
         };
         let mut value =

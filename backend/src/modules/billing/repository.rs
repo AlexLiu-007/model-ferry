@@ -172,16 +172,6 @@ pub async fn list_holiday_dates(pool: &PgPool) -> Result<Vec<NaiveDate>, sqlx::E
         .await
 }
 
-pub async fn find_group_multiplier(
-    pool: &PgPool,
-    group_id: Uuid,
-) -> Result<Option<i32>, sqlx::Error> {
-    sqlx::query_scalar("SELECT multiplier_bp FROM groups WHERE id = $1")
-        .bind(group_id)
-        .fetch_optional(pool)
-        .await
-}
-
 pub async fn find_fx_markup_setting(pool: &PgPool) -> Result<Option<Value>, sqlx::Error> {
     sqlx::query_scalar("SELECT value FROM system_settings WHERE key = 'fx_markup'")
         .fetch_optional(pool)

@@ -41,6 +41,15 @@ export interface CreateTenantDiscountInput {
   status?: TenantDiscountStatus;
 }
 
+export interface CreateTenantDiscountBatchInput {
+  tenant_id: string;
+  alias_ids: string[];
+  channel_id?: string | null;
+  channel_key_id?: string | null;
+  discount_bp: number;
+  status?: TenantDiscountStatus;
+}
+
 export interface UpdateTenantDiscountInput {
   tenant_id?: string;
   alias_id?: string;
@@ -83,6 +92,17 @@ export const createTenantDiscount = (
     method: 'POST',
     body: input
   });
+
+export const createTenantDiscounts = (
+  input: CreateTenantDiscountBatchInput
+): Promise<TenantDiscountSummary[]> =>
+  httpClient.request<TenantDiscountSummary[]>(
+    `${TENANT_DISCOUNTS_PATH}/batch`,
+    {
+      method: 'POST',
+      body: input
+    }
+  );
 
 export const updateTenantDiscount = (
   id: string,

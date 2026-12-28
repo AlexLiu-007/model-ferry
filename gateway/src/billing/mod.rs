@@ -1,12 +1,12 @@
 //! 定价集成：用 `mf_billing::price` 计算预留额与结算 Charge（请求级 pin 快照）。
 
 use crate::api::error::ApiError;
-use crate::snapshot::{CompiledAlias, CompiledSnapshot, TenantCfg};
+use crate::snapshot::{CompiledAlias, CompiledSnapshot};
 use chrono::{DateTime, FixedOffset};
 use mf_billing::{price, Charge, Meta, PriceError, PriceInput, UsageDoc};
 use serde_json::{json, Value};
 
-pub const DEFAULT_GROUP_BP: i32 = 10_000;
+pub const DEFAULT_SALE_DISCOUNT_BP: i32 = 10_000;
 pub const DEFAULT_CHANNEL_COST_BP: i32 = 10_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,18 +15,7 @@ pub struct SaleDiscount {
     pub source: &'static str,
 }
 
-pub fn group_bp_for_tenant(snapshot: &CompiledSnapshot, tenant: &TenantCfg) -> i32 {
-    tenant
-        .group_id
-        .as_ref()
-        .and_then(|group_id| snapshot.groups.get(group_id))
-        .copied()
-        .filter(|bp| (1..=100_000).contains(bp))
-        .map(|bp| bp as i32)
-        .unwrap_or(DEFAULT_GROUP_BP)
-}
-
-/// 单一售价折扣解析：租户专属 > 租户分组 > 模型折扣 > 1×；命中一个后立即停止，绝不叠乘。
+/// 单一售价折扣解析：租户折扣 > 模型折扣 > 1×；命中一个后立即停止，绝不叠乘。
 pub fn resolve_sale_discount(
     snapshot: &CompiledSnapshot,
     tenant_id: &str,
@@ -78,28 +67,14 @@ pub fn resolve_sale_discount(
             };
         }
     }
-    if let Some(group_id) = snapshot
-        .tenants
-        .get(tenant_id)
-        .and_then(|tenant| tenant.group_id.as_deref())
-    {
-        if let Some(bp) = snapshot.groups.get(group_id).copied() {
-            if (1..=100_000).contains(&bp) {
-                return SaleDiscount {
-                    bp: bp as i32,
-                    source: "tenant_group",
-                };
-            }
-        }
-    }
-    if alias.discount_bp != DEFAULT_GROUP_BP && (1..=100_000).contains(&alias.discount_bp) {
+    if alias.discount_bp != DEFAULT_SALE_DISCOUNT_BP && (1..=100_000).contains(&alias.discount_bp) {
         return SaleDiscount {
             bp: alias.discount_bp,
             source: "model_discount",
         };
     }
     SaleDiscount {
-        bp: DEFAULT_GROUP_BP,
+        bp: DEFAULT_SALE_DISCOUNT_BP,
         source: "none",
     }
 }
@@ -108,13 +83,15 @@ pub fn resolve_sale_discount(
 pub fn reserve_sale_discount_bp(
     snapshot: &CompiledSnapshot,
     tenant_id: &str,
-    tenant: &TenantCfg,
     alias: &CompiledAlias,
 ) -> i32 {
-    let mut bp = group_bp_for_tenant(snapshot, tenant);
-    if alias.discount_bp != DEFAULT_GROUP_BP && (1..=100_000).contains(&alias.discount_bp) {
-        bp = bp.max(alias.discount_bp);
-    }
+    let mut bp = if alias.discount_bp != DEFAULT_SALE_DISCOUNT_BP
+        && (1..=100_000).contains(&alias.discount_bp)
+    {
+        alias.discount_bp
+    } else {
+        DEFAULT_SALE_DISCOUNT_BP
+    };
     if let Some(rules) = snapshot.tenant_discounts.get(tenant_id) {
         for rule in rules {
             if rule.alias_id == alias.alias_id && (1..=100_000).contains(&rule.discount_bp) {
@@ -281,10 +258,8 @@ mod tests {
             }],
             "tenants": [{
                 "id": "ffffffff-ffff-ffff-ffff-ffffffffffff",
-                "status": "active",
-                "group_id": "11111111-1111-1111-1111-111111111111"
+                "status": "active"
             }],
-            "groups": {"11111111-1111-1111-1111-111111111111": 8000},
             "tenant_discounts": [
                 {
                     "id": "22222222-2222-2222-2222-222222222222",
@@ -343,14 +318,6 @@ mod tests {
         assert_eq!(generic.bp, 9500);
 
         snapshot.tenant_discounts.clear();
-        let group =
-            resolve_sale_discount(&snapshot, tenant_id, &alias, Some(channel_id), Some(key_id));
-        assert_eq!(group.bp, 8000);
-        assert_eq!(group.source, "tenant_group");
-
-        if let Some(tenant) = snapshot.tenants.get_mut(tenant_id) {
-            tenant.group_id = None;
-        }
         let model =
             resolve_sale_discount(&snapshot, tenant_id, &alias, Some(channel_id), Some(key_id));
         assert_eq!(model.bp, 7000);
@@ -419,8 +386,7 @@ mod tests {
             .cloned()
             .expect("alias");
         let tenant_id = "ffffffff-ffff-ffff-ffff-ffffffffffff";
-        let tenant = snapshot.tenants.get(tenant_id).expect("tenant");
-        let reserve_bp = reserve_sale_discount_bp(&snapshot, tenant_id, tenant, &alias);
+        let reserve_bp = reserve_sale_discount_bp(&snapshot, tenant_id, &alias);
         assert_eq!(reserve_bp, 9500);
         let channel = snapshot
             .channels

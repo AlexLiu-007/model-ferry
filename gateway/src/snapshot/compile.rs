@@ -103,7 +103,6 @@ pub struct VirtualKeyCfg {
 #[derive(Clone, Debug, Default)]
 pub struct TenantCfg {
     pub status: String,
-    pub group_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -185,7 +184,6 @@ pub struct CompiledSnapshot {
     pub tenants: HashMap<String, TenantCfg>,
     pub tenant_discounts: HashMap<String, Vec<TenantDiscountCfg>>,
     pub users: HashMap<String, UserCfg>,
-    pub groups: HashMap<String, i64>,
     pub fx: FxSnapshot,
     pub holidays: HolidaySet,
     pub settings: Value,
@@ -546,7 +544,6 @@ pub fn compile_snapshot(payload: &SnapshotPayload) -> Result<CompiledSnapshot, S
                 } else {
                     tenant.status.clone()
                 },
-                group_id: tenant.group_id.clone(),
             },
         );
     }
@@ -589,12 +586,6 @@ pub fn compile_snapshot(payload: &SnapshotPayload) -> Result<CompiledSnapshot, S
             },
         );
     }
-    let groups: HashMap<String, i64> = payload
-        .groups
-        .iter()
-        .map(|(id, bp)| (id.clone(), *bp))
-        .collect();
-
     let mut fx = FxSnapshot::empty();
     fx.revision = Some(payload.fx_revision);
     for (currency, rate) in &payload.fx {
@@ -637,7 +628,6 @@ pub fn compile_snapshot(payload: &SnapshotPayload) -> Result<CompiledSnapshot, S
         tenants,
         tenant_discounts,
         users,
-        groups,
         fx,
         holidays,
         settings: payload.settings.clone(),

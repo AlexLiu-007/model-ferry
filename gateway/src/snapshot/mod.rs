@@ -117,7 +117,7 @@ mod tests {
                 "tpm_limit": null,
                 "expires_at": null
             }],
-            "tenants": [{"id": "88888888-8888-8888-8888-888888888888", "status": "active", "group_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}],
+            "tenants": [{"id": "88888888-8888-8888-8888-888888888888", "status": "active"}],
             "users": [{"id": "99999999-9999-9999-9999-999999999999", "tenant_id": "88888888-8888-8888-8888-888888888888", "status": "active"}],
             "billing_items": [{"id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "code": "text_input", "name": "Text", "unit": "token", "category": "input", "description": "", "status": "active"}],
             "fx": {
@@ -133,7 +133,6 @@ mod tests {
                 }
             },
             "holidays": {"calendar": ["2026-01-01"]},
-            "groups": {"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa": 12000},
             "settings": {"fx_markup": {"default_bp": 200}},
             "snapshot_hash": "deadbeef"
         })
@@ -172,10 +171,6 @@ mod tests {
         assert_eq!(channel.keys.len(), 1);
         assert_eq!(snapshot.keys_by_hash.len(), 1);
         assert_eq!(snapshot.tenants.len(), 1);
-        assert_eq!(
-            snapshot.groups.get("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
-            Some(&12000)
-        );
         let fx_rate = snapshot.fx.get("USD").expect("fx");
         assert_eq!(fx_rate.effective_rate.format_decimal(), "7.1400000000");
         assert!(snapshot

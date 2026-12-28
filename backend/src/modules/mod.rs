@@ -16,7 +16,6 @@ pub mod config_revisions;
 pub mod email_verification;
 pub mod fx;
 pub mod gateway;
-pub mod groups;
 pub mod holidays;
 pub mod mail;
 pub mod model_versions;

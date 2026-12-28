@@ -261,7 +261,7 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=46).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=47).collect::<Vec<u32>>());
 
     // ---------- 全新库：内嵌迁移 1..41 重复执行幂等 ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "fresh").await;
@@ -275,7 +275,7 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 46);
+    assert_eq!(latest_version, 47);
 
     {
         let mut connection = pool.acquire().await.expect("acquire");
@@ -519,16 +519,6 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
         let (op, _, _) = revision_row(&mut connection, "virtual_keys", &key_id.to_string()).await;
         assert_eq!(op, "update");
 
-        // 既有触发器保持工作（groups）。
-        let group_id: Uuid = sqlx::query_scalar(
-            "INSERT INTO groups (name, multiplier_bp) VALUES ('old-group', 12000) RETURNING id",
-        )
-        .fetch_one(&mut *connection)
-        .await
-        .expect("group");
-        let (op, _, _) = revision_row(&mut connection, "groups", &group_id.to_string()).await;
-        assert_eq!(op, "insert");
-
         let revisions_before_rerun: i64 =
             sqlx::query_scalar("SELECT count(*) FROM config_revisions")
                 .fetch_one(&mut *connection)
@@ -702,7 +692,6 @@ async fn gateway_snapshot_auth_matrix_and_node_heartbeat() {
 struct SeedIds {
     provider_id: Uuid,
     disabled_provider_id: Uuid,
-    group_id: Uuid,
     tenant_id: Uuid,
     disabled_tenant_id: Uuid,
     user_id: Uuid,
@@ -735,16 +724,9 @@ async fn seed_snapshot_fixtures(pool: &PgPool) -> SeedIds {
     .fetch_one(pool)
     .await
     .expect("disabled provider");
-    let group_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO groups (name, multiplier_bp) VALUES ('vip', 15000) RETURNING id",
-    )
-    .fetch_one(pool)
-    .await
-    .expect("group");
     let tenant_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO tenants (name, slug, group_id) VALUES ('Tenant A', 'tenant-a', $1) RETURNING id",
+        "INSERT INTO tenants (name, slug) VALUES ('Tenant A', 'tenant-a') RETURNING id",
     )
-    .bind(group_id)
     .fetch_one(pool)
     .await
     .expect("tenant");
@@ -1076,7 +1058,6 @@ async fn seed_snapshot_fixtures(pool: &PgPool) -> SeedIds {
     SeedIds {
         provider_id,
         disabled_provider_id,
-        group_id,
         tenant_id,
         disabled_tenant_id,
         user_id,
@@ -1331,13 +1312,11 @@ async fn gateway_snapshot_content_hash_and_revision_semantics() {
     assert_eq!(pending["approval_status"], "pending");
     assert_eq!(pending["allowed_models"], json!([]));
 
-    // ---------- tenants / users / billing_items / fx / holidays / groups / settings ----------
+    // ---------- tenants / users / billing_items / fx / holidays / settings ----------
     let tenant = find_by(&body["tenants"], "id", &ids.tenant_id.to_string());
     assert_eq!(tenant["status"], "active");
-    assert_eq!(tenant["group_id"], ids.group_id.to_string());
     let disabled_tenant = find_by(&body["tenants"], "id", &ids.disabled_tenant_id.to_string());
     assert_eq!(disabled_tenant["status"], "disabled");
-    assert!(disabled_tenant["group_id"].is_null());
 
     let user = find_by(&body["users"], "id", &ids.user_id.to_string());
     assert_eq!(user["tenant_id"], ids.tenant_id.to_string());
@@ -1370,7 +1349,6 @@ async fn gateway_snapshot_content_hash_and_revision_semantics() {
         body["holidays"],
         json!({"calendar": ["2026-01-01", "2026-10-01"]})
     );
-    assert_eq!(body["groups"], json!({ids.group_id.to_string(): 15000}));
     assert_eq!(
         body["settings"],
         json!({
@@ -1476,7 +1454,7 @@ async fn gateway_snapshot_content_hash_and_revision_semantics() {
     let after_key = latest_config_revision(&pool).await;
     assert!(after_key > after_alias_change);
     // tenants 更新触发 revision。
-    sqlx::query("UPDATE tenants SET group_id = NULL WHERE id = $1")
+    sqlx::query("UPDATE tenants SET contact_phone = '13800000000' WHERE id = $1")
         .bind(ids.tenant_id)
         .execute(&pool)
         .await

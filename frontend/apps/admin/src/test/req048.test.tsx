@@ -160,8 +160,7 @@ it('REQ-048 模型管理 Tabs 仅保留模型别名与分组，不再有用量�
   expect(tabs.map((tab) => tab.textContent)).toEqual([
     '模型别名',
     '模型折扣',
-    '租户专属折扣',
-    '租户分组'
+    '租户折扣'
   ]);
   expect(
     screen.queryByRole('tab', { name: '用量映射' })

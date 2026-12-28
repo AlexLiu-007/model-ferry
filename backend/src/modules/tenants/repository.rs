@@ -16,8 +16,6 @@ pub struct TenantSummary {
     pub owner_display_name: Option<String>,
     pub remark: String,
     pub balance: i64,
-    pub group_id: Option<Uuid>,
-    pub group_name: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -28,13 +26,11 @@ pub struct NewTenant<'a> {
     pub contact_email: Option<&'a str>,
     pub contact_phone: Option<&'a str>,
     pub remark: &'a str,
-    pub group_id: Option<Uuid>,
 }
 
 const SUMMARY_COLUMNS: &str = "t.id, t.name, t.slug, t.status, t.contact_email, t.contact_phone, \
      owner.email AS owner_email, owner.display_name AS owner_display_name, \
-     t.remark, t.created_at, t.updated_at, COALESCE(w.balance, 0) AS balance, \
-     t.group_id, g.name AS group_name";
+     t.remark, t.created_at, t.updated_at, COALESCE(w.balance, 0) AS balance";
 
 fn like_pattern(keyword: &str) -> String {
     let escaped = keyword
@@ -73,7 +69,6 @@ pub async fn list_tenants(
         "SELECT {SUMMARY_COLUMNS} FROM tenants t \
          LEFT JOIN wallets w ON w.tenant_id = t.id \
          LEFT JOIN users owner ON owner.tenant_id = t.id AND owner.role = 'owner' \
-         LEFT JOIN groups g ON g.id = t.group_id \
          WHERE ($1::text IS NULL OR t.name ILIKE $1 OR t.slug ILIKE $1) \
            AND ($2::text IS NULL OR t.status = $2) \
          ORDER BY t.created_at DESC, t.id DESC \
@@ -96,7 +91,6 @@ pub async fn find_tenant(
         "SELECT {SUMMARY_COLUMNS} FROM tenants t \
          LEFT JOIN wallets w ON w.tenant_id = t.id \
          LEFT JOIN users owner ON owner.tenant_id = t.id AND owner.role = 'owner' \
-         LEFT JOIN groups g ON g.id = t.group_id \
          WHERE t.id = $1"
     );
     sqlx::query_as::<_, TenantSummary>(&query)
@@ -113,7 +107,6 @@ pub async fn find_tenant_for_update(
         "SELECT {SUMMARY_COLUMNS} FROM tenants t \
          LEFT JOIN wallets w ON w.tenant_id = t.id \
          LEFT JOIN users owner ON owner.tenant_id = t.id AND owner.role = 'owner' \
-         LEFT JOIN groups g ON g.id = t.group_id \
          WHERE t.id = $1 FOR UPDATE OF t"
     );
     sqlx::query_as::<_, TenantSummary>(&query)
@@ -141,18 +134,17 @@ pub async fn insert_tenant(
     tenant: &NewTenant<'_>,
 ) -> Result<TenantSummary, sqlx::Error> {
     sqlx::query_as::<_, TenantSummary>(
-        "INSERT INTO tenants (name, slug, contact_email, contact_phone, remark, group_id) \
-         VALUES ($1, $2, $3, $4, $5, $6) \
+        "INSERT INTO tenants (name, slug, contact_email, contact_phone, remark) \
+         VALUES ($1, $2, $3, $4, $5) \
          RETURNING id, name, slug, status, contact_email, contact_phone, \
                    NULL::text AS owner_email, NULL::text AS owner_display_name, remark, \
-                   0::bigint AS balance, group_id, NULL::text AS group_name, created_at, updated_at",
+                   0::bigint AS balance, created_at, updated_at",
     )
     .bind(tenant.name)
     .bind(tenant.slug)
     .bind(tenant.contact_email)
     .bind(tenant.contact_phone)
     .bind(tenant.remark)
-    .bind(tenant.group_id)
     .fetch_one(connection)
     .await
 }
@@ -177,7 +169,6 @@ pub struct TenantUpdate<'a> {
     pub contact_phone: Option<&'a str>,
     pub remark: Option<&'a str>,
     pub status: Option<&'a str>,
-    pub group_id: Option<Option<Uuid>>,
 }
 
 pub async fn update_tenant(
@@ -193,12 +184,11 @@ pub async fn update_tenant(
             contact_phone = COALESCE($5, contact_phone), \
             remark = COALESCE($6, remark), \
             status = COALESCE($7, status), \
-            group_id = CASE WHEN $8 THEN $9 ELSE group_id END, \
             updated_at = now() \
          WHERE id = $1 \
          RETURNING id, name, slug, status, contact_email, contact_phone, \
                    NULL::text AS owner_email, NULL::text AS owner_display_name, remark, \
-                   0::bigint AS balance, group_id, NULL::text AS group_name, created_at, updated_at",
+                   0::bigint AS balance, created_at, updated_at",
     )
     .bind(id)
     .bind(update.name)
@@ -207,8 +197,6 @@ pub async fn update_tenant(
     .bind(update.contact_phone)
     .bind(update.remark)
     .bind(update.status)
-    .bind(update.group_id.is_some())
-    .bind(update.group_id.flatten())
     .fetch_one(connection)
     .await
 }
@@ -301,14 +289,4 @@ pub async fn list_disabled_users(
     .bind(tenant_id)
     .fetch_all(connection)
     .await
-}
-
-pub async fn group_status(
-    connection: &mut PgConnection,
-    id: Uuid,
-) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT status FROM groups WHERE id = $1")
-        .bind(id)
-        .fetch_optional(connection)
-        .await
 }

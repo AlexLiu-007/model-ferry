@@ -12,7 +12,6 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use std::collections::BTreeMap;
 
-const DEFAULT_GROUP_BP: i32 = 10_000;
 const DEFAULT_FX_MARKUP_BP: i64 = 200;
 const MAX_FX_MARKUP_BP: i64 = 100_000;
 
@@ -260,13 +259,7 @@ impl BillingService {
             fx.insert(currency, rate);
         }
 
-        let group_bp = match request.group_id {
-            Some(group_id) => repository::find_group_multiplier(&self.pool, group_id)
-                .await
-                .map_err(BillingPreviewError::internal)?
-                .ok_or(BillingPreviewError::GroupNotFound)?,
-            None => DEFAULT_GROUP_BP,
-        };
+        let group_bp = 10_000;
         let holidays = HolidaySet::from_dates(
             repository::list_holiday_dates(&self.pool)
                 .await

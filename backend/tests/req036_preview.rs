@@ -297,12 +297,6 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
     .await
     .expect("fx_markup setting");
 
-    let group_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO groups (name, multiplier_bp) VALUES ('vip', 20000) RETURNING id",
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("group");
     sqlx::query(
         "INSERT INTO holiday_calendar (date, name, timezone) VALUES ('2026-01-05', '测试假日', 'Asia/Shanghai')",
     )
@@ -461,8 +455,7 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
                 "audio_tokens": 0
             }
         },
-        "requested_at": "2026-01-05T10:00:00+08:00",
-        "group_id": group_id
+        "requested_at": "2026-01-05T10:00:00+08:00"
     });
     let response = post_preview(&app, Some(&admin_token), &body).await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -479,22 +472,22 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
     assert_eq!(charge["fx"]["market_rate"], "7.1000000000");
     assert_eq!(charge["fx"]["effective_rate"], "7.2775000000");
     assert_eq!(charge["fx"]["markup_bp"], 250);
-    assert_eq!(charge["fx_cost_cny_micro"], 374);
-    assert_eq!(charge["total_pricing_micro"], 2100);
-    assert_eq!(charge["total_market_cny_micro"], 14910);
-    assert_eq!(charge["charge_cny_micro"], 15284);
+    assert_eq!(charge["fx_cost_cny_micro"], 186);
+    assert_eq!(charge["total_pricing_micro"], 1050);
+    assert_eq!(charge["total_market_cny_micro"], 7455);
+    assert_eq!(charge["charge_cny_micro"], 7641);
     assert_eq!(charge["cost_cny_micro"], 1598);
-    assert_eq!(charge["margin_cny_micro"], 13686);
+    assert_eq!(charge["margin_cny_micro"], 6043);
     let lines = charge["lines"].as_array().expect("lines");
     assert_eq!(lines.len(), 3);
     let text_input = find_line(charge, "text_input");
     assert_eq!(text_input["qty_micro"], 500_000_000i64);
     assert_eq!(text_input["time_multiplier_bp"], 5000);
-    assert_eq!(text_input["group_multiplier_bp"], 20000);
-    assert_eq!(text_input["amount_pricing_micro"], 500);
-    assert_eq!(text_input["amount_market_cny_micro"], 3550);
-    assert_eq!(text_input["amount_cny_micro"], 3639);
-    assert_eq!(text_input["fx_cost_cny_micro"], 89);
+    assert_eq!(text_input["group_multiplier_bp"], 10000);
+    assert_eq!(text_input["amount_pricing_micro"], 250);
+    assert_eq!(text_input["amount_market_cny_micro"], 1775);
+    assert_eq!(text_input["amount_cny_micro"], 1819);
+    assert_eq!(text_input["fx_cost_cny_micro"], 44);
     assert_eq!(text_input["cost_amount_pricing_micro"], 125);
     assert_eq!(text_input["cost_amount_cny_micro"], 888);
     assert_eq!(text_input["fx_rate_id"], fx_id.to_string());
@@ -504,14 +497,14 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
     assert_eq!(text_input["fx_source"], "provider");
     let text_output = find_line(charge, "text_output");
     assert_eq!(text_output["qty_micro"], 200_000_000i64);
-    assert_eq!(text_output["amount_pricing_micro"], 600);
-    assert_eq!(text_output["amount_cny_micro"], 4367);
-    assert_eq!(text_output["fx_cost_cny_micro"], 107);
+    assert_eq!(text_output["amount_pricing_micro"], 300);
+    assert_eq!(text_output["amount_cny_micro"], 2183);
+    assert_eq!(text_output["fx_cost_cny_micro"], 53);
     assert_eq!(text_output["cost_amount_cny_micro"], 710);
     let request_line = find_line(charge, "request");
     assert_eq!(request_line["qty_micro"], 1_000_000i64);
-    assert_eq!(request_line["amount_pricing_micro"], 1000);
-    assert_eq!(request_line["amount_cny_micro"], 7278);
+    assert_eq!(request_line["amount_pricing_micro"], 500);
+    assert_eq!(request_line["amount_cny_micro"], 3639);
 
     // 无副作用：不写 usage/audit/config_revisions/fx_rates
     let after = (
@@ -600,7 +593,7 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
         doc: &direct_doc,
         book: &direct_book,
         fx: &fx,
-        group_bp: 20_000,
+        group_bp: 10_000,
         channel_discount_bp: 10_000,
         sale_discount_source: "none",
         requested_at: DateTime::parse_from_rfc3339("2026-01-05T10:00:00+08:00").unwrap(),
@@ -828,19 +821,6 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
     assert_eq!(
         body_json(response).await["error"]["code"],
         "invalid_price_book"
-    );
-
-    // group 不存在
-    let response = post_preview(
-        &app,
-        Some(&admin_token),
-        &json!({"alias_id": alias, "usage": {}, "group_id": Uuid::new_v4()}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(
-        body_json(response).await["error"]["code"],
-        "group_not_found"
     );
 
     // usage 非对象

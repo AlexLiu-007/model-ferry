@@ -1,8 +1,8 @@
 use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
 use crate::modules::common::{is_unique_violation, DomainError};
 use crate::modules::tenant_discounts::dto::{
-    CreateTenantDiscountRequest, ListTenantDiscountsQuery, TenantDiscountListResponse,
-    UpdateTenantDiscountRequest,
+    CreateTenantDiscountBatchRequest, CreateTenantDiscountRequest, ListTenantDiscountsQuery,
+    TenantDiscountListResponse, UpdateTenantDiscountRequest,
 };
 use crate::modules::tenant_discounts::repository::{
     self, NewTenantDiscount, TenantDiscountScope, TenantDiscountSummary,
@@ -141,6 +141,93 @@ impl TenantDiscountsService {
                 "channel_key_id": created.channel_key_id,
                 "discount_bp": created.discount_bp,
                 "status": &created.status,
+            }),
+            request_id: Some(request_id),
+            ip_address: client_ip,
+        };
+        insert_audit_on(&mut transaction, &audit)
+            .await
+            .map_err(DomainError::internal)?;
+        transaction.commit().await.map_err(DomainError::internal)?;
+        Ok(created)
+    }
+
+    pub async fn create_batch(
+        &self,
+        actor_id: Uuid,
+        request: CreateTenantDiscountBatchRequest,
+        request_id: &str,
+        client_ip: Option<IpAddr>,
+    ) -> Result<Vec<TenantDiscountSummary>, DomainError> {
+        if request.alias_ids.is_empty() || !validation::discount_bp_is_valid(request.discount_bp) {
+            return Err(DomainError::InvalidRequest);
+        }
+        let status = request
+            .status
+            .unwrap_or_else(|| validation::DEFAULT_STATUS.to_owned());
+        if !validation::status_is_valid(&status) {
+            return Err(DomainError::InvalidRequest);
+        }
+        let mut alias_ids = Vec::with_capacity(request.alias_ids.len());
+        for alias_id in request.alias_ids {
+            if !alias_ids.contains(&alias_id) {
+                alias_ids.push(alias_id);
+            }
+        }
+        let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
+        let mut created = Vec::with_capacity(alias_ids.len());
+        for alias_id in &alias_ids {
+            validate_scope(
+                &mut transaction,
+                request.tenant_id,
+                *alias_id,
+                request.channel_id,
+                request.channel_key_id,
+            )
+            .await?;
+            let id = match repository::insert_tenant_discount(
+                &mut transaction,
+                &NewTenantDiscount {
+                    tenant_id: request.tenant_id,
+                    alias_id: *alias_id,
+                    channel_id: request.channel_id,
+                    channel_key_id: request.channel_key_id,
+                    discount_bp: request.discount_bp as i32,
+                    status: status.clone(),
+                },
+            )
+            .await
+            {
+                Ok(id) => id,
+                Err(error) if is_unique_violation(&error) => return Err(DomainError::Conflict),
+                Err(error) => return Err(DomainError::internal(error)),
+            };
+            let summary = repository::find_tenant_discount(&mut transaction, id)
+                .await
+                .map_err(DomainError::internal)?
+                .ok_or(DomainError::NotFound)?;
+            created.push(summary);
+        }
+        let tenant_name = created
+            .first()
+            .map(|item| item.tenant_name.clone())
+            .unwrap_or_default();
+        let audit = AuditEntry {
+            actor_type: "admin",
+            actor_id: Some(actor_id),
+            action: "tenant_discount_batch_created",
+            target_type: "tenant_discount",
+            target_id: Some(request.tenant_id.to_string()),
+            detail: json!({
+                "tenant_id": request.tenant_id,
+                "tenant_name": tenant_name,
+                "alias_ids": alias_ids,
+                "model_names": created.iter().map(|item| item.model_name.clone()).collect::<Vec<_>>(),
+                "channel_id": request.channel_id,
+                "channel_key_id": request.channel_key_id,
+                "discount_bp": request.discount_bp,
+                "status": status,
+                "count": created.len(),
             }),
             request_id: Some(request_id),
             ip_address: client_ip,

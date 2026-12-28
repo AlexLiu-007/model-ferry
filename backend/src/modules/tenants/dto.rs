@@ -15,16 +15,6 @@ pub struct CreateTenantRequest {
     pub contact_phone: Option<String>,
     #[serde(default)]
     pub remark: Option<String>,
-    #[serde(default)]
-    pub group_id: Option<Uuid>,
-}
-
-fn deserialize_double_option<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Ok(Some(Option::<T>::deserialize(deserializer)?))
 }
 
 #[derive(Deserialize)]
@@ -44,12 +34,6 @@ pub struct UpdateTenantRequest {
     pub status: Option<String>,
     #[serde(default)]
     pub restore_user_ids: Option<Vec<Uuid>>,
-    #[serde(
-        default,
-        deserialize_with = "deserialize_double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub group_id: Option<Option<Uuid>>,
 }
 
 impl UpdateTenantRequest {
@@ -61,7 +45,6 @@ impl UpdateTenantRequest {
             || self.remark.is_some()
             || self.status.is_some()
             || self.restore_user_ids.is_some()
-            || self.group_id.is_some()
     }
 }
 

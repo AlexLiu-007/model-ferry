@@ -14,7 +14,6 @@ import {
 import dayjs from 'dayjs';
 import { useState } from 'react';
 import { PageContainer } from '@model-ferry/shared-ui';
-import { listGroups } from '../../api/groups';
 import {
   deleteTenantRequest,
   listTenantsRequest,
@@ -52,13 +51,6 @@ export function TenantsPage() {
   const listQuery = useQuery({
     queryKey: ['tenants', page, pageSize, keyword, status],
     queryFn: () => listTenantsRequest({ page, pageSize, keyword, status })
-  });
-
-  const groupsQuery = useQuery({
-    queryKey: ['groups', 'options', 'active'],
-    queryFn: () =>
-      listGroups({ page: 1, pageSize: 100, status: 'active' }),
-    enabled: editing !== null
   });
 
   const editMutation = useMutation({
@@ -118,10 +110,6 @@ export function TenantsPage() {
     }
     if ((values.remark ?? '').trim() !== editing.remark) {
       input.remark = (values.remark ?? '').trim();
-    }
-    const nextGroupId = values.group_id ?? null;
-    if (nextGroupId !== (editing.group_id ?? null)) {
-      input.group_id = nextGroupId;
     }
     if (Object.keys(input).length === 0) {
       setEditing(null);
@@ -203,15 +191,6 @@ export function TenantsPage() {
         record.owner_email ??
         record.owner_display_name ??
         '--'
-    },
-    {
-      title: '分组',
-      key: 'group',
-      render: (_, record) =>
-        record.group_name ??
-        (groupsQuery.data?.items.find(
-          (group) => group.id === record.group_id
-        )?.name ?? '默认')
     },
     {
       title: '余额（元）',
@@ -362,7 +341,6 @@ export function TenantsPage() {
       <TenantFormModal
         open={editing !== null}
         record={editing}
-        groups={groupsQuery.data?.items ?? []}
         submitting={editMutation.isPending}
         onCancel={() => setEditing(null)}
         onSubmit={handleEditSubmit}

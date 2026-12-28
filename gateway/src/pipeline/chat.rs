@@ -468,10 +468,9 @@ async fn handle_entry(
     let snapshot = state.snapshot().ok_or_else(|| {
         ApiError::unavailable("gateway_unavailable", "Gateway snapshot is not loaded.")
     })?;
-    let (key, tenant) =
+    let (key, _tenant) =
         authenticate_key_for_protocol(&snapshot, &headers, requested_at, entry_protocol)?;
     let key = key.clone();
-    let tenant = tenant.clone();
 
     let body: Value = serde_json::from_slice(body_bytes)
         .map_err(|_| ApiError::bad_request("Request body must be valid JSON."))?;
@@ -544,7 +543,7 @@ async fn handle_entry(
         )?
     };
     let reserve_sale_discount_bp =
-        billing::reserve_sale_discount_bp(&snapshot, &key.tenant_id, &tenant, alias);
+        billing::reserve_sale_discount_bp(&snapshot, &key.tenant_id, alias);
 
     // 定价预留估算 R（按首条可用路由的上游协议价格表）
     let reserve_protocol = reserve_protocol_for(&candidates, entry_protocol, &ir);

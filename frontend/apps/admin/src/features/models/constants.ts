@@ -1,4 +1,3 @@
-import type { GroupStatus } from '../../api/groups';
 import type {
   EntryProtocol,
   ModelAliasStatus,
@@ -13,7 +12,7 @@ export const STATUS_LABELS = {
 
 export const STATUS_OPTIONS: {
   label: string;
-  value: ModelAliasStatus | GroupStatus;
+  value: ModelAliasStatus;
 }[] = [
   { label: STATUS_LABELS.active, value: 'active' },
   { label: STATUS_LABELS.disabled, value: 'disabled' }

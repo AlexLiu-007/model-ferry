@@ -20,8 +20,6 @@ pub enum BillingPreviewError {
     InvalidMapping(String),
     #[error("missing fx rate for currency {0}")]
     MissingFx(String),
-    #[error("group not found")]
-    GroupNotFound,
     #[error("billing calculation overflow")]
     Overflow,
     #[error("operation failed")]
@@ -69,11 +67,6 @@ impl BillingPreviewError {
                 StatusCode::BAD_REQUEST,
                 "fx_missing",
                 "fx rate missing for pricing currency",
-            ),
-            Self::GroupNotFound => ApiError::new(
-                StatusCode::BAD_REQUEST,
-                "group_not_found",
-                "group not found",
             ),
             Self::Overflow => ApiError::new(
                 StatusCode::BAD_REQUEST,

@@ -18,7 +18,6 @@ pub mod billing_schedules;
 pub mod channels;
 pub mod config_revisions;
 pub mod fx;
-pub mod groups;
 pub mod holidays;
 pub mod keys;
 pub mod model_versions;
@@ -72,7 +71,6 @@ pub fn router() -> Router<AppState> {
         .nest("/billing-schedules", billing_schedules::router())
         .nest("/channels", channels::router())
         .nest("/fx", fx::router())
-        .nest("/groups", groups::router())
         .nest("/holidays", holidays::router())
         .nest(
             "/models",

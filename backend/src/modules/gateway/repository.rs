@@ -137,7 +137,6 @@ pub struct TenantDiscountRow {
 pub struct TenantRow {
     pub id: Uuid,
     pub status: String,
-    pub group_id: Option<Uuid>,
 }
 
 #[derive(Debug, FromRow)]
@@ -355,7 +354,7 @@ pub async fn list_tenant_discounts(pool: &PgPool) -> Result<Vec<TenantDiscountRo
 }
 
 pub async fn list_tenants(pool: &PgPool) -> Result<Vec<TenantRow>, sqlx::Error> {
-    sqlx::query_as::<_, TenantRow>("SELECT id, status, group_id FROM tenants ORDER BY id ASC")
+    sqlx::query_as::<_, TenantRow>("SELECT id, status FROM tenants ORDER BY id ASC")
         .fetch_all(pool)
         .await
 }
@@ -392,14 +391,6 @@ pub async fn list_holidays(pool: &PgPool) -> Result<Vec<NaiveDate>, sqlx::Error>
     sqlx::query_scalar("SELECT date FROM holiday_calendar ORDER BY date ASC")
         .fetch_all(pool)
         .await
-}
-
-pub async fn list_groups(pool: &PgPool) -> Result<Vec<GroupRow>, sqlx::Error> {
-    sqlx::query_as::<_, GroupRow>(
-        "SELECT id, multiplier_bp FROM groups WHERE status = 'active' ORDER BY id ASC",
-    )
-    .fetch_all(pool)
-    .await
 }
 
 pub async fn list_settings(pool: &PgPool, keys: &[&str]) -> Result<Vec<SettingRow>, sqlx::Error> {

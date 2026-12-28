@@ -14,7 +14,6 @@ export interface PreviewBillingInput {
   response?: Record<string, unknown>;
   protocol?: string;
   requested_at?: string;
-  group_id?: string;
   fx_override?: BillingFxOverride;
 }
 

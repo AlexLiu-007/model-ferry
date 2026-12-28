@@ -8,16 +8,13 @@ import {
 } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
-import type { GroupSummary } from '../api/groups';
 import type { ReasoningEffort } from '../api/models';
 import type { ModelPriceSummary } from '../api/prices';
 import type { SettingsResponse } from '../api/settings';
-import type { TenantRecord } from '../api/tenants';
 import { AppProviders, createAppQueryClient } from '../app/providers';
 import { AuthContext } from '../auth/AuthContext';
 import { BillingItemsTab } from '../features/billing/BillingItemsTab';
 import { PriceForm } from '../features/models/PriceForm';
-import { TenantFormModal } from '../features/tenants/TenantFormModal';
 import { FxSettingsTab } from '../features/settings/FxSettingsTab';
 import { formatMicroCny, parseYuanToMicroCny } from '../utils/money';
 
@@ -719,49 +716,3 @@ it('汇率与计费 Tab 校验 fx 设置并保存，无节假日日历且普通�
   expect(screen.queryByText('节假日日历')).not.toBeInTheDocument();
 }, 60000);
 
-it('租户编辑表单可选择分组提交 group_id', async () => {
-  const group: GroupSummary = {
-    id: 'group-1',
-    name: 'vip',
-    multiplier_bp: 12000,
-    description: '',
-    status: 'active',
-    created_at: '2026-12-25T01:00:00Z',
-    updated_at: '2026-12-25T01:00:00Z'
-  };
-  const tenant: TenantRecord = {
-    id: 'tenant-1',
-    name: 'Acme',
-    slug: 'acme',
-    status: 'active',
-    contact_email: null,
-    contact_phone: null,
-    remark: '',
-    balance: 0,
-    group_id: null,
-    group_name: null,
-    created_at: '2026-12-25T01:00:00Z',
-    updated_at: '2026-12-25T01:00:00Z'
-  };
-  const onSubmit = vi.fn().mockResolvedValue(undefined);
-  renderWithProviders(
-    <TenantFormModal
-      open
-      record={tenant}
-      groups={[group]}
-      submitting={false}
-      onCancel={() => undefined}
-      onSubmit={onSubmit}
-    />
-  );
-
-  await screen.findByRole('dialog');
-  await chooseOption('租户分组', 'vip（1.2×）');
-  fireEvent.click(screen.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
-  await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-  expect(onSubmit.mock.calls[0][0]).toMatchObject({
-    name: 'Acme',
-    slug: 'acme',
-    group_id: 'group-1'
-  });
-}, 60000);

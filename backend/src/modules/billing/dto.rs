@@ -29,8 +29,6 @@ pub struct BillingPreviewRequest {
     #[serde(default)]
     pub requested_at: Option<DateTime<FixedOffset>>,
     #[serde(default)]
-    pub group_id: Option<Uuid>,
-    #[serde(default)]
     pub fx_override: Option<FxOverride>,
 }
 
