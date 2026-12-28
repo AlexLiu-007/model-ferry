@@ -5,9 +5,43 @@
 
 use crate::api::routes::{chat_completions, docs, health, messages, metrics, models, responses};
 use crate::state::AppState;
+use axum::extract::Request;
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue};
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use axum::routing::{get, post};
 use axum::Router;
 use std::sync::Arc;
+
+const PERMISSIONS_POLICY: &str = "camera=(), microphone=(), geolocation=()";
+
+fn apply_security_headers(headers: &mut HeaderMap, is_api: bool) {
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        HeaderName::from_static("permissions-policy"),
+        HeaderValue::from_static(PERMISSIONS_POLICY),
+    );
+    if is_api {
+        headers
+            .entry(header::CACHE_CONTROL)
+            .or_insert(HeaderValue::from_static("no-store"));
+    }
+}
+
+async fn security_headers_middleware(request: Request, next: Next) -> Response {
+    let is_api = request.uri().path().starts_with("/v1/");
+    let mut response = next.run(request).await;
+    apply_security_headers(response.headers_mut(), is_api);
+    response
+}
 
 pub fn build_app(state: Arc<AppState>) -> Router {
     Router::new()
@@ -25,5 +59,66 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         )
         .route("/v1/responses", post(responses::responses))
         .route("/v1/messages", post(messages::messages))
+        .layer(middleware::from_fn(security_headers_middleware))
         .with_state(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn applies_security_headers_and_api_cache_policy() {
+        let mut api_headers = HeaderMap::new();
+        apply_security_headers(&mut api_headers, true);
+        assert_eq!(
+            api_headers
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .and_then(|value| value.to_str().ok()),
+            Some("nosniff")
+        );
+        assert_eq!(
+            api_headers
+                .get(header::X_FRAME_OPTIONS)
+                .and_then(|value| value.to_str().ok()),
+            Some("DENY")
+        );
+        assert_eq!(
+            api_headers
+                .get(header::REFERRER_POLICY)
+                .and_then(|value| value.to_str().ok()),
+            Some("no-referrer")
+        );
+        assert_eq!(
+            api_headers
+                .get("permissions-policy")
+                .and_then(|value| value.to_str().ok()),
+            Some(PERMISSIONS_POLICY)
+        );
+        assert_eq!(
+            api_headers
+                .get(header::CACHE_CONTROL)
+                .and_then(|value| value.to_str().ok()),
+            Some("no-store")
+        );
+
+        let mut docs_headers = HeaderMap::new();
+        docs_headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=60"),
+        );
+        apply_security_headers(&mut docs_headers, false);
+        assert_eq!(
+            docs_headers
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .and_then(|value| value.to_str().ok()),
+            Some("nosniff")
+        );
+        assert_eq!(
+            docs_headers
+                .get(header::CACHE_CONTROL)
+                .and_then(|value| value.to_str().ok()),
+            Some("public, max-age=60")
+        );
+    }
 }

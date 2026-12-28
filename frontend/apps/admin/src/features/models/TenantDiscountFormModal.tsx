@@ -5,15 +5,14 @@ import { listChannelKeys, listChannels } from '../../api/channels';
 import { listModelAliases } from '../../api/models';
 import { listTenantsRequest } from '../../api/tenants';
 import type {
-  TenantDiscountStatus,
-  TenantDiscountSummary
+  TenantDiscountGroup,
+  TenantDiscountStatus
 } from '../../api/tenant-discounts';
 import { MULTIPLIER_MAX, MULTIPLIER_MIN, STATUS_OPTIONS } from './constants';
 
 export interface TenantDiscountFormValues {
   tenant_id: string;
-  alias_id?: string;
-  alias_ids?: string[];
+  alias_ids: string[];
   channel_id?: string | null;
   channel_key_id?: string | null;
   discount: number;
@@ -22,7 +21,7 @@ export interface TenantDiscountFormValues {
 
 interface TenantDiscountFormModalProps {
   open: boolean;
-  record: TenantDiscountSummary | null;
+  record: TenantDiscountGroup | null;
   submitting: boolean;
   onCancel: () => void;
   onSubmit: (values: TenantDiscountFormValues) => Promise<void>;
@@ -67,14 +66,19 @@ export function TenantDiscountFormModal({
     }
     form.setFieldsValue({
       tenant_id: record?.tenant_id,
-      alias_id: record?.alias_id,
-      alias_ids: record ? [record.alias_id] : [],
+      alias_ids: record
+        ? record.models.map((model) => model.alias_id)
+        : [],
       channel_id: record?.channel_id ?? undefined,
       channel_key_id: record?.channel_key_id ?? undefined,
       discount: (record?.discount_bp ?? 10000) / 10000,
       status: record?.status ?? 'active'
     });
   }, [form, open, record]);
+
+  const initialAliasIds = record
+    ? record.models.map((model) => model.alias_id)
+    : [];
 
   return (
     <Modal
@@ -89,15 +93,14 @@ export function TenantDiscountFormModal({
       destroyOnHidden
     >
       <Form
-        key={record?.id ?? 'create-tenant-discount'}
+        key={record?.batch_id ?? 'create-tenant-discount'}
         form={form}
         layout="vertical"
         preserve={false}
         requiredMark={false}
         initialValues={{
           tenant_id: record?.tenant_id,
-          alias_id: record?.alias_id,
-          alias_ids: record ? [record.alias_id] : [],
+          alias_ids: initialAliasIds,
           channel_id: record?.channel_id ?? undefined,
           channel_key_id: record?.channel_key_id ?? undefined,
           discount: (record?.discount_bp ?? 10000) / 10000,
@@ -124,45 +127,29 @@ export function TenantDiscountFormModal({
             placeholder="选择租户"
           />
         </Form.Item>
-        {isEdit ? (
-          <Form.Item
-            label="模型"
-            name="alias_id"
-            rules={[{ required: true, message: '请选择模型' }]}
-          >
-            <Select
-              showSearch
-              optionFilterProp="label"
-              aria-label="租户折扣模型"
-              loading={modelsQuery.isLoading}
-              options={(modelsQuery.data?.items ?? []).map((model) => ({
-                value: model.id,
-                label: model.name
-              }))}
-              placeholder="选择模型"
-            />
-          </Form.Item>
-        ) : (
-          <Form.Item
-            label="模型"
-            name="alias_ids"
-            extra="可多选模型，一次为多个模型创建相同折扣"
-            rules={[{ required: true, message: '请选择模型' }]}
-          >
-            <Select
-              mode="multiple"
-              showSearch
-              optionFilterProp="label"
-              aria-label="租户折扣模型"
-              loading={modelsQuery.isLoading}
-              options={(modelsQuery.data?.items ?? []).map((model) => ({
-                value: model.id,
-                label: model.name
-              }))}
-              placeholder="选择模型（可多选）"
-            />
-          </Form.Item>
-        )}
+        <Form.Item
+          label="模型"
+          name="alias_ids"
+          extra={
+            isEdit
+              ? '可增删模型；同一批次的模型共享租户、渠道、上游 Key、折扣与状态'
+              : '可多选模型，一次为多个模型创建相同折扣，列表按批次展示为一条记录'
+          }
+          rules={[{ required: true, message: '请选择模型' }]}
+        >
+          <Select
+            mode="multiple"
+            showSearch
+            optionFilterProp="label"
+            aria-label="租户折扣模型"
+            loading={modelsQuery.isLoading}
+            options={(modelsQuery.data?.items ?? []).map((model) => ({
+              value: model.id,
+              label: model.name
+            }))}
+            placeholder="选择模型（可多选）"
+          />
+        </Form.Item>
         <Form.Item
           label="渠道（可选）"
           name="channel_id"

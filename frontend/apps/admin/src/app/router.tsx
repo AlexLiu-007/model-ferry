@@ -1,27 +1,81 @@
+import { lazy } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import {
   PublicOnlyRoute,
   RequireAuth,
   RequireSuperAdmin
 } from '../components/RouteGuards';
-import { AdminUsersPage } from '../features/admin-users/AdminUsersPage';
-import { AuditLogsPage } from '../features/audit/AuditLogsPage';
-import { BillingItemsPage } from '../features/billing/BillingItemsPage';
-import { ChannelsPage } from '../features/channels/ChannelsPage';
-import { ModelsPage } from '../features/models/ModelsPage';
-import { RechargesPage } from '../features/recharges/RechargesPage';
-import { RouteTargetsPage } from '../features/route-targets/RouteTargetsPage';
-import { SettingsPage } from '../features/settings/SettingsPage';
-import { TenantsPage } from '../features/tenants/TenantsPage';
-import { UsageLogsPage } from '../features/usage/UsageLogsPage';
-import { UsersPage } from '../features/users/UsersPage';
-import { WalletsPage } from '../features/wallets/WalletsPage';
 import { AdminLayout } from '../layouts/AdminLayout';
-import { DashboardPage } from '../pages/DashboardPage';
 import { LoginPage } from '../pages/LoginPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
 import { PlaceholderPage } from '../pages/PlaceholderPage';
 import { PLACEHOLDER_NAV_ITEMS } from './navigation';
+
+const DashboardPage = lazy(() =>
+  import('../pages/DashboardPage').then((module) => ({
+    default: module.DashboardPage
+  }))
+);
+const AdminUsersPage = lazy(() =>
+  import('../features/admin-users/AdminUsersPage').then((module) => ({
+    default: module.AdminUsersPage
+  }))
+);
+const AuditLogsPage = lazy(() =>
+  import('../features/audit/AuditLogsPage').then((module) => ({
+    default: module.AuditLogsPage
+  }))
+);
+const BillingItemsPage = lazy(() =>
+  import('../features/billing/BillingItemsPage').then((module) => ({
+    default: module.BillingItemsPage
+  }))
+);
+const ChannelsPage = lazy(() =>
+  import('../features/channels/ChannelsPage').then((module) => ({
+    default: module.ChannelsPage
+  }))
+);
+const ModelsPage = lazy(() =>
+  import('../features/models/ModelsPage').then((module) => ({
+    default: module.ModelsPage
+  }))
+);
+const RechargesPage = lazy(() =>
+  import('../features/recharges/RechargesPage').then((module) => ({
+    default: module.RechargesPage
+  }))
+);
+const RouteTargetsPage = lazy(() =>
+  import('../features/route-targets/RouteTargetsPage').then((module) => ({
+    default: module.RouteTargetsPage
+  }))
+);
+const SettingsPage = lazy(() =>
+  import('../features/settings/SettingsPage').then((module) => ({
+    default: module.SettingsPage
+  }))
+);
+const TenantsPage = lazy(() =>
+  import('../features/tenants/TenantsPage').then((module) => ({
+    default: module.TenantsPage
+  }))
+);
+const UsageLogsPage = lazy(() =>
+  import('../features/usage/UsageLogsPage').then((module) => ({
+    default: module.UsageLogsPage
+  }))
+);
+const UsersPage = lazy(() =>
+  import('../features/users/UsersPage').then((module) => ({
+    default: module.UsersPage
+  }))
+);
+const WalletsPage = lazy(() =>
+  import('../features/wallets/WalletsPage').then((module) => ({
+    default: module.WalletsPage
+  }))
+);
 
 export function AppRoutes() {
   return (

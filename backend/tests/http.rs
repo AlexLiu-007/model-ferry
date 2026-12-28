@@ -411,3 +411,72 @@ async fn portal_routes_reject_missing_or_invalid_tokens_with_unauthorized() {
         }
     }
 }
+
+#[tokio::test]
+async fn responses_include_security_headers_and_no_store_cache() {
+    let app = test_app();
+    let response = app.oneshot(get("/livez")).await.expect("livez response");
+    assert_eq!(response.status(), StatusCode::OK);
+    for (name, expected) in [
+        ("x-content-type-options", "nosniff"),
+        ("x-frame-options", "DENY"),
+        ("referrer-policy", "no-referrer"),
+        (
+            "permissions-policy",
+            "camera=(), microphone=(), geolocation=()",
+        ),
+        (
+            "content-security-policy",
+            "default-src 'none'; frame-ancestors 'none'",
+        ),
+        ("cache-control", "no-store"),
+    ] {
+        assert_eq!(
+            response
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok()),
+            Some(expected),
+            "missing or wrong {name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn admin_login_is_rate_limited_per_client() {
+    let app = test_app();
+    let body = r#"{"identifier":"admin","password":"Plain#2026"}"#;
+    for attempt in 1..=10 {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/admin/v1/auth/login")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body))
+                    .expect("build login request"),
+            )
+            .await
+            .expect("login response");
+        assert_eq!(
+            response.status(),
+            StatusCode::BAD_REQUEST,
+            "attempt {attempt} should reach validation"
+        );
+    }
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/admin/v1/auth/login")
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .expect("build rate limited request"),
+        )
+        .await
+        .expect("rate limited response");
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let body = body_json(response).await;
+    assert_eq!(body["error"]["code"], "too_many_requests");
+}

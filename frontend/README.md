@@ -59,7 +59,7 @@ frontend/
 │           └── test/                Vitest setup 与组件测试
 └── packages/
     ├── shared-http/                 通用 fetch 封装与 ApiError
-    ├── shared-ui/                   AppLogo、PageContainer
+    ├── shared-ui/                   AppLogo、PageContainer、品牌主题与 QueryClient、ApiError 提示、ErrorBoundary/SkipLink/useDocumentTitle
     └── shared-utils/                展示名与数值格式化
 ```
 
@@ -228,7 +228,7 @@ API Key 审批（REQ-026）：owner 创建 Key 为 `approval_status='approved'`�
 
 ## 主题与品牌资产
 
-设计令牌集中定义在 `apps/admin/src/app/providers.tsx` 与 `apps/portal/src/app/providers.tsx`（Ant Design 5 `ConfigProvider` 主题）及各自 `styles.css`（CSS 变量）：主色科技蓝 `#1677E8`、辅助浅蓝 `#36C5F0`、深色/文字海军蓝 `#102B50`、白 `#FFFFFF`、页面底 `#F5F9FD`、次级文字 `#5B6B82`、低对比边框 `#E3ECF7`、12px 圆角与轻阴影。品牌蓝渐变仅用于 Logo、登录品牌块与 Dashboard Hero 等小面积区域；旧的 Indigo/金色方案已移除。
+设计令牌集中定义在 `packages/shared-ui/src/theme.ts`（`brandTokens` 与 `createBrandTheme()`，Ant Design 5 `ConfigProvider` 主题），`apps/admin/src/app/providers.tsx` 与 `apps/portal/src/app/providers.tsx` 直接复用并保留各自 `AuthProvider`；`createAppQueryClient`、`describeApiError`/`showApiError` 同样由 `@model-ferry/shared-ui` 统一提供（应用内 `app/feedback.ts` 仅作薄转发），两端 `styles.css` 维护对应 CSS 变量：主色科技蓝 `#1677E8`、辅助浅蓝 `#36C5F0`、深色/文字海军蓝 `#102B50`、白 `#FFFFFF`、页面底 `#F5F9FD`、次级文字 `#5B6B82`、低对比边框 `#E3ECF7`、12px 圆角与轻阴影。品牌蓝渐变仅用于 Logo、登录品牌块与 Dashboard Hero 等小面积区域；旧的 Indigo/金色方案已移除。
 
 portal 视觉（REQ-028）：登录后的 portal 页面使用与登录页同系的浅蓝渐变底（`.portal-shell`），内容区透明透出，顶栏保持白色表面；`/login` 与 `/register` 共用 `.login-page` 及右上角装饰圈；顶栏水平菜单禁用 AntD 溢出折叠（所有项直接显示，窄屏可横向滚动），去下划线，选中态与 admin 一致（主色文字、600 字重、`#e8f2fe` 背景、8px 圆角）。门户顶部菜单顺序（REQ-045）为「仪表盘」→「模型广场」→「API Key」→「充值」→「成员管理」→「个人中心」（成员无充值/成员管理，仅「仪表盘」→「模型广场」→「API Key」→「个人中心」；个人中心固定最后；`/usage` 路由不变，页面标题同步为「仪表盘」；`/models` 为模型广场）。
 
@@ -243,6 +243,15 @@ portal 视觉（REQ-034）：主题完全取自 LOGO 色板（主蓝 `#1677E8`�
 - 透明 PNG：`logo-icon-{32,64,128,256,512}.png`；
 - `favicon.svg`、`favicon.ico`（`index.html` 已挂载，另有 `logo-icon-128.png` 作为 Apple Touch Icon）；
 - `README.md`：品牌名、色值、最小尺寸（图标 32×32）、安全留白、深浅/单色用法与禁用项（禁止加星、拉伸、低对比）。
+
+## 前端架构与体验优化（2026-12-28）
+
+- 共享层：`@model-ferry/shared-ui` 统一品牌主题（`brandTokens`/`createBrandTheme`，portal 同步获得 Menu/Breadcrumb/Popover 等完整组件令牌）、React Query 客户端默认配置、API 错误描述/通知（`describeApiError`/`showApiError`）、`ErrorBoundary`、`SkipLink` 与 `useDocumentTitle`；admin/portal 的 `app/providers.tsx` 与 `app/feedback.ts` 收敛为复用薄封装，避免两端主题与错误提示漂移。
+- 路由与构建：admin 全部业务页与 portal 全部登录后页面使用 `React.lazy` + 布局内 `Suspense`（`FullPageLoader` 回退），登录/注册/404 保持同步直出；Vite `manualChunks` 将 `react`/`react-dom`/`react-router`、`antd`/`@ant-design`/`rc-*`/`dayjs`、`@tanstack` 拆分为独立 vendor chunk，首屏只加载当前路由页面块。
+- 管理端 Dashboard：移除过时的「运营管理端建设中」与「操作审计暂未接入」占位；「最近活动」调用 `GET /api/admin/v1/audit-logs?page=1&page_size=6` 展示最近 6 条审计（动作与对象类型中文映射、加载骨架、失败重试、空态、「查看全部」跳转审计页）；「快捷入口」按角色提供租户/渠道/模型/用量日志/充值审核/系统设置/管理员账号（仅超管）与修改密码。
+- 门户仪表盘：当日无调用且概览加载完成后显示可关闭的「快速开始」三步引导（创建 API Key → 准备余额（owner 可前往充值，member 提示联系管理员）→ 浏览模型广场），关闭状态存入 `localStorage`（`mf_portal_onboarding_dismissed`）。
+- 无障碍与稳定性：两端布局增加 `跳到主要内容` skip link、`<main id="main-content">` 地标与路由级 `document.title`；应用根节点包 `ErrorBoundary`，渲染异常时展示可刷新兜底页而非白屏。
+- 租户折扣：列表按后端 `batch_id` 聚合展示，一行展示同批次多个模型 Tag（超过 2 个折叠为 `+N` 并 Tooltip 列出其余模型）；编辑弹窗以多选回显并支持增删模型，提交 `PATCH /api/admin/v1/tenant-discounts/batches/{batch_id}`，删除按批次整批删除。
 
 ## 构建与部署
 
@@ -270,7 +279,7 @@ npm run preview:admin
 
 - `npm run typecheck`：严格的 TypeScript 检查，包含测试与 Vite 配置。
 - `npm run lint`：ESLint flat config，开启 typescript-eslint、react-hooks、`no-console`（禁止 `console.log`）、`no-debugger` 与未使用变量检查。
-- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 105 条测试（覆盖 REQ-035/036/039/040/042/044/045/047/048/055/056/057/058/059/060 等）：
+- `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 114 条测试（覆盖 REQ-035/036/039/040/042/044/045/047/048/055/056/057/058/059/060 及租户折扣批次聚合等）：
   1. 登录失败展示后端 message、错误码与 request_id，按钮恢复；随后成功写入 token 并进入仪表盘；
   2. 未登录守卫重定向 `/login`，已有 token 通过 `/auth/me` 恢复用户并离开登录页；
   3. 登出请求携带 Bearer，清理 token、用户与 React Query 缓存后回到登录页；
@@ -278,7 +287,7 @@ npm run preview:admin
   5. 超级管理员列表默认分页、翻页、关键字搜索与空态；
   6. 普通管理员从顶栏修改密码，校验当前/新/确认密码并在成功后保持登录；
   7. 超级管理员侧栏分组导航、面包屑、导航搜索跳转与通知空态；
-  8. 普通管理员 Dashboard 展示真实会话状态、最近活动空态，可从快捷入口打开共享修改密码弹窗，且搜索不暴露超级管理员入口；
+  8. 普通管理员 Dashboard 展示真实会话状态、最近活动（分页审计接口，条目/空态/失败重试）与角色感知快捷入口（不暴露超级管理员入口），可从快捷入口打开共享修改密码弹窗；
   9. WebCrypto 信封以 `challenge_id` 为 AAD 且篡改后无法解密；
   10. WebCrypto 不可用时拒绝登录且不发送请求；
   11. 管理员创建与重置密码只提交加密信封，登录/改密请求体不含明文密码；
@@ -325,6 +334,7 @@ npm run preview:admin
   51. REQ-058 路由目标改抽屉与按渠道配置协议：`RouteTargetFormDrawer`（宽 800）替换旧弹窗，创建支持动态渠道行（渠道/上游模型/上游协议/优先级/权重，新增行优先级上一行 +1），按行顺序逐条 POST；每行按模型 `entry_protocols` 与所选上游协议实时展示「协议变换预览」（`透传` 绿色 / `归一化` 橙色 Tooltip 与首个上游协议转换目标，未选协议提示「请选择上游协议」，模型对外协议子集仅展示对应协议）；编辑加载该版本全部路由目标为渠道行（含已有标识），提交按差异执行 PATCH/POST/DELETE 并刷新缓存；校验至少一行、每行必填、至少一个上游协议、同版本 `channel_id + lower(upstream_model)` 不可重复；相关用例 0 console.error。
   52. REQ-059 路由目标归一化目标上游协议可选：抽屉渠道行新增 `normalize_targets` 状态，协议变换预览对入口协议不在行 `protocols` 的「归一化」项渲染目标上游协议下拉（选项为该行已选上游协议，默认首个协议，改选实时更新预览与提交值；行协议变更时清理失效映射；未选协议提示「请选择上游协议」），提交前仅保留非透传入口协议映射并在创建/编辑 POST/PATCH 携带 `normalize_targets`；编辑回显 API 返回的 `normalize_targets`，`targetChanged` 纳入归一化映射比较，仅变化行 PATCH；全支持渠道无下拉且 `normalize_targets` 为 `{}`；`req039/040/042/045` 断言同步，`req058` 新增归一化目标选择、协议变更清理、编辑回显与差异 PATCH 用例，相关用例 0 console.error。
   53. REQ-060 路由目标列表按模型+版本聚合：同一 `alias_id + version_id` 的多条路由目标合并为一行（渠道列去重保序 Tag 不含 base_url、协议并集按白名单顺序、优先级/权重去重升序 ` / ` 连接且相同显示单值、更新时间取最大），不同模型或版本分别成行；点击编辑打开抽屉并请求该版本全部路由目标；删除 Popconfirm 文案含组内路由数量，确认后逐条 `DELETE` 并刷新列表；模型/版本筛选、关键字搜索、空态与加载失败正常；`req060.test.tsx` 新增聚合/编辑/删除/筛选/空态/失败用例，`req045` 列表断言同步为聚合行，相关用例 0 console.error。
+  54. 租户折扣批次聚合：同批次多模型展示为一行（多个模型 Tag，>2 折叠 +N + Tooltip），列表分页按批次数显示；编辑弹窗多选回显并支持增删模型、提交 `PATCH /api/admin/v1/tenant-discounts/batches/{batch_id}`；删除 Popconfirm 提示含模型数量并调用整批 `DELETE`；`tenant-discounts.test.tsx` 覆盖单行聚合、多选编辑回显与整批删除确认。
 ### portal 布局重构（租户视角，当前实现）
 
 - 侧边栏导航：工作台（仪表盘）、用量分析（请求日志、用量账单）、模型与访问（模型广场、API Key）、财务与团队（owner：充值、成员管理）、账户（个人中心）；顶栏展示页面上下文、账户余额/快捷充值（owner）、用户信息与退出登录。
@@ -333,7 +343,7 @@ npm run preview:admin
 - 请求日志：统一筛选表单（关键词/模型/状态/时间范围 + 重置/搜索），点击搜索总是应用全部草稿条件并刷新（条件不变也刷新）；日期快捷预设今天/近 7 天/近 30 天；Token 列顺序为 输入 Tokens / 输出 Tokens / 缓存 Tokens / 总 Tokens。
 - 其他页面：API Key/成员搜索在条件不变时也刷新；充值页双栏（申请表单 + 充值说明）；个人中心两栏（账号信息 + 钱包余额，公司信息通栏）；模型广场增加搜索与结果数；全局卡片/筛选栏/表格视觉统一。
 
-- `npm run test:portal`：Vitest + jsdom + Testing Library 共 58 条测试（覆盖 REQ-035/043/045/049/056/057 等）：
+- `npm run test:portal`：Vitest + jsdom + Testing Library 共 59 条测试（覆盖 REQ-035/043/045/049/056/057 等）：
   1. 租户注册表单不展示公司信息、校验显示名/邮箱/验证码/密码与确认密码，并仅提交加密凭证信封（含 WebCrypto 往返解密）；
   2. 邀请链接有效时预填只读邮箱，无效时提示并隐藏表单；
   3. owner 可生成邀请链接并复制，member 访问成员管理提示无权限且不请求数据；

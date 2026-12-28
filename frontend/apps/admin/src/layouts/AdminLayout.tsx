@@ -22,9 +22,13 @@ import {
   type MenuProps
 } from 'antd';
 import { useQuery } from '@tanstack/react-query';
-import { useState, type KeyboardEvent } from 'react';
+import { Suspense, useState, type KeyboardEvent } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { AppLogo } from '@model-ferry/shared-ui';
+import {
+  AppLogo,
+  SkipLink,
+  useDocumentTitle
+} from '@model-ferry/shared-ui';
 import { formatDisplayName } from '@model-ferry/shared-utils';
 import {
   DEFAULT_PLATFORM_NAME,
@@ -41,6 +45,7 @@ import {
 import { useAuth } from '../auth/useAuth';
 import { ChangePasswordProvider } from '../features/auth/ChangePasswordProvider';
 import { useChangePassword } from '../features/auth/ChangePasswordProvider';
+import { FullPageLoader } from '../components/FullPageLoader';
 
 const { Header, Sider, Content } = Layout;
 const { Text } = Typography;
@@ -82,6 +87,27 @@ function AdminShell() {
     platformNameSetting.value.trim().length > 0
       ? platformNameSetting.value
       : DEFAULT_PLATFORM_NAME;
+  const knownItem = NAV_ITEMS.find(
+    (item) => item.path === location.pathname
+  );
+  const currentItem =
+    knownItem &&
+    (!knownItem.superAdminOnly || user?.role === 'super_admin')
+      ? knownItem
+      : undefined;
+  useDocumentTitle(
+    `${
+      !user
+        ? platformName
+        : !knownItem
+          ? '页面未找到'
+          : !currentItem
+            ? '无权访问'
+            : currentItem.path === '/'
+              ? '仪表盘'
+              : currentItem.label
+    } · ${platformName}`
+  );
 
   if (!user) {
     return null;
@@ -89,14 +115,6 @@ function AdminShell() {
 
   const visibleGroups = getVisibleNavGroups(user.role);
   const visibleItems = getVisibleNavItems(user.role);
-  const knownItem = NAV_ITEMS.find(
-    (item) => item.path === location.pathname
-  );
-  const currentItem =
-    knownItem &&
-    (!knownItem.superAdminOnly || user.role === 'super_admin')
-      ? knownItem
-      : undefined;
 
   const breadcrumbItems: BreadcrumbProps['items'] = (() => {
     if (!knownItem) {
@@ -192,7 +210,9 @@ function AdminShell() {
   const displayName = formatDisplayName(user.display_name, user.username);
 
   return (
-    <Layout className="admin-shell">
+    <>
+      <SkipLink />
+      <Layout className="admin-shell">
       <Sider
         className="admin-sider"
         width={244}
@@ -337,9 +357,14 @@ function AdminShell() {
           </div>
         </Header>
         <Content className="admin-content">
-          <Outlet />
+          <main id="main-content" tabIndex={-1}>
+            <Suspense fallback={<FullPageLoader />}>
+              <Outlet />
+            </Suspense>
+          </main>
         </Content>
       </Layout>
-    </Layout>
+      </Layout>
+    </>
   );
 }

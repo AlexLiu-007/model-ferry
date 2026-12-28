@@ -1,17 +1,51 @@
+import { lazy } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { PublicOnlyRoute, RequireAuth } from '../components/RouteGuards';
 import { PortalLayout } from '../layouts/PortalLayout';
-import { ProfilePage } from '../pages/ProfilePage';
-import { BillsPage } from '../pages/BillsPage';
-import { KeysPage } from '../pages/KeysPage';
 import { LoginPage } from '../pages/LoginPage';
-import { MembersPage } from '../pages/MembersPage';
-import { ModelPlazaPage } from '../pages/ModelPlazaPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
-import { RechargePage } from '../pages/RechargePage';
 import { RegisterPage } from '../pages/RegisterPage';
-import { RequestsPage } from '../pages/RequestsPage';
-import { UsagePage } from '../pages/UsagePage';
+
+const ProfilePage = lazy(() =>
+  import('../pages/ProfilePage').then((module) => ({
+    default: module.ProfilePage
+  }))
+);
+const BillsPage = lazy(() =>
+  import('../pages/BillsPage').then((module) => ({
+    default: module.BillsPage
+  }))
+);
+const KeysPage = lazy(() =>
+  import('../pages/KeysPage').then((module) => ({
+    default: module.KeysPage
+  }))
+);
+const MembersPage = lazy(() =>
+  import('../pages/MembersPage').then((module) => ({
+    default: module.MembersPage
+  }))
+);
+const ModelPlazaPage = lazy(() =>
+  import('../pages/ModelPlazaPage').then((module) => ({
+    default: module.ModelPlazaPage
+  }))
+);
+const RechargePage = lazy(() =>
+  import('../pages/RechargePage').then((module) => ({
+    default: module.RechargePage
+  }))
+);
+const RequestsPage = lazy(() =>
+  import('../pages/RequestsPage').then((module) => ({
+    default: module.RequestsPage
+  }))
+);
+const UsagePage = lazy(() =>
+  import('../pages/UsagePage').then((module) => ({
+    default: module.UsagePage
+  }))
+);
 
 export function AppRoutes() {
   return (

@@ -104,6 +104,10 @@ cargo run -p gateway --bin mf-gateway
 | `GET` | `/openapi.json` | OpenAPI 3.1.0 文档 JSON（不鉴权、不访问快照） |
 | `GET` | `/` | 302 重定向到 `/docs` |
 
+所有响应统一注入安全响应头：`x-content-type-options: nosniff`、`x-frame-options: DENY`、`referrer-policy: no-referrer`、`permissions-policy: camera=(), microphone=(), geolocation=()`；`/v1/*` 响应默认 `cache-control: no-store`（处理器已设置 `Cache-Control` 时不覆盖，`/docs` 与 `/openapi.json` 保持各自缓存策略）。
+
+> 本地若 `8090` 被其他进程占用，可用 `GATEWAY_BIND_ADDR=127.0.0.1:8091` 启动网关，文档地址相应为 `http://127.0.0.1:8091/docs`。
+
 ### API 文档（Swagger UI / OpenAPI）
 
 - `GET /docs`：200 `text/html; charset=utf-8`，通过 CDN 引入 `swagger-ui-dist@5` CSS/JS，`SwaggerUIBundle({ url: '/openapi.json', dom_id: '#swagger-ui', deepLinking: true, persistAuthorization: true, ... })`，页面标题 `ModelFerry Gateway Docs`，风格干净类似 FastAPI（隐藏默认 topbar、精简页脚）。

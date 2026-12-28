@@ -24,7 +24,34 @@ export default defineConfig(({ mode }) => {
     },
     build: {
       outDir: 'dist',
-      emptyOutDir: true
+      emptyOutDir: true,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!/[\\/]node_modules[\\/]/.test(id)) {
+              return undefined;
+            }
+            if (id.includes('@tanstack')) {
+              return 'query-vendor';
+            }
+            if (
+              /[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/.test(
+                id
+              )
+            ) {
+              return 'react-vendor';
+            }
+            if (
+              /[\\/](antd|@ant-design|@rc-component|rc-[^\\/]+|dayjs)[\\/]/.test(
+                id
+              )
+            ) {
+              return 'antd-vendor';
+            }
+            return undefined;
+          }
+        }
+      }
     },
     test: {
       environment: 'jsdom',

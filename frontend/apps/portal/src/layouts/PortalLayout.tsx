@@ -19,10 +19,14 @@ import {
   Typography,
   type MenuProps
 } from 'antd';
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { AppLogo } from '@model-ferry/shared-ui';
+import {
+  AppLogo,
+  SkipLink,
+  useDocumentTitle
+} from '@model-ferry/shared-ui';
 import {
   formatWalletBalance,
   getWallet,
@@ -30,6 +34,7 @@ import {
 } from '../api/wallet';
 import { showApiError } from '../app/feedback';
 import { useAuth } from '../auth/useAuth';
+import { FullPageLoader } from '../components/FullPageLoader';
 import { hasCompanyInfo } from '../utils/tenant';
 
 const { Header, Content, Sider } = Layout;
@@ -38,6 +43,17 @@ const { Text } = Typography;
 const ROLE_LABELS: Record<string, string> = {
   owner: '租户管理员',
   member: '成员'
+};
+
+const PAGE_TITLES: Record<string, string> = {
+  '/usage': '仪表盘',
+  '/requests': '请求日志',
+  '/bills': '用量账单',
+  '/models': '模型广场',
+  '/keys': 'API Key',
+  '/recharge': '充值',
+  '/members': '成员管理',
+  '/profile': '个人中心'
 };
 
 export function PortalLayout() {
@@ -51,6 +67,9 @@ export function PortalLayout() {
     queryFn: getWallet,
     refetchOnWindowFocus: true
   });
+  useDocumentTitle(
+    `${PAGE_TITLES[location.pathname] ?? '页面未找到'} · Model Ferry 模渡`
+  );
 
   if (!user || !tenant) {
     return null;
@@ -154,7 +173,9 @@ export function PortalLayout() {
   const tenantName = hasCompanyInfo(tenant) ? tenant.name : '租户工作台';
 
   return (
-    <Layout className="portal-shell">
+    <>
+      <SkipLink />
+      <Layout className="portal-shell">
       <Sider width={236} className="portal-sidebar" theme="light" trigger={null}>
         <div className="portal-sidebar__brand">
           <AppLogo
@@ -232,9 +253,14 @@ export function PortalLayout() {
           </div>
         </Header>
         <Content className="portal-content">
-          <Outlet />
+          <main id="main-content" tabIndex={-1}>
+            <Suspense fallback={<FullPageLoader />}>
+              <Outlet />
+            </Suspense>
+          </main>
         </Content>
       </Layout>
-    </Layout>
+      </Layout>
+    </>
   );
 }

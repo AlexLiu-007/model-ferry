@@ -269,6 +269,88 @@ async fn migrations_0027_to_0029_backfill_and_migrator_idempotence() {
         .fetch_one(&pool)
         .await
         .expect("latest migration version");
-    assert_eq!(latest_version, 47);
+    assert_eq!(latest_version, 48);
+    drop_isolated_database(&maintenance_url, pool, &db_name).await;
+}
+
+#[tokio::test]
+async fn migration_0048_groups_existing_batches_and_is_idempotent() {
+    let Some(maintenance_url) = maintenance_url() else {
+        eprintln!("skipping REQ-0048 migration test: MF_TEST_DATABASE_URL not set");
+        return;
+    };
+    let (pool, db_name) = create_isolated_pool(&maintenance_url, "discount_batch").await;
+    {
+        let mut connection = pool.acquire().await.expect("acquire connection");
+        apply_migration_files(&mut connection, 1, 47).await;
+        let tenant_id: uuid::Uuid = sqlx::query_scalar(
+            "INSERT INTO tenants (name, slug) VALUES ('Batch', 'batch') RETURNING id",
+        )
+        .fetch_one(&mut *connection)
+        .await
+        .expect("insert tenant");
+        let mut alias_ids = Vec::new();
+        for index in 0..3 {
+            let alias_id: uuid::Uuid = sqlx::query_scalar(
+                "INSERT INTO model_aliases (name, owned_by) VALUES ($1, 'Batch') RETURNING id",
+            )
+            .bind(format!("batch-model-{index}"))
+            .fetch_one(&mut *connection)
+            .await
+            .expect("insert alias");
+            alias_ids.push(alias_id);
+        }
+        for (alias_id, created_at, discount_bp) in [
+            (alias_ids[0], "2026-12-28T10:00:00Z", 9000),
+            (alias_ids[1], "2026-12-28T10:00:00Z", 9000),
+            (alias_ids[2], "2026-12-28T11:00:00Z", 8000),
+        ] {
+            sqlx::query(
+                "INSERT INTO tenant_discounts \
+                    (tenant_id, alias_id, discount_bp, status, created_at, updated_at) \
+                 VALUES ($1, $2, $3, 'active', $4::timestamptz, $4::timestamptz)",
+            )
+            .bind(tenant_id)
+            .bind(alias_id)
+            .bind(discount_bp)
+            .bind(created_at)
+            .execute(&mut *connection)
+            .await
+            .expect("insert tenant discount");
+        }
+
+        apply_migration_files(&mut connection, 48, 48).await;
+        apply_migration_files(&mut connection, 48, 48).await;
+
+        let rows: Vec<(uuid::Uuid, i32)> = sqlx::query_as(
+            "SELECT batch_id, discount_bp FROM tenant_discounts \
+             WHERE tenant_id = $1 ORDER BY discount_bp",
+        )
+        .bind(tenant_id)
+        .fetch_all(&mut *connection)
+        .await
+        .expect("read batches");
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1].0, rows[2].0, "same-timestamp rows share a batch");
+        assert_ne!(rows[0].0, rows[1].0, "different timestamps stay separate");
+
+        let comment: Option<String> = sqlx::query_scalar(
+            "SELECT col_description('tenant_discounts'::regclass, attnum) \
+             FROM pg_attribute \
+             WHERE attrelid = 'tenant_discounts'::regclass AND attname = 'batch_id'",
+        )
+        .fetch_one(&mut *connection)
+        .await
+        .expect("batch_id comment");
+        assert!(comment.is_some_and(|value| !value.is_empty()));
+        let index_exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_indexes \
+             WHERE tablename = 'tenant_discounts' AND indexname = 'tenant_discounts_batch_idx')",
+        )
+        .fetch_one(&mut *connection)
+        .await
+        .expect("batch index");
+        assert!(index_exists);
+    }
     drop_isolated_database(&maintenance_url, pool, &db_name).await;
 }

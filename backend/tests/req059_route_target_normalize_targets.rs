@@ -269,7 +269,7 @@ async fn req059_migration_0044_fresh_upgrade_rerun_idempotent() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=47).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=48).collect::<Vec<u32>>());
 
     // ---------- fresh：内嵌迁移 1..44 ×2 幂等 + 列元数据/CHECK/中文 COMMENT ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "fresh").await;
@@ -283,7 +283,7 @@ async fn req059_migration_0044_fresh_upgrade_rerun_idempotent() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 47);
+    assert_eq!(latest_version, 48);
     {
         let mut connection = pool.acquire().await.expect("acquire");
         let (data_type, is_nullable, column_default) = column_meta(&mut connection).await;

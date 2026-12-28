@@ -6,6 +6,7 @@ pub mod portal;
 
 use crate::api::middleware::client_ip::client_ip_middleware;
 use crate::api::middleware::request_id::request_id_middleware;
+use crate::api::middleware::security_headers::security_headers_middleware;
 use crate::state::AppState;
 use axum::middleware;
 use axum::routing::get;
@@ -36,5 +37,6 @@ pub fn build_app(state: AppState) -> Router {
             state.clone(),
             client_ip_middleware,
         ))
+        .layer(middleware::from_fn(security_headers_middleware))
         .with_state(state)
 }

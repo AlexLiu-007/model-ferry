@@ -1,5 +1,6 @@
 use crate::api::middleware::bearer::bearer_token;
 use crate::api::middleware::client_ip::ClientIp;
+use crate::api::middleware::rate_limit::{rate_limit_middleware, RateLimiter};
 use crate::api::middleware::request_id::RequestId;
 use crate::modules::admin_users::dto::ChangePasswordRequest;
 use crate::modules::admin_users::error::AdminUsersError;
@@ -13,11 +14,18 @@ use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Extension, FromRequestParts, Json, Query, State};
 use axum::http::request::Parts;
 use axum::http::StatusCode;
+use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
 use uuid::Uuid;
+
+const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
+const LOGIN_RATE_LIMIT: usize = 10;
+const CHALLENGE_RATE_LIMIT: usize = 30;
 
 pub struct AdminAuth(pub AuthenticatedAdmin);
 
@@ -28,12 +36,26 @@ impl AdminAuth {
 }
 
 pub fn router() -> Router<AppState> {
-    Router::new()
-        .route("/login", post(login))
+    let login_limiter = Arc::new(RateLimiter::new(LOGIN_RATE_LIMIT, RATE_LIMIT_WINDOW));
+    let challenge_limiter = Arc::new(RateLimiter::new(CHALLENGE_RATE_LIMIT, RATE_LIMIT_WINDOW));
+    let login_router =
+        Router::new()
+            .route("/login", post(login))
+            .route_layer(middleware::from_fn_with_state(
+                login_limiter,
+                rate_limit_middleware,
+            ));
+    let challenge_router = Router::new()
+        .route("/credential-challenge", get(credential_challenge))
+        .route_layer(middleware::from_fn_with_state(
+            challenge_limiter,
+            rate_limit_middleware,
+        ));
+    let session_router = Router::new()
         .route("/logout", post(logout))
         .route("/me", get(me))
-        .route("/change-password", post(change_password))
-        .route("/credential-challenge", get(credential_challenge))
+        .route("/change-password", post(change_password));
+    login_router.merge(challenge_router).merge(session_router)
 }
 
 async fn credential_challenge(

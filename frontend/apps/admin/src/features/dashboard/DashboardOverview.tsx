@@ -1,11 +1,16 @@
 import {
-  ArrowRightOutlined,
   CheckCircleFilled,
+  ClusterOutlined,
+  FileSearchOutlined,
   KeyOutlined,
-  SafetyCertificateOutlined
+  SafetyCertificateOutlined,
+  SettingOutlined,
+  TagsOutlined,
+  TeamOutlined,
+  WalletOutlined
 } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
-import { Alert, Button, Card, Col, Empty, Row, Segmented, Space } from 'antd';
+import { Button, Card, Col, Row, Segmented, Space } from 'antd';
 import dayjs from 'dayjs';
 import utc from 'dayjs/plugin/utc';
 import { useState } from 'react';
@@ -26,6 +31,7 @@ import {
   RequestTrendChart,
   type DashboardPeriod
 } from './DashboardCharts';
+import { RecentActivityCard } from './RecentActivityCard';
 
 dayjs.extend(utc);
 
@@ -186,11 +192,40 @@ export function DashboardOverview() {
           <Card className="dashboard-card" title="快捷入口">
             <Space wrap size={12}>
               <Button
-                type="primary"
-                icon={<KeyOutlined aria-hidden="true" />}
-                onClick={openChangePassword}
+                icon={<TeamOutlined aria-hidden="true" />}
+                onClick={() => navigate('/tenants')}
               >
-                修改密码
+                租户管理
+              </Button>
+              <Button
+                icon={<ClusterOutlined aria-hidden="true" />}
+                onClick={() => navigate('/channels')}
+              >
+                渠道管理
+              </Button>
+              <Button
+                icon={<TagsOutlined aria-hidden="true" />}
+                onClick={() => navigate('/models')}
+              >
+                模型管理
+              </Button>
+              <Button
+                icon={<FileSearchOutlined aria-hidden="true" />}
+                onClick={() => navigate('/usage-logs')}
+              >
+                用量日志
+              </Button>
+              <Button
+                icon={<WalletOutlined aria-hidden="true" />}
+                onClick={() => navigate('/recharges')}
+              >
+                充值审核
+              </Button>
+              <Button
+                icon={<SettingOutlined aria-hidden="true" />}
+                onClick={() => navigate('/settings')}
+              >
+                系统设置
               </Button>
               {isSuperAdmin && (
                 <Button
@@ -198,12 +233,18 @@ export function DashboardOverview() {
                   onClick={() => navigate('/admin-users')}
                 >
                   管理员账号管理
-                  <ArrowRightOutlined aria-hidden="true" />
                 </Button>
               )}
+              <Button
+                type="primary"
+                icon={<KeyOutlined aria-hidden="true" />}
+                onClick={openChangePassword}
+              >
+                修改密码
+              </Button>
             </Space>
             <p className="dashboard-card__hint">
-              所有管理员均可修改本人密码，成功后保持当前登录会话。
+              常用运营入口；修改密码后保持当前登录会话。
             </p>
           </Card>
         </Col>
@@ -233,22 +274,7 @@ export function DashboardOverview() {
           </Card>
         </Col>
       </Row>
-      <Card className="dashboard-card dashboard-activity" title="最近活动">
-        <Empty
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="暂无最近操作记录"
-        />
-        <p className="dashboard-activity__hint">
-          操作审计暂未接入，接入后将在此展示最近活动，当前不展示任何模拟数据。
-        </p>
-      </Card>
-      <Alert
-        className="dashboard-alert"
-        type="info"
-        showIcon
-        message="运营管理端建设中"
-        description="当前版本已开放登录、管理员账号管理与基础框架，租户、渠道、计费及用量分析等模块将陆续上线。"
-      />
+      <RecentActivityCard />
     </section>
   );
 }

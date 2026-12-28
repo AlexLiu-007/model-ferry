@@ -18,6 +18,7 @@ import {
   getUsageReport,
   type UsageReportItem
 } from '../api/usage';
+import { useAuth } from '../auth/useAuth';
 import {
   formatCnyDisplay,
   formatCompactNumber,
@@ -29,6 +30,7 @@ import {
   totalCacheTokens
 } from './usage/format';
 import { KeyLabel } from './usage/KeyLabel';
+import { OnboardingCard } from './usage/OnboardingCard';
 import {
   aggregateMonthlyDays,
   buildTodayHourlyPoints,
@@ -78,6 +80,7 @@ function DashboardStatCard({
 }
 
 export function UsagePage() {
+  const { user } = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [period, setPeriod] = useState<DashboardPeriod>('today');
@@ -327,6 +330,9 @@ export function UsagePage() {
           ))}
         </Row>
       </div>
+      {period === 'today' && overview && requests === 0 && (
+        <OnboardingCard isOwner={user?.role === 'owner'} />
+      )}
       {hourlyLayout ? (
         <>
           <Row className="dashboard-chart-row" gutter={[16, 16]}>

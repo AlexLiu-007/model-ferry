@@ -4,8 +4,7 @@ use crate::api::routes::admin::AdminAuth;
 use crate::api::routes::parse_i64;
 use crate::modules::common::DomainError;
 use crate::modules::tenant_discounts::dto::{
-    CreateTenantDiscountBatchRequest, CreateTenantDiscountRequest, ListTenantDiscountsQuery,
-    UpdateTenantDiscountRequest,
+    CreateTenantDiscountBatchRequest, ListTenantDiscountsQuery, UpdateTenantDiscountBatchRequest,
 };
 use crate::modules::tenant_discounts::service::TenantDiscountsService;
 use crate::state::AppState;
@@ -19,9 +18,12 @@ use uuid::Uuid;
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/", get(list).post(create))
+        .route("/", get(list))
         .route("/batch", post(create_batch))
-        .route("/{id}", get(find).patch(update).delete(remove))
+        .route(
+            "/batches/{batch_id}",
+            get(find_batch).patch(update_batch).delete(remove_batch),
+        )
 }
 
 async fn list(
@@ -47,26 +49,6 @@ async fn list(
     }
 }
 
-async fn create(
-    State(state): State<AppState>,
-    Extension(request_id): Extension<RequestId>,
-    Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
-    payload: Result<Json<CreateTenantDiscountRequest>, JsonRejection>,
-) -> Response {
-    let Ok(Json(request)) = payload else {
-        return DomainError::InvalidRequest.into_response(&request_id.0);
-    };
-    let service = TenantDiscountsService::new(&state);
-    match service
-        .create(admin.0.user.id, request, &request_id.0, client_ip.0)
-        .await
-    {
-        Ok(created) => (StatusCode::CREATED, Json(created)).into_response(),
-        Err(error) => error.into_response(&request_id.0),
-    }
-}
-
 async fn create_batch(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
@@ -87,31 +69,31 @@ async fn create_batch(
     }
 }
 
-async fn find(
+async fn find_batch(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     _admin: AdminAuth,
     path: Result<Path<Uuid>, PathRejection>,
 ) -> Response {
-    let Ok(Path(id)) = path else {
+    let Ok(Path(batch_id)) = path else {
         return DomainError::InvalidRequest.into_response(&request_id.0);
     };
     let service = TenantDiscountsService::new(&state);
-    match service.find(id).await {
+    match service.find_batch(batch_id).await {
         Ok(found) => Json(found).into_response(),
         Err(error) => error.into_response(&request_id.0),
     }
 }
 
-async fn update(
+async fn update_batch(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
     admin: AdminAuth,
     path: Result<Path<Uuid>, PathRejection>,
-    payload: Result<Json<UpdateTenantDiscountRequest>, JsonRejection>,
+    payload: Result<Json<UpdateTenantDiscountBatchRequest>, JsonRejection>,
 ) -> Response {
-    let Ok(Path(id)) = path else {
+    let Ok(Path(batch_id)) = path else {
         return DomainError::InvalidRequest.into_response(&request_id.0);
     };
     let Ok(Json(request)) = payload else {
@@ -119,7 +101,13 @@ async fn update(
     };
     let service = TenantDiscountsService::new(&state);
     match service
-        .update(admin.0.user.id, id, request, &request_id.0, client_ip.0)
+        .update_batch(
+            admin.0.user.id,
+            batch_id,
+            request,
+            &request_id.0,
+            client_ip.0,
+        )
         .await
     {
         Ok(updated) => Json(updated).into_response(),
@@ -127,19 +115,19 @@ async fn update(
     }
 }
 
-async fn remove(
+async fn remove_batch(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
     admin: AdminAuth,
     path: Result<Path<Uuid>, PathRejection>,
 ) -> Response {
-    let Ok(Path(id)) = path else {
+    let Ok(Path(batch_id)) = path else {
         return DomainError::InvalidRequest.into_response(&request_id.0);
     };
     let service = TenantDiscountsService::new(&state);
     match service
-        .delete(admin.0.user.id, id, &request_id.0, client_ip.0)
+        .delete_batch(admin.0.user.id, batch_id, &request_id.0, client_ip.0)
         .await
     {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),

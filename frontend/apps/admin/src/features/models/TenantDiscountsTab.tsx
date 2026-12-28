@@ -9,16 +9,17 @@ import {
   Space,
   Table,
   Tag,
+  Tooltip,
   type TableProps
 } from 'antd';
 import { useState } from 'react';
 import {
   createTenantDiscounts,
-  deleteTenantDiscount,
+  deleteTenantDiscountBatch,
   listTenantDiscounts,
-  updateTenantDiscount,
-  type TenantDiscountStatus,
-  type TenantDiscountSummary
+  updateTenantDiscountBatch,
+  type TenantDiscountGroup,
+  type TenantDiscountStatus
 } from '../../api/tenant-discounts';
 import { describeApiError, showApiError } from '../../app/feedback';
 import {
@@ -32,6 +33,8 @@ import {
   type TenantDiscountFormValues
 } from './TenantDiscountFormModal';
 
+const MAX_VISIBLE_MODELS = 2;
+
 export function TenantDiscountsTab() {
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
@@ -43,7 +46,7 @@ export function TenantDiscountsTab() {
     undefined
   );
   const [formOpen, setFormOpen] = useState(false);
-  const [editing, setEditing] = useState<TenantDiscountSummary | null>(null);
+  const [editing, setEditing] = useState<TenantDiscountGroup | null>(null);
 
   const listQuery = useQuery({
     queryKey: ['tenant-discounts', page, pageSize, keyword, status],
@@ -55,14 +58,15 @@ export function TenantDiscountsTab() {
       record,
       values
     }: {
-      record: TenantDiscountSummary | null;
+      record: TenantDiscountGroup | null;
       values: TenantDiscountFormValues;
     }) => {
       const discountBp = Math.round(values.discount * 10000);
+      const aliasIds = values.alias_ids ?? [];
       if (record) {
-        await updateTenantDiscount(record.id, {
+        await updateTenantDiscountBatch(record.batch_id, {
           tenant_id: values.tenant_id,
-          alias_id: values.alias_id,
+          alias_ids: aliasIds,
           channel_id: values.channel_id ?? null,
           channel_key_id: values.channel_key_id ?? null,
           discount_bp: discountBp,
@@ -72,7 +76,7 @@ export function TenantDiscountsTab() {
       }
       await createTenantDiscounts({
         tenant_id: values.tenant_id,
-        alias_ids: values.alias_ids ?? [],
+        alias_ids: aliasIds,
         channel_id: values.channel_id ?? null,
         channel_key_id: values.channel_key_id ?? null,
         discount_bp: discountBp,
@@ -82,7 +86,7 @@ export function TenantDiscountsTab() {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (id: string) => deleteTenantDiscount(id)
+    mutationFn: (batchId: string) => deleteTenantDiscountBatch(batchId)
   });
 
   const invalidate = async () => {
@@ -107,9 +111,9 @@ export function TenantDiscountsTab() {
     }
   };
 
-  const handleDelete = async (record: TenantDiscountSummary) => {
+  const handleDelete = async (record: TenantDiscountGroup) => {
     try {
-      await deleteMutation.mutateAsync(record.id);
+      await deleteMutation.mutateAsync(record.batch_id);
       notification.success({ message: '租户折扣已删除' });
       await invalidate();
     } catch (error) {
@@ -117,9 +121,32 @@ export function TenantDiscountsTab() {
     }
   };
 
-  const columns: TableProps<TenantDiscountSummary>['columns'] = [
+  const columns: TableProps<TenantDiscountGroup>['columns'] = [
     { title: '租户', dataIndex: 'tenant_name', key: 'tenant_name' },
-    { title: '模型', dataIndex: 'model_name', key: 'model_name' },
+    {
+      title: '模型',
+      dataIndex: 'models',
+      key: 'models',
+      width: 260,
+      render: (_, record) => {
+        const modelNames = record.models.map((model) => model.model_name);
+        const hiddenNames = modelNames.slice(MAX_VISIBLE_MODELS);
+        return (
+          <Space size={[4, 4]} wrap>
+            {modelNames.slice(0, MAX_VISIBLE_MODELS).map((name) => (
+              <Tag key={name} bordered={false}>
+                {name}
+              </Tag>
+            ))}
+            {hiddenNames.length > 0 && (
+              <Tooltip title={hiddenNames.join('、')}>
+                <Tag bordered={false}>+{hiddenNames.length}</Tag>
+              </Tooltip>
+            )}
+          </Space>
+        );
+      }
+    },
     {
       title: '渠道',
       dataIndex: 'channel_name',
@@ -164,7 +191,7 @@ export function TenantDiscountsTab() {
             编辑
           </Button>
           <Popconfirm
-            title="确认删除该租户折扣？"
+            title={`确认删除该租户折扣（含 ${record.models.length} 个模型）？`}
             okText="删除"
             cancelText="取消"
             okButtonProps={{ danger: true }}
@@ -228,12 +255,13 @@ export function TenantDiscountsTab() {
           description={listError.description}
         />
       )}
-      <Table<TenantDiscountSummary>
-        rowKey="id"
+      <Table<TenantDiscountGroup>
+        rowKey="batch_id"
         columns={columns}
         dataSource={listQuery.data?.items ?? []}
         loading={listQuery.isFetching}
         locale={{ emptyText: '暂无租户折扣' }}
+        scroll={{ x: 1080 }}
         pagination={{
           current: page,
           pageSize,
