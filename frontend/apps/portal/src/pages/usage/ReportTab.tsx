@@ -14,7 +14,6 @@ import { KeyLabel } from './KeyLabel';
 import {
   formatInteger,
   formatMicroAmount,
-  formatSaleDiscountRange,
   GROUP_BY_OPTIONS,
   initialUsageRange,
   PAGE_SIZE_OPTIONS,
@@ -129,17 +128,6 @@ export function ReportTab() {
       render: (value: number) => formatInteger(value)
     },
     {
-      title: '生效折扣',
-      key: 'effective_discount',
-      width: 160,
-      render: (_, record) =>
-        formatSaleDiscountRange(
-          record.sale_discount_bp_min,
-          record.sale_discount_bp_max,
-          record.sale_discount_source
-        )
-    },
-    {
       title: '消费金额',
       dataIndex: 'cost_micro',
       key: 'cost_micro',
@@ -252,7 +240,7 @@ export function ReportTab() {
         dataSource={reportQuery.data?.items ?? []}
         loading={reportQuery.isFetching}
         locale={{ emptyText: '暂无账单数据' }}
-        scroll={{ x: 1060 }}
+        scroll={{ x: 900 }}
         pagination={{
           current: page,
           pageSize,
