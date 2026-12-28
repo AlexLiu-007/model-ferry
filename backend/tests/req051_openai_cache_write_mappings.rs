@@ -102,6 +102,11 @@ fn migration_0040_sql() -> String {
         .expect("read 0040")
 }
 
+fn migration_0046_sql() -> String {
+    std::fs::read_to_string(migrations_dir().join("0046_bill_reasoning_as_output.sql"))
+        .expect("read 0046")
+}
+
 fn builtin_map() -> BTreeMap<String, BTreeMap<String, Value>> {
     builtin_templates()
         .into_iter()
@@ -181,12 +186,12 @@ async fn migration_0038_fresh_1_to_38_matches_builtin_and_idempotent() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=45).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=46).collect::<Vec<u32>>());
     let latest_version: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 45);
+    assert_eq!(latest_version, 46);
 
     let db = db_protocol_map(&pool).await;
     assert_eq!(db, builtin_map());
@@ -236,6 +241,10 @@ async fn migration_0038_fresh_1_to_38_matches_builtin_and_idempotent() {
             .await
             .expect("re-apply 0040");
     }
+    sqlx::raw_sql(&migration_0046_sql())
+        .execute(&pool)
+        .await
+        .expect("re-apply 0046");
     assert_eq!(db_protocol_map(&pool).await, db);
     let count_after: i64 = sqlx::query_scalar("SELECT count(*) FROM usage_mappings")
         .fetch_one(&pool)
@@ -332,12 +341,12 @@ async fn migration_0038_upgrade_from_37_preserves_alias_and_idempotent() {
             .expect("count after rerun");
         assert_eq!(count_after, count_before);
 
-        // 继续升级到 0040：模板与内置矩阵一致，重跑×2 幂等且 alias 覆盖保留。
+        // 继续升级到 0040 + 0046：模板与内置矩阵一致，重跑×2 幂等且 alias 覆盖保留。
         sqlx::raw_sql(&migration_0040_sql())
             .execute(&mut *connection)
             .await
             .expect("apply 0040");
-        assert_eq!(db_protocol_map(&pool).await, builtin_map());
+        let after_0040 = db_protocol_map(&pool).await;
         let count_0040: i64 = sqlx::query_scalar("SELECT count(*) FROM usage_mappings")
             .fetch_one(&mut *connection)
             .await
@@ -348,12 +357,25 @@ async fn migration_0038_upgrade_from_37_preserves_alias_and_idempotent() {
                 .await
                 .expect("re-apply 0040");
         }
-        assert_eq!(db_protocol_map(&pool).await, builtin_map());
+        assert_eq!(db_protocol_map(&pool).await, after_0040);
         let count_0040_after: i64 = sqlx::query_scalar("SELECT count(*) FROM usage_mappings")
             .fetch_one(&mut *connection)
             .await
             .expect("count after 0040 rerun");
         assert_eq!(count_0040_after, count_0040);
+
+        sqlx::raw_sql(&migration_0046_sql())
+            .execute(&mut *connection)
+            .await
+            .expect("apply 0046");
+        assert_eq!(db_protocol_map(&pool).await, builtin_map());
+        for _ in 0..2 {
+            sqlx::raw_sql(&migration_0046_sql())
+                .execute(&mut *connection)
+                .await
+                .expect("re-apply 0046");
+        }
+        assert_eq!(db_protocol_map(&pool).await, builtin_map());
         let alias_rows: i64 =
             sqlx::query_scalar("SELECT count(*) FROM usage_mappings WHERE alias_id IS NOT NULL")
                 .fetch_one(&mut *connection)

@@ -456,7 +456,7 @@ async fn fresh_migrations_seed_protocol_templates_and_match_builtins() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 45);
+    assert_eq!(latest_version, 46);
 
     let rows: Vec<(String, String, Value)> = sqlx::query_as(
         "SELECT protocol_code, item_code, config FROM usage_mappings \
@@ -839,7 +839,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
         .expect("openai_chat template");
     assert_eq!(
         openai_template["items"].as_array().expect("items").len(),
-        11
+        10
     );
     assert_eq!(openai_template["label"], "OpenAI Chat");
     assert!(templates.get("templates").is_none());
@@ -930,7 +930,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(protocol_list["total"], 12);
+    assert_eq!(protocol_list["total"], 11);
     assert!(protocol_list["items"]
         .as_array()
         .expect("protocol mappings")
@@ -978,7 +978,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(applied_protocol["applied"], 11);
+    assert_eq!(applied_protocol["applied"], 10);
     assert_eq!(applied_protocol["protocol_code"], "openai_chat");
     let (status, applied_again) = send_json(
         &app,
@@ -989,7 +989,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(applied_again["applied"], 11);
+    assert_eq!(applied_again["applied"], 10);
 
     let (status, applied_alias) = send_json(
         &app,
@@ -1000,7 +1000,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(applied_alias["applied"], 11);
+    assert_eq!(applied_alias["applied"], 10);
     assert_eq!(applied_alias["protocol_code"], "openai_chat");
     let (status, applied_alias_again) = send_json(
         &app,
@@ -1011,7 +1011,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(applied_alias_again["applied"], 11);
+    assert_eq!(applied_alias_again["applied"], 10);
     let (status, alias_list) = send_json(
         &app,
         Method::GET,
@@ -1021,7 +1021,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(alias_list["total"], 11);
+    assert_eq!(alias_list["total"], 10);
 
     for invalid in [
         json!({}),

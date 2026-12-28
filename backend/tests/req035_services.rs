@@ -265,7 +265,7 @@ async fn req035_services_crud_validation_audit_and_units() {
         .iter()
         .find(|template| template.protocol_code == "openai_chat")
         .expect("openai_chat template");
-    assert_eq!(openai_template.items.len(), 11);
+    assert_eq!(openai_template.items.len(), 10);
     assert_eq!(openai_template.label, "OpenAI Chat");
     assert!(templates
         .protocols

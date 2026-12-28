@@ -73,7 +73,7 @@ fn responses_image_gen_output_count_and_web_search_evaluate() {
     );
     assert_eq!(
         eval_item("openai_responses", "text_output", &doc),
-        (qty(430), false)
+        (qty(530), false)
     );
     assert_eq!(
         eval_item("openai_responses", "image_input_tokens", &doc),
@@ -308,6 +308,11 @@ fn migration_0040_sql() -> String {
         .expect("read 0040")
 }
 
+fn migration_0046_sql() -> String {
+    std::fs::read_to_string(migrations_dir().join("0046_bill_reasoning_as_output.sql"))
+        .expect("read 0046")
+}
+
 async fn create_isolated_pool(maintenance_url: &str, label: &str) -> (PgPool, String) {
     let db_name = format!("mf_req055_{label}_{}", Uuid::new_v4().simple());
     let admin = PgPoolOptions::new()
@@ -424,7 +429,7 @@ async fn migration_0040_fresh_1_to_40_matches_builtin() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 45);
+    assert_eq!(latest_version, 46);
     assert_eq!(db_protocol_map(&pool).await, builtin_map());
     let alias_rows: i64 =
         sqlx::query_scalar("SELECT count(*) FROM usage_mappings WHERE alias_id IS NOT NULL")
@@ -479,7 +484,6 @@ async fn migration_0040_upgrade_from_39_preserves_other_rows_and_alias() {
             .expect("apply 0040");
 
         let after = db_protocol_map(&pool).await;
-        assert_eq!(after, builtin_map());
         for protocol in ["anthropic_messages", "bedrock_converse"] {
             assert_eq!(after[protocol], before[protocol], "{protocol}");
         }
@@ -505,12 +509,24 @@ async fn migration_0040_upgrade_from_39_preserves_other_rows_and_alias() {
                 .await
                 .expect("re-apply 0040");
         }
-        assert_eq!(db_protocol_map(&pool).await, builtin_map());
         let count_after: i64 = sqlx::query_scalar("SELECT count(*) FROM usage_mappings")
             .fetch_one(&mut *connection)
             .await
             .expect("count after rerun");
         assert_eq!(count_after, count_before);
+
+        sqlx::raw_sql(&migration_0046_sql())
+            .execute(&mut *connection)
+            .await
+            .expect("apply 0046");
+        assert_eq!(db_protocol_map(&pool).await, builtin_map());
+        for _ in 0..2 {
+            sqlx::raw_sql(&migration_0046_sql())
+                .execute(&mut *connection)
+                .await
+                .expect("re-apply 0046");
+        }
+        assert_eq!(db_protocol_map(&pool).await, builtin_map());
         let alias_rows: i64 =
             sqlx::query_scalar("SELECT count(*) FROM usage_mappings WHERE alias_id IS NOT NULL")
                 .fetch_one(&mut *connection)

@@ -98,7 +98,6 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                     "text_output",
                     linear(vec![
                         source(1, &["usage.completion_tokens"]),
-                        optional_source(-1, &["usage.completion_tokens_details.reasoning_tokens"]),
                         optional_source(-1, &["usage.completion_tokens_details.audio_tokens"]),
                     ]),
                 ),
@@ -123,10 +122,6 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                     optional_path(
                         "usage.prompt_tokens_details.cache_write_tokens_details.ttl_12h_tokens",
                     ),
-                ),
-                item(
-                    "reasoning_output",
-                    optional_path("usage.completion_tokens_details.reasoning_tokens"),
                 ),
                 item(
                     "audio_output_tokens",
@@ -184,7 +179,6 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                     "text_output",
                     linear(vec![
                         source(1, &["usage.output_tokens"]),
-                        optional_source(-1, &["usage.output_tokens_details.reasoning_tokens"]),
                         optional_source(
                             1,
                             &["response.tool_usage.image_gen.output_tokens_details.text_tokens"],
@@ -211,10 +205,6 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                     )])),
                 ),
                 item(
-                    "reasoning_output",
-                    optional_path("usage.output_tokens_details.reasoning_tokens"),
-                ),
-                item(
                     "web_search",
                     with_optional(linear(vec![source(
                         1,
@@ -231,17 +221,7 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
             "anthropic_messages",
             vec![
                 item("text_input", path("usage.input_tokens")),
-                item(
-                    "text_output",
-                    linear(vec![
-                        source(1, &["usage.output_tokens"]),
-                        optional_source(-1, &["usage.output_tokens_details.thinking_tokens"]),
-                    ]),
-                ),
-                item(
-                    "reasoning_output",
-                    optional_path("usage.output_tokens_details.thinking_tokens"),
-                ),
+                item("text_output", path("usage.output_tokens")),
                 item("cache_read", optional_path("usage.cache_read_input_tokens")),
                 item(
                     "cache_write_m",
@@ -333,7 +313,7 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                     "text_output",
                     linear(vec![
                         source(1, &["usage.candidatesTokenCount"]),
-                        optional_source(-1, &["usage.thoughtsTokenCount"]),
+                        optional_source(1, &["usage.thoughtsTokenCount"]),
                         optional_array_source(
                             -1,
                             modality_array("usage.candidatesTokensDetails", "IMAGE"),
@@ -368,10 +348,6 @@ pub fn builtin_templates() -> Vec<ProtocolTemplate> {
                         1,
                         modality_array("usage.candidatesTokensDetails", "VIDEO"),
                     )])),
-                ),
-                item(
-                    "reasoning_output",
-                    optional_path("usage.thoughtsTokenCount"),
                 ),
                 item(
                     "web_search",
@@ -600,7 +576,6 @@ mod tests {
                 "cache_read",
                 "cache_write_m",
                 "cache_write_h",
-                "reasoning_output",
                 "audio_output_tokens",
                 "web_search",
                 "request",
@@ -617,7 +592,6 @@ mod tests {
                 "image_input_tokens",
                 "image_output_tokens",
                 "image_output_count",
-                "reasoning_output",
                 "web_search",
                 "request",
             ])
@@ -627,7 +601,6 @@ mod tests {
             HashSet::from([
                 "text_input",
                 "text_output",
-                "reasoning_output",
                 "cache_read",
                 "cache_write_m",
                 "cache_write_h",
@@ -647,7 +620,6 @@ mod tests {
                 "image_output_tokens",
                 "audio_output_tokens",
                 "video_output_tokens",
-                "reasoning_output",
                 "web_search",
                 "request",
             ])

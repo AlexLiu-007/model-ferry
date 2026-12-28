@@ -70,7 +70,7 @@ fn standard_template_matrices_evaluate_expected_quantities() {
     );
     assert_eq!(
         eval_item("openai_chat", "text_output", usage.clone()),
-        (qty(370), false)
+        (qty(470), false)
     );
     assert_eq!(
         eval_item("openai_chat", "image_input_tokens", usage.clone()),
@@ -91,10 +91,6 @@ fn standard_template_matrices_evaluate_expected_quantities() {
     assert_eq!(
         eval_item("openai_chat", "cache_write_h", usage.clone()),
         (0, false)
-    );
-    assert_eq!(
-        eval_item("openai_chat", "reasoning_output", usage.clone()),
-        (qty(100), false)
     );
     assert_eq!(
         eval_item("openai_chat", "audio_output_tokens", usage.clone()),
@@ -164,11 +160,7 @@ fn standard_template_matrices_evaluate_expected_quantities() {
     );
     assert_eq!(
         eval_item("openai_responses", "text_output", usage.clone()),
-        (qty(450), false)
-    );
-    assert_eq!(
-        eval_item("openai_responses", "reasoning_output", usage.clone()),
-        (qty(50), false)
+        (qty(500), false)
     );
     assert_eq!(
         eval_item("openai_responses", "web_search", usage.clone()),
@@ -248,11 +240,7 @@ fn standard_template_matrices_evaluate_expected_quantities() {
     );
     assert_eq!(
         eval_item("anthropic_messages", "text_output", usage.clone()),
-        (qty(400), false)
-    );
-    assert_eq!(
-        eval_item("anthropic_messages", "reasoning_output", usage.clone()),
-        (qty(100), false)
+        (qty(500), false)
     );
     assert_eq!(
         eval_item("anthropic_messages", "cache_read", usage.clone()),
@@ -331,7 +319,7 @@ fn standard_template_matrices_evaluate_expected_quantities() {
     );
     assert_eq!(
         eval_item("gemini_generate_content", "text_output", usage.clone()),
-        (qty(340), false)
+        (qty(540), false)
     );
     assert_eq!(
         eval_item(
@@ -356,10 +344,6 @@ fn standard_template_matrices_evaluate_expected_quantities() {
             usage.clone()
         ),
         (qty(10), false)
-    );
-    assert_eq!(
-        eval_item("gemini_generate_content", "reasoning_output", usage.clone()),
-        (qty(100), false)
     );
     assert_eq!(
         eval_item("gemini_generate_content", "request", usage),
@@ -618,6 +602,11 @@ fn migration_0040_sql() -> String {
         .expect("read 0040")
 }
 
+fn migration_0046_sql() -> String {
+    std::fs::read_to_string(migrations_dir().join("0046_bill_reasoning_as_output.sql"))
+        .expect("read 0046")
+}
+
 fn builtin_map() -> BTreeMap<String, BTreeMap<String, Value>> {
     builtin_templates()
         .into_iter()
@@ -688,7 +677,7 @@ async fn migration_0036_fresh_upgrade_idempotence_and_alias_preserved() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 45);
+    assert_eq!(latest_version, 46);
     assert_video_output_item(&pool).await;
     assert_eq!(db_protocol_map(&pool).await, builtin_map());
     let alias_rows: i64 =
@@ -818,7 +807,7 @@ async fn migration_0036_fresh_upgrade_idempotence_and_alias_preserved() {
             .execute(&mut *connection)
             .await
             .expect("apply 0040");
-        assert_eq!(db_protocol_map(&pool).await, builtin_map());
+        let after_0040 = db_protocol_map(&pool).await;
         let count_0040: i64 = sqlx::query_scalar("SELECT count(*) FROM usage_mappings")
             .fetch_one(&pool)
             .await
@@ -829,12 +818,25 @@ async fn migration_0036_fresh_upgrade_idempotence_and_alias_preserved() {
                 .await
                 .expect("re-apply 0040");
         }
-        assert_eq!(db_protocol_map(&pool).await, builtin_map());
+        assert_eq!(db_protocol_map(&pool).await, after_0040);
         let count_0040_after: i64 = sqlx::query_scalar("SELECT count(*) FROM usage_mappings")
             .fetch_one(&pool)
             .await
             .expect("count after 0040 rerun");
         assert_eq!(count_0040_after, count_0040);
+
+        sqlx::raw_sql(&migration_0046_sql())
+            .execute(&mut *connection)
+            .await
+            .expect("apply 0046");
+        assert_eq!(db_protocol_map(&pool).await, builtin_map());
+        for _ in 0..2 {
+            sqlx::raw_sql(&migration_0046_sql())
+                .execute(&mut *connection)
+                .await
+                .expect("re-apply 0046");
+        }
+        assert_eq!(db_protocol_map(&pool).await, builtin_map());
         let alias_row_after: (String, Value) = sqlx::query_as(
             "SELECT item_code, config FROM usage_mappings WHERE alias_id IS NOT NULL",
         )
