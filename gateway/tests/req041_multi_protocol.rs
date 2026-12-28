@@ -976,6 +976,10 @@ fn build_snapshot(
             "thinking_enabled": true,
             "reasoning_effort": "high",
             "entry_protocols": opts.entry_protocols.clone(),
+            "input_modalities": ["text", "image"],
+            "output_modalities": ["text"],
+            "max_context_tokens": 128000,
+            "max_output_tokens": 8192,
             "currency": "USD",
             "tier_scheme": {"levels": []},
             "schedule": {},
@@ -1552,6 +1556,16 @@ async fn passthrough_three_protocols_billing_events_and_models() {
     assert_eq!(
         models["data"][0]["supported_entry_protocols"],
         json!([OPENAI_CHAT, OPENAI_RESPONSES, ANTHROPIC_MESSAGES])
+    );
+    assert_eq!(models["object"], "list");
+    assert_eq!(models["data"][0]["object"], "model");
+    assert_eq!(
+        models["data"][0]["limit"],
+        json!({"input": 128000, "output": 8192})
+    );
+    assert_eq!(
+        models["data"][0]["modalities"],
+        json!({"input": ["text", "image"], "output": ["text"]})
     );
 
     // protocol_base_urls 按上游协议覆盖 base_url（不自动补 /v1）。

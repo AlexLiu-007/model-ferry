@@ -29,6 +29,9 @@ pub(crate) fn default_true() -> bool {
 pub(crate) fn default_openai_protocols() -> Vec<String> {
     vec!["openai_chat".to_owned()]
 }
+pub(crate) fn default_modalities() -> Vec<String> {
+    vec!["text".to_owned()]
+}
 pub(crate) fn default_entry_protocols() -> Vec<String> {
     vec![
         "openai_chat".to_owned(),
@@ -122,6 +125,14 @@ pub struct SnapshotAlias {
     pub reasoning_efforts: Vec<String>,
     #[serde(default = "default_entry_protocols")]
     pub entry_protocols: Vec<String>,
+    #[serde(default = "default_modalities")]
+    pub input_modalities: Vec<String>,
+    #[serde(default = "default_modalities")]
+    pub output_modalities: Vec<String>,
+    #[serde(default)]
+    pub max_context_tokens: Option<i64>,
+    #[serde(default)]
+    pub max_output_tokens: Option<i64>,
     #[serde(default)]
     pub currency: String,
     #[serde(default)]

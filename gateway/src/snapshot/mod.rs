@@ -151,6 +151,10 @@ mod tests {
         let alias = snapshot.aliases.get("deepseek-chat").expect("alias");
         assert!(alias.is_listed());
         assert_eq!(alias.provider_code, "deepseek");
+        assert_eq!(alias.input_modalities, vec!["text"]);
+        assert_eq!(alias.output_modalities, vec!["text"]);
+        assert_eq!(alias.max_context_tokens, Some(128000));
+        assert_eq!(alias.max_output_tokens, Some(8192));
         assert_eq!(alias.book.items.len(), 1);
         assert_eq!(alias.routes.len(), 1);
         let channel = snapshot

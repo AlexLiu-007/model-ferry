@@ -27,7 +27,15 @@ pub fn models_response(
                 "description": alias.description,
                 "thinking_enabled": alias.thinking_enabled,
                 "reasoning_effort": alias.reasoning_effort,
-                "supported_entry_protocols": alias.entry_protocols
+                "supported_entry_protocols": alias.entry_protocols,
+                "limit": {
+                    "input": alias.max_context_tokens,
+                    "output": alias.max_output_tokens
+                },
+                "modalities": {
+                    "input": alias.input_modalities,
+                    "output": alias.output_modalities
+                }
             })
         })
         .collect();

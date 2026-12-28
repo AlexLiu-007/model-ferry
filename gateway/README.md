@@ -96,7 +96,7 @@ cargo run -p gateway --bin mf-gateway
 | `POST` | `/v1/chat/completions` | OpenAI Chat 入口（`stream` true/false；同协议透传或跨协议翻译） |
 | `POST` | `/v1/responses` | OpenAI Responses 入口（`input`/`instructions`/`max_output_tokens`/`reasoning`；`stream` true/false） |
 | `POST` | `/v1/messages` | Anthropic Messages 入口（`x-api-key` 或 Bearer；`system`/`messages`/`max_tokens`/`stop_sequences`/`thinking`；`stream` true/false） |
-| `GET` | `/v1/models` | 当前 Key 可访问的 active 已上架模型（`allowed_models` 过滤；空数组拒绝所有模型；每项含 `supported_entry_protocols`） |
+| `GET` | `/v1/models` | 当前 Key 可访问的 active 已上架模型（`allowed_models` 过滤；空数组拒绝所有模型；OpenAI 官方 `id/object/created/owned_by` 结构，附加 `description`/`thinking_enabled`/`reasoning_effort`/`supported_entry_protocols`、`limit:{input,output}`（上下文/输出上限）与 `modalities:{input,output}`（输入/输出模态数组）） |
 | `GET` | `/healthz` / `/livez` | 进程存活（200） |
 | `GET` | `/readyz` | 已加载快照 → 200；无快照 → 503（fail-closed） |
 | `GET` | `/metrics` | Prometheus 文本（`mf_gateway_requests_total`/`errors_total`/`ttft_ms`/`duration_ms`/`upstream_ttft_ms`/`queue_ms`/`inflight`/`queue_depth`/`tokens_total`） |

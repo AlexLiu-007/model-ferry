@@ -126,6 +126,10 @@ pub struct CompiledAlias {
     /// 模型支持的推理强度集合（ADR-008 §2.2.2；非空，默认全选）。
     pub reasoning_efforts: Vec<String>,
     pub entry_protocols: Vec<String>,
+    pub input_modalities: Vec<String>,
+    pub output_modalities: Vec<String>,
+    pub max_context_tokens: Option<i64>,
+    pub max_output_tokens: Option<i64>,
     pub currency: String,
     /// 兼容旧逻辑/预留估算使用的 `openai_chat`（或 `default`）价格表。
     pub book: CompiledPriceBook,
@@ -360,6 +364,18 @@ fn compile_alias(alias: &SnapshotAlias) -> Result<CompiledAlias, String> {
             alias.reasoning_efforts.clone()
         },
         entry_protocols: alias.entry_protocols.clone(),
+        input_modalities: if alias.input_modalities.is_empty() {
+            default_modalities()
+        } else {
+            alias.input_modalities.clone()
+        },
+        output_modalities: if alias.output_modalities.is_empty() {
+            default_modalities()
+        } else {
+            alias.output_modalities.clone()
+        },
+        max_context_tokens: alias.max_context_tokens,
+        max_output_tokens: alias.max_output_tokens,
         currency: book.currency.clone(),
         book,
         books_by_protocol,

@@ -220,7 +220,9 @@ pub fn openapi_document() -> Value {
                             "description": "test alias",
                             "thinking_enabled": true,
                             "reasoning_effort": "high",
-                            "supported_entry_protocols": ["openai_chat", "openai_responses", "anthropic_messages"]
+                            "supported_entry_protocols": ["openai_chat", "openai_responses", "anthropic_messages"],
+                            "limit": {"input": 1000000, "output": 128000},
+                            "modalities": {"input": ["text"], "output": ["text"]}
                         }]
                                     }
                                 }
@@ -535,6 +537,36 @@ pub fn openapi_document() -> Value {
                             "type": "array",
                             "items": {"type": "string"},
                             "description": "模型对外支持的入口协议列表（来自 model_aliases.entry_protocols）"
+                        },
+                        "limit": {
+                            "type": "object",
+                            "required": ["input", "output"],
+                            "properties": {
+                                "input": {
+                                    "type": ["integer", "null"],
+                                    "description": "最大输入/上下文 tokens（model_aliases.max_context_tokens）"
+                                },
+                                "output": {
+                                    "type": ["integer", "null"],
+                                    "description": "最大输出 tokens（model_aliases.max_output_tokens）"
+                                }
+                            }
+                        },
+                        "modalities": {
+                            "type": "object",
+                            "required": ["input", "output"],
+                            "properties": {
+                                "input": {
+                                    "type": "array",
+                                    "items": {"type": "string", "enum": ["text", "image", "audio", "video"]},
+                                    "description": "支持的输入模态列表"
+                                },
+                                "output": {
+                                    "type": "array",
+                                    "items": {"type": "string", "enum": ["text", "image", "audio", "video"]},
+                                    "description": "支持的输出模态列表"
+                                }
+                            }
                         }
                     }
                 },
