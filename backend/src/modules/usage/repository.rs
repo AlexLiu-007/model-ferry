@@ -30,7 +30,8 @@ const REQUEST_FILTER_SQL: &str = "WHERE ($1::uuid IS NULL OR r.tenant_id = $1) \
      AND ($8::timestamptz IS NULL OR r.created_at <= $8)";
 
 const ITEM_COLUMNS: &str = "r.request_id, r.tenant_id, t.name AS tenant_name, r.key_id, \
-     r.key_prefix, r.key_name, r.user_id, r.model, r.channel_id, r.channel_name, r.status, \
+     r.key_prefix, r.key_name, (r.key_id IS NOT NULL AND vk.id IS NULL) AS key_deleted, \
+     r.user_id, r.model, r.channel_id, r.channel_name, r.status, \
      r.error_class, r.http_status, r.prompt_tokens, r.completion_tokens, r.cached_input_tokens, \
      r.cache_write_tokens, r.reasoning_tokens, r.total_tokens, r.cost_micro, \
      r.upstream_cost_micro, r.currency, r.estimated, r.ttft_ms, r.duration_ms, r.attempt_count, \
@@ -62,6 +63,7 @@ fn report_group_spec(group_by: GroupBy) -> ReportGroupSpec {
     match group_by {
         GroupBy::Key => ReportGroupSpec {
             dimensions: "r.key_id, r.key_prefix, max(r.key_name) AS key_name, \
+                 bool_or(r.key_id IS NOT NULL AND vk.id IS NULL) AS key_deleted, \
                  NULL::uuid AS tenant_id, NULL::text AS tenant_name, NULL::text AS model, \
                  NULL::uuid AS channel_id, NULL::text AS channel_name",
             join: "",
@@ -70,6 +72,7 @@ fn report_group_spec(group_by: GroupBy) -> ReportGroupSpec {
         },
         GroupBy::Tenant => ReportGroupSpec {
             dimensions: "NULL::uuid AS key_id, NULL::text AS key_prefix, NULL::text AS key_name, \
+                 false AS key_deleted, \
                  r.tenant_id, t.name AS tenant_name, NULL::text AS model, \
                  NULL::uuid AS channel_id, NULL::text AS channel_name",
             join: "JOIN tenants t ON t.id = r.tenant_id",
@@ -78,6 +81,7 @@ fn report_group_spec(group_by: GroupBy) -> ReportGroupSpec {
         },
         GroupBy::Model => ReportGroupSpec {
             dimensions: "NULL::uuid AS key_id, NULL::text AS key_prefix, NULL::text AS key_name, \
+                 false AS key_deleted, \
                  NULL::uuid AS tenant_id, NULL::text AS tenant_name, r.model, \
                  NULL::uuid AS channel_id, NULL::text AS channel_name",
             join: "",
@@ -86,6 +90,7 @@ fn report_group_spec(group_by: GroupBy) -> ReportGroupSpec {
         },
         GroupBy::Channel => ReportGroupSpec {
             dimensions: "NULL::uuid AS key_id, NULL::text AS key_prefix, NULL::text AS key_name, \
+                 false AS key_deleted, \
                  NULL::uuid AS tenant_id, NULL::text AS tenant_name, NULL::text AS model, \
                  r.channel_id, r.channel_name",
             join: "",
@@ -124,7 +129,8 @@ pub async fn list_requests(
 ) -> Result<Vec<UsageRequestItem>, sqlx::Error> {
     let sql = format!(
         "SELECT {ITEM_COLUMNS} FROM usage_requests r \
-         JOIN tenants t ON t.id = r.tenant_id {REQUEST_FILTER_SQL} \
+         JOIN tenants t ON t.id = r.tenant_id \
+         LEFT JOIN virtual_keys vk ON vk.id = r.key_id {REQUEST_FILTER_SQL} \
          ORDER BY r.created_at DESC, r.request_id DESC LIMIT $9 OFFSET $10"
     );
     bind_request_filter!(sqlx::query_as::<_, UsageRequestItem>(&sql), filter)
@@ -143,6 +149,7 @@ pub async fn find_request(
     let sql = format!(
         "SELECT {ITEM_COLUMNS}, {DETAIL_EXTRA_COLUMNS} FROM usage_requests r \
          JOIN tenants t ON t.id = r.tenant_id \
+         LEFT JOIN virtual_keys vk ON vk.id = r.key_id \
          WHERE r.request_id = $1 \
            AND ($2::uuid IS NULL OR r.tenant_id = $2) \
            AND ($3::uuid IS NULL OR r.key_id IN (SELECT k.id FROM virtual_keys k \
@@ -309,7 +316,8 @@ pub async fn report_rows(
 ) -> Result<Vec<UsageReportRow>, sqlx::Error> {
     let spec = report_group_spec(group_by);
     let sql = format!(
-        "SELECT {}, {REPORT_AGGREGATES} FROM usage_requests r {} {REQUEST_FILTER_SQL} \
+        "SELECT {}, {REPORT_AGGREGATES} FROM usage_requests r {} \
+         LEFT JOIN virtual_keys vk ON vk.id = r.key_id {REQUEST_FILTER_SQL} \
          GROUP BY {} ORDER BY cost_micro DESC, requests DESC, {} LIMIT $9 OFFSET $10",
         spec.dimensions, spec.join, spec.group_by, spec.order_by
     );

@@ -24,7 +24,6 @@ import {
   formatInteger,
   initialUsageRange,
   PAGE_SIZE_OPTIONS,
-  requestKeyLabel,
   shanghaiDatePresets,
   STATUS_META,
   STATUS_OPTIONS,
@@ -32,6 +31,7 @@ import {
   toShanghaiEnd,
   toShanghaiStart
 } from './format';
+import { KeyLabel } from './KeyLabel';
 import { RequestDetailDrawer } from './RequestDetailDrawer';
 
 export function RequestsTab() {
@@ -136,7 +136,7 @@ export function RequestsTab() {
       title: 'Key',
       key: 'key',
       ellipsis: true,
-      render: (_, record) => requestKeyLabel(record)
+      render: (_, record) => <KeyLabel item={record} />
     },
     { title: '模型', dataIndex: 'model', key: 'model', ellipsis: true },
     {

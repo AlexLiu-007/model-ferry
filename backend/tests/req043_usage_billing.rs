@@ -772,5 +772,51 @@ async fn req043_portal_scope_overview_list_report_and_detail() {
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert_eq!(body["error"]["code"], "not_found");
 
+    sqlx::query("DELETE FROM virtual_keys WHERE id = $1")
+        .bind(k3)
+        .execute(&pool)
+        .await
+        .expect("delete key k3");
+
+    let (status, body) = get(&app, list_uri, Some(&owner_token)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_field(&body, "total", 3);
+    let rows = body["items"].as_array().expect("items");
+    let k3_row = rows
+        .iter()
+        .find(|row| row["request_id"] == "req-k3")
+        .expect("deleted key request remains visible");
+    assert_eq!(k3_row["key_name"], "K3");
+    assert_eq!(k3_row["key_deleted"], true);
+    let k1_row = rows
+        .iter()
+        .find(|row| row["request_id"] == "req-k1")
+        .expect("active key request");
+    assert_eq!(k1_row["key_deleted"], false);
+
+    let (status, body) = get(
+        &app,
+        "/api/portal/v1/usage/requests/req-k3",
+        Some(&owner_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["key_deleted"], true);
+
+    let (status, body) = get(&app, &report_uri, Some(&owner_token)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_field(&body, "total", 3);
+    let report_rows = body["items"].as_array().expect("items");
+    let k3_report = report_rows
+        .iter()
+        .find(|row| row["key_name"] == "K3")
+        .expect("deleted key report row");
+    assert_eq!(k3_report["key_deleted"], true);
+    let k1_report = report_rows
+        .iter()
+        .find(|row| row["key_name"] == "K1")
+        .expect("active key report row");
+    assert_eq!(k1_report["key_deleted"], false);
+
     cleanup(&maintenance, pool, &db_name).await;
 }

@@ -24,11 +24,11 @@ import {
   formatInteger,
   formatSuccessRate,
   reportRowKey,
-  requestKeyLabel,
   shanghaiRecentRange,
   shanghaiTodayRange,
   totalCacheTokens
 } from './usage/format';
+import { KeyLabel } from './usage/KeyLabel';
 import {
   aggregateMonthlyDays,
   buildTodayHourlyPoints,
@@ -271,7 +271,7 @@ export function UsagePage() {
       title: 'API Key',
       key: 'key',
       ellipsis: true,
-      render: (_, record) => requestKeyLabel(record)
+      render: (_, record) => <KeyLabel item={record} />
     },
     ...topModelColumns.slice(1)
   ];

@@ -7,6 +7,7 @@ import {
   type UsageRequestItemDetail
 } from '../../api/usage';
 import { describeApiError } from '../../app/feedback';
+import { KeyLabel } from './KeyLabel';
 import {
   formatDateTime,
   formatInteger,
@@ -325,7 +326,7 @@ const DetailBody = ({ detail }: { detail: UsageRequestDetail }) => {
         <Descriptions.Item label="租户">{detail.tenant_name}</Descriptions.Item>
         <Descriptions.Item label="模型">{detail.model}</Descriptions.Item>
         <Descriptions.Item label="Key">
-          {detail.key_name || detail.key_prefix || '—'}
+          <KeyLabel item={detail} />
         </Descriptions.Item>
         <Descriptions.Item label="渠道">
           {detail.channel_name || '—'}

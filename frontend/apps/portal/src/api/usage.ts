@@ -10,6 +10,7 @@ export interface UsageRequestItem {
   key_id: string | null;
   key_prefix: string;
   key_name: string;
+  key_deleted?: boolean;
   user_id: string | null;
   model: string;
   channel_id: string | null;
@@ -108,6 +109,7 @@ export interface UsageReportItem {
   key_id?: string;
   key_prefix?: string;
   key_name?: string;
+  key_deleted?: boolean;
   model?: string;
   requests: number;
   prompt_tokens: number;

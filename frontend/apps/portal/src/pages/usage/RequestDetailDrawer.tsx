@@ -13,11 +13,11 @@ import {
   type UsageRequestDetail
 } from '../../api/usage';
 import { describeApiError } from '../../app/feedback';
+import { KeyLabel } from './KeyLabel';
 import {
   formatDateTime,
   formatInteger,
   formatMicroAmount,
-  requestKeyLabel,
   STATUS_META,
   totalCacheTokens
 } from './format';
@@ -161,8 +161,8 @@ const DetailBody = ({ detail }: { detail: UsageRequestDetail }) => {
         <div className="request-detail__meta">
           <div className="request-detail__meta-item">
             <span>Key</span>
-            <strong title={requestKeyLabel(detail)}>
-              {requestKeyLabel(detail)}
+            <strong>
+              <KeyLabel item={detail} />
             </strong>
           </div>
           <div className="request-detail__meta-item">

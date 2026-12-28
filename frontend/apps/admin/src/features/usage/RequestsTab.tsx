@@ -24,12 +24,12 @@ import {
   formatDateTime,
   formatMicroAmount,
   PAGE_SIZE_OPTIONS,
-  requestKeyLabel,
   STATUS_META,
   STATUS_OPTIONS,
   toUtcEnd,
   toUtcStart
 } from './format';
+import { KeyLabel } from './KeyLabel';
 import { RequestDetailDrawer } from './RequestDetailDrawer';
 
 export function RequestsTab() {
@@ -147,7 +147,7 @@ export function RequestsTab() {
       title: 'Key',
       key: 'key',
       ellipsis: true,
-      render: (_, record) => requestKeyLabel(record)
+      render: (_, record) => <KeyLabel item={record} />
     },
     {
       title: '租户',

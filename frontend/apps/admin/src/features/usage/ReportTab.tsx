@@ -10,12 +10,12 @@ import {
   type UsageReportItem
 } from '../../api/usage';
 import { describeApiError } from '../../app/feedback';
+import { KeyLabel } from './KeyLabel';
 import {
   formatMicroAmount,
   GROUP_BY_OPTIONS,
   PAGE_SIZE_OPTIONS,
   reportRowKey,
-  requestKeyLabel,
   toUtcEnd,
   toUtcStart
 } from './format';
@@ -49,8 +49,9 @@ const dimensionColumn = (groupBy: UsageGroupBy): ReportColumn => {
       return {
         title: 'Key',
         key: 'key',
-        render: (_value: unknown, record: UsageReportItem) =>
-          requestKeyLabel(record)
+        render: (_value: unknown, record: UsageReportItem) => (
+          <KeyLabel item={record} />
+        )
       };
   }
 };

@@ -20,6 +20,7 @@
   --mf-table-head: #f3f6fb;
   --mf-row-alt: #fafcff;
   --mf-row-hover: #eff6ff;
+  --mf-danger: #d64545;
   font-family: "Inter", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
   color: var(--mf-text);
   background: var(--mf-bg);
@@ -51,6 +52,12 @@ input {
 
 .ant-app {
   min-height: 100vh;
+}
+
+.mf-key-deleted {
+  color: var(--mf-danger);
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
 }
 
 .ant-btn-primary:not(:disabled):not(.ant-btn-disabled) {
