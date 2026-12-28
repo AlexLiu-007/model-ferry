@@ -1107,13 +1107,6 @@ input {
   color: var(--mf-primary);
 }
 
-.model-plaza-card__reasoning.ant-typography {
-  color: var(--mf-text-muted);
-  font-size: 12px;
-  line-height: 1.5;
-  word-break: break-word;
-}
-
 .model-plaza-card__footer {
   display: flex;
   flex-wrap: wrap;

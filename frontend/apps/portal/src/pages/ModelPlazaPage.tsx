@@ -1360,13 +1360,6 @@ export function ModelPlazaPage() {
                             </div>
                           )}
                         </div>
-                        <Typography.Text
-                          type="secondary"
-                          className="model-plaza-card__reasoning"
-                        >
-                          推理强度：
-                          {formatReasoningEfforts(model.reasoning_efforts)}
-                        </Typography.Text>
                         <div className="model-plaza-card__footer">
                           <div className="model-plaza-card__pricing">
                             {hasCardPricing(pricing) ? (

@@ -210,13 +210,11 @@ it('模型广场展示已上架模型及能力信息，成员菜单含模型广�
   expect(screen.getByText('工具')).toBeInTheDocument();
   expect(screen.getByText('结构化输出')).toBeInTheDocument();
   expect(screen.getByText('思考')).toBeInTheDocument();
-  expect(screen.getByText('推理强度：low · high · max')).toBeInTheDocument();
   expect(screen.getAllByText('上下文')).toHaveLength(1);
   expect(screen.getByText('128k')).toBeInTheDocument();
   expect(screen.getByText('输入：¥2 / M Tokens')).toBeInTheDocument();
   expect(screen.getByText('输出：¥10 / M Tokens')).toBeInTheDocument();
   expect(await screen.findByText('qwen-max')).toBeInTheDocument();
-  expect(screen.getByText('推理强度：medium · max')).toBeInTheDocument();
   expect(screen.getByText('32.8k')).toBeInTheDocument();
   expect(screen.getByText('价格待配置')).toBeInTheDocument();
   const avatarColors = [
