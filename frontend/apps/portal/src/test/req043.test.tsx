@@ -432,6 +432,21 @@ it('用量账单与请求详情展示消费金额、默认今天且不渲染上�
     expect(
       screen.queryByRole('columnheader', { name: '成本' })
     ).not.toBeInTheDocument();
+    const reportModelFilter = screen.getByLabelText('模型');
+    expect(reportModelFilter).toBeInTheDocument();
+    fireEvent.mouseDown(
+      reportModelFilter.closest('.ant-select-selector') as HTMLElement
+    );
+    fireEvent.click(
+      await screen.findByText('gpt-4o', {
+        selector: '.ant-select-item-option-content'
+      })
+    );
+    await waitFor(() =>
+      expect(
+        urls.report.some((url) => queryParam(url, 'model') === 'gpt-4o')
+      ).toBe(true)
+    );
     expect(await screen.findByText('member-key')).toBeInTheDocument();
     expect(screen.queryByText(/sk-mf-Memb/)).not.toBeInTheDocument();
     expect(await screen.findByText('2.5')).toBeInTheDocument();

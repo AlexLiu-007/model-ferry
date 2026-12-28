@@ -39,6 +39,7 @@ pub struct AdminUsageReportQuery {
     pub from: Option<String>,
     pub to: Option<String>,
     pub tenant_id: Option<String>,
+    pub model: Option<String>,
     pub group_by: Option<String>,
     pub page: Option<String>,
     pub page_size: Option<String>,
@@ -48,6 +49,7 @@ pub struct AdminUsageReportQuery {
 pub struct PortalUsageReportQuery {
     pub from: Option<String>,
     pub to: Option<String>,
+    pub model: Option<String>,
     pub group_by: Option<String>,
     pub page: Option<String>,
     pub page_size: Option<String>,

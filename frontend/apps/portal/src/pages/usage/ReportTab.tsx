@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Alert, Button, DatePicker, Select, Table, type TableProps } from 'antd';
 import type { Dayjs } from 'dayjs';
 import { useState } from 'react';
+import { listPortalModels } from '../../api/models';
 import {
   getUsageReport,
   type UsageGroupBy,
@@ -46,6 +47,7 @@ export function ReportTab() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [groupBy, setGroupBy] = useState<UsageGroupBy>('key');
+  const [model, setModel] = useState<string | undefined>(undefined);
   const [range, setRange] = useState<[Dayjs, Dayjs] | null>(() =>
     initialUsageRange()
   );
@@ -54,12 +56,23 @@ export function ReportTab() {
   const from = range ? toShanghaiStart(range[0]) : undefined;
   const to = range ? toShanghaiEnd(range[1]) : undefined;
 
+  const modelsQuery = useQuery({
+    queryKey: ['portal-models'],
+    queryFn: () => listPortalModels()
+  });
+  const modelOptions = (modelsQuery.data?.items ?? [])
+    .map((item) => item.name)
+    .filter((name) => name.length > 0)
+    .sort((left, right) => left.localeCompare(right))
+    .map((name) => ({ value: name, label: name }));
+
   const reportQuery = useQuery({
     queryKey: [
       'usage-report',
       page,
       pageSize,
       groupBy,
+      model,
       from,
       to,
       refreshKey
@@ -69,6 +82,7 @@ export function ReportTab() {
         page,
         pageSize,
         groupBy,
+        model,
         from,
         to
       })
@@ -76,6 +90,7 @@ export function ReportTab() {
 
   const resetFilters = () => {
     setGroupBy('key');
+    setModel(undefined);
     setRange(initialUsageRange());
     setPage(1);
     setRefreshKey((value) => value + 1);
@@ -143,6 +158,29 @@ export function ReportTab() {
               style={{ width: '100%' }}
               onChange={(value) => {
                 setGroupBy(value);
+                setPage(1);
+              }}
+            />
+          </div>
+          <div className="usage-filter-field usage-filter-field--compact">
+            <label
+              className="usage-filter-label"
+              htmlFor="portal-bill-model"
+            >
+              模型
+            </label>
+            <Select
+              id="portal-bill-model"
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              value={model}
+              placeholder="全部模型"
+              options={modelOptions}
+              loading={modelsQuery.isLoading}
+              style={{ width: '100%' }}
+              onChange={(value) => {
+                setModel(value);
                 setPage(1);
               }}
             />

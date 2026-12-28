@@ -51,6 +51,7 @@ struct ListParams {
 struct ReportParams {
     from: Option<String>,
     to: Option<String>,
+    model: Option<String>,
     group_by: Option<String>,
     surface: GroupBySurface,
     page: i64,
@@ -278,6 +279,7 @@ impl UsageService {
         let params = ReportParams {
             from: query.from,
             to: query.to,
+            model: query.model,
             group_by: query.group_by,
             surface: GroupBySurface::Admin,
             page,
@@ -296,6 +298,7 @@ impl UsageService {
         let params = ReportParams {
             from: query.from,
             to: query.to,
+            model: query.model,
             group_by: query.group_by,
             surface: GroupBySurface::Portal,
             page,
@@ -321,11 +324,12 @@ impl UsageService {
         )
         .ok_or(DomainError::InvalidRequest)?;
         let (tenant_id, viewer) = scope.parts();
+        let model = optional_text(params.model);
         let filter = RequestFilter {
             tenant_id,
             viewer,
             keyword_pattern: None,
-            model: None,
+            model: model.as_deref(),
             status: None,
             key_prefix: None,
             from: range.from,

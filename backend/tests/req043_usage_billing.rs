@@ -662,6 +662,24 @@ async fn req043_portal_scope_overview_list_report_and_detail() {
     assert_eq!(names, vec!["K1", "K2"]);
     assert_field(&body, "total", 2);
 
+    let (status, body) = get(
+        &app,
+        &format!("{report_uri}&model=test-model"),
+        Some(&a_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_field(&body, "total", 2);
+    let (status, body) = get(
+        &app,
+        &format!("{report_uri}&model=missing-model"),
+        Some(&a_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_field(&body, "total", 0);
+    assert!(body["items"].as_array().expect("items").is_empty());
+
     let (status, body) = get(&app, "/api/portal/v1/usage/requests/req-k1", Some(&a_token)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["request_id"], "req-k1");

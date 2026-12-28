@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Alert, DatePicker, Select, Table, type TableProps } from 'antd';
 import type { Dayjs } from 'dayjs';
 import { useState } from 'react';
+import { listModelAliases } from '../../api/models';
 import { listTenantsRequest } from '../../api/tenants';
 import {
   getUsageReport,
@@ -59,6 +60,7 @@ export function ReportTab() {
   const [pageSize, setPageSize] = useState(20);
   const [groupBy, setGroupBy] = useState<UsageGroupBy>('key');
   const [tenantId, setTenantId] = useState<string | undefined>(undefined);
+  const [model, setModel] = useState<string | undefined>(undefined);
   const [range, setRange] = useState<[Dayjs, Dayjs] | null>(null);
 
   const from = range ? toUtcStart(range[0]) : undefined;
@@ -69,14 +71,29 @@ export function ReportTab() {
     queryFn: () => listTenantsRequest({ page: 1, pageSize: 100 })
   });
 
+  const modelsQuery = useQuery({
+    queryKey: ['models', 'usage-options'],
+    queryFn: () => listModelAliases({ page: 1, pageSize: 100 })
+  });
+
   const reportQuery = useQuery({
-    queryKey: ['usage-report', page, pageSize, groupBy, tenantId, from, to],
+    queryKey: [
+      'usage-report',
+      page,
+      pageSize,
+      groupBy,
+      tenantId,
+      model,
+      from,
+      to
+    ],
     queryFn: () =>
       getUsageReport({
         page,
         pageSize,
         groupBy,
         tenant_id: tenantId,
+        model,
         from,
         to
       })
@@ -87,6 +104,15 @@ export function ReportTab() {
       value: tenant.id,
       label: tenant.name
     })) ?? [];
+  const modelNames = Array.from(
+    new Set((modelsQuery.data?.items ?? []).map((item) => item.name))
+  )
+    .filter((name) => name.length > 0)
+    .sort((left, right) => left.localeCompare(right));
+  const modelOptions = modelNames.map((name) => ({
+    value: name,
+    label: name
+  }));
 
   const columns: TableProps<UsageReportItem>['columns'] = [
     dimensionColumn(groupBy),
@@ -167,6 +193,24 @@ export function ReportTab() {
           loading={tenantsQuery.isFetching}
           onChange={(value) => {
             setTenantId(value);
+            setPage(1);
+          }}
+        />
+        <label htmlFor="admin-report-model" className="sr-only">
+          筛选报表模型
+        </label>
+        <Select
+          id="admin-report-model"
+          allowClear
+          showSearch
+          optionFilterProp="label"
+          value={model}
+          placeholder="全部模型"
+          options={modelOptions}
+          loading={modelsQuery.isLoading}
+          style={{ minWidth: 180 }}
+          onChange={(value) => {
+            setModel(value);
             setPage(1);
           }}
         />

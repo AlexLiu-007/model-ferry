@@ -239,6 +239,7 @@ export interface UsageReportParams {
   from?: string;
   to?: string;
   tenant_id?: string;
+  model?: string;
   groupBy?: UsageGroupBy;
   page: number;
   pageSize: number;
@@ -309,6 +310,7 @@ export const getUsageReport = ({
   from,
   to,
   tenant_id,
+  model,
   groupBy,
   page,
   pageSize
@@ -318,6 +320,7 @@ export const getUsageReport = ({
     ['page_size', pageSize],
     ['group_by', groupBy],
     ['tenant_id', tenant_id],
+    ['model', model],
     ['from', from],
     ['to', to]
   ]);

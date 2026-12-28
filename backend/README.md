@@ -226,11 +226,11 @@ backend/src/modules/<feature>/
 | GET | `/api/admin/v1/usage/requests` | 分页列表 `{items,total,page,page_size}`；`?keyword&tenant_id&model&status&key_prefix&from&to&page&page_size`；items 含 `tenant_name`/key 快照/模型/状态/tokens/成本/耗时/`attempt_count`/`created_at`，按 `created_at DESC, request_id DESC` |
 | GET | `/api/admin/v1/usage/requests/{request_id}` | 详情（列表全部字段 + `price_snapshot`/`raw_usage`）+ `attempts[]`（按 `attempt_index` 升序）；不存在 `404` |
 | GET | `/api/admin/v1/usage/overview` | KPI totals + `days[]`（UTC 日界，含 `cost_micro`/`upstream_cost_micro`/`profit_micro`，仅含有数据日期升序）+ `channels[]`（按渠道聚合 Top 20：请求/成功/失败、`avg_ttft_ms`/`avg_duration_ms`、tokens、成本/上游成本/毛利）；`?from&to`，默认今天（Asia/Shanghai 00:00~24:00） |
-| GET | `/api/admin/v1/usage/report` | 维度聚合 `{items,total,page,page_size}`；`?from&to&tenant_id&group_by=key|tenant|model|channel&page&page_size`，默认 `group_by=key`、近 30 天 |
+| GET | `/api/admin/v1/usage/report` | 维度聚合 `{items,total,page,page_size}`；`?from&to&tenant_id&model&group_by=key|tenant|model|channel&page&page_size`，默认 `group_by=key`、近 30 天；`model` 精确过滤模型 |
 | GET | `/api/portal/v1/usage/requests` | 同 admin 列表（无 `tenant_id` 参数），固定本租户并按成员可见性收敛 |
 | GET | `/api/portal/v1/usage/requests/{request_id}` | 详情 + attempts；跨租户或成员不可见均 `404` |
 | GET | `/api/portal/v1/usage/overview` | KPI + days（本租户 + 可见性），默认今天（Asia/Shanghai 00:00~24:00） |
-| GET | `/api/portal/v1/usage/report` | 聚合；`group_by=key|model`（默认 key），默认近 30 天 |
+| GET | `/api/portal/v1/usage/report` | 聚合；`?from&to&model&group_by=key|model&page&page_size`（默认 key），默认近 30 天；`model` 精确过滤模型 |
 
 - 参数与校验：`from`/`to` 为 RFC3339（必须带时区），`from > to` 或跨度 >366 天 → `400`；`page` ≥1、`page_size` 1..=100（默认 20，越界 `400`）；`status ∈ {success,error,canceled}` 非法 `400`；`tenant_id`（仅 admin）非法 UUID `400`；`keyword` 用 `like_pattern` 转义后 ILIKE 匹配 `request_id`/`key_prefix`/`key_name`；`model`/`key_prefix` 精确匹配。`requests` 不设默认时间窗（均可省略；仅传 `from` 时 `to = now`）。
 - 默认时间窗（REQ-043）：admin 与 portal 的 `overview` 共用 `overview_inner`，`from`/`to` 均未传时默认「今天（Asia/Shanghai，固定 UTC+8）00:00:00 ~ 次日 00:00:00」，按 `usage_requests.created_at`（UTC timestamptz）比较；闭区间 SQL 取 `to = 次日零点 - 1 微秒`，即包含当天 23:59:59.999999、排除次日 00:00:00。显式 `from`/`to` 原样生效；仅传 `from` 时 `to = now`，仅传 `to` 时 `from = now - 7 天`（沿用既有补全）。`report` 默认仍为近 30 天。

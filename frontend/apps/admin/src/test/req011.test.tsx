@@ -410,7 +410,20 @@ it('用量日志页渲染 Tabs，筛选发送查询参数并展示空态', async
   expect(reportUrls[0]).toBe(
     '/api/admin/v1/usage/report?page=1&page_size=20&group_by=key'
   );
-}, 20000);
+  const reportModelInput = screen.getByLabelText('筛选报表模型');
+  fireEvent.mouseDown(
+    reportModelInput.closest('.ant-select-selector') as HTMLElement
+  );
+  const reportModelOptions = await screen.findAllByText('gpt-4o', {
+    selector: '.ant-select-item-option-content'
+  });
+  fireEvent.click(reportModelOptions[reportModelOptions.length - 1]);
+  await waitFor(() =>
+    expect(reportUrls.at(-1)).toBe(
+      '/api/admin/v1/usage/report?page=1&page_size=20&group_by=key&model=gpt-4o'
+    )
+  );
+}, 40000);
 
 it('请求详情抽屉展示请求字段与上游尝试', async () => {
   const detailUrls: string[] = [];

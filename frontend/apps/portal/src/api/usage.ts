@@ -144,6 +144,7 @@ export interface UsageOverviewParams {
 export interface UsageReportParams {
   from?: string;
   to?: string;
+  model?: string;
   groupBy?: UsageGroupBy;
   page: number;
   pageSize: number;
@@ -211,6 +212,7 @@ export const getUsageOverview = ({
 export const getUsageReport = ({
   from,
   to,
+  model,
   groupBy,
   page,
   pageSize
@@ -219,6 +221,7 @@ export const getUsageReport = ({
     ['page', page],
     ['page_size', pageSize],
     ['group_by', groupBy],
+    ['model', model],
     ['from', from],
     ['to', to]
   ]);
