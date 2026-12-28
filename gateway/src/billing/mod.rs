@@ -373,6 +373,44 @@ mod tests {
     }
 
     #[test]
+    fn channel_scoped_tenant_discount_builds_route_binding() {
+        use crate::routing::{select_channel_key_with_binding, tenant_route_binding};
+        use rand::rngs::StdRng;
+        use rand::SeedableRng;
+
+        let mut snapshot = snapshot_with_discounts();
+        let tenant_id = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+        if let Some(rules) = snapshot.tenant_discounts.get_mut(tenant_id) {
+            rules.retain(|rule| rule.channel_key_id.is_some());
+        }
+        let alias = snapshot.aliases.get("discount-model").expect("alias");
+        let binding = tenant_route_binding(&snapshot, tenant_id, &alias.alias_id);
+        assert!(binding.is_restricted());
+        assert!(binding.allows_channel("dddddddd-dddd-dddd-dddd-dddddddddddd"));
+        assert!(!binding.allows_channel("other-channel"));
+        let keys = binding
+            .channel_key_ids("dddddddd-dddd-dddd-dddd-dddddddddddd")
+            .expect("key restriction");
+        assert!(keys.contains("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"));
+        let channel = snapshot
+            .channels
+            .get("dddddddd-dddd-dddd-dddd-dddddddddddd")
+            .expect("channel");
+        let mut rng = StdRng::seed_from_u64(1);
+        let key = select_channel_key_with_binding(
+            channel,
+            Some(keys),
+            DateTime::parse_from_rfc3339("2026-12-28T10:00:00+08:00").unwrap(),
+            &mut rng,
+        )
+        .expect("bound key selected");
+        assert_eq!(key.id, "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee");
+
+        let unrestricted = tenant_route_binding(&snapshot, "no-rules-tenant", &alias.alias_id);
+        assert!(!unrestricted.is_restricted());
+    }
+
+    #[test]
     fn reserve_sale_discount_is_conservative_and_channel_discount_is_cost_only() {
         let snapshot = snapshot_with_discounts();
         let alias = snapshot

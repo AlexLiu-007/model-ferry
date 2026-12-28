@@ -7,7 +7,7 @@ use crate::infra::crypto::decrypt_secret;
 use crate::snapshot::{ChannelCfg, ChannelKeyCfg, CompiledAlias, CompiledSnapshot, RouteTarget};
 use chrono::{DateTime, FixedOffset};
 use rand::Rng;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Mutex;
 
 pub const ENTRY_PROTOCOL: &str = "openai_chat";
@@ -120,6 +120,81 @@ pub struct RouteCandidate<'a> {
     pub transform: RouteTransform,
 }
 
+/// 租户专属折扣规则中带有渠道/上游 Key 作用域的规则同时充当路由绑定：
+/// 仅允许 `tenant + model` 对应的渠道，若指定 Key 则仅允许该 Key。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TenantRouteBinding {
+    channels: BTreeMap<String, Option<BTreeSet<String>>>,
+}
+
+impl TenantRouteBinding {
+    pub fn is_restricted(&self) -> bool {
+        !self.channels.is_empty()
+    }
+
+    pub fn insert_rule(&mut self, channel_id: &str, channel_key_id: Option<&str>) {
+        let channel_id = channel_id.trim();
+        if channel_id.is_empty() {
+            return;
+        }
+        match channel_key_id
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            None => {
+                self.channels.insert(channel_id.to_owned(), None);
+            }
+            Some(key_id) => {
+                let entry = self
+                    .channels
+                    .entry(channel_id.to_owned())
+                    .or_insert_with(|| Some(BTreeSet::new()));
+                if let Some(keys) = entry {
+                    keys.insert(key_id.to_owned());
+                }
+            }
+        }
+    }
+
+    pub fn allows_channel(&self, channel_id: &str) -> bool {
+        !self.is_restricted() || self.channels.contains_key(channel_id)
+    }
+
+    pub fn channel_key_ids(&self, channel_id: &str) -> Option<&BTreeSet<String>> {
+        if self.channels.is_empty() {
+            return None;
+        }
+        self.channels
+            .get(channel_id)
+            .and_then(|entry| entry.as_ref())
+    }
+}
+
+pub fn tenant_route_binding(
+    snapshot: &CompiledSnapshot,
+    tenant_id: &str,
+    alias_id: &str,
+) -> TenantRouteBinding {
+    let mut binding = TenantRouteBinding::default();
+    if let Some(rules) = snapshot.tenant_discounts.get(tenant_id) {
+        for rule in rules {
+            if rule.alias_id != alias_id {
+                continue;
+            }
+            let Some(channel_id) = rule
+                .channel_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            else {
+                continue;
+            };
+            binding.insert_rule(channel_id, rule.channel_key_id.as_deref());
+        }
+    }
+    binding
+}
+
 /// 同优先级内按权重随机无放回排序；weight <= 0 跳过。
 pub fn weighted_order<T: Copy>(
     items: &[T],
@@ -157,10 +232,21 @@ pub fn select_channel_key<'a>(
     now: DateTime<FixedOffset>,
     rng: &mut impl Rng,
 ) -> Option<&'a ChannelKeyCfg> {
+    select_channel_key_with_binding(channel, None, now, rng)
+}
+
+pub fn select_channel_key_with_binding<'a>(
+    channel: &'a ChannelCfg,
+    allowed_key_ids: Option<&BTreeSet<String>>,
+    now: DateTime<FixedOffset>,
+    rng: &mut impl Rng,
+) -> Option<&'a ChannelKeyCfg> {
     let usable: Vec<&ChannelKeyCfg> = channel
         .keys
         .iter()
-        .filter(|key| key.is_usable(now))
+        .filter(|key| {
+            key.is_usable(now) && allowed_key_ids.map_or(true, |ids| ids.contains(&key.id))
+        })
         .collect();
     weighted_order(&usable, |key| key.weight as i64, rng)
         .into_iter()
@@ -179,6 +265,27 @@ pub fn build_candidates<'a>(
     request: &mf_proto::ir::ChatRequest,
     now: DateTime<FixedOffset>,
     rng: &mut impl Rng,
+) -> Result<Vec<RouteCandidate<'a>>, ApiError> {
+    build_candidates_with_binding(
+        snapshot,
+        alias,
+        entry_protocol,
+        request,
+        now,
+        rng,
+        &TenantRouteBinding::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_candidates_with_binding<'a>(
+    snapshot: &'a CompiledSnapshot,
+    alias: &'a CompiledAlias,
+    entry_protocol: &str,
+    request: &mf_proto::ir::ChatRequest,
+    now: DateTime<FixedOffset>,
+    rng: &mut impl Rng,
+    binding: &TenantRouteBinding,
 ) -> Result<Vec<RouteCandidate<'a>>, ApiError> {
     if alias.status != "active" || alias.routes.is_empty() {
         return Err(ApiError::new(
@@ -219,10 +326,20 @@ pub fn build_candidates<'a>(
         if route.weight <= 0 || !route_supports_entry(route, entry_protocol) {
             continue;
         }
+        if !binding.allows_channel(&route.channel_id) {
+            continue;
+        }
+        let allowed_key_ids = binding.channel_key_ids(&route.channel_id);
         let channel_usable = snapshot
             .channels
             .get(&route.channel_id)
-            .map(|channel| channel.is_active() && channel.keys.iter().any(|key| key.is_usable(now)))
+            .map(|channel| {
+                channel.is_active()
+                    && channel.keys.iter().any(|key| {
+                        key.is_usable(now)
+                            && allowed_key_ids.map_or(true, |ids| ids.contains(&key.id))
+                    })
+            })
             .unwrap_or(false);
         if !channel_usable {
             continue;
@@ -249,7 +366,11 @@ pub fn build_candidates<'a>(
     if candidates.is_empty() {
         return Err(ApiError::unavailable(
             "no_available_channel",
-            "No available channel for the requested model.",
+            if binding.is_restricted() {
+                "No available channel for the configured tenant route."
+            } else {
+                "No available channel for the requested model."
+            },
         ));
     }
     Ok(candidates)

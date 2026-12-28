@@ -141,7 +141,7 @@ export function TenantDiscountFormModal({
         <Form.Item
           label="渠道（可选）"
           name="channel_id"
-          extra="不选表示不限渠道；选择渠道后还可进一步限定上游 Key"
+          extra="不选表示不限渠道；选择后该租户的此模型只能走该上游渠道"
         >
           <Select
             allowClear
@@ -160,7 +160,7 @@ export function TenantDiscountFormModal({
         <Form.Item
           label="上游 Key（可选）"
           name="channel_key_id"
-          extra="需先选择渠道；不选表示该渠道下所有上游 Key"
+          extra="需先选择渠道；选择后只能使用该上游 Key，不选表示该渠道下任意可用 Key"
         >
           <Select
             allowClear

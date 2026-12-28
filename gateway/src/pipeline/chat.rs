@@ -14,7 +14,8 @@ use crate::ledger::{self, LedgerContext};
 use crate::observability::event::emit_usage_event;
 use crate::routing::ratelimit::check_rate_limits;
 use crate::routing::{
-    build_candidates, build_upstream_headers, select_channel_key, RouteTransform,
+    build_candidates_with_binding, build_upstream_headers, select_channel_key_with_binding,
+    tenant_route_binding, RouteTransform,
 };
 use crate::snapshot::{ChannelCfg, CompiledAlias, CompiledSnapshot};
 use crate::state::AppState;
@@ -489,15 +490,17 @@ async fn handle_entry(
     // 模型级思考配置（ADR-008 §2.2.2）：仅影响 canonical 翻译路径（透传仍按原始请求体）。
     let mut ir = ir;
     apply_model_thinking_policy(alias, &mut ir);
+    let tenant_binding = tenant_route_binding(&snapshot, &key.tenant_id, &alias.alias_id);
     let candidates = {
         let mut rng = rand::thread_rng();
-        build_candidates(
+        build_candidates_with_binding(
             &snapshot,
             alias,
             entry_protocol,
             &ir,
             requested_at,
             &mut rng,
+            &tenant_binding,
         )?
     };
     let reserve_sale_discount_bp =
@@ -587,9 +590,11 @@ async fn handle_entry(
                 continue;
             }
         }
+        let allowed_key_ids = tenant_binding.channel_key_ids(&channel.id);
         let Some(channel_key) = ({
             let mut rng = rand::thread_rng();
-            select_channel_key(channel, requested_at, &mut rng).cloned()
+            select_channel_key_with_binding(channel, allowed_key_ids, requested_at, &mut rng)
+                .cloned()
         }) else {
             continue;
         };
