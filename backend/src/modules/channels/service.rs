@@ -126,6 +126,12 @@ impl ChannelsService {
         if !validation::weight_is_valid(weight) {
             return Err(DomainError::InvalidRequest);
         }
+        let cost_discount_bp = request
+            .cost_discount_bp
+            .unwrap_or(validation::DEFAULT_DISCOUNT_BP);
+        if !validation::discount_bp_is_valid(cost_discount_bp) {
+            return Err(DomainError::InvalidRequest);
+        }
         let remark = request.remark.unwrap_or_default();
         if !validation::remark_is_valid(&remark) {
             return Err(DomainError::InvalidRequest);
@@ -161,6 +167,7 @@ impl ChannelsService {
                 base_url: &request.base_url,
                 protocol_base_urls: &protocol_base_urls,
                 weight: weight as i32,
+                cost_discount_bp: cost_discount_bp as i32,
                 status: &status,
                 remark: &remark,
                 auth: &auth_config,
@@ -202,6 +209,7 @@ impl ChannelsService {
                 "base_url": &created.base_url,
                 "protocol_base_urls": &created.protocol_base_urls,
                 "status": &created.status,
+                "cost_discount_bp": created.cost_discount_bp,
             }),
             request_id: Some(request_id),
             ip_address: client_ip,
@@ -258,6 +266,11 @@ impl ChannelsService {
                 return Err(DomainError::InvalidRequest);
             }
         }
+        if let Some(cost_discount_bp) = request.cost_discount_bp {
+            if !validation::discount_bp_is_valid(cost_discount_bp) {
+                return Err(DomainError::InvalidRequest);
+            }
+        }
         if let Some(status) = &request.status {
             if !validation::status_is_valid(status) {
                 return Err(DomainError::InvalidRequest);
@@ -294,6 +307,7 @@ impl ChannelsService {
                 base_url: request.base_url.as_deref(),
                 protocol_base_urls: request.protocol_base_urls.as_ref(),
                 weight: request.weight.map(|value| value as i32),
+                cost_discount_bp: request.cost_discount_bp.map(|value| value as i32),
                 status: request.status.as_deref(),
                 remark: request.remark.as_deref(),
                 auth: auth_config.as_ref(),
@@ -318,6 +332,9 @@ impl ChannelsService {
         if request.weight.is_some() {
             changed_fields.push("weight");
         }
+        if request.cost_discount_bp.is_some() {
+            changed_fields.push("cost_discount_bp");
+        }
         if request.status.is_some() {
             changed_fields.push("status");
         }
@@ -338,6 +355,7 @@ impl ChannelsService {
                 "base_url": &updated.base_url,
                 "protocol_base_urls": &updated.protocol_base_urls,
                 "status": &updated.status,
+                "cost_discount_bp": updated.cost_discount_bp,
                 "changed_fields": changed_fields,
             }),
             request_id: Some(request_id),
@@ -386,6 +404,7 @@ impl ChannelsService {
                 "name": &current.name,
                 "base_url": &current.base_url,
                 "protocol_base_urls": &current.protocol_base_urls,
+                "cost_discount_bp": current.cost_discount_bp,
             }),
             request_id: Some(request_id),
             ip_address: client_ip,

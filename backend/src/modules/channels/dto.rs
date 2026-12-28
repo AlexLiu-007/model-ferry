@@ -31,6 +31,8 @@ pub struct CreateChannelRequest {
     pub auth_config: Option<AuthConfigInput>,
     #[serde(default)]
     pub initial_secret: Option<String>,
+    #[serde(default)]
+    pub cost_discount_bp: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -50,6 +52,8 @@ pub struct UpdateChannelRequest {
     pub remark: Option<String>,
     #[serde(default)]
     pub auth_config: Option<AuthConfigInput>,
+    #[serde(default)]
+    pub cost_discount_bp: Option<i64>,
 }
 
 impl UpdateChannelRequest {
@@ -61,6 +65,7 @@ impl UpdateChannelRequest {
             || self.status.is_some()
             || self.remark.is_some()
             || self.auth_config.is_some()
+            || self.cost_discount_bp.is_some()
     }
 }
 

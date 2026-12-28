@@ -155,6 +155,11 @@ impl ModelsService {
             }
             None => validation::default_entry_protocols(),
         };
+        let discount_bp = match request.discount_bp {
+            Some(value) if validation::discount_bp_is_valid(value) => value as i32,
+            Some(_) => return Err(DomainError::InvalidRequest),
+            None => validation::DEFAULT_DISCOUNT_BP,
+        };
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
         let owned_by = repository::provider_name(&mut transaction, request.provider_id)
             .await
@@ -183,6 +188,7 @@ impl ModelsService {
                 thinking_enabled,
                 reasoning_efforts: &reasoning_efforts,
                 entry_protocols: &entry_protocols,
+                discount_bp,
             },
         )
         .await
@@ -229,6 +235,7 @@ impl ModelsService {
                 "thinking_enabled": created.thinking_enabled,
                 "reasoning_efforts": &created.reasoning_efforts,
                 "entry_protocols": &created.entry_protocols,
+                "discount_bp": created.discount_bp,
                 "active_version_id": created.active_version_id,
                 "active_version": &created.active_version,
                 "version_count": created.version_count,
@@ -262,6 +269,11 @@ impl ModelsService {
         }
         if let Some(status) = &request.status {
             if !validation::status_is_valid(status) {
+                return Err(DomainError::InvalidRequest);
+            }
+        }
+        if let Some(discount_bp) = request.discount_bp {
+            if !validation::discount_bp_is_valid(discount_bp) {
                 return Err(DomainError::InvalidRequest);
             }
         }
@@ -332,7 +344,8 @@ impl ModelsService {
             || request.max_output_tokens.is_some()
             || request.thinking_enabled.is_some()
             || request.reasoning_efforts.is_some()
-            || request.entry_protocols.is_some();
+            || request.entry_protocols.is_some()
+            || request.discount_bp.is_some();
         if !has_other_changes {
             // 仅传入与现有名称大小写相同的 name：视为无变更，直接返回当前模型。
             return Ok(current);
@@ -374,6 +387,7 @@ impl ModelsService {
                 thinking_enabled: request.thinking_enabled,
                 reasoning_efforts: reasoning_efforts.as_deref(),
                 entry_protocols: entry_protocols.as_deref(),
+                discount_bp: request.discount_bp.map(|value| value as i32),
             },
         )
         .await
@@ -423,6 +437,9 @@ impl ModelsService {
         if request.entry_protocols.is_some() {
             changed_fields.push("entry_protocols");
         }
+        if request.discount_bp.is_some() {
+            changed_fields.push("discount_bp");
+        }
         let audit = AuditEntry {
             actor_type: "admin",
             actor_id: Some(actor_id),
@@ -444,6 +461,7 @@ impl ModelsService {
                 "thinking_enabled": updated.thinking_enabled,
                 "reasoning_efforts": &updated.reasoning_efforts,
                 "entry_protocols": &updated.entry_protocols,
+                "discount_bp": updated.discount_bp,
                 "active_version_id": updated.active_version_id,
                 "active_version": &updated.active_version,
                 "version_count": updated.version_count,

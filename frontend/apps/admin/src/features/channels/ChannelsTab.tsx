@@ -16,7 +16,6 @@ import {
   createChannel,
   deleteChannel,
   listChannels,
-  testChannel,
   updateChannel,
   type ChannelStatus,
   type ChannelSummary
@@ -26,6 +25,7 @@ import { ChannelAuthConfigModal } from './ChannelAuthConfigModal';
 import { ChannelFormModal, type ChannelFormValues } from './ChannelFormModal';
 import { ChannelKeysDrawer } from './ChannelKeysDrawer';
 import { protocolLabel } from '../../utils/protocols';
+import { formatMultiplier } from '../models/constants';
 import {
   PAGE_SIZE_OPTIONS,
   rowsToProtocolBaseUrls,
@@ -35,7 +35,7 @@ import {
 } from './constants';
 
 export function ChannelsTab() {
-  const { message, notification } = App.useApp();
+  const { notification } = App.useApp();
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -71,7 +71,7 @@ export function ChannelsTab() {
         name: values.name.trim(),
         base_url: values.base_url.trim(),
         protocol_base_urls: rowsToProtocolBaseUrls(values.protocol_base_urls),
-        weight: values.weight,
+        cost_discount_bp: Math.round(values.cost_discount * 10000),
         status: values.status,
         remark: (values.remark ?? '').trim()
       };
@@ -98,10 +98,6 @@ export function ChannelsTab() {
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteChannel(id)
-  });
-
-  const testMutation = useMutation({
-    mutationFn: (channel: ChannelSummary) => testChannel(channel.id)
   });
 
   const invalidate = async () => {
@@ -149,56 +145,72 @@ export function ChannelsTab() {
     }
   };
 
-  const handleTest = async (record: ChannelSummary) => {
-    try {
-      const result = await testMutation.mutateAsync(record);
-      message.info(result.message);
-    } catch (error) {
-      showApiError(notification, error, '连通性测试失败');
-    }
-  };
-
   const columns: TableProps<ChannelSummary>['columns'] = [
-    { title: '名称', dataIndex: 'name', key: 'name' },
-    { title: 'Base URL', dataIndex: 'base_url', key: 'base_url' },
+    { title: '名称', dataIndex: 'name', key: 'name', width: 110 },
+    {
+      title: 'Base URL',
+      dataIndex: 'base_url',
+      key: 'base_url',
+      width: 190,
+      ellipsis: true,
+      render: (value: string) => (
+        <span className="channel-url-ellipsis" title={value}>
+          {value}
+        </span>
+      )
+    },
     {
       title: '协议 Base URL',
       dataIndex: 'protocol_base_urls',
       key: 'protocol_base_urls',
+      width: 300,
       render: (value: Record<string, string> | undefined) => {
         const entries = Object.entries(value ?? {});
         if (entries.length === 0) {
           return '--';
         }
         return (
-          <Space direction="vertical" size={2}>
+          <div className="channel-protocol-url-list">
             {entries.map(([code, url]) => (
-              <span key={code}>
-                <Tag title={code}>{protocolLabel(code)}</Tag>
-                <span>{url}</span>
-              </span>
+              <div className="channel-protocol-url-row" key={code}>
+                <Tag className="channel-protocol-tag" title={code}>
+                  {protocolLabel(code)}
+                </Tag>
+                <span className="channel-url-ellipsis" title={url}>
+                  {url}
+                </span>
+              </div>
             ))}
-          </Space>
+          </div>
         );
       }
     },
-    { title: '权重', dataIndex: 'weight', key: 'weight' },
+    {
+      title: '成本折扣',
+      dataIndex: 'cost_discount_bp',
+      key: 'cost_discount_bp',
+      width: 86,
+      render: (value: number | undefined) => formatMultiplier(value ?? 10000)
+    },
     {
       title: '状态',
       dataIndex: 'status',
       key: 'status',
+      width: 72,
       render: (value: ChannelStatus) => (
         <Tag color={value === 'active' ? 'green' : 'default'}>
           {value === 'active' ? '启用' : '停用'}
         </Tag>
       )
     },
-    { title: '密钥数', dataIndex: 'key_count', key: 'key_count' },
+    { title: '密钥数', dataIndex: 'key_count', key: 'key_count', width: 66 },
     {
       title: '操作',
       key: 'actions',
+      width: 210,
+      fixed: 'right',
       render: (_, record) => (
-        <Space size="small">
+        <Space size="small" className="channel-actions">
           <Button
             type="link"
             size="small"
@@ -212,17 +224,6 @@ export function ChannelsTab() {
             onClick={() => setAuthConfigChannel(record)}
           >
             认证配置
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            loading={
-              testMutation.isPending &&
-              testMutation.variables?.id === record.id
-            }
-            onClick={() => void handleTest(record)}
-          >
-            连通性测试
           </Button>
           <Button
             type="link"
@@ -306,6 +307,7 @@ export function ChannelsTab() {
         dataSource={listQuery.data?.items ?? []}
         loading={listQuery.isFetching}
         locale={{ emptyText: '暂无渠道' }}
+        scroll={{ x: 1030 }}
         pagination={{
           current: page,
           pageSize,

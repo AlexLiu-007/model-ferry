@@ -82,6 +82,8 @@ pub struct SnapshotPayload {
     #[serde(default)]
     pub tenants: Vec<SnapshotTenant>,
     #[serde(default)]
+    pub tenant_discounts: Vec<SnapshotTenantDiscount>,
+    #[serde(default)]
     pub users: Vec<SnapshotUser>,
     #[serde(default)]
     pub groups: BTreeMap<String, i64>,
@@ -129,6 +131,8 @@ pub struct SnapshotAlias {
     pub input_modalities: Vec<String>,
     #[serde(default = "default_modalities")]
     pub output_modalities: Vec<String>,
+    #[serde(default)]
+    pub discount_bp: Option<i64>,
     #[serde(default)]
     pub max_context_tokens: Option<i64>,
     #[serde(default)]
@@ -218,6 +222,8 @@ pub struct SnapshotChannel {
     #[serde(default)]
     pub weight: Option<i32>,
     #[serde(default)]
+    pub cost_discount_bp: Option<i64>,
+    #[serde(default)]
     pub status: String,
     #[serde(default)]
     pub auth_type: String,
@@ -297,6 +303,22 @@ pub struct SnapshotTenant {
     pub status: String,
     #[serde(default)]
     pub group_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Default)]
+pub struct SnapshotTenantDiscount {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub tenant_id: String,
+    #[serde(default)]
+    pub alias_id: String,
+    #[serde(default)]
+    pub channel_id: Option<String>,
+    #[serde(default)]
+    pub channel_key_id: Option<String>,
+    #[serde(default)]
+    pub discount_bp: Option<i64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Default)]

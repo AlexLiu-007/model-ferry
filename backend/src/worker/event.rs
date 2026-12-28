@@ -67,6 +67,8 @@ pub struct ChargeLineEvent {
     pub provider_name: String,
     pub channel_id: Option<Uuid>,
     pub channel_name: String,
+    pub channel_key_id: Option<Uuid>,
+    pub channel_key_label: String,
     pub trace_id: String,
     pub upstream_request_id: String,
     pub error_class: Option<String>,
@@ -91,6 +93,8 @@ pub struct ChargeLineEvent {
     pub time_rule_key: Option<String>,
     pub time_multiplier_bp: i32,
     pub group_multiplier_bp: i32,
+    pub channel_discount_bp: i32,
+    pub sale_discount_source: String,
     pub pricing_currency: String,
     pub amount_pricing_micro: i64,
     pub fx_rate_id: Option<Uuid>,
@@ -466,6 +470,8 @@ fn parse_charge_lines(
             .unwrap_or_default();
         let provider_id = parse_uuid_value(context.get("provider_id")).or(event.provider_id);
         let channel_id = parse_uuid_value(context.get("channel_id")).or(event.channel_id);
+        let channel_key_id = parse_uuid_value(context.get("channel_key_id"));
+        let channel_key_label = ctx_str("channel_key_label").unwrap_or_default();
 
         let raw_error_class = ctx_str("error_class").or_else(|| event.error_class.clone());
         let error_class = normalize_error_class(raw_error_class.as_deref());
@@ -520,6 +526,8 @@ fn parse_charge_lines(
             provider_name,
             channel_id,
             channel_name,
+            channel_key_id,
+            channel_key_label,
             trace_id,
             upstream_request_id,
             error_class,
@@ -552,6 +560,14 @@ fn parse_charge_lines(
             time_rule_key,
             time_multiplier_bp: nonneg_i32(line.get("time_multiplier_bp"), 10_000),
             group_multiplier_bp: nonneg_i32(line.get("group_multiplier_bp"), 10_000),
+            channel_discount_bp: nonneg_i32(line.get("channel_discount_bp"), 10_000),
+            sale_discount_source: line
+                .get("sale_discount_source")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or("none")
+                .to_owned(),
             pricing_currency,
             amount_pricing_micro: line
                 .get("amount_pricing_micro")

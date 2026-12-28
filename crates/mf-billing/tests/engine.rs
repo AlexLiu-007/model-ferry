@@ -66,6 +66,8 @@ fn price_doc(
         book,
         fx,
         group_bp,
+        channel_discount_bp: 10_000,
+        sale_discount_source: "none",
         requested_at: at(timestamp),
         holidays: &HolidaySet::default(),
     })
@@ -470,6 +472,8 @@ fn schedule_timezone_days_cross_night_holidays_and_applies_to() {
             book: &compiled,
             fx: &FxSnapshot::empty(),
             group_bp: 10_000,
+            channel_discount_bp: 10_000,
+            sale_discount_source: "none",
             requested_at: at(ts),
             holidays,
         })
@@ -534,6 +538,8 @@ fn schedule_without_fallback_uses_base_multiplier() {
             book: &compiled,
             fx: &FxSnapshot::empty(),
             group_bp: 10_000,
+            channel_discount_bp: 10_000,
+            sale_discount_source: "none",
             requested_at: at(ts),
             holidays: &HolidaySet::default(),
         })
@@ -698,6 +704,42 @@ fn fx_group_and_mapped_cost_behaviour() {
         "2026-01-05T10:00:00+08:00",
     );
     assert!(matches!(charge, Err(PriceError::MissingFx(currency)) if currency == "EUR"));
+}
+
+#[test]
+fn channel_cost_discount_only_affects_cost() {
+    let mappings = BTreeMap::from([("text_input".to_owned(), json!("usage.prompt_tokens"))]);
+    let mut priced = item("text_input", "token", "input", 1_000_000, 2_000_000);
+    priced.cost_prices = BTreeMap::from([("default".to_owned(), 1_000_000)]);
+    let compiled = book(
+        "CNY",
+        json!({"levels": []}),
+        json!({}),
+        vec![priced],
+        mappings,
+    );
+    let doc = UsageDoc::new(json!({"prompt_tokens": 1_000_000}));
+    let charge = price(&PriceInput {
+        doc: &doc,
+        book: &compiled,
+        fx: &FxSnapshot::empty(),
+        group_bp: 8_000,
+        channel_discount_bp: 5_000,
+        sale_discount_source: "tenant_discount",
+        requested_at: at("2026-01-05T10:00:00+08:00"),
+        holidays: &HolidaySet::default(),
+    })
+    .expect("pricing succeeds");
+    let line = &charge.lines[0];
+    assert_eq!(line.amount_pricing_micro, 1_600_000);
+    assert_eq!(line.cost_amount_pricing_micro, 500_000);
+    assert_eq!(line.cost_amount_cny_micro, 500_000);
+    assert_eq!(line.group_multiplier_bp, 8_000);
+    assert_eq!(line.channel_discount_bp, 5_000);
+    assert_eq!(line.sale_discount_source, "tenant_discount");
+    assert_eq!(charge.charge_cny_micro, 1_600_000);
+    assert_eq!(charge.cost_cny_micro, 500_000);
+    assert_eq!(charge.margin_cny_micro, 1_100_000);
 }
 
 #[test]

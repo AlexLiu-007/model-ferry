@@ -186,12 +186,14 @@ pub async fn list_request_items(
 ) -> Result<Vec<UsageRequestItemDetail>, sqlx::Error> {
     sqlx::query_as::<_, UsageRequestItemDetail>(
         "SELECT item_code, alias_name, upstream_model, model_version, entry_protocol, protocol, \
-             provider_id, provider_code, provider_name, channel_id, channel_name, trace_id, \
+             provider_id, provider_code, provider_name, channel_id, channel_name, \
+             channel_key_id, channel_key_label, trace_id, \
              upstream_request_id, error_class, http_status, upstream_error, requested_at, \
              completed_at, stream, attempt_count, queue_ms, ttft_ms, upstream_ttft_ms, \
              duration_ms, upstream_duration_ms, output_tps::float8 AS output_tps, gateway_node, \
              inflight_at_start, perf, quantity_micro, unit, level_key, unit_price_micro, \
-             per_units, time_rule_key, time_multiplier_bp, group_multiplier_bp, pricing_currency, \
+             per_units, time_rule_key, time_multiplier_bp, group_multiplier_bp, \
+             channel_discount_bp, sale_discount_source, pricing_currency, \
              amount_pricing_micro, fx_rate_id, fx_market_rate::float8 AS fx_market_rate, \
              fx_effective_rate::float8 AS fx_effective_rate, fx_markup_bp, fx_source, \
              fx_fetched_at, amount_market_cny_micro, amount_cny_micro, fx_cost_cny_micro, \

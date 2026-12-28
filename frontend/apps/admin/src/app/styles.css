@@ -1248,6 +1248,46 @@ input {
   line-height: 20px;
 }
 
+.channel-url-ellipsis {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.channel-protocol-url-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.channel-protocol-url-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.channel-protocol-url-row .channel-protocol-tag {
+  flex: none;
+  margin-inline-end: 0;
+}
+
+.channel-protocol-url-row .channel-url-ellipsis {
+  flex: 1 1 auto;
+}
+
+.channel-actions {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.channel-actions .ant-btn-link {
+  padding-inline: 0;
+}
+
 .model-alias-actions {
   flex-wrap: nowrap;
 }

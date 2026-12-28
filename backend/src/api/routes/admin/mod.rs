@@ -28,6 +28,7 @@ pub mod providers;
 pub mod recharge;
 pub mod route_targets;
 pub mod settings;
+pub mod tenant_discounts;
 pub mod tenants;
 pub mod usage;
 pub mod usage_mappings;
@@ -90,6 +91,7 @@ pub fn router() -> Router<AppState> {
                 .merge(keys::tenant_router())
                 .merge(wallets::tenant_router()),
         )
+        .nest("/tenant-discounts", tenant_discounts::router())
         .nest("/config", config_revisions::router())
         .nest("/settings", settings::router())
         .nest("/usage-mappings", usage_mappings::router())

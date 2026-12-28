@@ -31,6 +31,7 @@ export interface ModelAliasSummary extends ModelCapabilityFields {
   owned_by: string;
   description: string;
   status: ModelAliasStatus;
+  discount_bp?: number;
   target_count: number;
   is_listed: boolean;
   active_version_id: string | null;
@@ -59,12 +60,14 @@ export interface CreateModelAliasInput extends Partial<ModelCapabilityFields> {
   provider_id: string;
   description?: string;
   status?: ModelAliasStatus;
+  discount_bp?: number;
 }
 
 export interface UpdateModelAliasInput extends Partial<ModelCapabilityFields> {
   provider_id?: string;
   description?: string;
   status?: ModelAliasStatus;
+  discount_bp?: number;
 }
 
 export const MODELS_PATH = '/api/admin/v1/models';

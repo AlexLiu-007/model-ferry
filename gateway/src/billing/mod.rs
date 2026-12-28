@@ -7,6 +7,13 @@ use mf_billing::{price, Charge, Meta, PriceError, PriceInput, UsageDoc};
 use serde_json::{json, Value};
 
 pub const DEFAULT_GROUP_BP: i32 = 10_000;
+pub const DEFAULT_CHANNEL_COST_BP: i32 = 10_000;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SaleDiscount {
+    pub bp: i32,
+    pub source: &'static str,
+}
 
 pub fn group_bp_for_tenant(snapshot: &CompiledSnapshot, tenant: &TenantCfg) -> i32 {
     tenant
@@ -17,6 +24,105 @@ pub fn group_bp_for_tenant(snapshot: &CompiledSnapshot, tenant: &TenantCfg) -> i
         .filter(|bp| (1..=100_000).contains(bp))
         .map(|bp| bp as i32)
         .unwrap_or(DEFAULT_GROUP_BP)
+}
+
+/// 单一售价折扣解析：租户专属 > 租户分组 > 模型折扣 > 1×；命中一个后立即停止，绝不叠乘。
+pub fn resolve_sale_discount(
+    snapshot: &CompiledSnapshot,
+    tenant_id: &str,
+    alias: &CompiledAlias,
+    channel_id: Option<&str>,
+    channel_key_id: Option<&str>,
+) -> SaleDiscount {
+    if let Some(rules) = snapshot.tenant_discounts.get(tenant_id) {
+        let mut best: Option<(u8, &str, i32)> = None;
+        for rule in rules {
+            if rule.alias_id != alias.alias_id {
+                continue;
+            }
+            if rule.channel_key_id.is_some() && rule.channel_id.is_none() {
+                continue;
+            }
+            let specificity = match (rule.channel_id.as_deref(), rule.channel_key_id.as_deref()) {
+                (Some(rule_channel), Some(rule_key)) => {
+                    if channel_id == Some(rule_channel) && channel_key_id == Some(rule_key) {
+                        3
+                    } else {
+                        continue;
+                    }
+                }
+                (Some(rule_channel), None) => {
+                    if channel_id == Some(rule_channel) {
+                        2
+                    } else {
+                        continue;
+                    }
+                }
+                (None, None) => 1,
+                (None, Some(_)) => continue,
+            };
+            let replace = match best {
+                None => true,
+                Some((score, id, _)) => {
+                    specificity > score || (specificity == score && rule.id.as_str() < id)
+                }
+            };
+            if replace {
+                best = Some((specificity, rule.id.as_str(), rule.discount_bp));
+            }
+        }
+        if let Some((_, _, bp)) = best {
+            return SaleDiscount {
+                bp,
+                source: "tenant_discount",
+            };
+        }
+    }
+    if let Some(group_id) = snapshot
+        .tenants
+        .get(tenant_id)
+        .and_then(|tenant| tenant.group_id.as_deref())
+    {
+        if let Some(bp) = snapshot.groups.get(group_id).copied() {
+            if (1..=100_000).contains(&bp) {
+                return SaleDiscount {
+                    bp: bp as i32,
+                    source: "tenant_group",
+                };
+            }
+        }
+    }
+    if alias.discount_bp != DEFAULT_GROUP_BP && (1..=100_000).contains(&alias.discount_bp) {
+        return SaleDiscount {
+            bp: alias.discount_bp,
+            source: "model_discount",
+        };
+    }
+    SaleDiscount {
+        bp: DEFAULT_GROUP_BP,
+        source: "none",
+    }
+}
+
+/// 预留估算取所有可能命中的唯一售价折扣中的最大倍率，避免预留不足；不改变最终结算。
+pub fn reserve_sale_discount_bp(
+    snapshot: &CompiledSnapshot,
+    tenant_id: &str,
+    tenant: &TenantCfg,
+    alias: &CompiledAlias,
+) -> i32 {
+    let mut bp = group_bp_for_tenant(snapshot, tenant);
+    if alias.discount_bp != DEFAULT_GROUP_BP && (1..=100_000).contains(&alias.discount_bp) {
+        bp = bp.max(alias.discount_bp);
+    }
+    if let Some(rules) = snapshot.tenant_discounts.get(tenant_id) {
+        for rule in rules {
+            if rule.alias_id == alias.alias_id && (1..=100_000).contains(&rule.discount_bp) {
+                bp = bp.max(rule.discount_bp);
+            }
+        }
+    }
+    bp
 }
 
 pub fn base_meta(
@@ -69,6 +175,8 @@ pub fn compute_reserve_micro(
         book: alias.book_for_protocol(upstream_protocol),
         fx: &snapshot.fx,
         group_bp,
+        channel_discount_bp: DEFAULT_CHANNEL_COST_BP,
+        sale_discount_source: "none",
         requested_at,
         holidays: &snapshot.holidays,
     })
@@ -83,7 +191,9 @@ pub fn compute_reserve_micro(
 pub fn compute_charge(
     alias: &CompiledAlias,
     snapshot: &CompiledSnapshot,
-    group_bp: i32,
+    sale_discount_bp: i32,
+    sale_discount_source: &str,
+    channel_cost_discount_bp: i32,
     upstream_protocol: &str,
     usage: Value,
     request_facts: Value,
@@ -101,10 +211,186 @@ pub fn compute_charge(
         doc: &doc,
         book: alias.book_for_protocol(upstream_protocol),
         fx: &snapshot.fx,
-        group_bp,
+        group_bp: sale_discount_bp,
+        channel_discount_bp: channel_cost_discount_bp,
+        sale_discount_source,
         requested_at,
         holidays: &snapshot.holidays,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::snapshot::{compile_snapshot, SnapshotPayload};
+    use serde_json::json;
+
+    fn snapshot_with_discounts() -> CompiledSnapshot {
+        let payload: SnapshotPayload = serde_json::from_value(json!({
+            "schema_version": 1,
+            "aliases": [{
+                "alias_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+                "name": "discount-model",
+                "status": "active",
+                "discount_bp": 7000,
+                "currency": "CNY",
+                "tier_scheme": {"levels": []},
+                "schedule": {},
+                "items": [{
+                    "item_code": "text_input",
+                    "unit": "token",
+                    "category": "input",
+                    "per_units": 1000000,
+                    "prices": {"default": 2000000},
+                    "cost_prices": {"default": 1000000},
+                    "cost_mode": "computed",
+                    "status": "active",
+                    "mapping": {
+                        "terms": [{"path": ["usage", "prompt_tokens"], "sign": 1}],
+                        "scale_num": 1,
+                        "scale_den": 1,
+                        "clamp_min": 0,
+                        "always_missing": false
+                    }
+                }],
+                "routes": [{
+                    "route_target_id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+                    "version_id": "cccccccc-cccc-cccc-cccc-cccccccccccc",
+                    "channel_id": "dddddddd-dddd-dddd-dddd-dddddddddddd",
+                    "upstream_model": "discount-model",
+                    "protocols": ["openai_chat"],
+                    "priority": 10,
+                    "weight": 1
+                }],
+                "mappings_by_protocol": {"openai_chat": {}}
+            }],
+            "channels": [{
+                "id": "dddddddd-dddd-dddd-dddd-dddddddddddd",
+                "name": "discount-channel",
+                "base_url": "https://api.example.com/v1",
+                "cost_discount_bp": 5000,
+                "status": "active"
+            }],
+            "channel_keys": [{
+                "id": "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+                "channel_id": "dddddddd-dddd-dddd-dddd-dddddddddddd",
+                "label": "primary",
+                "secret_ciphertext": "v1:test",
+                "status": "active",
+                "weight": 1
+            }],
+            "tenants": [{
+                "id": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+                "status": "active",
+                "group_id": "11111111-1111-1111-1111-111111111111"
+            }],
+            "groups": {"11111111-1111-1111-1111-111111111111": 8000},
+            "tenant_discounts": [
+                {
+                    "id": "22222222-2222-2222-2222-222222222222",
+                    "tenant_id": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+                    "alias_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+                    "discount_bp": 9500
+                },
+                {
+                    "id": "33333333-3333-3333-3333-333333333333",
+                    "tenant_id": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+                    "alias_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+                    "channel_id": "dddddddd-dddd-dddd-dddd-dddddddddddd",
+                    "discount_bp": 9000
+                },
+                {
+                    "id": "44444444-4444-4444-4444-444444444444",
+                    "tenant_id": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+                    "alias_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+                    "channel_id": "dddddddd-dddd-dddd-dddd-dddddddddddd",
+                    "channel_key_id": "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+                    "discount_bp": 8500
+                }
+            ]
+        }))
+        .expect("snapshot payload");
+        compile_snapshot(&payload).expect("snapshot compiles")
+    }
+
+    #[test]
+    fn sale_discount_uses_single_most_specific_rule_without_stacking() {
+        let mut snapshot = snapshot_with_discounts();
+        let alias = snapshot
+            .aliases
+            .get("discount-model")
+            .cloned()
+            .expect("alias");
+        let tenant_id = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+        let channel_id = "dddddddd-dddd-dddd-dddd-dddddddddddd";
+        let key_id = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee";
+
+        let exact =
+            resolve_sale_discount(&snapshot, tenant_id, &alias, Some(channel_id), Some(key_id));
+        assert_eq!(exact.bp, 8500);
+        assert_eq!(exact.source, "tenant_discount");
+
+        let channel_only = resolve_sale_discount(
+            &snapshot,
+            tenant_id,
+            &alias,
+            Some(channel_id),
+            Some("other"),
+        );
+        assert_eq!(channel_only.bp, 9000);
+
+        let generic = resolve_sale_discount(&snapshot, tenant_id, &alias, Some("other"), None);
+        assert_eq!(generic.bp, 9500);
+
+        snapshot.tenant_discounts.clear();
+        let group =
+            resolve_sale_discount(&snapshot, tenant_id, &alias, Some(channel_id), Some(key_id));
+        assert_eq!(group.bp, 8000);
+        assert_eq!(group.source, "tenant_group");
+
+        if let Some(tenant) = snapshot.tenants.get_mut(tenant_id) {
+            tenant.group_id = None;
+        }
+        let model =
+            resolve_sale_discount(&snapshot, tenant_id, &alias, Some(channel_id), Some(key_id));
+        assert_eq!(model.bp, 7000);
+        assert_eq!(model.source, "model_discount");
+
+        let mut plain = snapshot.clone();
+        if let Some(alias) = plain.aliases.get_mut("discount-model") {
+            alias.discount_bp = 10_000;
+        }
+        let plain_alias = plain.aliases.get("discount-model").cloned().expect("alias");
+        let none = resolve_sale_discount(
+            &plain,
+            tenant_id,
+            &plain_alias,
+            Some(channel_id),
+            Some(key_id),
+        );
+        assert_eq!(none.bp, 10_000);
+        assert_eq!(none.source, "none");
+    }
+
+    #[test]
+    fn reserve_sale_discount_is_conservative_and_channel_discount_is_cost_only() {
+        let snapshot = snapshot_with_discounts();
+        let alias = snapshot
+            .aliases
+            .get("discount-model")
+            .cloned()
+            .expect("alias");
+        let tenant_id = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+        let tenant = snapshot.tenants.get(tenant_id).expect("tenant");
+        let reserve_bp = reserve_sale_discount_bp(&snapshot, tenant_id, tenant, &alias);
+        assert_eq!(reserve_bp, 9500);
+        let channel = snapshot
+            .channels
+            .get("dddddddd-dddd-dddd-dddd-dddddddddddd")
+            .expect("channel");
+        assert_eq!(channel.cost_discount_bp, 5000);
+        assert_eq!(channel.keys[0].label, "primary");
+    }
 }
 
 /// 不计费（error/canceled 无输出）时的零金额 Charge 形状（与 `mf_billing::Charge` 字段一致）。

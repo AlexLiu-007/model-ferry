@@ -116,6 +116,8 @@ fn charge_for(
         book,
         fx,
         group_bp,
+        channel_discount_bp: 10_000,
+        sale_discount_source: "none",
         requested_at: timestamp(),
         holidays,
     })
@@ -276,6 +278,8 @@ fn half_up_rounding_holds_for_fx_conversion() {
         book: &book,
         fx: &fx,
         group_bp: 10_000,
+        channel_discount_bp: 10_000,
+        sale_discount_source: "none",
         requested_at: timestamp(),
         holidays: &HolidaySet::default(),
     })

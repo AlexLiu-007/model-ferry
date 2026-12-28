@@ -230,7 +230,9 @@ pub async fn messages(state: Arc<AppState>, headers: HeaderMap, body_bytes: Byte
 pub(super) fn compute_and_commit_success(
     alias: &CompiledAlias,
     snapshot: &CompiledSnapshot,
-    group_bp: i32,
+    sale_discount_bp: i32,
+    sale_discount_source: &str,
+    channel_discount_bp: i32,
     upstream_protocol: &str,
     usage: Value,
     request_facts: Value,
@@ -241,7 +243,9 @@ pub(super) fn compute_and_commit_success(
     match billing::compute_charge(
         alias,
         snapshot,
-        group_bp,
+        sale_discount_bp,
+        sale_discount_source,
+        channel_discount_bp,
         upstream_protocol,
         usage,
         request_facts,
@@ -496,7 +500,8 @@ async fn handle_entry(
             &mut rng,
         )?
     };
-    let group_bp = billing::group_bp_for_tenant(&snapshot, &tenant);
+    let reserve_sale_discount_bp =
+        billing::reserve_sale_discount_bp(&snapshot, &key.tenant_id, &tenant, alias);
 
     // 定价预留估算 R（按首条可用路由的上游协议价格表）
     let reserve_protocol = reserve_protocol_for(&candidates, entry_protocol, &ir);
@@ -504,7 +509,7 @@ async fn handle_entry(
     let reserve_micro = billing::compute_reserve_micro(
         alias,
         &snapshot,
-        group_bp,
+        reserve_sale_discount_bp,
         &reserve_protocol,
         prompt_estimate,
         max_tokens,
@@ -588,6 +593,14 @@ async fn handle_entry(
         }) else {
             continue;
         };
+        let sale_discount = billing::resolve_sale_discount(
+            &snapshot,
+            &key.tenant_id,
+            alias,
+            Some(channel.id.as_str()),
+            Some(channel_key.id.as_str()),
+        );
+        let channel_cost_discount_bp = channel.cost_discount_bp;
         attempt_count += 1;
         let attempt_index = attempt_count;
         let context = AttemptContext::from_candidate(candidate);
@@ -823,6 +836,8 @@ async fn handle_entry(
             meta.provider_name = provider_name.clone();
             meta.channel_id = Some(context.channel_id.clone());
             meta.channel_name = context.channel_name.clone();
+            meta.channel_key_id = Some(channel_key.id.clone());
+            meta.channel_key_label = channel_key.label.clone();
             meta.upstream_request_id = upstream_request_id.clone();
             meta.http_status = Some(status.as_u16());
 
@@ -833,7 +848,9 @@ async fn handle_entry(
                 entry_protocol: entry_protocol.to_owned(),
                 upstream_protocol: upstream_protocol.clone(),
                 passthrough,
-                group_bp,
+                sale_discount_bp: sale_discount.bp,
+                sale_discount_source: sale_discount.source.to_owned(),
+                channel_discount_bp: channel_cost_discount_bp,
                 meta_base: meta,
                 tenant_id: key.tenant_id.clone(),
                 key_id: key.id.clone(),
@@ -994,6 +1011,8 @@ async fn handle_entry(
         meta.provider_name = provider_name.clone();
         meta.channel_id = Some(context.channel_id.clone());
         meta.channel_name = context.channel_name.clone();
+        meta.channel_key_id = Some(channel_key.id.clone());
+        meta.channel_key_label = channel_key.label.clone();
         meta.upstream_request_id = upstream_request_id.clone();
         meta.http_status = Some(status.as_u16());
         meta.requested_at = Some(requested_at);
@@ -1009,7 +1028,9 @@ async fn handle_entry(
         let charge_json = match compute_and_commit_success(
             alias,
             &snapshot,
-            group_bp,
+            sale_discount.bp,
+            sale_discount.source,
+            channel_cost_discount_bp,
             &upstream_protocol,
             effective_usage.clone(),
             request_facts.clone(),

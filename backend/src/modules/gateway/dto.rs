@@ -120,6 +120,7 @@ pub struct SnapshotBody {
     pub channel_keys: Vec<SnapshotChannelKey>,
     pub virtual_keys: Vec<SnapshotVirtualKey>,
     pub tenants: Vec<SnapshotTenant>,
+    pub tenant_discounts: Vec<SnapshotTenantDiscount>,
     pub users: Vec<SnapshotUser>,
     pub billing_items: Vec<SnapshotBillingItem>,
     pub fx: BTreeMap<String, SnapshotFxRate>,
@@ -148,6 +149,7 @@ pub struct SnapshotAlias {
     pub output_modalities: Vec<String>,
     pub supports_structured_output: bool,
     pub supports_tools: bool,
+    pub discount_bp: i32,
     pub max_context_tokens: Option<i32>,
     pub max_output_tokens: Option<i32>,
     pub currency: String,
@@ -199,6 +201,7 @@ pub struct SnapshotChannel {
     pub base_url: String,
     pub protocol_base_urls: Value,
     pub weight: i32,
+    pub cost_discount_bp: i32,
     pub status: String,
     pub auth_type: String,
     pub auth_header_name: String,
@@ -241,6 +244,16 @@ pub struct SnapshotTenant {
     pub id: Uuid,
     pub status: String,
     pub group_id: Option<Uuid>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SnapshotTenantDiscount {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub alias_id: Uuid,
+    pub channel_id: Option<Uuid>,
+    pub channel_key_id: Option<Uuid>,
+    pub discount_bp: i32,
 }
 
 #[derive(Debug, Serialize)]

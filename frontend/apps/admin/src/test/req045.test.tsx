@@ -276,7 +276,12 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
   ).toBeInTheDocument();
 
   const tabs = await screen.findAllByRole('tab');
-  expect(tabs.map((tab) => tab.textContent)).toEqual(['模型别名', '分组']);
+  expect(tabs.map((tab) => tab.textContent)).toEqual([
+    '模型别名',
+    '模型折扣',
+    '租户专属折扣',
+    '租户分组'
+  ]);
   expect(screen.queryByRole('tab', { name: '模型路由' })).not.toBeInTheDocument();
   expect(screen.queryByRole('tab', { name: '价格' })).not.toBeInTheDocument();
 
@@ -1257,22 +1262,11 @@ it('渠道新增/编辑弹窗无认证配置区块，保存不提交 auth_config
     'Base URL',
     '各协议 Base URL（可选覆盖）',
     '首个密钥',
-    '权重',
+    '成本折扣',
     '状态',
     '备注'
   ]);
-  const channelWeightColumn = dialog
-    .getByLabelText('渠道权重')
-    .closest('.ant-col-12');
-  const channelStatusColumn = dialog
-    .getByRole('combobox', { name: '渠道状态' })
-    .closest('.ant-col-12');
-  expect(channelWeightColumn).not.toBeNull();
-  expect(channelStatusColumn).not.toBeNull();
-  expect(channelWeightColumn?.parentElement).toBe(
-    channelStatusColumn?.parentElement
-  );
-  expect(channelWeightColumn?.parentElement).toHaveClass('ant-row');
+  expect(dialog.queryByLabelText('渠道权重')).not.toBeInTheDocument();
   fireEvent.change(dialog.getByLabelText('渠道名称'), {
     target: { value: 'new-channel' }
   });
@@ -1285,7 +1279,7 @@ it('渠道新增/编辑弹窗无认证配置区块，保存不提交 auth_config
     name: 'new-channel',
     base_url: 'https://new.example.com/v1',
     protocol_base_urls: {},
-    weight: 1,
+    cost_discount_bp: 10000,
     status: 'active',
     remark: ''
   });
@@ -1310,7 +1304,7 @@ it('渠道新增/编辑弹窗无认证配置区块，保存不提交 auth_config
     '渠道名称',
     'Base URL',
     '各协议 Base URL（可选覆盖）',
-    '权重',
+    '成本折扣',
     '状态',
     '备注'
   ]);

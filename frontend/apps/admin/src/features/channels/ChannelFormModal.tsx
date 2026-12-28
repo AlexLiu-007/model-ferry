@@ -1,16 +1,15 @@
 import {
   Button,
-  Col,
   Form,
   Input,
   InputNumber,
   Modal,
-  Row,
   Select
 } from 'antd';
 import { useEffect } from 'react';
 import type { ChannelStatus, ChannelSummary } from '../../api/channels';
 import { PROTOCOL_OPTIONS } from '../../utils/protocols';
+import { MULTIPLIER_MAX, MULTIPLIER_MIN } from '../models/constants';
 import {
   protocolBaseUrlsToRows,
   STATUS_OPTIONS,
@@ -21,7 +20,7 @@ export interface ChannelFormValues {
   name: string;
   base_url: string;
   protocol_base_urls: ProtocolBaseUrlRow[];
-  weight: number;
+  cost_discount: number;
   status: ChannelStatus;
   remark?: string;
   initial_secret?: string;
@@ -64,7 +63,7 @@ export function ChannelFormModal({
       name: record?.name ?? '',
       base_url: record?.base_url ?? '',
       protocol_base_urls: protocolBaseUrlsToRows(record?.protocol_base_urls),
-      weight: record?.weight ?? 1,
+      cost_discount: (record?.cost_discount_bp ?? 10000) / 10000,
       status: record?.status ?? 'active',
       remark: record?.remark ?? '',
       initial_secret: ''
@@ -92,7 +91,7 @@ export function ChannelFormModal({
           name: record?.name ?? '',
           base_url: record?.base_url ?? '',
           protocol_base_urls: protocolBaseUrlsToRows(record?.protocol_base_urls),
-          weight: record?.weight ?? 1,
+          cost_discount: (record?.cost_discount_bp ?? 10000) / 10000,
           status: record?.status ?? 'active',
           remark: record?.remark ?? '',
           initial_secret: ''
@@ -234,35 +233,42 @@ export function ChannelFormModal({
             />
           </Form.Item>
         )}
-        <Row gutter={16}>
-          <Col span={12}>
-            <Form.Item
-              label="权重"
-              name="weight"
-              rules={[
-                { required: true, message: '请输入权重' },
-                {
-                  type: 'number',
-                  min: 0,
-                  max: 1000,
-                  message: '权重需在 0 到 1000 之间'
+        <Form.Item
+          label="成本折扣"
+          name="cost_discount"
+          extra="渠道采购成本折扣，例如 5 折填 0.5；仅影响上游成本与毛利，不影响租户售价"
+          rules={[
+            { required: true, message: '请输入成本折扣' },
+            {
+              type: 'number',
+              min: MULTIPLIER_MIN,
+              max: MULTIPLIER_MAX,
+              message: '成本折扣需在 0.0001 到 10.0 之间'
+            },
+            {
+              validator: (_, value: number | undefined) => {
+                if (value === undefined || value === null) {
+                  return Promise.resolve();
                 }
-              ]}
-            >
-              <InputNumber
-                precision={0}
-                style={{ width: '100%' }}
-                aria-label="渠道权重"
-                placeholder="0-1000"
-              />
-            </Form.Item>
-          </Col>
-          <Col span={12}>
-            <Form.Item label="状态" name="status" rules={[{ required: true }]}>
-              <Select options={STATUS_OPTIONS} aria-label="渠道状态" />
-            </Form.Item>
-          </Col>
-        </Row>
+                if (Math.abs(value * 10000 - Math.round(value * 10000)) >= 1e-6) {
+                  return Promise.reject(new Error('成本折扣最多 4 位小数'));
+                }
+                return Promise.resolve();
+              }
+            }
+          ]}
+        >
+          <InputNumber
+            step={0.0001}
+            precision={4}
+            style={{ width: '100%' }}
+            aria-label="渠道成本折扣"
+            placeholder="1.0 表示无折扣，0.5 表示 5 折"
+          />
+        </Form.Item>
+        <Form.Item label="状态" name="status" rules={[{ required: true }]}>
+          <Select options={STATUS_OPTIONS} aria-label="渠道状态" />
+        </Form.Item>
         <Form.Item
           label="备注"
           name="remark"

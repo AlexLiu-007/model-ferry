@@ -696,6 +696,8 @@ pub fn run_case(case: &FixtureCase) -> Result<Charge, PriceError> {
         book: &book,
         fx: &fx,
         group_bp: case.group_bp.unwrap_or(10_000),
+        channel_discount_bp: 10_000,
+        sale_discount_source: "none",
         requested_at,
         holidays: &holidays,
     })

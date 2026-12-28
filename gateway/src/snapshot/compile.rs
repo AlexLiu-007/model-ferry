@@ -37,6 +37,7 @@ impl RouteTarget {
 pub struct ChannelKeyCfg {
     pub id: String,
     pub channel_id: String,
+    pub label: String,
     pub secret_ciphertext: String,
     pub status: String,
     pub weight: i32,
@@ -57,6 +58,7 @@ pub struct ChannelCfg {
     pub name: String,
     pub base_url: String,
     pub protocol_base_urls: BTreeMap<String, String>,
+    pub cost_discount_bp: i32,
     pub status: String,
     pub auth_type: String,
     pub auth_header_name: String,
@@ -128,6 +130,7 @@ pub struct CompiledAlias {
     pub entry_protocols: Vec<String>,
     pub input_modalities: Vec<String>,
     pub output_modalities: Vec<String>,
+    pub discount_bp: i32,
     pub max_context_tokens: Option<i64>,
     pub max_output_tokens: Option<i64>,
     pub currency: String,
@@ -161,6 +164,16 @@ impl CompiledAlias {
 }
 
 #[derive(Clone, Debug)]
+pub struct TenantDiscountCfg {
+    pub id: String,
+    pub tenant_id: String,
+    pub alias_id: String,
+    pub channel_id: Option<String>,
+    pub channel_key_id: Option<String>,
+    pub discount_bp: i32,
+}
+
+#[derive(Clone, Debug)]
 pub struct CompiledSnapshot {
     pub config_revision: i64,
     pub fx_revision: i64,
@@ -170,11 +183,20 @@ pub struct CompiledSnapshot {
     pub channel_keys_by_channel: HashMap<String, Vec<ChannelKeyCfg>>,
     pub keys_by_hash: HashMap<[u8; 32], VirtualKeyCfg>,
     pub tenants: HashMap<String, TenantCfg>,
+    pub tenant_discounts: HashMap<String, Vec<TenantDiscountCfg>>,
     pub users: HashMap<String, UserCfg>,
     pub groups: HashMap<String, i64>,
     pub fx: FxSnapshot,
     pub holidays: HolidaySet,
     pub settings: Value,
+}
+
+fn compile_discount_bp(field: &str, raw: Option<i64>) -> Result<i32, String> {
+    let value = raw.unwrap_or(10_000);
+    if !(1..=100_000).contains(&value) {
+        return Err(format!("{field} must be within 1..=100000"));
+    }
+    Ok(value as i32)
 }
 
 fn parse_optional_timestamp(
@@ -374,6 +396,7 @@ fn compile_alias(alias: &SnapshotAlias) -> Result<CompiledAlias, String> {
         } else {
             alias.output_modalities.clone()
         },
+        discount_bp: compile_discount_bp("alias.discount_bp", alias.discount_bp)?,
         max_context_tokens: alias.max_context_tokens,
         max_output_tokens: alias.max_output_tokens,
         currency: book.currency.clone(),
@@ -414,6 +437,10 @@ pub fn compile_snapshot(payload: &SnapshotPayload) -> Result<CompiledSnapshot, S
                 name: channel.name.clone(),
                 base_url: channel.base_url.clone(),
                 protocol_base_urls: channel.protocol_base_urls.clone(),
+                cost_discount_bp: compile_discount_bp(
+                    "channel.cost_discount_bp",
+                    channel.cost_discount_bp,
+                )?,
                 status: if channel.status.is_empty() {
                     "active".to_owned()
                 } else {
@@ -458,6 +485,7 @@ pub fn compile_snapshot(payload: &SnapshotPayload) -> Result<CompiledSnapshot, S
         let compiled = ChannelKeyCfg {
             id: key.id.clone(),
             channel_id: key.channel_id.clone(),
+            label: key.label.clone(),
             secret_ciphertext: key.secret_ciphertext.clone(),
             status: if key.status.is_empty() {
                 "active".to_owned()
@@ -522,6 +550,32 @@ pub fn compile_snapshot(payload: &SnapshotPayload) -> Result<CompiledSnapshot, S
             },
         );
     }
+    let mut tenant_discounts: HashMap<String, Vec<TenantDiscountCfg>> = HashMap::new();
+    for discount in &payload.tenant_discounts {
+        if discount.id.is_empty()
+            || discount.tenant_id.is_empty()
+            || discount.alias_id.is_empty()
+            || discount
+                .channel_key_id
+                .as_deref()
+                .is_some_and(|_| discount.channel_id.as_deref().is_none_or(str::is_empty))
+        {
+            return Err("tenant discount has invalid scope".to_owned());
+        }
+        let compiled = TenantDiscountCfg {
+            id: discount.id.clone(),
+            tenant_id: discount.tenant_id.clone(),
+            alias_id: discount.alias_id.clone(),
+            channel_id: discount.channel_id.clone(),
+            channel_key_id: discount.channel_key_id.clone(),
+            discount_bp: compile_discount_bp("tenant_discount.discount_bp", discount.discount_bp)?,
+        };
+        tenant_discounts
+            .entry(discount.tenant_id.clone())
+            .or_default()
+            .push(compiled);
+    }
+
     let mut users = HashMap::new();
     for user in &payload.users {
         users.insert(
@@ -581,6 +635,7 @@ pub fn compile_snapshot(payload: &SnapshotPayload) -> Result<CompiledSnapshot, S
         channel_keys_by_channel,
         keys_by_hash,
         tenants,
+        tenant_discounts,
         users,
         groups,
         fx,

@@ -429,7 +429,7 @@ it('分组列表展示倍率并在提交时换算为万分比', async () => {
   renderAdmin('/models');
   expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole('tab', { name: '分组' }));
+  fireEvent.click(screen.getByRole('tab', { name: '租户分组' }));
   expect(await screen.findByText('1.2×')).toBeInTheDocument();
   expect(screen.getByText('0.8×')).toBeInTheDocument();
   expect(screen.getByText('vip')).toBeInTheDocument();

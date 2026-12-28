@@ -3,7 +3,8 @@ use crate::modules::common::DomainError;
 use crate::modules::gateway::dto::{
     SnapshotAlias, SnapshotAliasItem, SnapshotAliasRoute, SnapshotBillingItem, SnapshotBody,
     SnapshotChannel, SnapshotChannelKey, SnapshotFxRate, SnapshotHolidays, SnapshotProvider,
-    SnapshotTenant, SnapshotUser, SnapshotVirtualKey, SNAPSHOT_SCHEMA_VERSION,
+    SnapshotTenant, SnapshotTenantDiscount, SnapshotUser, SnapshotVirtualKey,
+    SNAPSHOT_SCHEMA_VERSION,
 };
 use crate::modules::gateway::repository::{self, PriceItemRow};
 use crate::modules::protocols::{mapping_protocol_code, STANDARD_MAPPING_PROTOCOLS};
@@ -344,6 +345,7 @@ impl GatewayService {
                 output_modalities: alias.output_modalities,
                 supports_structured_output: alias.supports_structured_output,
                 supports_tools: alias.supports_tools,
+                discount_bp: alias.discount_bp,
                 max_context_tokens: alias.max_context_tokens,
                 max_output_tokens: alias.max_output_tokens,
                 currency,
@@ -384,6 +386,7 @@ impl GatewayService {
                     base_url: row.base_url,
                     protocol_base_urls: row.protocol_base_urls,
                     weight: row.weight,
+                    cost_discount_bp: row.cost_discount_bp,
                     status: row.status,
                     auth_type: auth.auth_type,
                     auth_header_name: auth.auth_header_name,
@@ -442,6 +445,20 @@ impl GatewayService {
                 id: row.id,
                 status: row.status,
                 group_id: row.group_id,
+            })
+            .collect();
+
+        let tenant_discounts = repository::list_tenant_discounts(&self.pool)
+            .await
+            .map_err(DomainError::internal)?
+            .into_iter()
+            .map(|row| SnapshotTenantDiscount {
+                id: row.id,
+                tenant_id: row.tenant_id,
+                alias_id: row.alias_id,
+                channel_id: row.channel_id,
+                channel_key_id: row.channel_key_id,
+                discount_bp: row.discount_bp,
             })
             .collect();
 
@@ -528,6 +545,7 @@ impl GatewayService {
             channel_keys,
             virtual_keys,
             tenants,
+            tenant_discounts,
             users,
             billing_items,
             fx,

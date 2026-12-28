@@ -99,6 +99,10 @@ export interface UsageRequestItemDetail {
   time_rule_key: string | null;
   time_multiplier_bp: number;
   group_multiplier_bp: number;
+  channel_discount_bp?: number;
+  sale_discount_source?: string;
+  channel_key_id?: string | null;
+  channel_key_label?: string;
   pricing_currency: string;
   amount_pricing_micro: number;
   fx_rate_id: string | null;

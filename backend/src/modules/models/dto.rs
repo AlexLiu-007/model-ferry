@@ -48,6 +48,8 @@ pub struct CreateModelAliasRequest {
     pub reasoning_efforts: Option<Vec<String>>,
     #[serde(default)]
     pub entry_protocols: Option<Vec<String>>,
+    #[serde(default)]
+    pub discount_bp: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -79,6 +81,8 @@ pub struct UpdateModelAliasRequest {
     pub reasoning_efforts: Option<Option<Vec<String>>>,
     #[serde(default, deserialize_with = "deserialize_some_string_vec")]
     pub entry_protocols: Option<Option<Vec<String>>>,
+    #[serde(default)]
+    pub discount_bp: Option<i64>,
 }
 
 impl UpdateModelAliasRequest {
@@ -96,6 +100,7 @@ impl UpdateModelAliasRequest {
             || self.thinking_enabled.is_some()
             || self.reasoning_efforts.is_some()
             || self.entry_protocols.is_some()
+            || self.discount_bp.is_some()
     }
 }
 

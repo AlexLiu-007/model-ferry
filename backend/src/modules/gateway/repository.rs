@@ -21,6 +21,7 @@ pub struct AliasRow {
     pub output_modalities: Vec<String>,
     pub supports_structured_output: bool,
     pub supports_tools: bool,
+    pub discount_bp: i32,
     pub max_context_tokens: Option<i32>,
     pub max_output_tokens: Option<i32>,
     pub active_version_id: Uuid,
@@ -86,6 +87,7 @@ pub struct ChannelRow {
     pub base_url: String,
     pub protocol_base_urls: Value,
     pub weight: i32,
+    pub cost_discount_bp: i32,
     pub status: String,
     pub auth_type: String,
     pub auth_header_name: Option<String>,
@@ -119,6 +121,16 @@ pub struct VirtualKeyRow {
     pub allowed_models: Vec<String>,
     pub rpm_limit: Option<i64>,
     pub tpm_limit: Option<i64>,
+}
+
+#[derive(Debug, FromRow)]
+pub struct TenantDiscountRow {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub alias_id: Uuid,
+    pub channel_id: Option<Uuid>,
+    pub channel_key_id: Option<Uuid>,
+    pub discount_bp: i32,
 }
 
 #[derive(Debug, FromRow)]
@@ -190,7 +202,7 @@ pub async fn list_snapshot_aliases(pool: &PgPool) -> Result<Vec<AliasRow>, sqlx:
                 a.description, a.status, a.thinking_enabled, a.reasoning_efforts, \
                 a.entry_protocols, \
                 a.input_modalities, a.output_modalities, \
-                a.supports_structured_output, a.supports_tools, \
+                a.supports_structured_output, a.supports_tools, a.discount_bp, \
                 a.max_context_tokens, a.max_output_tokens, \
                 v.id AS active_version_id, v.version AS active_version \
          FROM model_aliases a \
@@ -303,7 +315,7 @@ pub async fn list_providers(pool: &PgPool) -> Result<Vec<ProviderRow>, sqlx::Err
 
 pub async fn list_channels(pool: &PgPool) -> Result<Vec<ChannelRow>, sqlx::Error> {
     sqlx::query_as::<_, ChannelRow>(
-        "SELECT id, name, base_url, protocol_base_urls, weight, status, \
+        "SELECT id, name, base_url, protocol_base_urls, weight, cost_discount_bp, status, \
                 auth_type, auth_header_name, auth_value_prefix, extra_headers \
          FROM channels ORDER BY name ASC, id ASC",
     )
@@ -328,6 +340,15 @@ pub async fn list_virtual_keys(pool: &PgPool) -> Result<Vec<VirtualKeyRow>, sqlx
                 status, approval_status, allowed_models, rpm_limit, tpm_limit \
          FROM virtual_keys \
          ORDER BY tenant_id ASC, created_at ASC, id ASC",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn list_tenant_discounts(pool: &PgPool) -> Result<Vec<TenantDiscountRow>, sqlx::Error> {
+    sqlx::query_as::<_, TenantDiscountRow>(
+        "SELECT id, tenant_id, alias_id, channel_id, channel_key_id, discount_bp \
+         FROM tenant_discounts WHERE status = 'active' ORDER BY tenant_id ASC, id ASC",
     )
     .fetch_all(pool)
     .await
@@ -374,9 +395,11 @@ pub async fn list_holidays(pool: &PgPool) -> Result<Vec<NaiveDate>, sqlx::Error>
 }
 
 pub async fn list_groups(pool: &PgPool) -> Result<Vec<GroupRow>, sqlx::Error> {
-    sqlx::query_as::<_, GroupRow>("SELECT id, multiplier_bp FROM groups ORDER BY id ASC")
-        .fetch_all(pool)
-        .await
+    sqlx::query_as::<_, GroupRow>(
+        "SELECT id, multiplier_bp FROM groups WHERE status = 'active' ORDER BY id ASC",
+    )
+    .fetch_all(pool)
+    .await
 }
 
 pub async fn list_settings(pool: &PgPool, keys: &[&str]) -> Result<Vec<SettingRow>, sqlx::Error> {

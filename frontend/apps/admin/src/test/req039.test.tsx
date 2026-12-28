@@ -354,20 +354,11 @@ it('渠道表单无供应商与认证配置，创建不提交 auth_config', asyn
     'Base URL',
     '各协议 Base URL（可选覆盖）',
     '首个密钥',
-    '权重',
+    '成本折扣',
     '状态',
     '备注'
   ]);
-  const weightColumn = screen
-    .getByLabelText('渠道权重')
-    .closest('.ant-col-12');
-  const statusColumn = screen
-    .getByRole('combobox', { name: '渠道状态' })
-    .closest('.ant-col-12');
-  expect(weightColumn).not.toBeNull();
-  expect(statusColumn).not.toBeNull();
-  expect(weightColumn?.parentElement).toBe(statusColumn?.parentElement);
-  expect(weightColumn?.parentElement).toHaveClass('ant-row');
+  expect(screen.queryByLabelText('渠道权重')).not.toBeInTheDocument();
 
   fireEvent.change(screen.getByLabelText('渠道名称'), {
     target: { value: 'new-channel' }
@@ -382,7 +373,7 @@ it('渠道表单无供应商与认证配置，创建不提交 auth_config', asyn
     name: 'new-channel',
     base_url: 'https://new.example.com/v1',
     protocol_base_urls: {},
-    weight: 1,
+    cost_discount_bp: 10000,
     status: 'active',
     remark: ''
   });
@@ -794,7 +785,12 @@ it('模型页 Tabs 仅保留模型别名与分组，不再显示用量映射 Tab
     await screen.findByRole('heading', { name: '模型管理' })
   ).toBeInTheDocument();
   const tabs = await screen.findAllByRole('tab');
-  expect(tabs.map((tab) => tab.textContent)).toEqual(['模型别名', '分组']);
+  expect(tabs.map((tab) => tab.textContent)).toEqual([
+    '模型别名',
+    '模型折扣',
+    '租户专属折扣',
+    '租户分组'
+  ]);
   expect(
     screen.queryByRole('tab', { name: '用量映射' })
   ).not.toBeInTheDocument();

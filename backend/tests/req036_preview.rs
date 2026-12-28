@@ -601,6 +601,8 @@ async fn req036_preview_http_success_errors_and_no_side_effects() {
         book: &direct_book,
         fx: &fx,
         group_bp: 20_000,
+        channel_discount_bp: 10_000,
+        sale_discount_source: "none",
         requested_at: DateTime::parse_from_rfc3339("2026-01-05T10:00:00+08:00").unwrap(),
         holidays: &HolidaySet::from_dates(["2026-01-05".parse().unwrap()]),
     })

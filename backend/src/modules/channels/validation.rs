@@ -8,6 +8,9 @@ pub const MAX_REMARK_CHARS: usize = 500;
 pub const MAX_LABEL_CHARS: usize = 64;
 pub const MIN_SECRET_CHARS: usize = 8;
 pub const MAX_SECRET_CHARS: usize = 512;
+pub const DEFAULT_DISCOUNT_BP: i64 = 10_000;
+pub const MIN_DISCOUNT_BP: i64 = 1;
+pub const MAX_DISCOUNT_BP: i64 = 100_000;
 
 pub fn name_is_valid(name: &str) -> bool {
     !name.trim().is_empty() && name.chars().count() <= MAX_NAME_CHARS
@@ -40,6 +43,10 @@ pub fn protocol_base_urls_is_valid(value: &Value) -> bool {
 
 pub fn weight_is_valid(weight: i64) -> bool {
     (0..=MAX_WEIGHT).contains(&weight)
+}
+
+pub fn discount_bp_is_valid(value: i64) -> bool {
+    (MIN_DISCOUNT_BP..=MAX_DISCOUNT_BP).contains(&value)
 }
 
 pub fn status_is_valid(status: &str) -> bool {

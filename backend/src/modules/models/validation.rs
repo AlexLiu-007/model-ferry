@@ -8,6 +8,9 @@ pub const ALLOWED_REASONING_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhig
 pub const ALLOWED_MODALITIES: [&str; 4] = ["text", "image", "audio", "video"];
 pub const ALLOWED_ENTRY_PROTOCOLS: [&str; 3] =
     ["openai_chat", "openai_responses", "anthropic_messages"];
+pub const DEFAULT_DISCOUNT_BP: i32 = 10_000;
+pub const MIN_DISCOUNT_BP: i32 = 1;
+pub const MAX_DISCOUNT_BP: i32 = 100_000;
 
 /// 模型别名规范化与校验：trim → lowercase，必须匹配 `^[a-z0-9][a-z0-9._/-]{0,63}$`。
 pub fn normalize_name(name: &str) -> Option<String> {
@@ -56,6 +59,10 @@ pub fn normalize_modalities(values: &[String]) -> Option<Vec<String>> {
         normalized.push(value.clone());
     }
     Some(normalized)
+}
+
+pub fn discount_bp_is_valid(value: i64) -> bool {
+    (MIN_DISCOUNT_BP as i64..=MAX_DISCOUNT_BP as i64).contains(&value)
 }
 
 pub fn token_limit_is_valid(value: i32) -> bool {

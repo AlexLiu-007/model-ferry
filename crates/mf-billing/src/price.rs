@@ -18,7 +18,12 @@ pub struct PriceInput<'a> {
     pub doc: &'a UsageDoc,
     pub book: &'a CompiledPriceBook,
     pub fx: &'a FxSnapshot,
+    /// 最终生效的售价折扣万分比（同一请求只命中一个折扣规则，非叠乘）。
     pub group_bp: i32,
+    /// 渠道采购成本折扣万分比（仅作用于成本，不影响售价）。
+    pub channel_discount_bp: i32,
+    /// 售价折扣来源快照：tenant_discount / tenant_group / model_discount / none。
+    pub sale_discount_source: &'a str,
     pub requested_at: DateTime<FixedOffset>,
     pub holidays: &'a HolidaySet,
 }
@@ -75,6 +80,7 @@ fn evaluate_cost(
     item: &CompiledItem,
     qty_micro: i64,
     cost_multiplier_bp: i64,
+    channel_discount_bp: i64,
     level_key: &str,
     doc: &UsageDoc,
     fx: &FxSnapshot,
@@ -88,7 +94,7 @@ fn evaluate_cost(
                 qty_micro,
                 cost_price,
                 cost_multiplier_bp,
-                10_000,
+                channel_discount_bp,
                 item.per_units,
             )?;
             let cost_amount_pricing_micro = round_to_i64(cost_exact)?;
@@ -108,6 +114,8 @@ fn evaluate_cost(
             let cost_exact = raw
                 .mul(Rational::from_int(MICRO_SCALE as i128))?
                 .mul(Rational::from_int(cost_multiplier_bp as i128))?
+                .mul(Rational::from_int(channel_discount_bp as i128))?
+                .div(Rational::from_int(BP_SCALE as i128))?
                 .div(Rational::from_int(BP_SCALE as i128))?;
             let cost_amount_pricing_micro = round_to_i64(cost_exact)?;
             let conversion = convert_cost_line(cost_exact, &mapping.currency, fx)?;
@@ -124,9 +132,15 @@ fn evaluate_cost(
 /// 纯函数定价：相同输入输出逐字段一致（无时钟/随机/IO/浮点）。
 pub fn price(input: &PriceInput<'_>) -> Result<Charge, PriceError> {
     let group_bp = input.group_bp;
+    let channel_discount_bp = input.channel_discount_bp;
     if !(1..=MAX_GROUP_BP).contains(&group_bp) {
         return Err(PriceError::InvalidRequest(
             "group_bp out of range".to_owned(),
+        ));
+    }
+    if !(1..=MAX_GROUP_BP).contains(&channel_discount_bp) {
+        return Err(PriceError::InvalidRequest(
+            "channel_discount_bp out of range".to_owned(),
         ));
     }
     let sale_rate = resolve_rate(input.fx, &input.book.currency)?;
@@ -185,6 +199,7 @@ pub fn price(input: &PriceInput<'_>) -> Result<Charge, PriceError> {
                 item,
                 *qty_micro,
                 cost_multiplier_bp,
+                channel_discount_bp as i64,
                 &level_key,
                 input.doc,
                 input.fx,
@@ -208,6 +223,8 @@ pub fn price(input: &PriceInput<'_>) -> Result<Charge, PriceError> {
             // 行上记录实际作用于售价行的时段倍率（applies_to=cost 时售价行为 10000）
             time_multiplier_bp: schedule_match.sale_multiplier_bp(),
             group_multiplier_bp: group_bp,
+            channel_discount_bp,
+            sale_discount_source: input.sale_discount_source.to_owned(),
             mapping_miss,
             fx_rate_id: sale_rate.rate_id.clone(),
             fx_market_rate: sale_rate.market_rate,

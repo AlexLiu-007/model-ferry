@@ -44,6 +44,21 @@ export const formatMicroAmount = (micro: number): string => {
   return fraction ? `${sign}${grouped}.${fraction}` : `${sign}${grouped}`;
 };
 
+export const formatSaleDiscountSource = (
+  source: string | null | undefined
+): string => {
+  switch (source) {
+    case 'tenant_discount':
+      return '租户专属';
+    case 'tenant_group':
+      return '租户分组';
+    case 'model_discount':
+      return '模型折扣';
+    default:
+      return '无';
+  }
+};
+
 export const formatMultiplierBp = (bp: number | null | undefined): string => {
   if (bp === null || bp === undefined || !Number.isFinite(bp)) {
     return '—';

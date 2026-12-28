@@ -157,7 +157,12 @@ it('REQ-048 模型管理 Tabs 仅保留模型别名与分组，不再有用量�
   renderAdmin('/models');
   await screen.findByRole('heading', { name: '模型管理' });
   const tabs = await screen.findAllByRole('tab');
-  expect(tabs.map((tab) => tab.textContent)).toEqual(['模型别名', '分组']);
+  expect(tabs.map((tab) => tab.textContent)).toEqual([
+    '模型别名',
+    '模型折扣',
+    '租户专属折扣',
+    '租户分组'
+  ]);
   expect(
     screen.queryByRole('tab', { name: '用量映射' })
   ).not.toBeInTheDocument();

@@ -21,6 +21,7 @@ export interface ChannelSummary {
   base_url: string;
   protocol_base_urls: Record<string, string>;
   weight: number;
+  cost_discount_bp?: number;
   status: ChannelStatus;
   remark: string;
   key_count: number;
@@ -48,6 +49,7 @@ export interface CreateChannelInput {
   base_url: string;
   protocol_base_urls?: Record<string, string>;
   weight?: number;
+  cost_discount_bp?: number;
   status?: ChannelStatus;
   remark?: string;
   auth_config?: AuthConfig;
@@ -59,6 +61,7 @@ export interface UpdateChannelInput {
   base_url?: string;
   protocol_base_urls?: Record<string, string>;
   weight?: number;
+  cost_discount_bp?: number;
   status?: ChannelStatus;
   remark?: string;
   auth_config?: AuthConfig;

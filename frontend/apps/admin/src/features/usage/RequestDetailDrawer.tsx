@@ -14,6 +14,7 @@ import {
   formatMicroAmount,
   formatMultiplierBp,
   formatRate,
+  formatSaleDiscountSource,
   STATUS_META
 } from './format';
 
@@ -251,11 +252,33 @@ const itemColumns: TableProps<UsageRequestItemDetail>['columns'] = [
       `${value || '—'} · ${formatMultiplierBp(record.time_multiplier_bp)}`
   },
   {
-    title: '分组倍率',
+    title: '售价折扣',
     dataIndex: 'group_multiplier_bp',
     key: 'group_multiplier_bp',
+    width: 150,
+    render: (value: number, record) =>
+      record.sale_discount_source &&
+      record.sale_discount_source !== 'none'
+        ? `${formatMultiplierBp(value)}（${formatSaleDiscountSource(
+            record.sale_discount_source
+          )}）`
+        : formatMultiplierBp(value)
+  },
+  {
+    title: '渠道折扣',
+    dataIndex: 'channel_discount_bp',
+    key: 'channel_discount_bp',
     width: 100,
-    render: (value: number) => formatMultiplierBp(value)
+    render: (value: number | undefined) =>
+      formatMultiplierBp(value ?? 10000)
+  },
+  {
+    title: '上游 Key',
+    key: 'channel_key',
+    width: 140,
+    render: (_value, record) =>
+      record.channel_key_label ||
+      (record.channel_key_id ? record.channel_key_id.slice(0, 8) : '—')
   },
   {
     title: '汇率',
@@ -492,7 +515,7 @@ const DetailBody = ({ detail }: { detail: UsageRequestDetail }) => {
         columns={itemColumns}
         dataSource={detail.items}
         pagination={false}
-        scroll={{ x: 2300 }}
+        scroll={{ x: 2600 }}
         locale={{ emptyText: '暂无扣费明细' }}
       />
 

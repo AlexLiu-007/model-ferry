@@ -28,6 +28,7 @@ pub mod providers;
 pub mod recharge;
 pub mod route_targets;
 pub mod settings;
+pub mod tenant_discounts;
 pub mod tenant_invites;
 pub mod tenants;
 pub mod usage;

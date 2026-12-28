@@ -129,8 +129,8 @@ it('渠道与供应商表单拦截越界权重、非法 base_url 与非法 code'
   fireEvent.change(screen.getByLabelText('Base URL'), {
     target: { value: 'ftp://invalid.example.com' }
   });
-  fireEvent.change(screen.getByLabelText('渠道权重'), {
-    target: { value: '1001' }
+  fireEvent.change(screen.getByLabelText('渠道成本折扣'), {
+    target: { value: '11' }
   });
   fireEvent.click(screen.getByRole('button', { name: /^创\s*建$/ }));
 
@@ -138,7 +138,7 @@ it('渠道与供应商表单拦截越界权重、非法 base_url 与非法 code'
     await screen.findByText('请输入 http:// 或 https:// 开头的地址')
   ).toBeInTheDocument();
   expect(
-    await screen.findByText('权重需在 0 到 1000 之间')
+    await screen.findByText('成本折扣需在 0.0001 到 10.0 之间')
   ).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /^取\s*消$/ }));
 
@@ -289,8 +289,7 @@ it('密钥池只展示末 4 位、创建提交 secret 且连通性测试返回�
     throw new Error('drawer close button missing');
   }
   fireEvent.click(drawerClose);
-  fireEvent.click(await screen.findByRole('button', { name: '连通性测试' }));
   expect(
-    await screen.findByText('连通性测试占位：网关数据面接入后启用')
-  ).toBeInTheDocument();
+    screen.queryByRole('button', { name: '连通性测试' })
+  ).not.toBeInTheDocument();
 }, 60000);

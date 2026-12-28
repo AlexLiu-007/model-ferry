@@ -24,6 +24,10 @@ fn empty_object() -> Value {
     Value::Object(Map::new())
 }
 
+fn default_discount_bp() -> i32 {
+    10_000
+}
+
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum PriceError {
     #[error("invalid billing request: {0}")]
@@ -287,6 +291,10 @@ pub struct GatewayContext {
     #[serde(default)]
     pub channel_name: String,
     #[serde(default)]
+    pub channel_key_id: Option<String>,
+    #[serde(default)]
+    pub channel_key_label: String,
+    #[serde(default)]
     pub trace_id: String,
     #[serde(default)]
     pub upstream_request_id: String,
@@ -319,6 +327,10 @@ pub struct Meta {
     pub channel_id: Option<String>,
     #[serde(default)]
     pub channel_name: String,
+    #[serde(default)]
+    pub channel_key_id: Option<String>,
+    #[serde(default)]
+    pub channel_key_label: String,
     #[serde(default)]
     pub trace_id: String,
     #[serde(default)]
@@ -354,6 +366,8 @@ impl Meta {
             provider_name: self.provider_name.clone(),
             channel_id: self.channel_id.clone(),
             channel_name: self.channel_name.clone(),
+            channel_key_id: self.channel_key_id.clone(),
+            channel_key_label: self.channel_key_label.clone(),
             trace_id: self.trace_id.clone(),
             upstream_request_id: self.upstream_request_id.clone(),
             error_class: self.error_class.clone(),
@@ -474,6 +488,10 @@ pub struct ChargeLine {
     pub time_rule_key: Option<String>,
     pub time_multiplier_bp: i32,
     pub group_multiplier_bp: i32,
+    #[serde(default = "default_discount_bp")]
+    pub channel_discount_bp: i32,
+    #[serde(default)]
+    pub sale_discount_source: String,
     pub mapping_miss: bool,
     #[serde(default)]
     pub fx_rate_id: Option<String>,

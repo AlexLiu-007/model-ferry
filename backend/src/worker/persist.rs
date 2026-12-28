@@ -286,7 +286,8 @@ async fn insert_items(
                 fx_markup_bp, fx_source, fx_fetched_at, amount_market_cny_micro, \
                 amount_cny_micro, fx_cost_cny_micro, cost_amount_pricing_micro, \
                 cost_fx_rate, cost_amount_cny_micro, mapping_miss, snapshot, \
-                entry_protocol, protocol, model_version\
+                entry_protocol, protocol, model_version, \
+                channel_discount_bp, sale_discount_source, channel_key_id, channel_key_label\
              ) VALUES (\
                 $1, $2, $3, $4, $5, \
                 $6, $7, $8, $9, $10, \
@@ -300,7 +301,7 @@ async fn insert_items(
                 $42, $43, $44, $45, \
                 $46, $47, $48, \
                 $49::text::numeric(20,10), $50, $51, $52, \
-                $53, $54, $55\
+                $53, $54, $55, $56, $57, $58, $59\
              )",
         )
         .bind(&event.request_id)
@@ -358,6 +359,10 @@ async fn insert_items(
         .bind(&event.entry_protocol)
         .bind(&event.protocol)
         .bind(&event.model_version)
+        .bind(line.channel_discount_bp)
+        .bind(&line.sale_discount_source)
+        .bind(line.channel_key_id)
+        .bind(&line.channel_key_label)
         .execute(&mut **tx)
         .await?;
         inserted += result.rows_affected() as usize;
