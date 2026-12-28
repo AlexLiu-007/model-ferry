@@ -10,7 +10,6 @@ import {
   Table,
   Tag,
   Tooltip,
-  Typography,
   type TableProps
 } from 'antd';
 import dayjs from 'dayjs';
@@ -59,47 +58,75 @@ function CapabilitySummary({ record }: { record: ModelAliasSummary }) {
     record.entry_protocols ?? DEFAULT_ENTRY_PROTOCOLS
   );
   return (
-    <Space direction="vertical" size={2}>
-      <Space size={[4, 4]} wrap>
-        {inputModalities.map((modality) => (
-          <Tag key={`in-${modality}`} color="blue">
-            {MODALITY_LABELS[modality] ?? modality}
+    <div className="model-capability">
+      <div className="model-capability__row">
+        <span className="model-capability__io">
+          {inputModalities.map((modality) => (
+            <Tag
+              key={`in-${modality}`}
+              className="model-capability__tag model-capability__tag--io"
+            >
+              {MODALITY_LABELS[modality] ?? modality}
+            </Tag>
+          ))}
+          <span aria-hidden="true" className="model-capability__arrow">
+            →
+          </span>
+          {outputModalities.map((modality) => (
+            <Tag
+              key={`out-${modality}`}
+              className="model-capability__tag model-capability__tag--io"
+            >
+              {MODALITY_LABELS[modality] ?? modality}
+            </Tag>
+          ))}
+        </span>
+        <span className="model-capability__protocols">
+          {entryProtocols.map((protocol) => (
+            <Tag
+              key={protocol}
+              className="model-capability__tag model-capability__tag--protocol"
+            >
+              {ENTRY_PROTOCOL_LABELS[protocol] ?? protocol}
+            </Tag>
+          ))}
+        </span>
+      </div>
+      <div className="model-capability__row model-capability__row--features">
+        {record.supports_tools && (
+          <Tag className="model-capability__tag model-capability__tag--feature">
+            工具
           </Tag>
-        ))}
-        <span aria-hidden="true">→</span>
-        {outputModalities.map((modality) => (
-          <Tag key={`out-${modality}`} color="cyan">
-            {MODALITY_LABELS[modality] ?? modality}
-          </Tag>
-        ))}
-      </Space>
-      <Space size={[4, 4]} wrap>
-        {entryProtocols.map((protocol) => (
-          <Tag key={protocol} color="geekblue">
-            {ENTRY_PROTOCOL_LABELS[protocol] ?? protocol}
-          </Tag>
-        ))}
-      </Space>
-      <Space size={[4, 4]} wrap>
-        {record.supports_tools && <Tag color="purple">工具</Tag>}
-        {record.supports_structured_output && (
-          <Tag color="gold">结构化输出</Tag>
         )}
-        <Tag color={thinkingEnabled ? 'blue' : 'default'}>
+        {record.supports_structured_output && (
+          <Tag className="model-capability__tag model-capability__tag--feature">
+            结构化输出
+          </Tag>
+        )}
+        <Tag
+          className={`model-capability__tag ${
+            thinkingEnabled
+              ? 'model-capability__tag--on'
+              : 'model-capability__tag--off'
+          }`}
+        >
           {thinkingEnabled ? '思考：开' : '思考：关'}
         </Tag>
-      </Space>
-      {thinkingEnabled && reasoningEfforts.length > 0 && (
-        <Typography.Text type="secondary">
-          {`档位：${reasoningEfforts.join(' · ')}`}
-        </Typography.Text>
-      )}
-      <Typography.Text type="secondary">
+        {thinkingEnabled && reasoningEfforts.length > 0 && (
+          <span
+            className="model-capability__note"
+            title={`档位：${reasoningEfforts.join(' · ')}`}
+          >
+            {`档位：${reasoningEfforts.join(' · ')}`}
+          </span>
+        )}
+      </div>
+      <div className="model-capability__meta">
         {hasContext || hasOutput
           ? `上下文 ${formatTokenCount(record.max_context_tokens)} · 输出 ${formatTokenCount(record.max_output_tokens)}`
           : '上下文/输出未限制'}
-      </Typography.Text>
-    </Space>
+      </div>
+    </div>
   );
 }
 
@@ -193,60 +220,91 @@ export function ModelAliasesTab() {
   };
 
   const columns: TableProps<ModelAliasSummary>['columns'] = [
-    { title: '名称', dataIndex: 'name', key: 'name' },
+    {
+      title: '名称',
+      dataIndex: 'name',
+      key: 'name',
+      width: 116,
+      render: (value: string) => (
+        <span className="model-alias-name" title={value}>
+          {value}
+        </span>
+      )
+    },
     {
       title: '供应商',
       dataIndex: 'provider_name',
       key: 'provider_name',
-      render: (value: string, record) => value || record.owned_by || '—'
+      width: 84,
+      ellipsis: true,
+      render: (value: string, record) => {
+        const provider = value || record.owned_by || '—';
+        return (
+          <span className="model-alias-provider" title={provider}>
+            {provider}
+          </span>
+        );
+      }
     },
     {
       title: '状态',
-      dataIndex: 'status',
       key: 'status',
-      render: (value: ModelAliasStatus) => (
-        <Tag color={value === 'active' ? 'green' : 'default'}>
-          {STATUS_LABELS[value]}
-        </Tag>
-      )
-    },
-    {
-      title: '上架状态',
-      dataIndex: 'is_listed',
-      key: 'is_listed',
-      render: (value: boolean | undefined) => (
-        <Tooltip title={LISTING_TOOLTIP}>
-          {value ? (
-            <Tag color="green">已上架</Tag>
-          ) : (
-            <Tag>未上架</Tag>
-          )}
-        </Tooltip>
+      width: 86,
+      align: 'center',
+      render: (_, record) => (
+        <div className="model-alias-statuses">
+          <Tag color={record.status === 'active' ? 'green' : 'default'}>
+            {STATUS_LABELS[record.status]}
+          </Tag>
+          <Tooltip title={LISTING_TOOLTIP}>
+            {record.is_listed ? (
+              <Tag color="green">已上架</Tag>
+            ) : (
+              <Tag>未上架</Tag>
+            )}
+          </Tooltip>
+        </div>
       )
     },
     {
       title: '能力摘要',
       key: 'capabilities',
+      width: 336,
       render: (_, record) => <CapabilitySummary record={record} />
     },
     {
       title: '当前版本',
       key: 'version',
+      width: 64,
+      align: 'center',
       render: (_, record) =>
         record.active_version ? record.active_version : '未设置'
     },
-    { title: '路由数', dataIndex: 'target_count', key: 'target_count' },
+    {
+      title: '路由数',
+      dataIndex: 'target_count',
+      key: 'target_count',
+      width: 50,
+      align: 'center'
+    },
     {
       title: '更新时间',
       dataIndex: 'updated_at',
       key: 'updated_at',
-      render: (value: string) => dayjs(value).format('YYYY-MM-DD HH:mm:ss')
+      width: 116,
+      render: (value: string) => (
+        <span className="model-alias-updated">
+          {dayjs(value).format('YYYY-MM-DD HH:mm')}
+        </span>
+      )
     },
     {
       title: '操作',
       key: 'actions',
+      width: 200,
+      fixed: 'right',
       render: (_, record) => (
-        <Space size="small">
+        <Space size={2} className="model-alias-actions">
           <Button
             type="link"
             size="small"
@@ -294,7 +352,7 @@ export function ModelAliasesTab() {
 
   return (
     <div>
-      <div className="admin-users-toolbar">
+      <div className="admin-users-toolbar model-alias-toolbar">
         <Input.Search
           allowClear
           value={searchText}
@@ -338,11 +396,14 @@ export function ModelAliasesTab() {
         />
       )}
       <Table<ModelAliasSummary>
+        className="model-alias-table"
         rowKey="id"
         columns={columns}
         dataSource={listQuery.data?.items ?? []}
         loading={listQuery.isFetching}
         locale={{ emptyText: '暂无模型别名' }}
+        scroll={{ x: 1052 }}
+        tableLayout="fixed"
         pagination={{
           current: page,
           pageSize,
