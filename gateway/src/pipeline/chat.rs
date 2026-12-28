@@ -105,6 +105,46 @@ fn extract_upstream_request_id(headers: &reqwest::header::HeaderMap) -> String {
     String::new()
 }
 
+fn is_version_segment(segment: &str) -> bool {
+    let Some(rest) = segment
+        .strip_prefix('v')
+        .or_else(|| segment.strip_prefix('V'))
+    else {
+        return false;
+    };
+    !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit())
+}
+
+fn base_url_has_version_segment(base: &str) -> bool {
+    let path = base
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(base)
+        .trim_end_matches('/');
+    path.rsplit('/').next().is_some_and(is_version_segment)
+}
+
+fn strip_suffix_version(suffix: &str) -> &str {
+    let Some((first, rest)) = suffix.split_once('/') else {
+        return suffix;
+    };
+    if is_version_segment(first) {
+        rest
+    } else {
+        suffix
+    }
+}
+
+fn join_upstream_endpoint(base: &str, suffix: &str) -> String {
+    let base = base.trim().trim_end_matches('/');
+    let suffix = if base_url_has_version_segment(base) {
+        strip_suffix_version(suffix)
+    } else {
+        suffix
+    };
+    format!("{base}/{suffix}")
+}
+
 fn build_upstream_url(
     channel: &ChannelCfg,
     secret: Option<&str>,
@@ -116,7 +156,7 @@ fn build_upstream_url(
     }
     let suffix = mf_proto::upstream::endpoint_suffix(upstream_protocol)
         .ok_or_else(|| format!("unsupported upstream protocol: {upstream_protocol}"))?;
-    let endpoint = format!("{}/{}", base.trim_end_matches('/'), suffix);
+    let endpoint = join_upstream_endpoint(&base, suffix);
     let mut url = reqwest::Url::parse(&endpoint).map_err(|err| err.to_string())?;
     {
         let mut pairs = url.query_pairs_mut();
@@ -1581,6 +1621,38 @@ mod tests {
         assert_eq!(
             resolved_effort(true, &["high"], None),
             Some("high".to_owned())
+        );
+    }
+
+    #[test]
+    fn upstream_endpoint_avoids_duplicate_version_segment() {
+        assert_eq!(
+            join_upstream_endpoint("https://api.deepseek.com/anthropic", "v1/messages"),
+            "https://api.deepseek.com/anthropic/v1/messages"
+        );
+        assert_eq!(
+            join_upstream_endpoint("https://open-gateway.anspire.cn/v1", "v1/messages"),
+            "https://open-gateway.anspire.cn/v1/messages"
+        );
+        assert_eq!(
+            join_upstream_endpoint("https://open-gateway.anspire.cn/v1/", "v1/messages"),
+            "https://open-gateway.anspire.cn/v1/messages"
+        );
+        assert_eq!(
+            join_upstream_endpoint("https://open-gateway.anspire.cn/v6", "chat/completions"),
+            "https://open-gateway.anspire.cn/v6/chat/completions"
+        );
+        assert_eq!(
+            join_upstream_endpoint("https://api.openai.com/v1", "responses"),
+            "https://api.openai.com/v1/responses"
+        );
+        assert_eq!(
+            join_upstream_endpoint("https://example.com/v10", "v1/messages"),
+            "https://example.com/v10/messages"
+        );
+        assert_eq!(
+            join_upstream_endpoint("https://api.example.com", "chat/completions"),
+            "https://api.example.com/chat/completions"
         );
     }
 
