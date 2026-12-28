@@ -22,7 +22,6 @@ import { describeApiError } from '../../app/feedback';
 import {
   formatDateTime,
   formatInteger,
-  formatSaleDiscount,
   initialUsageRange,
   PAGE_SIZE_OPTIONS,
   shanghaiDatePresets,
@@ -140,13 +139,6 @@ export function RequestsTab() {
       render: (_, record) => <KeyLabel item={record} />
     },
     { title: '模型', dataIndex: 'model', key: 'model', ellipsis: true },
-    {
-      title: '生效折扣',
-      key: 'effective_discount',
-      width: 140,
-      render: (_, record) =>
-        formatSaleDiscount(record.sale_discount_bp, record.sale_discount_source)
-    },
     {
       title: '状态',
       dataIndex: 'status',
@@ -328,7 +320,7 @@ export function RequestsTab() {
         dataSource={listQuery.data?.items ?? []}
         loading={listQuery.isFetching}
         locale={{ emptyText: '暂无用量记录' }}
-        scroll={{ x: 1500 }}
+        scroll={{ x: 1360 }}
         onRow={(record) => ({
           onClick: () => setSelectedRequestId(record.request_id)
         })}
