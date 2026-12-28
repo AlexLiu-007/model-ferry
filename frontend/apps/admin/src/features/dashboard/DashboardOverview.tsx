@@ -10,8 +10,6 @@ import dayjs from 'dayjs';
 import utc from 'dayjs/plugin/utc';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { PageContainer } from '@model-ferry/shared-ui';
-import { formatDisplayName } from '@model-ferry/shared-utils';
 import { getUsageOverview } from '../../api/usage';
 import { useAuth } from '../../auth/useAuth';
 import { useChangePassword } from '../auth/ChangePasswordProvider';
@@ -52,10 +50,6 @@ export function DashboardOverview() {
   const { openChangePassword } = useChangePassword();
   const navigate = useNavigate();
   const [period, setPeriod] = useState<DashboardPeriod>('7d');
-  const displayName = user
-    ? formatDisplayName(user.display_name, user.username)
-    : '';
-  const today = dayjs().format('YYYY年M月D日 dddd');
   const isSuperAdmin = user?.role === 'super_admin';
   const roleLabel = isSuperAdmin ? '超级管理员' : '管理员';
   const accountStatus = user?.status === 'disabled' ? '已停用' : '正常';
@@ -96,10 +90,7 @@ export function DashboardOverview() {
   const channels = overview?.channels ?? [];
 
   return (
-    <PageContainer
-      title={`欢迎回来，${displayName}`}
-      subtitle={`${today} · ${roleLabel}`}
-    >
+    <section className="mf-page dashboard-page" aria-label="仪表盘">
       <Card
         className="dashboard-card dashboard-usage"
         title={`用量概览（${periodLabel(period)}）`}
@@ -258,6 +249,6 @@ export function DashboardOverview() {
         message="运营管理端建设中"
         description="当前版本已开放登录、管理员账号管理与基础框架，租户、渠道、计费及用量分析等模块将陆续上线。"
       />
-    </PageContainer>
+    </section>
   );
 }

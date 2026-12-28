@@ -40,17 +40,6 @@ const ROLE_LABELS: Record<string, string> = {
   member: '成员'
 };
 
-const PAGE_TITLES: Record<string, string> = {
-  '/usage': '仪表盘',
-  '/requests': '请求日志',
-  '/bills': '用量账单',
-  '/models': '模型广场',
-  '/keys': 'API Key',
-  '/recharge': '充值',
-  '/members': '成员管理',
-  '/profile': '个人中心'
-};
-
 export function PortalLayout() {
   const { user, tenant, logout } = useAuth();
   const { notification } = App.useApp();
@@ -162,7 +151,6 @@ export function PortalLayout() {
     }
   ];
 
-  const pageTitle = PAGE_TITLES[location.pathname] ?? '租户工作台';
   const tenantName = hasCompanyInfo(tenant) ? tenant.name : '租户工作台';
 
   return (
@@ -173,7 +161,6 @@ export function PortalLayout() {
             src="/brand/logo-lockup-light.svg"
             markSrc="/brand/logo-icon.svg"
           />
-          <span className="portal-sidebar__eyebrow">TENANT CONSOLE</span>
         </div>
         <div className="portal-tenant-card">
           <div className="portal-tenant-card__avatar" aria-hidden="true">
@@ -198,19 +185,12 @@ export function PortalLayout() {
             className="portal-nav"
           />
         </nav>
-        <div className="portal-sidebar__footer">
-          <span className="portal-sidebar__footer-mark" aria-hidden="true" />
-          <div>
-            <strong>统一管理模型、密钥与用量</strong>
-            <span>余额与账单实时同步，调用情况一目了然</span>
-          </div>
-        </div>
       </Sider>
       <Layout className="portal-main">
         <Header className="portal-header">
           <div className="portal-header__context">
             <span className="portal-header__eyebrow">租户控制台</span>
-            <span className="portal-header__page">{pageTitle}</span>
+            <span className="portal-header__page">{tenantName}</span>
           </div>
           <div className="portal-header__right">
             <div className="portal-wallet-balance">

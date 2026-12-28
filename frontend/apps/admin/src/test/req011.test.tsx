@@ -215,10 +215,9 @@ it('仪表盘用量 KPI 空数据展示零值与空态文案', async () => {
 
   renderAdmin('/');
   expect(
-    await screen.findByText('欢迎回来，平台管理员')
+    await screen.findByText('用量概览（近 7 天）')
   ).toBeInTheDocument();
   expect(await screen.findByText('暂无用量数据')).toBeInTheDocument();
-  expect(screen.getByText('用量概览（近 7 天）')).toBeInTheDocument();
   expect(screen.getByText('UTC 日界')).toBeInTheDocument();
   expect(screen.getByText('请求数')).toBeInTheDocument();
   expect(screen.getByText('总 Token')).toBeInTheDocument();

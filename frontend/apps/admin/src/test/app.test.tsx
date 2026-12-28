@@ -257,7 +257,7 @@ it('登录失败提示后端错误，随后成功写入 token 并进入仪表盘
   await user.click(screen.getByRole('button', { name: /登\s*录/ }));
 
   expect(
-    await screen.findByText('欢迎回来，平台管理员')
+    await screen.findByText('用量概览（近 7 天）')
   ).toBeInTheDocument();
   expect(window.localStorage.getItem('mf_admin_token')).toBe(
     'token-login-success'
@@ -317,7 +317,7 @@ it('未登录守卫重定向登录页，已有 token 时通过 /auth/me 恢复�
   renderApp('/login');
 
   expect(
-    await screen.findByText('欢迎回来，平台管理员')
+    await screen.findByText('用量概览（近 7 天）')
   ).toBeInTheDocument();
   expect(screen.getByText('Admin@Example.com')).toBeInTheDocument();
   expect(fetchMock).toHaveBeenCalledTimes(3);
@@ -345,7 +345,7 @@ it('退出登录携带 Bearer 并清理 token、用户与查询缓存后回到�
   renderApp('/', queryClient);
 
   expect(
-    await screen.findByText('欢迎回来，平台管理员')
+    await screen.findByText('用量概览（近 7 天）')
   ).toBeInTheDocument();
   expect(queryClient.getQueryData(['cache-probe'])).toEqual({ cached: true });
   await user.click(
@@ -483,7 +483,7 @@ it('管理员账号菜单仅超级管理员可见，普通管理员直访显示 
   vi.stubGlobal('fetch', superFetch);
 
   renderApp('/');
-  expect(await screen.findByText('欢迎回来，Bob')).toBeInTheDocument();
+  expect(await screen.findByText('用量概览（近 7 天）')).toBeInTheDocument();
   const menuItem = await screen.findByRole('menuitem', {
     name: /管理员账号/
   });
@@ -608,7 +608,7 @@ it('普通管理员可从顶栏修改密码并保持当前登录会话', async (
 
   renderApp('/');
   expect(
-    await screen.findByText('欢迎回来，运营管理员')
+    await screen.findByText('用量概览（近 7 天）')
   ).toBeInTheDocument();
   expect(
     screen.queryByRole('menuitem', { name: /管理员账号/ })
@@ -683,7 +683,7 @@ it('普通管理员可从顶栏修改密码并保持当前登录会话', async (
     new_password: 'NewPass#2026'
   });
   expect(await screen.findByText('密码修改成功')).toBeInTheDocument();
-  expect(screen.getByText('欢迎回来，运营管理员')).toBeInTheDocument();
+  expect(screen.getByText('用量概览（近 7 天）')).toBeInTheDocument();
   expect(window.localStorage.getItem('mf_admin_token')).toBe('token-ops');
   expect(
     fetchMock.mock.calls.map(([url]) => String(url))
@@ -715,7 +715,7 @@ it('超级管理员侧栏分组、面包屑、页面搜索与通知空态', asyn
   vi.stubGlobal('fetch', fetchMock);
 
   renderApp('/');
-  expect(await screen.findByText('欢迎回来，Bob')).toBeInTheDocument();
+  expect(await screen.findByText('用量概览（近 7 天）')).toBeInTheDocument();
 
   const sidebar = screen.getByRole('menu');
   expect(within(sidebar).getByText('工作台')).toBeInTheDocument();
@@ -790,7 +790,7 @@ it('普通管理员 Dashboard 展示真实会话与空态，搜索不暴露超�
 
   renderApp('/');
   expect(
-    await screen.findByText('欢迎回来，运营管理员')
+    await screen.findByText('用量概览（近 7 天）')
   ).toBeInTheDocument();
   expect(screen.getByText('会话正常')).toBeInTheDocument();
   expect(screen.getByText('暂无最近操作记录')).toBeInTheDocument();
