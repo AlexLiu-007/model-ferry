@@ -1041,6 +1041,13 @@ input {
   -webkit-line-clamp: 2;
 }
 
+.model-plaza-card__capabilities {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
 .model-plaza-card__tags {
   display: flex;
   flex-wrap: wrap;
