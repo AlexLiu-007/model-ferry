@@ -243,6 +243,9 @@ impl UsageService {
         } else {
             Vec::new()
         };
+        let channels = repository::overview_channels(&self.pool, &filter)
+            .await
+            .map_err(DomainError::internal)?;
         Ok(UsageOverview {
             requests: totals.requests,
             success_count: totals.success_count,
@@ -261,6 +264,7 @@ impl UsageService {
             avg_duration_ms: totals.avg_duration_ms,
             days,
             hours,
+            channels,
         })
     }
 

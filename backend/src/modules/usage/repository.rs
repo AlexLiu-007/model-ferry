@@ -1,5 +1,5 @@
 use crate::modules::usage::dto::{
-    OverviewTotalsRow, UsageAttemptItem, UsageDay, UsageHour, UsageReportRow,
+    OverviewTotalsRow, UsageAttemptItem, UsageChannel, UsageDay, UsageHour, UsageReportRow,
     UsageRequestDetailRow, UsageRequestItem, UsageRequestItemDetail,
 };
 use crate::modules::usage::validation::GroupBy;
@@ -231,11 +231,38 @@ pub async fn overview_days(
         "SELECT to_char(date_trunc('day', r.created_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS date, \
              count(*) AS requests, \
              coalesce(sum(r.total_tokens), 0)::bigint AS tokens, \
-             coalesce(sum(r.cost_micro), 0)::bigint AS cost_micro \
+             coalesce(sum(r.cost_micro), 0)::bigint AS cost_micro, \
+             coalesce(sum(r.upstream_cost_micro), 0)::bigint AS upstream_cost_micro, \
+             (coalesce(sum(r.cost_micro), 0) - coalesce(sum(r.upstream_cost_micro), 0))::bigint AS profit_micro \
          FROM usage_requests r {REQUEST_FILTER_SQL} \
          GROUP BY 1 ORDER BY 1 ASC"
     );
     bind_request_filter!(sqlx::query_as::<_, UsageDay>(&sql), filter)
+        .fetch_all(pool)
+        .await
+}
+
+pub async fn overview_channels(
+    pool: &PgPool,
+    filter: &RequestFilter<'_>,
+) -> Result<Vec<UsageChannel>, sqlx::Error> {
+    let sql = format!(
+        "SELECT r.channel_id, \
+             coalesce(nullif(max(r.channel_name), ''), '未知渠道') AS channel_name, \
+             count(*) AS requests, \
+             count(*) FILTER (WHERE r.status = 'success') AS success_count, \
+             count(*) FILTER (WHERE r.status = 'error') AS error_count, \
+             round(avg(r.ttft_ms) FILTER (WHERE r.status = 'success' AND r.ttft_ms IS NOT NULL))::bigint AS avg_ttft_ms, \
+             coalesce(round(avg(r.duration_ms)), 0)::bigint AS avg_duration_ms, \
+             coalesce(sum(r.total_tokens), 0)::bigint AS total_tokens, \
+             coalesce(sum(r.cost_micro), 0)::bigint AS cost_micro, \
+             coalesce(sum(r.upstream_cost_micro), 0)::bigint AS upstream_cost_micro, \
+             (coalesce(sum(r.cost_micro), 0) - coalesce(sum(r.upstream_cost_micro), 0))::bigint AS profit_micro \
+         FROM usage_requests r {REQUEST_FILTER_SQL} \
+         GROUP BY r.channel_id, r.channel_name \
+         ORDER BY requests DESC, channel_name ASC LIMIT 20"
+    );
+    bind_request_filter!(sqlx::query_as::<_, UsageChannel>(&sql), filter)
         .fetch_all(pool)
         .await
 }

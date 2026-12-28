@@ -377,6 +377,23 @@ pub struct UsageDay {
     pub requests: i64,
     pub tokens: i64,
     pub cost_micro: i64,
+    pub upstream_cost_micro: i64,
+    pub profit_micro: i64,
+}
+
+#[derive(Clone, Debug, FromRow, Serialize)]
+pub struct UsageChannel {
+    pub channel_id: Option<Uuid>,
+    pub channel_name: String,
+    pub requests: i64,
+    pub success_count: i64,
+    pub error_count: i64,
+    pub avg_ttft_ms: Option<i64>,
+    pub avg_duration_ms: i64,
+    pub total_tokens: i64,
+    pub cost_micro: i64,
+    pub upstream_cost_micro: i64,
+    pub profit_micro: i64,
 }
 
 #[derive(Clone, Debug, FromRow, Serialize)]
@@ -406,6 +423,7 @@ pub struct UsageOverview {
     pub avg_duration_ms: i64,
     pub days: Vec<UsageDay>,
     pub hours: Vec<UsageHour>,
+    pub channels: Vec<UsageChannel>,
 }
 
 #[derive(FromRow)]

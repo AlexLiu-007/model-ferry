@@ -239,6 +239,105 @@ it('仪表盘用量 KPI 空数据展示零值与空态文案', async () => {
   errorSpy.mockRestore();
 }, 20000);
 
+it('仪表盘展示利润与渠道图表，切换周期后重新查询', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-27T05:30:00.000Z'));
+  const urls = stubDashboardFetch({
+    ...emptyOverview,
+    requests: 120,
+    success_count: 118,
+    error_count: 2,
+    success_rate: 118 / 120,
+    total_tokens: 700000,
+    cost_micro: 10000000,
+    upstream_cost_micro: 6000000,
+    profit_micro: 4000000,
+    avg_ttft_ms: 850,
+    avg_duration_ms: 1500,
+    days: [
+      {
+        date: '2026-12-21',
+        requests: 50,
+        tokens: 300000,
+        cost_micro: 4000000,
+        upstream_cost_micro: 2400000,
+        profit_micro: 1600000
+      },
+      {
+        date: '2026-12-27',
+        requests: 70,
+        tokens: 400000,
+        cost_micro: 6000000,
+        upstream_cost_micro: 3600000,
+        profit_micro: 2400000
+      }
+    ],
+    channels: [
+      {
+        channel_id: 'channel-1',
+        channel_name: 'deepseek-primary',
+        requests: 80,
+        success_count: 79,
+        error_count: 1,
+        avg_ttft_ms: 1200,
+        avg_duration_ms: 1800,
+        total_tokens: 500000,
+        cost_micro: 8000000,
+        upstream_cost_micro: 4800000,
+        profit_micro: 3200000
+      },
+      {
+        channel_id: 'channel-2',
+        channel_name: 'openai-fast',
+        requests: 40,
+        success_count: 39,
+        error_count: 1,
+        avg_ttft_ms: 500,
+        avg_duration_ms: 900,
+        total_tokens: 200000,
+        cost_micro: 2000000,
+        upstream_cost_micro: 1200000,
+        profit_micro: 800000
+      }
+    ]
+  });
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  renderAdmin('/');
+  expect(await screen.findByText('利润分析')).toBeInTheDocument();
+  expect(screen.getByText('每日请求数')).toBeInTheDocument();
+  expect(screen.getByText('渠道 TTFT 延迟')).toBeInTheDocument();
+  expect(screen.getByText('渠道利润贡献')).toBeInTheDocument();
+  expect(screen.getAllByText('deepseek-primary')).toHaveLength(2);
+  expect(screen.getByText('1200 ms')).toBeInTheDocument();
+  expect(screen.getByText('毛利率')).toBeInTheDocument();
+  expect(screen.getByText('40.0%')).toBeInTheDocument();
+  expect(screen.getByRole('img', { name: '利润趋势折线图' })).toBeInTheDocument();
+  expect(screen.getByRole('img', { name: '每日请求数柱状图' })).toBeInTheDocument();
+  expect(screen.getByRole('img', { name: '渠道 TTFT 延迟条形图' })).toBeInTheDocument();
+
+  const initialOverview = urls.find((url) =>
+    url.startsWith('/api/admin/v1/usage/overview')
+  );
+  expect(initialOverview).toBeDefined();
+  expect(
+    new URL(initialOverview as string, 'http://localhost').searchParams.get('from')
+  ).toBe('2026-12-21T00:00:00.000Z');
+
+  fireEvent.click(screen.getByText('今日'));
+  expect(await screen.findByText('用量概览（今日）')).toBeInTheDocument();
+  await waitFor(() => {
+    const todayOverview = urls
+      .filter((url) => url.startsWith('/api/admin/v1/usage/overview'))
+      .find(
+        (url) =>
+          new URL(url, 'http://localhost').searchParams.get('from') ===
+          '2026-12-27T00:00:00.000Z'
+      );
+    expect(todayOverview).toBeDefined();
+  });
+});
+
 it('用量日志页渲染 Tabs，筛选发送查询参数并展示空态', async () => {
   const requestsUrls: string[] = [];
   const reportUrls: string[] = [];

@@ -425,6 +425,17 @@ async fn req043_overview_cache_fields_default_today_and_explicit_range() {
     )
     .await;
 
+    let primary_channel_id = Uuid::new_v4();
+    sqlx::query(
+        "UPDATE usage_requests SET channel_id = $1, channel_name = $2 WHERE request_id = $3",
+    )
+    .bind(primary_channel_id)
+    .bind("deepseek-primary")
+    .bind("req-start")
+    .execute(&pool)
+    .await
+    .expect("assign channel");
+
     // 默认（未传 from/to）= Asia/Shanghai 今天：00:00:00 与 23:59:59 计入，次日 00:00:00 排除。
     let (status, body) = get(&app, "/api/portal/v1/usage/overview", Some(&owner_token)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -494,6 +505,28 @@ async fn req043_overview_cache_fields_default_today_and_explicit_range() {
     assert_eq!(explicit_hours[3]["requests"], 1);
     assert_eq!(explicit_hours[3]["tokens"], 125);
     assert_eq!(explicit_hours[3]["avg_ttft_ms"], 300);
+    let days = body["days"].as_array().expect("days");
+    assert!(!days.is_empty());
+    assert!(days
+        .iter()
+        .all(|day| day["upstream_cost_micro"].is_i64() && day["profit_micro"].is_i64()));
+    let channels = body["channels"].as_array().expect("channels");
+    let primary = channels
+        .iter()
+        .find(|channel| channel["channel_name"] == "deepseek-primary")
+        .expect("deepseek-primary channel");
+    assert_eq!(primary["requests"], 1);
+    assert_eq!(primary["success_count"], 1);
+    assert_eq!(primary["error_count"], 0);
+    assert_eq!(primary["avg_ttft_ms"], 100);
+    assert_eq!(primary["avg_duration_ms"], 200);
+    assert_eq!(primary["total_tokens"], 16);
+    assert_eq!(primary["cost_micro"], 100);
+    assert_eq!(primary["upstream_cost_micro"], 40);
+    assert_eq!(primary["profit_micro"], 60);
+    assert!(channels
+        .iter()
+        .any(|channel| channel["channel_name"] == "未知渠道" && channel["requests"] == 3));
 
     // admin 与 portal 共用 overview：默认今天与显式范围一致，且保留 cost/upstream/profit。
     let (status, body) = get(&app, "/api/admin/v1/usage/overview", Some(&admin_token)).await;

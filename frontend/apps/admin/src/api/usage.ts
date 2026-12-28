@@ -157,6 +157,22 @@ export interface UsageDay {
   requests: number;
   tokens: number;
   cost_micro: number;
+  upstream_cost_micro?: number;
+  profit_micro?: number;
+}
+
+export interface UsageChannel {
+  channel_id: string | null;
+  channel_name: string;
+  requests: number;
+  success_count: number;
+  error_count: number;
+  avg_ttft_ms: number | null;
+  avg_duration_ms: number;
+  total_tokens: number;
+  cost_micro: number;
+  upstream_cost_micro: number;
+  profit_micro: number;
 }
 
 export interface UsageOverview {
@@ -174,6 +190,7 @@ export interface UsageOverview {
   avg_ttft_ms: number;
   avg_duration_ms: number;
   days: UsageDay[];
+  channels?: UsageChannel[];
 }
 
 export interface UsageReportItem {
