@@ -42,7 +42,7 @@ import {
   normalizeReasoningEfforts
 } from './constants';
 
-const LISTING_TOOLTIP = '配置路由目标后自动上架，租户可见';
+const LISTING_TOOLTIP = '配置模型路由后自动上架，租户可见';
 
 function CapabilitySummary({ record }: { record: ModelAliasSummary }) {
   const inputModalities = record.input_modalities ?? ['text'];
@@ -235,7 +235,7 @@ export function ModelAliasesTab() {
       render: (_, record) =>
         record.active_version ? record.active_version : '未设置'
     },
-    { title: '路由目标数', dataIndex: 'target_count', key: 'target_count' },
+    { title: '路由数', dataIndex: 'target_count', key: 'target_count' },
     {
       title: '更新时间',
       dataIndex: 'updated_at',
@@ -273,7 +273,7 @@ export function ModelAliasesTab() {
           </Button>
           <Popconfirm
             title="确认删除该模型别名？"
-            description="存在路由目标或价格时无法删除"
+            description="存在模型路由或价格时无法删除"
             okText="删除"
             cancelText="取消"
             okButtonProps={{ danger: true }}

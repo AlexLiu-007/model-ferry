@@ -397,13 +397,13 @@ it('零版本模型列表显示未设置，价格抽屉与路由目标页提示�
 
   renderAdmin('/route-targets?alias_id=alias-1');
   expect(
-    await screen.findByRole('heading', { name: '路由目标' })
+    await screen.findByRole('heading', { name: '模型路由' })
   ).toBeInTheDocument();
   expect(
     await screen.findByText('该模型暂无版本，请先在版本管理中创建版本')
   ).toBeInTheDocument();
   const newTargetButton = screen.getByRole('button', {
-    name: '新建路由目标'
+    name: '新建模型路由'
   });
   await waitFor(() => expect(newTargetButton).toBeDisabled());
   await waitFor(() => expect(routeListUrls.length).toBeGreaterThan(0));

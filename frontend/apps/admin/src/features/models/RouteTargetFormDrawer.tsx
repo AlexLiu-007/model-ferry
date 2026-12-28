@@ -615,7 +615,7 @@ export function RouteTargetFormDrawer({
       open={open}
       placement="right"
       width={800}
-      title={isEdit ? '编辑路由目标' : '新建路由目标'}
+      title={isEdit ? '编辑模型路由' : '新建模型路由'}
       onClose={onCancel}
       destroyOnHidden
       footer={

@@ -344,7 +344,7 @@ export function RouteTargetsPage() {
         initialTargets
       });
       notification.success({
-        message: editing ? '路由目标已更新' : '路由目标已创建'
+        message: editing ? '模型路由已更新' : '模型路由已创建'
       });
       setFormOpen(false);
       setEditing(null);
@@ -354,7 +354,7 @@ export function RouteTargetsPage() {
       showApiError(
         notification,
         error,
-        editing ? '更新路由目标失败' : '创建路由目标失败'
+        editing ? '更新模型路由失败' : '创建模型路由失败'
       );
     }
   };
@@ -367,9 +367,9 @@ export function RouteTargetsPage() {
           targetId: target.id
         });
       }
-      notification.success({ message: '路由目标已删除' });
+      notification.success({ message: '模型路由已删除' });
     } catch (error) {
-      showApiError(notification, error, '删除路由目标失败');
+      showApiError(notification, error, '删除模型路由失败');
     } finally {
       await invalidate();
     }
@@ -472,7 +472,7 @@ export function RouteTargetsPage() {
             编辑
           </Button>
           <Popconfirm
-            title={`将删除该模型版本下 ${record.targets.length} 条路由目标，是否继续？`}
+            title={`将删除该模型版本下 ${record.targets.length} 条模型路由，是否继续？`}
             okText="删除"
             cancelText="取消"
             okButtonProps={{ danger: true }}
@@ -488,7 +488,7 @@ export function RouteTargetsPage() {
   ];
 
   const listError = targetsQuery.isError
-    ? describeApiError(targetsQuery.error, '加载路由目标列表失败')
+    ? describeApiError(targetsQuery.error, '加载模型路由列表失败')
     : null;
 
   const groupedRows = groupRouteTargets(targetsQuery.data?.items ?? []);
@@ -502,8 +502,8 @@ export function RouteTargetsPage() {
 
   return (
     <PageContainer
-      title="路由目标"
-      subtitle="配置模型在各渠道的上游路由；按优先级升序尝试，失败自动 fallback 到下一路由；同一模型可配置多条路由；生效版本存在路由目标即视为已上架，租户可见"
+      title="模型路由"
+      subtitle="配置模型在各渠道的上游路由；按优先级升序尝试，失败自动 fallback 到下一路由；同一模型可配置多条路由；生效版本存在模型路由即视为已上架，租户可见"
     >
       <div className="admin-users-toolbar">
         <Select
@@ -552,7 +552,7 @@ export function RouteTargetsPage() {
             setPage(1);
           }}
           placeholder="搜索模型别名/渠道"
-          aria-label="搜索路由目标"
+          aria-label="搜索模型路由"
           enterButton="搜索"
         />
         <Button
@@ -563,7 +563,7 @@ export function RouteTargetsPage() {
             setFormOpen(true);
           }}
         >
-          新建路由目标
+          新建模型路由
         </Button>
       </div>
       {selectedAliasHasNoVersions && (
@@ -588,7 +588,7 @@ export function RouteTargetsPage() {
           type="warning"
           showIcon
           style={{ marginBottom: 12 }}
-          message="路由目标数量超过 100 条，当前仅基于前 100 条路由聚合展示，请使用模型/版本或关键字筛选缩小范围"
+          message="模型路由数量超过 100 条，当前仅基于前 100 条路由聚合展示，请使用模型/版本或关键字筛选缩小范围"
         />
       )}
       <Table<RouteTargetGroupRow>
@@ -596,7 +596,7 @@ export function RouteTargetsPage() {
         columns={columns}
         dataSource={groupedRows}
         loading={targetsQuery.isFetching}
-        locale={{ emptyText: '暂无路由目标' }}
+        locale={{ emptyText: '暂无模型路由' }}
         pagination={{
           current: page,
           pageSize,
@@ -626,7 +626,7 @@ export function RouteTargetsPage() {
           editTargetsQuery.isError
             ? describeApiError(
                 editTargetsQuery.error,
-                '加载路由目标失败'
+                '加载模型路由失败'
               ).message
             : null
         }

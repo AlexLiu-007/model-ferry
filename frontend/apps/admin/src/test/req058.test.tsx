@@ -242,12 +242,12 @@ it('创建多渠道路由抽屉实时展示透传/归一化预览并按行提交
 
   renderAdmin('/route-targets?alias_id=alias-1');
   expect(
-    await screen.findByRole('heading', { name: '路由目标' })
+    await screen.findByRole('heading', { name: '模型路由' })
   ).toBeInTheDocument();
-  expect(await screen.findByText('暂无路由目标')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '新建路由目标' }));
+  expect(await screen.findByText('暂无模型路由')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '新建模型路由' }));
   const dialog = within(await screen.findByRole('dialog'));
-  expect(dialog.getByText('新建路由目标')).toBeInTheDocument();
+  expect(dialog.getByText('新建模型路由')).toBeInTheDocument();
   await waitFor(() =>
     expect(dialog.getByTitle('v1（生效）')).toBeInTheDocument()
   );
@@ -337,9 +337,9 @@ it('模型 entry_protocols 为子集时协议预览仅展示对应对外协议',
 
   renderAdmin('/route-targets?alias_id=alias-1');
   expect(
-    await screen.findByRole('heading', { name: '路由目标' })
+    await screen.findByRole('heading', { name: '模型路由' })
   ).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '新建路由目标' }));
+  fireEvent.click(screen.getByRole('button', { name: '新建模型路由' }));
   const dialog = within(await screen.findByRole('dialog'));
   await waitFor(() =>
     expect(dialog.getByTitle('v1（生效）')).toBeInTheDocument()
@@ -495,7 +495,7 @@ it('编辑加载该版本全部路由目标：DELETE 先行并复用被删行渠
 
   renderAdmin('/route-targets?alias_id=alias-1');
   expect(
-    await screen.findByRole('heading', { name: '路由目标' })
+    await screen.findByRole('heading', { name: '模型路由' })
   ).toBeInTheDocument();
   await waitFor(() =>
     expect(screen.getAllByText('gpt-4o').length).toBeGreaterThan(0)
@@ -508,7 +508,7 @@ it('编辑加载该版本全部路由目标：DELETE 先行并复用被删行渠
   }
   fireEvent.click(within(firstRow).getByRole('button', { name: '编辑' }));
   const dialog = within(await screen.findByRole('dialog'));
-  expect(dialog.getByText('编辑路由目标')).toBeInTheDocument();
+  expect(dialog.getByText('编辑模型路由')).toBeInTheDocument();
   expect(dialog.getByRole('combobox', { name: '模型别名' })).toBeDisabled();
   expect(dialog.getByLabelText('版本')).toBeDisabled();
   expect(dialog.getByLabelText('版本')).toHaveValue('v1');
@@ -605,9 +605,9 @@ it('抽屉校验至少一行、至少一个上游协议与重复渠道+上游模
 
   renderAdmin('/route-targets?alias_id=alias-1');
   expect(
-    await screen.findByRole('heading', { name: '路由目标' })
+    await screen.findByRole('heading', { name: '模型路由' })
   ).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '新建路由目标' }));
+  fireEvent.click(screen.getByRole('button', { name: '新建模型路由' }));
   const dialog = within(await screen.findByRole('dialog'));
   await waitFor(() =>
     expect(dialog.getByTitle('v1（生效）')).toBeInTheDocument()
@@ -734,7 +734,7 @@ it('编辑加载失败时禁用保存与添加，点击重试成功后可保存'
 
   renderAdmin('/route-targets?alias_id=alias-1');
   expect(
-    await screen.findByRole('heading', { name: '路由目标' })
+    await screen.findByRole('heading', { name: '模型路由' })
   ).toBeInTheDocument();
   const firstRow = (await screen.findByText('channel-a')).closest('tr');
   if (!firstRow) {
@@ -832,7 +832,7 @@ it('编辑加载空路由目标列表后添加首行优先级默认 100', async 
 
   renderAdmin('/route-targets?alias_id=alias-1');
   expect(
-    await screen.findByRole('heading', { name: '路由目标' })
+    await screen.findByRole('heading', { name: '模型路由' })
   ).toBeInTheDocument();
   const firstRow = (await screen.findByText('channel-a')).closest('tr');
   if (!firstRow) {
@@ -888,10 +888,10 @@ it('归一化目标协议可选：Chat+Responses 渠道 Messages 默认 Chat，�
 
   renderAdmin('/route-targets?alias_id=alias-1');
   expect(
-    await screen.findByRole('heading', { name: '路由目标' })
+    await screen.findByRole('heading', { name: '模型路由' })
   ).toBeInTheDocument();
-  expect(await screen.findByText('暂无路由目标')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '新建路由目标' }));
+  expect(await screen.findByText('暂无模型路由')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '新建模型路由' }));
   const dialog = within(await screen.findByRole('dialog'));
   await waitFor(() =>
     expect(dialog.getByTitle('v1（生效）')).toBeInTheDocument()
@@ -957,9 +957,9 @@ it('行上游协议变更时清理失效归一化映射并回退首个协议', a
 
   renderAdmin('/route-targets?alias_id=alias-1');
   expect(
-    await screen.findByRole('heading', { name: '路由目标' })
+    await screen.findByRole('heading', { name: '模型路由' })
   ).toBeInTheDocument();
-  fireEvent.click(await screen.findByRole('button', { name: '新建路由目标' }));
+  fireEvent.click(await screen.findByRole('button', { name: '新建模型路由' }));
   const dialog = within(await screen.findByRole('dialog'));
   await waitFor(() =>
     expect(dialog.getByTitle('v1（生效）')).toBeInTheDocument()
@@ -1076,7 +1076,7 @@ it('编辑回显 normalize_targets，改选后仅对变化行 PATCH 携带归一
 
   renderAdmin('/route-targets?alias_id=alias-1');
   expect(
-    await screen.findByRole('heading', { name: '路由目标' })
+    await screen.findByRole('heading', { name: '模型路由' })
   ).toBeInTheDocument();
   const firstRow = (await screen.findAllByText('channel-a'))[0].closest('tr');
   if (!firstRow) {

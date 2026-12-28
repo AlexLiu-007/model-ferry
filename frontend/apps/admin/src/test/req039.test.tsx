@@ -538,10 +538,10 @@ it('路由目标渠道下拉列出全部 active 渠道且不显示供应商', as
 
   renderAdmin('/route-targets?alias_id=alias-1');
   expect(
-    await screen.findByRole('heading', { name: '路由目标' })
+    await screen.findByRole('heading', { name: '模型路由' })
   ).toBeInTheDocument();
-  expect(await screen.findByText('暂无路由目标')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '新建路由目标' }));
+  expect(await screen.findByText('暂无模型路由')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '新建模型路由' }));
   const routeDialog = within(await screen.findByRole('dialog'));
   expect(routeDialog.getByTitle('gpt-4o（OpenAI）')).toBeInTheDocument();
 
@@ -667,10 +667,10 @@ it('路由目标抽屉按渠道行依次创建多条路由目标', async () => {
 
   renderAdmin('/route-targets?alias_id=alias-1');
   expect(
-    await screen.findByRole('heading', { name: '路由目标' })
+    await screen.findByRole('heading', { name: '模型路由' })
   ).toBeInTheDocument();
-  expect(await screen.findByText('暂无路由目标')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '新建路由目标' }));
+  expect(await screen.findByText('暂无模型路由')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '新建模型路由' }));
   const dialog = within(await screen.findByRole('dialog'));
   await waitFor(() =>
     expect(dialog.getByTitle('v1（生效）')).toBeInTheDocument()
@@ -743,9 +743,9 @@ it('路由目标抽屉中新增行优先级自动递增超过 1000 会提示校�
 
   renderAdmin('/route-targets?alias_id=alias-1');
   expect(
-    await screen.findByRole('heading', { name: '路由目标' })
+    await screen.findByRole('heading', { name: '模型路由' })
   ).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '新建路由目标' }));
+  fireEvent.click(screen.getByRole('button', { name: '新建模型路由' }));
   const dialog = within(await screen.findByRole('dialog'));
   await waitFor(() =>
     expect(dialog.getByTitle('v1（生效）')).toBeInTheDocument()

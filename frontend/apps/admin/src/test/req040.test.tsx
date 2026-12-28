@@ -262,12 +262,12 @@ it('路由目标支持上游协议多选（默认 openai_chat）并在列表展�
   expect(
     screen.queryByRole('columnheader', { name: '上游模型' })
   ).not.toBeInTheDocument();
-  expect(screen.getByLabelText('搜索路由目标')).toHaveAttribute(
+  expect(screen.getByLabelText('搜索模型路由')).toHaveAttribute(
     'placeholder',
     '搜索模型别名/渠道'
   );
 
-  fireEvent.click(screen.getByRole('button', { name: '新建路由目标' }));
+  fireEvent.click(screen.getByRole('button', { name: '新建模型路由' }));
   const dialog = within(await screen.findByRole('dialog'));
   const protocolSelect = dialog
     .getByRole('combobox', { name: '上游协议' })

@@ -113,7 +113,7 @@ export const NAV_GROUPS: NavigationGroup[] = [
       },
       {
         key: '/route-targets',
-        label: '路由目标',
+        label: '模型路由',
         path: '/route-targets',
         group: 'gateway',
         icon: <NodeIndexOutlined aria-hidden="true" />

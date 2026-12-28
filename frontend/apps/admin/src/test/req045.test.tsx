@@ -254,7 +254,7 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
     within(sidebar).getByRole('menuitem', { name: '模型管理' })
   ).toBeInTheDocument();
   expect(
-    within(sidebar).getByRole('menuitem', { name: '路由目标' })
+    within(sidebar).getByRole('menuitem', { name: '模型路由' })
   ).toBeInTheDocument();
   expect(
     within(sidebar).queryByRole('menuitem', { name: '模型与路由' })
@@ -277,7 +277,7 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
 
   const tabs = await screen.findAllByRole('tab');
   expect(tabs.map((tab) => tab.textContent)).toEqual(['模型别名', '分组']);
-  expect(screen.queryByRole('tab', { name: '路由目标' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('tab', { name: '模型路由' })).not.toBeInTheDocument();
   expect(screen.queryByRole('tab', { name: '价格' })).not.toBeInTheDocument();
 
   const listedRow = (await screen.findByText('gpt-4o')).closest('tr');
@@ -308,7 +308,7 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
   ).not.toBeInTheDocument();
   expect(within(listedRow).queryByText('无扩展能力')).not.toBeInTheDocument();
   expect(
-    within(listedRow).queryByRole('button', { name: '路由目标' })
+    within(listedRow).queryByRole('button', { name: '模型路由' })
   ).not.toBeInTheDocument();
   expect(within(listedRow).getByRole('button', { name: '版本管理' })).toBeInTheDocument();
   expect(within(listedRow).getByRole('button', { name: '价格配置' })).toBeInTheDocument();
@@ -320,7 +320,7 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
 
   fireEvent.mouseEnter(within(unlistedRow).getByText('未上架'));
   expect(
-    await screen.findByText('配置路由目标后自动上架，租户可见')
+    await screen.findByText('配置模型路由后自动上架，租户可见')
   ).toBeInTheDocument();
   expect(errorSpy).not.toHaveBeenCalled();
   errorSpy.mockRestore();
@@ -813,10 +813,10 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
 
   renderAdmin('/route-targets?alias_id=alias-1');
   expect(
-    await screen.findByRole('heading', { name: '路由目标' })
+    await screen.findByRole('heading', { name: '模型路由' })
   ).toBeInTheDocument();
   expect(
-    await screen.findByText('配置模型在各渠道的上游路由；按优先级升序尝试，失败自动 fallback 到下一路由；同一模型可配置多条路由；生效版本存在路由目标即视为已上架，租户可见')
+    await screen.findByText('配置模型在各渠道的上游路由；按优先级升序尝试，失败自动 fallback 到下一路由；同一模型可配置多条路由；生效版本存在模型路由即视为已上架，租户可见')
   ).toBeInTheDocument();
   expect(await screen.findByText('openai-main')).toBeInTheDocument();
   expect(
@@ -826,7 +826,7 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
   expect(
     screen.queryByRole('columnheader', { name: '上游模型' })
   ).not.toBeInTheDocument();
-  expect(screen.getByLabelText('搜索路由目标')).toHaveAttribute(
+  expect(screen.getByLabelText('搜索模型路由')).toHaveAttribute(
     'placeholder',
     '搜索模型别名/渠道'
   );
@@ -841,7 +841,7 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
   );
   expect(screen.getByTitle('gpt-4o（OpenAI）')).toBeInTheDocument();
 
-  fireEvent.change(screen.getByLabelText('搜索路由目标'), {
+  fireEvent.change(screen.getByLabelText('搜索模型路由'), {
     target: { value: 'qwen' }
   });
   fireEvent.click(screen.getByRole('button', { name: /搜\s*索/ }));
@@ -853,7 +853,7 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
     ).toBe(true)
   );
 
-  fireEvent.click(screen.getByRole('button', { name: '新建路由目标' }));
+  fireEvent.click(screen.getByRole('button', { name: '新建模型路由' }));
   const createDialog = within(await screen.findByRole('dialog'));
   expect(createDialog.getByTitle('gpt-4o（OpenAI）')).toBeInTheDocument();
   expect(createDialog.queryByText('变换方式')).not.toBeInTheDocument();
@@ -952,7 +952,7 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
 
   const editedRow = getTargetRows()[0];
   fireEvent.click(within(editedRow).getByRole('button', { name: '删除' }));
-  await confirmPopover('将删除该模型版本下 2 条路由目标，是否继续？');
+  await confirmPopover('将删除该模型版本下 2 条模型路由，是否继续？');
   await waitFor(() =>
     expect(deleteUrls).toEqual([
       '/api/admin/v1/models/alias-1/targets/target-1',
@@ -960,7 +960,7 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
     ])
   );
   await waitFor(() =>
-    expect(screen.getByText('暂无路由目标')).toBeInTheDocument()
+    expect(screen.getByText('暂无模型路由')).toBeInTheDocument()
   );
   expect(screen.queryByText('openai-main')).not.toBeInTheDocument();
   expect(modelsListFetches).toBeGreaterThan(1);

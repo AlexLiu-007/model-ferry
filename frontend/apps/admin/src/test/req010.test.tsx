@@ -483,22 +483,22 @@ it('模型列表无路由目标入口且独立页仍可按模型预选', async (
     throw new Error('alias row missing');
   }
   expect(
-    within(qwenRow).queryByRole('button', { name: '路由目标' })
+    within(qwenRow).queryByRole('button', { name: '模型路由' })
   ).not.toBeInTheDocument();
   expect(
-    within(gptRow).queryByRole('button', { name: '路由目标' })
+    within(gptRow).queryByRole('button', { name: '模型路由' })
   ).not.toBeInTheDocument();
   const sidebar = screen.getByRole('menu', { name: '' });
   expect(
-    within(sidebar).getByRole('menuitem', { name: '路由目标' })
+    within(sidebar).getByRole('menuitem', { name: '模型路由' })
   ).toBeInTheDocument();
   modelsView.unmount();
 
   const qwenView = renderAdmin('/route-targets?alias_id=alias-2');
   expect(
-    await screen.findByRole('heading', { name: '路由目标' })
+    await screen.findByRole('heading', { name: '模型路由' })
   ).toBeInTheDocument();
-  expect(await screen.findByText('暂无路由目标')).toBeInTheDocument();
+  expect(await screen.findByText('暂无模型路由')).toBeInTheDocument();
   expect(screen.getByTitle('qwen-max（alibaba）')).toBeInTheDocument();
   qwenView.unmount();
 

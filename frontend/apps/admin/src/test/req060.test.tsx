@@ -500,7 +500,7 @@ it('模型/版本筛选与关键字搜索、空态正常', async () => {
   );
   expect(screen.getByText('v2')).toBeInTheDocument();
 
-  fireEvent.change(screen.getByLabelText('搜索路由目标'), {
+  fireEvent.change(screen.getByLabelText('搜索模型路由'), {
     target: { value: '不存在的模型' }
   });
   fireEvent.click(screen.getByRole('button', { name: /搜\s*索/ }));
@@ -514,7 +514,7 @@ it('模型/版本筛选与关键字搜索、空态正常', async () => {
       )
     ).toBe(true)
   );
-  expect(await screen.findByText('暂无路由目标')).toBeInTheDocument();
+  expect(await screen.findByText('暂无模型路由')).toBeInTheDocument();
 
   expect(errorSpy).not.toHaveBeenCalled();
   errorSpy.mockRestore();
@@ -531,7 +531,7 @@ it('点击编辑打开抽屉并加载该版本全部路由目标', async () => {
   fireEvent.click(within(row).getByRole('button', { name: '编辑' }));
 
   const dialog = within(await screen.findByRole('dialog'));
-  expect(dialog.getByText('编辑路由目标')).toBeInTheDocument();
+  expect(dialog.getByText('编辑模型路由')).toBeInTheDocument();
   expect(dialog.getByRole('combobox', { name: '模型别名' })).toBeDisabled();
   expect(dialog.getByLabelText('版本')).toBeDisabled();
   expect(dialog.getByLabelText('版本')).toHaveValue('v1');
@@ -566,7 +566,7 @@ it('确认删除逐条删除该组全部路由目标并刷新列表', async () =
   const row = await findRowByVersion('v1');
   const listCallsBeforeDelete = listUrls.length;
   fireEvent.click(within(row).getByRole('button', { name: '删除' }));
-  await confirmPopover('将删除该模型版本下 2 条路由目标，是否继续？');
+  await confirmPopover('将删除该模型版本下 2 条模型路由，是否继续？');
 
   await waitFor(() =>
     expect(deleteUrls).toEqual([
@@ -625,7 +625,7 @@ it('列表加载中显示 loading，加载失败展示错误提示', async () =>
 
   renderPage();
   expect(
-    await screen.findByRole('heading', { name: '路由目标' })
+    await screen.findByRole('heading', { name: '模型路由' })
   ).toBeInTheDocument();
   await waitFor(() =>
     expect(document.querySelector('.ant-spin-spinning')).not.toBeNull()

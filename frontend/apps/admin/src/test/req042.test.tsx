@@ -725,10 +725,10 @@ it('路由目标列表展示版本列与版本筛选，新建路由目标默认�
 
   renderAdmin('/route-targets?alias_id=alias-1');
   expect(
-    await screen.findByRole('heading', { name: '路由目标' })
+    await screen.findByRole('heading', { name: '模型路由' })
   ).toBeInTheDocument();
   expect(
-    await screen.findByText('配置模型在各渠道的上游路由；按优先级升序尝试，失败自动 fallback 到下一路由；同一模型可配置多条路由；生效版本存在路由目标即视为已上架，租户可见')
+    await screen.findByText('配置模型在各渠道的上游路由；按优先级升序尝试，失败自动 fallback 到下一路由；同一模型可配置多条路由；生效版本存在模型路由即视为已上架，租户可见')
   ).toBeInTheDocument();
   expect(screen.queryByText('变换方式')).not.toBeInTheDocument();
   await waitFor(() => {
@@ -754,7 +754,7 @@ it('路由目标列表展示版本列与版本筛选，新建路由目标默认�
   expect(screen.getByText('v2')).toBeInTheDocument();
   expect(screen.getAllByText('openai-main')).toHaveLength(1);
 
-  fireEvent.click(screen.getByRole('button', { name: '新建路由目标' }));
+  fireEvent.click(screen.getByRole('button', { name: '新建模型路由' }));
   const dialog = within(await screen.findByRole('dialog'));
   expect(await dialog.findByTitle('gpt-4o（OpenAI）')).toBeInTheDocument();
   await waitFor(() =>

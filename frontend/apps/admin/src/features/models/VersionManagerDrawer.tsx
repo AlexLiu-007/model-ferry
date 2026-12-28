@@ -318,7 +318,7 @@ export function VersionManagerDrawer({
           type="info"
           showIcon
           style={{ marginBottom: 12 }}
-          message="同时仅一个版本生效；切换生效版本或新建版本后，路由目标与价格均按版本独立保存，历史版本与售价保留。"
+          message="同时仅一个版本生效；切换生效版本或新建版本后，模型路由与价格均按版本独立保存，历史版本与售价保留。"
         />
         {versionsError && (
           <Alert

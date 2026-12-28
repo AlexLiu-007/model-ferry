@@ -749,7 +749,7 @@ it('/models 的 Tabs 移除计费项与用量映射并保留其余配置页签',
   expect(
     screen.queryByRole('tab', { name: '用量字段映射' })
   ).not.toBeInTheDocument();
-  expect(screen.queryByRole('tab', { name: '路由目标' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('tab', { name: '模型路由' })).not.toBeInTheDocument();
   expect(screen.queryByRole('tab', { name: '价格' })).not.toBeInTheDocument();
   expect(screen.getByRole('tab', { name: '分组' })).toBeInTheDocument();
   expect(
