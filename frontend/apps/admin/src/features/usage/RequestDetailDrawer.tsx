@@ -14,7 +14,7 @@ import {
   formatMicroAmount,
   formatMultiplierBp,
   formatRate,
-  formatSaleDiscountSource,
+  formatSaleDiscount,
   STATUS_META
 } from './format';
 
@@ -257,12 +257,7 @@ const itemColumns: TableProps<UsageRequestItemDetail>['columns'] = [
     key: 'group_multiplier_bp',
     width: 150,
     render: (value: number, record) =>
-      record.sale_discount_source &&
-      record.sale_discount_source !== 'none'
-        ? `${formatMultiplierBp(value)}（${formatSaleDiscountSource(
-            record.sale_discount_source
-          )}）`
-        : formatMultiplierBp(value)
+      formatSaleDiscount(value, record.sale_discount_source)
   },
   {
     title: '渠道折扣',
@@ -391,6 +386,18 @@ const DetailBody = ({ detail }: { detail: UsageRequestDetail }) => {
         </Descriptions.Item>
         <Descriptions.Item label="上游成本">
           {formatMicroAmount(detail.upstream_cost_micro)}
+        </Descriptions.Item>
+        <Descriptions.Item label="生效折扣">
+          {formatSaleDiscount(
+            detail.sale_discount_bp,
+            detail.sale_discount_source
+          )}
+        </Descriptions.Item>
+        <Descriptions.Item label="渠道成本折扣">
+          {detail.channel_discount_bp === null ||
+          detail.channel_discount_bp === undefined
+            ? '—'
+            : formatMultiplierBp(detail.channel_discount_bp)}
         </Descriptions.Item>
         <Descriptions.Item label="定价币种">
           {detail.pricing_currency || '—'}

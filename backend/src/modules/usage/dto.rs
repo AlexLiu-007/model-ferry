@@ -86,6 +86,9 @@ pub struct UsageRequestItem {
     pub attempt_count: i32,
     pub error_message: String,
     pub created_at: DateTime<Utc>,
+    pub sale_discount_bp: Option<i32>,
+    pub sale_discount_source: Option<String>,
+    pub channel_discount_bp: Option<i32>,
 }
 
 #[derive(FromRow)]
@@ -119,6 +122,9 @@ pub struct UsageRequestDetailRow {
     pub attempt_count: i32,
     pub error_message: String,
     pub created_at: DateTime<Utc>,
+    pub sale_discount_bp: Option<i32>,
+    pub sale_discount_source: Option<String>,
+    pub channel_discount_bp: Option<i32>,
     pub price_snapshot: serde_json::Value,
     pub raw_usage: serde_json::Value,
     pub trace_id: String,
@@ -180,6 +186,9 @@ impl UsageRequestDetailRow {
             attempt_count: self.attempt_count,
             error_message: self.error_message,
             created_at: self.created_at,
+            sale_discount_bp: self.sale_discount_bp,
+            sale_discount_source: self.sale_discount_source,
+            channel_discount_bp: self.channel_discount_bp,
             price_snapshot: self.price_snapshot,
             raw_usage: self.raw_usage,
             trace_id: self.trace_id,
@@ -240,6 +249,9 @@ pub struct UsageRequestDetail {
     pub attempt_count: i32,
     pub error_message: String,
     pub created_at: DateTime<Utc>,
+    pub sale_discount_bp: Option<i32>,
+    pub sale_discount_source: Option<String>,
+    pub channel_discount_bp: Option<i32>,
     pub price_snapshot: serde_json::Value,
     pub raw_usage: serde_json::Value,
     pub trace_id: String,
@@ -453,6 +465,9 @@ pub struct UsageReportRow {
     pub total_tokens: i64,
     pub cost_micro: i64,
     pub upstream_cost_micro: i64,
+    pub sale_discount_bp_min: Option<i32>,
+    pub sale_discount_bp_max: Option<i32>,
+    pub sale_discount_source: Option<String>,
 }
 
 /// 报表聚合行：仅当前 `group_by` 维度字段有值，其余维度字段为 `None` 且不序列化（`skip_serializing_if`）。
@@ -482,6 +497,9 @@ pub struct UsageReportItem {
     pub cost_micro: i64,
     pub upstream_cost_micro: i64,
     pub profit_micro: i64,
+    pub sale_discount_bp_min: Option<i32>,
+    pub sale_discount_bp_max: Option<i32>,
+    pub sale_discount_source: Option<String>,
 }
 
 impl From<UsageReportRow> for UsageReportItem {
@@ -506,6 +524,9 @@ impl From<UsageReportRow> for UsageReportItem {
                 row.cost_micro,
                 row.upstream_cost_micro,
             ),
+            sale_discount_bp_min: row.sale_discount_bp_min,
+            sale_discount_bp_max: row.sale_discount_bp_max,
+            sale_discount_source: row.sale_discount_source,
         }
     }
 }

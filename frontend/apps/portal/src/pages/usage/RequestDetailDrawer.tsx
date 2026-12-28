@@ -18,6 +18,7 @@ import {
   formatDateTime,
   formatInteger,
   formatMicroAmount,
+  formatSaleDiscount,
   STATUS_META,
   totalCacheTokens
 } from './format';
@@ -169,6 +170,15 @@ const DetailBody = ({ detail }: { detail: UsageRequestDetail }) => {
             <span>渠道</span>
             <strong title={detail.channel_name || '—'}>
               {detail.channel_name || '—'}
+            </strong>
+          </div>
+          <div className="request-detail__meta-item">
+            <span>生效折扣</span>
+            <strong>
+              {formatSaleDiscount(
+                detail.sale_discount_bp,
+                detail.sale_discount_source
+              )}
             </strong>
           </div>
           <div className="request-detail__meta-item">

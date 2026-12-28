@@ -35,7 +35,14 @@ const ITEM_COLUMNS: &str = "r.request_id, r.tenant_id, t.name AS tenant_name, r.
      r.error_class, r.http_status, r.prompt_tokens, r.completion_tokens, r.cached_input_tokens, \
      r.cache_write_tokens, r.reasoning_tokens, r.total_tokens, r.cost_micro, \
      r.upstream_cost_micro, r.currency, r.estimated, r.ttft_ms, r.duration_ms, r.attempt_count, \
-     r.error_message, r.created_at";
+     r.error_message, r.created_at, rd.sale_discount_bp, rd.sale_discount_source, \
+     rd.channel_discount_bp";
+
+/// 请求级生效折扣：真实扣费在 usage_request_items 行上，同一请求各行折扣一致，取首条即可。
+const REQUEST_DISCOUNT_JOIN: &str = "LEFT JOIN LATERAL (SELECT \
+     i.group_multiplier_bp AS sale_discount_bp, i.sale_discount_source, i.channel_discount_bp \
+     FROM usage_request_items i WHERE i.request_id = r.request_id \
+     ORDER BY i.item_code ASC, i.id ASC LIMIT 1) rd ON TRUE";
 
 /// 详情扩展列：均为 `usage_requests` 实际存在的列（迁移 0029/0034/0041）；numeric 统一转 float8 以便反序列化。
 const DETAIL_EXTRA_COLUMNS: &str = "r.price_snapshot, r.raw_usage, r.trace_id, r.upstream_model, \
@@ -50,7 +57,17 @@ const REPORT_AGGREGATES: &str = "count(*) AS requests, \
      coalesce(sum(r.completion_tokens), 0)::bigint AS completion_tokens, \
      coalesce(sum(r.total_tokens), 0)::bigint AS total_tokens, \
      coalesce(sum(r.cost_micro), 0)::bigint AS cost_micro, \
-     coalesce(sum(r.upstream_cost_micro), 0)::bigint AS upstream_cost_micro";
+     coalesce(sum(r.upstream_cost_micro), 0)::bigint AS upstream_cost_micro, \
+     min(rd.sale_discount_bp) AS sale_discount_bp_min, \
+     max(rd.sale_discount_bp) AS sale_discount_bp_max, \
+     CASE \
+         WHEN count(rd.sale_discount_source) = 0 THEN NULL \
+         WHEN bool_and(rd.sale_discount_source = 'tenant_discount') THEN 'tenant_discount' \
+         WHEN bool_and(rd.sale_discount_source = 'tenant_group') THEN 'tenant_group' \
+         WHEN bool_and(rd.sale_discount_source = 'model_discount') THEN 'model_discount' \
+         WHEN bool_and(rd.sale_discount_source = 'none') THEN 'none' \
+         ELSE 'mixed' \
+     END AS sale_discount_source";
 
 struct ReportGroupSpec {
     dimensions: &'static str,
@@ -130,7 +147,8 @@ pub async fn list_requests(
     let sql = format!(
         "SELECT {ITEM_COLUMNS} FROM usage_requests r \
          JOIN tenants t ON t.id = r.tenant_id \
-         LEFT JOIN virtual_keys vk ON vk.id = r.key_id {REQUEST_FILTER_SQL} \
+         LEFT JOIN virtual_keys vk ON vk.id = r.key_id \
+         {REQUEST_DISCOUNT_JOIN} {REQUEST_FILTER_SQL} \
          ORDER BY r.created_at DESC, r.request_id DESC LIMIT $9 OFFSET $10"
     );
     bind_request_filter!(sqlx::query_as::<_, UsageRequestItem>(&sql), filter)
@@ -150,6 +168,7 @@ pub async fn find_request(
         "SELECT {ITEM_COLUMNS}, {DETAIL_EXTRA_COLUMNS} FROM usage_requests r \
          JOIN tenants t ON t.id = r.tenant_id \
          LEFT JOIN virtual_keys vk ON vk.id = r.key_id \
+         {REQUEST_DISCOUNT_JOIN} \
          WHERE r.request_id = $1 \
            AND ($2::uuid IS NULL OR r.tenant_id = $2) \
            AND ($3::uuid IS NULL OR r.key_id IN (SELECT k.id FROM virtual_keys k \
@@ -319,7 +338,8 @@ pub async fn report_rows(
     let spec = report_group_spec(group_by);
     let sql = format!(
         "SELECT {}, {REPORT_AGGREGATES} FROM usage_requests r {} \
-         LEFT JOIN virtual_keys vk ON vk.id = r.key_id {REQUEST_FILTER_SQL} \
+         LEFT JOIN virtual_keys vk ON vk.id = r.key_id \
+         {REQUEST_DISCOUNT_JOIN} {REQUEST_FILTER_SQL} \
          GROUP BY {} ORDER BY cost_micro DESC, requests DESC, {} LIMIT $9 OFFSET $10",
         spec.dimensions, spec.join, spec.group_by, spec.order_by
     );

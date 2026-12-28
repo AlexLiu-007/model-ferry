@@ -97,6 +97,81 @@ export const formatSuccessRate = (rate: number): string => {
 export const formatDateTime = (value: string): string =>
   value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '—';
 
+export const formatSaleDiscountSource = (
+  source: string | null | undefined
+): string => {
+  switch (source) {
+    case 'tenant_discount':
+      return '租户专属';
+    case 'tenant_group':
+      return '租户分组';
+    case 'model_discount':
+      return '模型折扣';
+    default:
+      return '无';
+  }
+};
+
+export const formatMultiplierBp = (bp: number | null | undefined): string => {
+  if (bp === null || bp === undefined || !Number.isFinite(bp)) {
+    return '—';
+  }
+  const value = (bp / 10000)
+    .toFixed(4)
+    .replace(/0+$/, '')
+    .replace(/\.$/, '');
+  return `${value}×`;
+};
+
+const saleDiscountSourceLabel = (
+  source: string | null | undefined
+): string => {
+  if (!source || source === 'none') {
+    return '';
+  }
+  if (source === 'mixed') {
+    return '多来源';
+  }
+  return formatSaleDiscountSource(source);
+};
+
+export const formatSaleDiscount = (
+  bp: number | null | undefined,
+  source?: string | null
+): string => {
+  if (bp === null || bp === undefined || !Number.isFinite(bp)) {
+    return '—';
+  }
+  const label = saleDiscountSourceLabel(source);
+  return label
+    ? `${formatMultiplierBp(bp)}（${label}）`
+    : formatMultiplierBp(bp);
+};
+
+export const formatSaleDiscountRange = (
+  bpMin: number | null | undefined,
+  bpMax: number | null | undefined,
+  source?: string | null
+): string => {
+  if (
+    bpMin === null ||
+    bpMin === undefined ||
+    bpMax === null ||
+    bpMax === undefined ||
+    !Number.isFinite(bpMin) ||
+    !Number.isFinite(bpMax)
+  ) {
+    return '—';
+  }
+  if (bpMin === bpMax) {
+    return formatSaleDiscount(bpMin, source);
+  }
+  const label = saleDiscountSourceLabel(source);
+  return `${formatMultiplierBp(bpMin)}–${formatMultiplierBp(bpMax)}${
+    label ? `（${label}）` : ''
+  }`;
+};
+
 export const requestKeyLabel = (item: {
   key_prefix?: string | null;
   key_name?: string | null;

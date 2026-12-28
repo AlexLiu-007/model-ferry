@@ -23,6 +23,8 @@ import { describeApiError } from '../../app/feedback';
 import {
   formatDateTime,
   formatMicroAmount,
+  formatMultiplierBp,
+  formatSaleDiscount,
   PAGE_SIZE_OPTIONS,
   STATUS_META,
   STATUS_OPTIONS,
@@ -170,6 +172,26 @@ export function RequestsTab() {
       dataIndex: 'total_tokens',
       key: 'total_tokens',
       align: 'right'
+    },
+    {
+      title: '生效折扣',
+      key: 'effective_discount',
+      width: 150,
+      render: (_, record) => (
+        <span
+          title={
+            record.channel_discount_bp === null ||
+            record.channel_discount_bp === undefined
+              ? undefined
+              : `渠道成本折扣 ${formatMultiplierBp(record.channel_discount_bp)}`
+          }
+        >
+          {formatSaleDiscount(
+            record.sale_discount_bp,
+            record.sale_discount_source
+          )}
+        </span>
+      )
     },
     {
       title: '成本',
@@ -347,7 +369,7 @@ export function RequestsTab() {
         dataSource={listQuery.data?.items ?? []}
         loading={listQuery.isFetching}
         locale={{ emptyText: '暂无用量记录' }}
-        scroll={{ x: 1280 }}
+        scroll={{ x: 1420 }}
         onRow={(record) => ({
           onClick: () => setSelectedRequestId(record.request_id)
         })}

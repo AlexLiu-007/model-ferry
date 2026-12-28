@@ -221,16 +221,16 @@ async fn seed_detail_data(pool: &PgPool, tenant_id: Uuid) {
               fx_market_rate, fx_effective_rate, fx_markup_bp, fx_source, fx_fetched_at, \
               amount_market_cny_micro, amount_cny_micro, fx_cost_cny_micro, \
               cost_amount_pricing_micro, cost_fx_rate, cost_amount_cny_micro, mapping_miss, \
-              snapshot, created_at) \
+              snapshot, created_at, channel_discount_bp, sale_discount_source) \
          VALUES ('req-038-detail', '{tenant}', 'text_input', 'gpt-4o', 'gpt-4o-upstream', 'v2', \
               'openai_chat', 'openai_responses', '{PROVIDER_ID}', 'openai', 'OpenAI', \
               '{CHANNEL_ID}', 'openai-main', 'trace-038', 'up-req-038', NULL, 200, '{{}}'::jsonb, \
               '2026-12-27T01:00:00Z', '2026-12-27T01:00:01Z', true, 1, 15, 110, 90, 900, 850, \
               88.5, 'gw-node-1', 3, '{{\"attempts\":1}}'::jsonb, 400000000, 'token', 'default', \
-              2500000, 1000000, 'night', 8000, 12000, 'USD', 1000000, '{FX_RATE_ID}', 7.1, \
+              2500000, 1000000, 'night', 8000, 8500, 'USD', 1000000, '{FX_RATE_ID}', 7.1, \
               7.242, 200, 'provider', '2026-12-27T00:59:00Z', 7100000, 7242000, 7100000, \
               500000, 7.1, 3550000, false, '{{\"level\":\"default\"}}'::jsonb, \
-              '2026-12-27T01:00:01Z')"
+              '2026-12-27T01:00:01Z', 5000, 'tenant_discount')"
     ))
     .execute(pool)
     .await
@@ -352,6 +352,9 @@ async fn req038_admin_usage_detail_returns_items_and_extended_fields() {
     assert_eq!(body["version_id"], VERSION_ID);
     assert_eq!(body["price_snapshot"]["revision"], 42);
     assert_eq!(body["raw_usage"]["prompt_tokens"], 450);
+    assert_i64(&body, "sale_discount_bp", 8500);
+    assert_eq!(body["sale_discount_source"], "tenant_discount");
+    assert_i64(&body, "channel_discount_bp", 5000);
 
     // 扣费明细：按 item_code, id 排序，全字段返回。
     let items = body["items"].as_array().expect("items array");
@@ -393,7 +396,9 @@ async fn req038_admin_usage_detail_returns_items_and_extended_fields() {
     assert_i64(first, "per_units", 1_000_000);
     assert_eq!(first["time_rule_key"], "night");
     assert_i64(first, "time_multiplier_bp", 8000);
-    assert_i64(first, "group_multiplier_bp", 12000);
+    assert_i64(first, "group_multiplier_bp", 8500);
+    assert_i64(first, "channel_discount_bp", 5000);
+    assert_eq!(first["sale_discount_source"], "tenant_discount");
     assert_eq!(first["pricing_currency"], "USD");
     assert_i64(first, "amount_pricing_micro", 1_000_000);
     assert_eq!(first["fx_rate_id"], FX_RATE_ID);
@@ -466,6 +471,33 @@ async fn req038_admin_usage_detail_returns_items_and_extended_fields() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert_eq!(body["error"]["code"], "not_found");
+
+    // 请求列表与账单报表都返回请求级生效折扣。
+    let (status, list_body) = get(
+        &app,
+        "/api/admin/v1/usage/requests?keyword=req-038-detail",
+        Some(&admin_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{list_body}");
+    let list_item = &list_body["items"][0];
+    assert_eq!(list_item["request_id"], "req-038-detail");
+    assert_i64(list_item, "sale_discount_bp", 8500);
+    assert_eq!(list_item["sale_discount_source"], "tenant_discount");
+    assert_i64(list_item, "channel_discount_bp", 5000);
+
+    let (status, report_body) = get(
+        &app,
+        "/api/admin/v1/usage/report?group_by=model",
+        Some(&admin_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{report_body}");
+    let report_item = &report_body["items"][0];
+    assert_eq!(report_item["model"], "gpt-4o");
+    assert_i64(report_item, "sale_discount_bp_min", 8500);
+    assert_i64(report_item, "sale_discount_bp_max", 8500);
+    assert_eq!(report_item["sale_discount_source"], "tenant_discount");
 
     cleanup(&maintenance, pool, &db_name).await;
 }

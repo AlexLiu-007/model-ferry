@@ -70,6 +70,55 @@ export const formatMultiplierBp = (bp: number | null | undefined): string => {
   return `${value}×`;
 };
 
+const saleDiscountSourceLabel = (
+  source: string | null | undefined
+): string => {
+  if (!source || source === 'none') {
+    return '';
+  }
+  if (source === 'mixed') {
+    return '多来源';
+  }
+  return formatSaleDiscountSource(source);
+};
+
+export const formatSaleDiscount = (
+  bp: number | null | undefined,
+  source?: string | null
+): string => {
+  if (bp === null || bp === undefined || !Number.isFinite(bp)) {
+    return '—';
+  }
+  const label = saleDiscountSourceLabel(source);
+  return label
+    ? `${formatMultiplierBp(bp)}（${label}）`
+    : formatMultiplierBp(bp);
+};
+
+export const formatSaleDiscountRange = (
+  bpMin: number | null | undefined,
+  bpMax: number | null | undefined,
+  source?: string | null
+): string => {
+  if (
+    bpMin === null ||
+    bpMin === undefined ||
+    bpMax === null ||
+    bpMax === undefined ||
+    !Number.isFinite(bpMin) ||
+    !Number.isFinite(bpMax)
+  ) {
+    return '—';
+  }
+  if (bpMin === bpMax) {
+    return formatSaleDiscount(bpMin, source);
+  }
+  const label = saleDiscountSourceLabel(source);
+  return `${formatMultiplierBp(bpMin)}–${formatMultiplierBp(bpMax)}${
+    label ? `（${label}）` : ''
+  }`;
+};
+
 export const formatRate = (value: number | null | undefined): string => {
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return '—';

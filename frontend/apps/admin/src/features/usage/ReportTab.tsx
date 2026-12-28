@@ -13,6 +13,7 @@ import { describeApiError } from '../../app/feedback';
 import { KeyLabel } from './KeyLabel';
 import {
   formatMicroAmount,
+  formatSaleDiscountRange,
   GROUP_BY_OPTIONS,
   PAGE_SIZE_OPTIONS,
   reportRowKey,
@@ -142,6 +143,17 @@ export function ReportTab() {
       align: 'right'
     },
     {
+      title: '生效折扣',
+      key: 'effective_discount',
+      width: 170,
+      render: (_, record) =>
+        formatSaleDiscountRange(
+          record.sale_discount_bp_min,
+          record.sale_discount_bp_max,
+          record.sale_discount_source
+        )
+    },
+    {
       title: '成本',
       dataIndex: 'cost_micro',
       key: 'cost_micro',
@@ -242,7 +254,7 @@ export function ReportTab() {
         dataSource={reportQuery.data?.items ?? []}
         loading={reportQuery.isFetching}
         locale={{ emptyText: '暂无账单数据' }}
-        scroll={{ x: 1080 }}
+        scroll={{ x: 1260 }}
         pagination={{
           current: page,
           pageSize,

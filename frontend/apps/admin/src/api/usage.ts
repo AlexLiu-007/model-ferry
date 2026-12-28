@@ -33,6 +33,9 @@ export interface UsageRequestItem {
   attempt_count: number;
   error_message: string;
   created_at: string;
+  sale_discount_bp?: number | null;
+  sale_discount_source?: string | null;
+  channel_discount_bp?: number | null;
 }
 
 export interface UsageAttemptItem {
@@ -215,6 +218,9 @@ export interface UsageReportItem {
   cost_micro: number;
   upstream_cost_micro: number;
   profit_micro: number;
+  sale_discount_bp_min?: number | null;
+  sale_discount_bp_max?: number | null;
+  sale_discount_source?: string | null;
 }
 
 export interface UsageReportResponse {
