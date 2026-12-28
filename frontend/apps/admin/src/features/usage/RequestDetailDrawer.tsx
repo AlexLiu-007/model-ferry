@@ -325,8 +325,7 @@ const DetailBody = ({ detail }: { detail: UsageRequestDetail }) => {
         <Descriptions.Item label="租户">{detail.tenant_name}</Descriptions.Item>
         <Descriptions.Item label="模型">{detail.model}</Descriptions.Item>
         <Descriptions.Item label="Key">
-          {detail.key_prefix || '—'}
-          {detail.key_name ? ` · ${detail.key_name}` : ''}
+          {detail.key_name || detail.key_prefix || '—'}
         </Descriptions.Item>
         <Descriptions.Item label="渠道">
           {detail.channel_name || '—'}

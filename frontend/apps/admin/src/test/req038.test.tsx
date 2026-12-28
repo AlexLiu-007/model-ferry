@@ -265,6 +265,9 @@ it('请求详情抽屉展示扣费明细、链路与错误、性能及上游尝�
       if (url === '/api/admin/v1/usage/requests/req-038') {
         return jsonResponse(detail);
       }
+      if (url.startsWith('/api/admin/v1/models')) {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 100 });
+      }
       if (url.startsWith('/api/admin/v1/tenants?')) {
         return jsonResponse(tenantsResponse);
       }

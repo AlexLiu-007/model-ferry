@@ -1,4 +1,8 @@
-import { CopyOutlined, PlusOutlined } from '@ant-design/icons';
+import {
+  CopyOutlined,
+  InfoCircleOutlined,
+  PlusOutlined
+} from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
@@ -402,6 +406,16 @@ export function MembersPage() {
     ? describeApiError(invitesQuery.error, '加载邀请记录失败')
     : null;
 
+  const applyMemberSearch = (value: string) => {
+    const nextKeyword = value.trim();
+    if (nextKeyword === memberKeyword && memberPage === 1) {
+      void membersQuery.refetch();
+      return;
+    }
+    setMemberKeyword(nextKeyword);
+    setMemberPage(1);
+  };
+
   return (
     <PageContainer
       title="成员管理"
@@ -416,25 +430,31 @@ export function MembersPage() {
         </Button>
       }
     >
-      <Card
-        title="租户成员"
-        className="portal-card"
-        extra={
-          <Input.Search
-            allowClear
-            value={memberSearchText}
-            onChange={(event) => setMemberSearchText(event.target.value)}
-            onSearch={(value) => {
-              setMemberKeyword(value.trim());
-              setMemberPage(1);
-            }}
-            placeholder="搜索邮箱或显示名称"
-            aria-label="搜索成员"
-            enterButton="搜索"
-            style={{ width: 320 }}
-          />
-        }
-      >
+      <Card title="租户成员" className="portal-card">
+        <div className="portal-scope-note">
+          <InfoCircleOutlined aria-hidden="true" />
+          <Typography.Text type="secondary">
+            邀请成员加入租户后，成员可创建并管理自己的 API Key；管理员可统一查看与治理。
+          </Typography.Text>
+        </div>
+        <div className="portal-filter-bar" role="search" aria-label="成员筛选">
+          <div className="portal-filter-field portal-filter-field--grow">
+            <span className="portal-filter-label">搜索成员</span>
+            <Input.Search
+              allowClear
+              value={memberSearchText}
+              onChange={(event) => setMemberSearchText(event.target.value)}
+              onSearch={applyMemberSearch}
+              placeholder="搜索邮箱或显示名称"
+              aria-label="搜索成员"
+              enterButton="搜索"
+              style={{ width: '100%' }}
+            />
+          </div>
+          <span className="portal-filter-count">
+            共 {membersQuery.data?.total ?? 0} 位成员
+          </span>
+        </div>
         {membersError && (
           <Alert
             className="portal-error"
@@ -468,24 +488,27 @@ export function MembersPage() {
           }}
         />
       </Card>
-      <Card
-        title="邀请记录"
-        className="portal-card"
-        extra={
-          <Select
-            allowClear
-            value={inviteStatus}
-            placeholder="邀请状态"
-            aria-label="筛选邀请状态"
-            options={INVITE_STATUS_OPTIONS}
-            style={{ width: 140 }}
-            onChange={(value) => {
-              setInviteStatus(value);
-              setInvitePage(1);
-            }}
-          />
-        }
-      >
+      <Card title="邀请记录" className="portal-card">
+        <div className="portal-filter-bar" role="search" aria-label="邀请记录筛选">
+          <div className="portal-filter-field portal-filter-field--compact">
+            <span className="portal-filter-label">邀请状态</span>
+            <Select
+              allowClear
+              value={inviteStatus}
+              placeholder="全部状态"
+              aria-label="筛选邀请状态"
+              options={INVITE_STATUS_OPTIONS}
+              style={{ width: 160 }}
+              onChange={(value) => {
+                setInviteStatus(value);
+                setInvitePage(1);
+              }}
+            />
+          </div>
+          <span className="portal-filter-count">
+            共 {invitesQuery.data?.total ?? 0} 条邀请记录
+          </span>
+        </div>
         {invitesError && (
           <Alert
             className="portal-error"

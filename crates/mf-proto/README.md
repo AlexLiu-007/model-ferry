@@ -18,12 +18,17 @@ ModelFerry 多协议翻译纯库（REQ-041）：无 IO / 网络 / 时钟 / 随�
 
 | 概念 | OpenAI Chat | OpenAI Responses | Anthropic Messages |
 |---|---|---|---|
-| system | `messages[role=system]`（多段以 `\n\n` 合并） | `instructions`（或 input 中 system/developer 消息） | 顶层 `system`（字符串或 text 块数组） |
-| max tokens | `max_completion_tokens` / `max_tokens` | `max_output_tokens` | `max_tokens`（上游缺省 1024） |
-| stop | `stop` | 不支持（显式 `unsupported_capability`） | `stop_sequences` |
-| tools | `tools[{type:function,function:{name,description,parameters}}]` | `tools[{type:function,name,description,parameters}]` | `tools[{name,description,input_schema}]` |
-| tool_choice | `auto`/`none`/`required`/`{type:function,function:{name}}` | `auto`/`none`/`required`/`{type:function,name}` | `{type:auto/none/any/tool,name?}` |
-| thinking | `reasoning_effort` | `reasoning.effort` | `thinking:{type:enabled,budget_tokens}` / `disabled` |
+| system | `messages[role=system]`（无缓存断点以 `\n\n` 合并；带 `prompt_cache_breakpoint` 时输出 content parts） | `instructions`（无缓存断点）；system 块带 `prompt_cache_breakpoint` 时输出到 input 头部 `developer` 消息（GPT-6.2 起 `instructions` 不参与缓存前缀） | 顶层 `system`（字符串或 text 块数组，保留块边界与 `cache_control`） |
+| max tokens | `max_completion_tokens` / `max_tokens`（上游按档位输出：gpt-5/gpt-6/o1/o3/o4 用 `max_completion_tokens`，其余用 `max_tokens`） | `max_output_tokens` | `max_tokens`（上游缺省 1024） |
+| metadata | 顶层 `metadata`（保留对象） | 顶层 `metadata`（保留对象） | 顶层 `metadata`（保留对象） |
+| stop | `stop`（gpt-5/gpt-6/o1/o3/o4 Chat 上游不支持该参数，canonical 转换时省略；其余模型透传） | 不支持（显式 `unsupported_capability`） | `stop_sequences` |
+| tools | `tools[{type:function,function:{name,description,parameters,strict}}]` | `tools[{type:function,name,description,parameters,strict}]` | `tools[{name,description,input_schema,strict}]` |
+| tool_choice | `auto`/`none`/`required`/`{type:function,function:{name}}`，顶层 `parallel_tool_calls` | `auto`/`none`/`required`/`{type:function,name}`，顶层 `parallel_tool_calls` | `{type:auto/none/any/tool,name?,disable_parallel_tool_use?}` |
+| thinking | `reasoning_effort` | `reasoning.effort` | `thinking:{type:enabled,budget_tokens}` / `adaptive` / `disabled`；`output_config.effort` 归一为 effort |
+| structured output | `response_format`（text/json_object/json_schema） | `text.format`（text/json_object/json_schema） | `output_config.format`（json_schema；`json_object` 无等价物显式 unsupported_capability） |
+| service tier | `service_tier`（auto/default/flex/priority） | `service_tier`（auto/default/flex/priority） | `service_tier`（auto/standard_only；flex/priority 无等价物显式 unsupported_capability） |
+| top_k | 不支持（显式 unsupported_capability） | 不支持（显式 unsupported_capability） | `top_k` |
+| prompt cache | `prompt_cache_options`（root）/ `prompt_cache_breakpoint`（text/image content part）/ `prompt_cache_key` | `prompt_cache_options`（root）/ `prompt_cache_breakpoint`（input_text/input_image part）/ `prompt_cache_key` | `cache_control:{type:ephemeral,ttl?}`（system/text/image/tool 块；`system` 用数组保留块边界） |
 | 响应内容 | `choices[0].message.content` + `reasoning_content` + `tool_calls` | `output[]`（message/reasoning/function_call）+ `output_text` | `content[]`（text/thinking/tool_use） |
 | 流式 SSE | `choices[].delta` + 末尾 `data: [DONE]` | `response.created` / `output_text.delta` / `function_call_arguments.delta` / `output_item.done` / `response.completed` | `message_start` / `content_block_start` / `content_block_delta` / `content_block_stop` / `message_delta` / `message_stop` |
 | 错误体 | `{error:{message,type,param,code}}` | `{error:{message,type,param,code}}` | `{type:"error",error:{type,message}}` |
@@ -31,9 +36,12 @@ ModelFerry 多协议翻译纯库（REQ-041）：无 IO / 网络 / 时钟 / 随�
 - 思考档位映射（ADR-008 §2.2.2）区分「入口请求归一」与「模型最终档位下发」：入口适配器（Chat `reasoning_effort` / Responses `reasoning.effort`）解析时用 `normalize_effort` 固定映射 `minimal→low`、`low→low`、`medium→high`、`high→high`、`xhigh→high`、`max→max`、`ultra→max`（未知回退 `high`）；`ThinkingConfig::effective_effort` 对最终所选档位保留五档 `low/medium/high/xhigh/max`（仅 minimal→low、ultra→max、未知→high），Chat/Responses 上游原样下发 `reasoning_effort`/`reasoning.effort`，Anthropic 上游 `effort_to_budget` 换算 `low=1024`、`medium=2048`、`high=4096`、`xhigh=8192`、`max=16384`；`budget_to_effort` 仅用于入口 Anthropic budget 的请求归一语义（`≤1024→low`、`≤4096→high`、`>4096→max`）；`thinking.enabled=false` 不下发思考参数。
 - Anthropic Messages 上游 `build_request` 保证 `thinking.budget_tokens >= 1024` 且严格小于 `max_tokens`：显式 `max_tokens <= 1024` 时省略 `thinking` 字段（保留 `max_tokens`，不报错）；显式 `max_tokens > 1024` 且预算 ≥ `max_tokens` 时钳制 `budget_tokens = max_tokens - 1`；未显式提供 `max_tokens` 时设为 `budget_tokens + 1024`。
 - 工具参数保持原始 JSON（字符串无法解析时保留原字符串），`tool_result`/`function_call_output` 映射为 IR `ToolResult` 并在上游按消息角色重排（Chat `role=tool`、Responses `function_call_output` item、Anthropic user `tool_result` 块并合并相邻同角色消息）。Anthropic Messages 入口解析会将 `role:"user"` 中的 `tool_result` 拆分为独立 `Role::Tool` 消息（其余内容保留 user、保持顺序且不产生空 user 消息）；OpenAI Chat 上游构造对任意消息中的 `ToolResult` 也防御性拆分输出 `role:"tool"`（保持顺序、不产生空 user 消息）。
+- Claude CLI / 新版 Anthropic Messages 兼容：入口支持 `messages[].role="system"`（按原顺序保留为 `Role::System` 消息和 `cache_control`；Responses 上游输出 `developer` 输入消息，Chat/Anthropic 上游输出 `system` 消息）；支持 `messages[].output_config.effort` 覆盖推理档位、顶层 `output_config.format` 结构化输出、`service_tier`、`top_k`、`metadata`；`context_management` 与 `safeguards` 为 Anthropic/Claude CLI 上下文与安全提示字段，透传保留，跨到 OpenAI 上游时忽略（无对应能力）。结构化输出 `json_schema` 在 Chat `response_format`（嵌套）↔ Responses `text.format`（扁平）↔ Anthropic `output_config.format` 间互转；`json_object` 跨 Anthropic 显式返回 `unsupported_capability`。
+- 工具字段：`strict` 在三种协议工具定义间透传；Anthropic `tool_choice.disable_parallel_tool_use` ↔ OpenAI `parallel_tool_calls`；`service_tier` 在 Anthropic `auto/standard_only` 与 OpenAI `auto/default/flex/priority` 间映射（`flex/priority` 跨 Anthropic 显式 `unsupported_capability`）；`top_k` 仅 Anthropic 支持，跨 OpenAI 显式 `unsupported_capability`。
 - OpenAI Chat 流式上游请求在 `stream=true` 时自动注入 `stream_options: {"include_usage": true}`；若 `request.extra` 显式提供 `stream_options` 则保留其字段并补齐 `include_usage=true`。
 - canonical 上游 `build_request` 不静默丢弃未支持字段：`request.extra` 非空时返回 `ProtoError::UnsupportedCapability { field: 首个 key, protocol }`（OpenAI Chat 仅在 `stream=true` 时放行并消费 `stream_options`）。passthrough 路径不调用 `build_request`，仍保留未知字段。
 - 图片：Chat `image_url` ↔ Responses `input_image` ↔ Anthropic `image.source`（data URL 拆为 base64 source，http(s) 使用 url source）。
+- 缓存断点：Anthropic `cache_control` ↔ OpenAI `prompt_cache_breakpoint:{mode:"explicit",ttl?}`（TTL `5m↔30m`、`1h↔12h`）；Anthropic 入口存在可映射断点时合成 `prompt_cache_options:{"mode":"explicit"}`；OpenAI `prompt_cache_options`/`prompt_cache_key` 在两种 OpenAI 协议间原样保留，`prompt_cache_options.ttl` 作为 Anthropic `cache_control.ttl` 缺省来源；Anthropic 入口的 `system[]` 带缓存断点时不走 Responses `instructions`，而是作为 `input` 首条 `developer` 消息的 `input_text` 块，保证断点进入缓存前缀。
 
 ## usage 原始捕获与流式合并
 
@@ -41,7 +49,7 @@ ModelFerry 多协议翻译纯库（REQ-041）：无 IO / 网络 / 时钟 / 随�
   - `ChatResponse.usage_raw` 非流式直接保留上游 `usage`；
   - `StreamEvent::Usage(Value)` 在流式每个携带 usage 的事件上原样产出（如 Anthropic `message_start` 的输入 usage 与 `message_delta` 的输出 usage）；
   - `ir::merge_usage_docs` 提供 last-non-null 递归合并，供调用方（网关）汇总流式原始 usage 用于计费。
-- `ir::map_usage_for(entry_protocol, raw)` 仅用于把上游原始 usage 映射为入口响应中的展示字段（chat `prompt_tokens/completion_tokens/total_tokens`、responses `input_tokens/output_tokens/total_tokens`、anthropic `input_tokens/output_tokens` 及缓存字段）；计费始终使用原始 usage + 上游协议模板。
+- `ir::map_usage_for(entry_protocol, raw)` 仅用于把上游原始 usage 映射为入口响应中的展示字段（chat `prompt_tokens/completion_tokens/total_tokens`、responses `input_tokens/output_tokens/total_tokens`、anthropic `input_tokens/output_tokens` 及缓存字段）；计费始终使用原始 usage + 上游协议模板。跨协议语义：OpenAI 的 `input_tokens/prompt_tokens` 含缓存读写，映射到 Anthropic 时 `input_tokens = prompt − cached_tokens − cache_write_tokens`，并输出 `cache_read_input_tokens`/`cache_creation_input_tokens`（始终存在，缺省 0）；Anthropic 上游映射到 OpenAI 时 `input_tokens/prompt_tokens = input_tokens + cache_read + cache_creation`，并回填 `input_tokens_details`/`prompt_tokens_details` 的 `cached_tokens`/`cache_write_tokens`；OpenAI Chat ↔ Responses 互相回退读取 `prompt_tokens_details`/`input_tokens_details` 与 `completion_tokens_details`/`output_tokens_details`；推理 token 在 `output_tokens_details.thinking_tokens` ↔ `reasoning_tokens` 间映射；`service_tier` 原样保留。Anthropic 流式编码器合并流式 `Usage` 事件后在 `message_delta` 输出完整映射（含缓存与推理明细）。
 
 ## 流式编码器约定
 
@@ -63,6 +71,7 @@ cargo test -p mf-proto
 ```
 
 - `tests/matrix.rs` 覆盖：
+- 跨协议 usage 映射（缓存读写、推理 token、输入总数语义）与缓存断点/options/key 在 Anthropic ↔ OpenAI Chat/Responses 间的往返；
 - 入口解析等价 IR（三协议 fixture：system/工具调用/工具结果/max_tokens/stop/thinking）；
 - 上游请求构造映射（system/tools/tool_choice/max_tokens/stop/thinking/stream；Responses `stop` 显式 `unsupported_capability`；Chat 流式 `stream_options.include_usage`、入口 effort/budget 归一与模型最终五档档位（medium/xhigh）下发、`extra` 字段拒绝、Anthropic `thinking.budget_tokens < max_tokens` 约束）；
 - 3×3 请求侧矩阵：三入口解析 → 三上游 `build_request`（含工具调用/工具结果、system、max_tokens、stop），锁定 Anthropic `tool_result` 拆分与 Chat `role:"tool"` 输出；

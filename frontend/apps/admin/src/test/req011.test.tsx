@@ -257,6 +257,14 @@ it('用量日志页渲染 Tabs，筛选发送查询参数并展示空态', async
         reportUrls.push(url);
         return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
       }
+      if (url.startsWith('/api/admin/v1/models')) {
+        return jsonResponse({
+          items: [{ name: 'gpt-4o' }, { name: 'deepseek-v4.1-flash' }],
+          total: 2,
+          page: 1,
+          page_size: 100
+        });
+      }
       if (url.startsWith('/api/admin/v1/tenants?')) {
         return jsonResponse(tenantsResponse);
       }
@@ -283,6 +291,19 @@ it('用量日志页渲染 Tabs，筛选发送查询参数并展示空态', async
   await waitFor(() =>
     expect(requestsUrls.at(-1)).toBe(
       '/api/admin/v1/usage/requests?page=1&page_size=20&keyword=req-1'
+    )
+  );
+
+  fireEvent.mouseDown(screen.getByLabelText('模型'));
+  fireEvent.click(
+    await screen.findByText('gpt-4o', {
+      selector: '.ant-select-item-option-content'
+    })
+  );
+  fireEvent.click(screen.getByRole('button', { name: /搜\s*索/ }));
+  await waitFor(() =>
+    expect(requestsUrls.at(-1)).toBe(
+      '/api/admin/v1/usage/requests?page=1&page_size=20&keyword=req-1&model=gpt-4o'
     )
   );
 
@@ -322,6 +343,9 @@ it('请求详情抽屉展示请求字段与上游尝试', async () => {
           page_size: 20
         });
       }
+      if (url.startsWith('/api/admin/v1/models')) {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 100 });
+      }
       if (url.startsWith('/api/admin/v1/tenants?')) {
         return jsonResponse(tenantsResponse);
       }
@@ -358,7 +382,8 @@ it('请求详情抽屉展示请求字段与上游尝试', async () => {
 
   const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   fireEvent.click(screen.getByRole('tab', { name: '账单报表' }));
-  expect(await screen.findByText('sk-mf-Abcd · prod-key')).toBeInTheDocument();
+  expect(await screen.findByText('prod-key')).toBeInTheDocument();
+  expect(screen.queryByText(/sk-mf-Abcd · prod-key/)).not.toBeInTheDocument();
   expect(errorSpy.mock.calls.flat().join(' ')).not.toContain(
     "'index' parameter of 'rowKey'"
   );

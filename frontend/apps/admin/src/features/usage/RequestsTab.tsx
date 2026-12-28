@@ -1,3 +1,4 @@
+import { SearchOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import {
   Alert,
@@ -11,6 +12,7 @@ import {
 } from 'antd';
 import type { Dayjs } from 'dayjs';
 import { useState } from 'react';
+import { listModelAliases } from '../../api/models';
 import { listTenantsRequest } from '../../api/tenants';
 import {
   listUsageRequests,
@@ -30,30 +32,38 @@ import {
 } from './format';
 import { RequestDetailDrawer } from './RequestDetailDrawer';
 
-interface RangeState {
-  range: [Dayjs, Dayjs] | null;
-}
-
 export function RequestsTab() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
-  const [searchText, setSearchText] = useState('');
+  const [draftKeyword, setDraftKeyword] = useState('');
+  const [draftModel, setDraftModel] = useState('');
+  const [draftStatus, setDraftStatus] = useState<UsageStatus | undefined>(
+    undefined
+  );
+  const [draftTenantId, setDraftTenantId] = useState<string | undefined>(
+    undefined
+  );
+  const [draftRange, setDraftRange] = useState<[Dayjs, Dayjs] | null>(null);
   const [keyword, setKeyword] = useState('');
-  const [modelText, setModelText] = useState('');
   const [model, setModel] = useState('');
   const [status, setStatus] = useState<UsageStatus | undefined>(undefined);
   const [tenantId, setTenantId] = useState<string | undefined>(undefined);
-  const [rangeState, setRangeState] = useState<RangeState>({ range: null });
+  const [range, setRange] = useState<[Dayjs, Dayjs] | null>(null);
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(
     null
   );
 
-  const from = rangeState.range ? toUtcStart(rangeState.range[0]) : undefined;
-  const to = rangeState.range ? toUtcEnd(rangeState.range[1]) : undefined;
+  const from = range ? toUtcStart(range[0]) : undefined;
+  const to = range ? toUtcEnd(range[1]) : undefined;
 
   const tenantsQuery = useQuery({
     queryKey: ['tenants', 'usage-options'],
     queryFn: () => listTenantsRequest({ page: 1, pageSize: 100 })
+  });
+
+  const modelsQuery = useQuery({
+    queryKey: ['models', 'usage-options'],
+    queryFn: () => listModelAliases({ page: 1, pageSize: 100 })
   });
 
   const listQuery = useQuery({
@@ -86,6 +96,44 @@ export function RequestsTab() {
       value: tenant.id,
       label: tenant.name
     })) ?? [];
+
+  const modelNames = Array.from(
+    new Set([
+      ...(modelsQuery.data?.items ?? []).map((item) => item.name),
+      ...(listQuery.data?.items ?? []).map((item) => item.model)
+    ])
+  ).filter((name) => name.length > 0);
+  if (draftModel && !modelNames.includes(draftModel)) {
+    modelNames.push(draftModel);
+  }
+  modelNames.sort((left, right) => left.localeCompare(right));
+  const modelOptions = modelNames.map((name) => ({
+    value: name,
+    label: name
+  }));
+
+  const applyFilters = () => {
+    setKeyword(draftKeyword.trim());
+    setModel(draftModel.trim());
+    setStatus(draftStatus);
+    setTenantId(draftTenantId);
+    setRange(draftRange);
+    setPage(1);
+  };
+
+  const resetFilters = () => {
+    setDraftKeyword('');
+    setDraftModel('');
+    setDraftStatus(undefined);
+    setDraftTenantId(undefined);
+    setDraftRange(null);
+    setKeyword('');
+    setModel('');
+    setStatus(undefined);
+    setTenantId(undefined);
+    setRange(null);
+    setPage(1);
+  };
 
   const columns: TableProps<UsageRequestItem>['columns'] = [
     {
@@ -169,67 +217,121 @@ export function RequestsTab() {
 
   return (
     <div>
-      <div className="admin-users-toolbar usage-toolbar">
-        <Input.Search
-          allowClear
-          value={searchText}
-          onChange={(event) => setSearchText(event.target.value)}
-          onSearch={(value) => {
-            setKeyword(value.trim());
-            setPage(1);
-          }}
-          placeholder="搜索请求 ID / Key 前缀 / Key 名称"
-          aria-label="搜索用量日志"
-          enterButton="搜索"
-        />
-        <Input
-          allowClear
-          value={modelText}
-          onChange={(event) => setModelText(event.target.value)}
-          onPressEnter={() => {
-            setModel(modelText.trim());
-            setPage(1);
-          }}
-          placeholder="模型（精确）"
-          aria-label="筛选模型"
-        />
-        <Select
-          allowClear
-          value={status}
-          placeholder="状态"
-          aria-label="筛选请求状态"
-          options={STATUS_OPTIONS}
-          onChange={(value) => {
-            setStatus(value);
-            setPage(1);
-          }}
-        />
-        <Select
-          allowClear
-          showSearch
-          optionFilterProp="label"
-          value={tenantId}
-          placeholder="租户"
-          aria-label="筛选租户"
-          options={tenantOptions}
-          loading={tenantsQuery.isFetching}
-          onChange={(value) => {
-            setTenantId(value);
-            setPage(1);
-          }}
-        />
-        <DatePicker.RangePicker
-          value={rangeState.range}
-          onChange={(dates) => {
-            if (dates && dates[0] && dates[1]) {
-              setRangeState({ range: [dates[0], dates[1]] });
-            } else {
-              setRangeState({ range: null });
-            }
-            setPage(1);
-          }}
-        />
-      </div>
+      <form
+        className="admin-usage-filter"
+        onSubmit={(event) => {
+          event.preventDefault();
+          applyFilters();
+        }}
+      >
+        <div className="admin-usage-filter__grid">
+          <div className="admin-usage-filter__field admin-usage-filter__field--keyword">
+            <label
+              className="admin-usage-filter__label"
+              htmlFor="admin-usage-keyword"
+            >
+              关键词
+            </label>
+            <Input
+              id="admin-usage-keyword"
+              allowClear
+              value={draftKeyword}
+              prefix={<SearchOutlined aria-hidden="true" />}
+              onChange={(event) => setDraftKeyword(event.target.value)}
+              placeholder="请求 ID / Key 名称 / Key 前缀"
+              aria-label="搜索用量日志"
+            />
+          </div>
+          <div className="admin-usage-filter__field">
+            <label
+              className="admin-usage-filter__label"
+              htmlFor="admin-usage-model"
+            >
+              模型
+            </label>
+            <Select
+              id="admin-usage-model"
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              value={draftModel || undefined}
+              onChange={(value) => setDraftModel(value ?? '')}
+              placeholder="全部模型"
+              loading={modelsQuery.isLoading}
+              options={modelOptions}
+              style={{ width: '100%' }}
+            />
+          </div>
+          <div className="admin-usage-filter__field">
+            <label
+              className="admin-usage-filter__label"
+              htmlFor="admin-usage-status"
+            >
+              状态
+            </label>
+            <Select
+              id="admin-usage-status"
+              allowClear
+              value={draftStatus}
+              placeholder="全部状态"
+              options={STATUS_OPTIONS}
+              style={{ width: '100%' }}
+              onChange={(value) => setDraftStatus(value)}
+            />
+          </div>
+          <div className="admin-usage-filter__field">
+            <label
+              className="admin-usage-filter__label"
+              htmlFor="admin-usage-tenant"
+            >
+              租户
+            </label>
+            <Select
+              id="admin-usage-tenant"
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              value={draftTenantId}
+              placeholder="全部租户"
+              options={tenantOptions}
+              loading={tenantsQuery.isFetching}
+              style={{ width: '100%' }}
+              onChange={(value) => setDraftTenantId(value)}
+            />
+          </div>
+          <div className="admin-usage-filter__field">
+            <span className="admin-usage-filter__label">时间范围</span>
+            <DatePicker.RangePicker
+              value={draftRange}
+              onChange={(dates) => {
+                if (dates && dates[0] && dates[1]) {
+                  setDraftRange([dates[0], dates[1]]);
+                } else {
+                  setDraftRange(null);
+                }
+              }}
+            />
+          </div>
+        </div>
+        <div className="admin-usage-filter__footer">
+          <span className="admin-usage-filter__summary">
+            {listQuery.isFetching
+              ? '正在刷新数据...'
+              : `共 ${listQuery.data?.total ?? 0} 条记录`}
+          </span>
+          <div className="admin-usage-filter__actions">
+            <Button onClick={resetFilters}>重置</Button>
+            <Button
+              type="primary"
+              htmlType="submit"
+              icon={<SearchOutlined aria-hidden="true" />}
+              loading={listQuery.isFetching}
+            >
+              搜索
+            </Button>
+          </div>
+        </div>
+      </form>
       {listError && (
         <Alert
           className="admin-users-error"

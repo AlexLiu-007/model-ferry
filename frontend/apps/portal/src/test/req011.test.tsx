@@ -2,7 +2,8 @@ import {
   configure,
   fireEvent,
   render,
-  screen
+  screen,
+  within
 } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
@@ -111,6 +112,23 @@ it('portal 用量页展示 KPI、请求行与按 Key 账单空态', async () => 
           updated_at: '2026-12-25T06:00:00Z'
         });
       }
+      if (url === '/api/portal/v1/models') {
+        return jsonResponse({
+          items: [
+            {
+              id: 'model-1',
+              name: 'gpt-4o',
+              owned_by: 'openai',
+              provider_id: 'provider-1',
+              provider_name: 'OpenAI',
+              protocols: ['openai_chat'],
+              description: '',
+              thinking_enabled: false,
+              reasoning_efforts: []
+            }
+          ]
+        });
+      }
       if (url.startsWith('/api/portal/v1/usage/overview')) {
         return jsonResponse(overview);
       }
@@ -135,24 +153,50 @@ it('portal 用量页展示 KPI、请求行与按 Key 账单空态', async () => 
     await screen.findByRole('heading', { name: '仪表盘' })
   ).toBeInTheDocument();
   expect(screen.getAllByText('仪表盘').length).toBeGreaterThanOrEqual(2);
+  const board = document.querySelector<HTMLElement>('.dashboard-stat-board');
+  expect(board).not.toBeNull();
+  for (const label of [
+    '请求数',
+    '平均 RPM',
+    'Tokens',
+    '平均 TPM',
+    '缓存命中率',
+    '实际费用',
+    '平均首包'
+  ]) {
+    expect(within(board as HTMLElement).getByText(label)).toBeInTheDocument();
+  }
   expect(await screen.findByText('12')).toBeInTheDocument();
-  expect(screen.getByText('今日用量')).toBeInTheDocument();
+  expect(
+    screen.getByText('成功 6 · 失败 5 · 成功率 50.00% · 取消 1')
+  ).toBeInTheDocument();
   expect(screen.getByText('3,456')).toBeInTheDocument();
-  expect(screen.getByText('2,000')).toBeInTheDocument();
-  expect(screen.getByText('1,456')).toBeInTheDocument();
-  expect(screen.getByText('50.00%')).toBeInTheDocument();
+  expect(screen.getByText('输入 2,000 · 输出 1,456')).toBeInTheDocument();
+  expect(screen.getByText('4.00%')).toBeInTheDocument();
+  expect(screen.getByText('缓存命中 80 · 写入 120')).toBeInTheDocument();
   expect(screen.queryByText('成本')).not.toBeInTheDocument();
-  expect(screen.queryByText('1.5')).not.toBeInTheDocument();
+  expect(screen.getByText('¥1.50')).toBeInTheDocument();
+  expect(screen.getByText('120 ms')).toBeInTheDocument();
+  expect(screen.queryByText('今日用量')).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('menuitem', { name: '请求日志' }));
+  expect(
+    await screen.findByRole('heading', { name: '请求日志' })
+  ).toBeInTheDocument();
+  expect(await screen.findByText('req-portal-1')).toBeInTheDocument();
+  expect(screen.getByText('gpt-4o')).toBeInTheDocument();
+  expect(screen.getByText('member-key')).toBeInTheDocument();
+  expect(screen.queryByText(/sk-mf-Memb/)).not.toBeInTheDocument();
   expect(
     screen.getByRole('columnheader', { name: '耗时' })
   ).toBeInTheDocument();
   expect(
     screen.queryByRole('columnheader', { name: '成本' })
   ).not.toBeInTheDocument();
-  expect(await screen.findByText('req-portal-1')).toBeInTheDocument();
-  expect(screen.getByText('gpt-4o')).toBeInTheDocument();
-  expect(screen.getByText('sk-mf-Memb · member-key')).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole('tab', { name: '账单（按 Key）' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: '用量账单' }));
+  expect(
+    await screen.findByRole('heading', { name: '用量账单' })
+  ).toBeInTheDocument();
   expect(await screen.findByText('暂无账单数据')).toBeInTheDocument();
-}, 20000);
+}, 30000);

@@ -1,6 +1,6 @@
 use crate::modules::usage::dto::{
-    OverviewTotalsRow, UsageAttemptItem, UsageDay, UsageReportRow, UsageRequestDetailRow,
-    UsageRequestItem, UsageRequestItemDetail,
+    OverviewTotalsRow, UsageAttemptItem, UsageDay, UsageHour, UsageReportRow,
+    UsageRequestDetailRow, UsageRequestItem, UsageRequestItemDetail,
 };
 use crate::modules::usage::validation::GroupBy;
 use chrono::{DateTime, Utc};
@@ -236,6 +236,23 @@ pub async fn overview_days(
          GROUP BY 1 ORDER BY 1 ASC"
     );
     bind_request_filter!(sqlx::query_as::<_, UsageDay>(&sql), filter)
+        .fetch_all(pool)
+        .await
+}
+
+pub async fn overview_hours(
+    pool: &PgPool,
+    filter: &RequestFilter<'_>,
+) -> Result<Vec<UsageHour>, sqlx::Error> {
+    let sql = format!(
+        "SELECT to_char(date_trunc('hour', r.created_at AT TIME ZONE 'Asia/Shanghai'), 'YYYY-MM-DD\"T\"HH24:00:00+08:00') AS hour, \
+             count(*) AS requests, \
+             coalesce(sum(r.total_tokens), 0)::bigint AS tokens, \
+             round(avg(r.ttft_ms) FILTER (WHERE r.status = 'success' AND r.ttft_ms IS NOT NULL))::bigint AS avg_ttft_ms \
+         FROM usage_requests r {REQUEST_FILTER_SQL} \
+         GROUP BY 1 ORDER BY 1 ASC"
+    );
+    bind_request_filter!(sqlx::query_as::<_, UsageHour>(&sql), filter)
         .fetch_all(pool)
         .await
 }

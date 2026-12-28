@@ -707,7 +707,9 @@ fn extract_tokens(usage: &Value, raw: &Value) -> TokenCounts {
         &["cache_read_input_tokens"],
         &["cached_input_tokens"],
     ];
-    let cache_write_paths: [&[&str]; 4] = [
+    let cache_write_paths: [&[&str]; 6] = [
+        &["prompt_tokens_details", "cache_write_tokens"],
+        &["input_tokens_details", "cache_write_tokens"],
         &["prompt_tokens_details", "cache_creation_tokens"],
         &["input_tokens_details", "cache_creation_tokens"],
         &["cache_creation_input_tokens"],
@@ -1006,6 +1008,29 @@ mod tests {
         assert_eq!(event.fx_markup_bp, Some(200));
         assert_eq!(event.fx_source.as_deref(), Some("provider"));
         assert!(event.fx_fetched_at.is_some());
+    }
+
+    #[test]
+    fn parses_input_tokens_details_cache_write_tokens() {
+        let mut value = base_event();
+        value["raw_usage"] = json!({
+            "input_tokens": 7431,
+            "input_tokens_details": {
+                "cached_tokens": 0,
+                "cache_write_tokens": 7428
+            },
+            "output_tokens": 153,
+            "output_tokens_details": {"reasoning_tokens": 0},
+            "total_tokens": 7584
+        });
+        value["usage"] = json!({});
+        let event = UsageEvent::parse(&value.to_string()).expect("parse");
+        assert_eq!(event.tokens.prompt, 7431);
+        assert_eq!(event.tokens.completion, 153);
+        assert_eq!(event.tokens.cached_input, 0);
+        assert_eq!(event.tokens.cache_write, 7428);
+        assert_eq!(event.tokens.reasoning, 0);
+        assert_eq!(event.tokens.total, 7584);
     }
 
     #[test]

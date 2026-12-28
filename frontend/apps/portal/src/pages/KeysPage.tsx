@@ -1,4 +1,8 @@
-import { CopyOutlined, PlusOutlined } from '@ant-design/icons';
+import {
+  CopyOutlined,
+  InfoCircleOutlined,
+  PlusOutlined
+} from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
@@ -635,6 +639,16 @@ export function KeysPage() {
   const invalidateList = () =>
     queryClient.invalidateQueries({ queryKey: ['portal-keys'] });
 
+  const applySearch = (value: string) => {
+    const nextKeyword = value.trim();
+    if (nextKeyword === keyword && page === 1) {
+      void listQuery.refetch();
+      return;
+    }
+    setKeyword(nextKeyword);
+    setPage(1);
+  };
+
   const handleToggleStatus = async (record: KeySummary) => {
     const next: KeyStatus = record.status === 'active' ? 'disabled' : 'active';
     try {
@@ -923,42 +937,46 @@ export function KeysPage() {
         </Button>
       }
     >
-      <Card
-        title="租户 API Key"
-        className="portal-card"
-        extra={
-          <Space size="small">
+      <Card title="租户 API Key" className="portal-card">
+        <div className="portal-scope-note">
+          <InfoCircleOutlined aria-hidden="true" />
+          <Text type="secondary">
+            租户管理员可管理本租户全部 Key；成员可管理自己创建的 Key，分配给自己的 Key 仅可查看。
+          </Text>
+        </div>
+        <div className="portal-filter-bar" role="search" aria-label="API Key 筛选">
+          <div className="portal-filter-field portal-filter-field--compact">
+            <span className="portal-filter-label">状态</span>
             <Select
               allowClear
               value={status}
-              placeholder="状态"
+              placeholder="全部状态"
               aria-label="筛选 Key 状态"
               options={STATUS_OPTIONS}
-              style={{ width: 120 }}
+              style={{ width: 140 }}
               onChange={(value) => {
                 setStatus(value);
                 setPage(1);
               }}
             />
+          </div>
+          <div className="portal-filter-field portal-filter-field--grow">
+            <span className="portal-filter-label">搜索</span>
             <Input.Search
               allowClear
               value={searchText}
               onChange={(event) => setSearchText(event.target.value)}
-              onSearch={(value) => {
-                setKeyword(value.trim());
-                setPage(1);
-              }}
+              onSearch={applySearch}
               placeholder="搜索名称或前缀"
               aria-label="搜索 API Key"
               enterButton="搜索"
-              style={{ width: 280 }}
+              style={{ width: '100%' }}
             />
-          </Space>
-        }
-      >
-        <Text type="secondary">
-          租户管理员可管理本租户全部 Key；成员可管理自己创建的 Key，分配给自己的 Key 仅可查看。
-        </Text>
+          </div>
+          <span className="portal-filter-count">
+            共 {listQuery.data?.total ?? 0} 个 Key
+          </span>
+        </div>
         {listError && (
           <Alert
             className="portal-error"

@@ -41,15 +41,99 @@ impl Role {
     }
 }
 
+/// 提示词缓存断点（Anthropic `cache_control` / OpenAI `prompt_cache_breakpoint` 的统一表示）。
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct CacheControl {
+    pub ttl: Option<String>,
+}
+
+impl CacheControl {
+    pub fn new(ttl: Option<String>) -> Self {
+        Self { ttl }
+    }
+
+    pub fn openai_json(&self, fallback_ttl: Option<&str>) -> Value {
+        let mut object = Map::new();
+        object.insert("mode".to_owned(), json!("explicit"));
+        if let Some(ttl) = self.ttl.as_deref().or(fallback_ttl) {
+            if let Some(mapped) = map_ttl_to_openai(ttl) {
+                object.insert("ttl".to_owned(), json!(mapped));
+            }
+        }
+        Value::Object(object)
+    }
+
+    pub fn anthropic_json(&self, fallback_ttl: Option<&str>) -> Value {
+        let mut object = Map::new();
+        object.insert("type".to_owned(), json!("ephemeral"));
+        if let Some(ttl) = self.ttl.as_deref().or(fallback_ttl) {
+            if let Some(mapped) = map_ttl_to_anthropic(ttl) {
+                object.insert("ttl".to_owned(), json!(mapped));
+            }
+        }
+        Value::Object(object)
+    }
+}
+
+pub fn map_ttl_to_openai(ttl: &str) -> Option<&'static str> {
+    match ttl.trim().to_ascii_lowercase().as_str() {
+        "5m" | "30m" => Some("30m"),
+        "1h" | "12h" => Some("12h"),
+        _ => None,
+    }
+}
+
+pub fn map_ttl_to_anthropic(ttl: &str) -> Option<&'static str> {
+    match ttl.trim().to_ascii_lowercase().as_str() {
+        "5m" | "30m" => Some("5m"),
+        "1h" | "12h" => Some("1h"),
+        _ => None,
+    }
+}
+
+pub fn prompt_cache_options_ttl(options: Option<&Value>) -> Option<&str> {
+    options
+        .and_then(|value| value.get("ttl"))
+        .and_then(Value::as_str)
+}
+
+/// 系统提示词块（保留 Anthropic `system[]` 的块边界与缓存断点）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SystemBlock {
+    pub text: String,
+    pub cache_control: Option<CacheControl>,
+}
+
+impl SystemBlock {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            cache_control: None,
+        }
+    }
+
+    pub fn with_cache_control(
+        text: impl Into<String>,
+        cache_control: Option<CacheControl>,
+    ) -> Self {
+        Self {
+            text: text.into(),
+            cache_control,
+        }
+    }
+}
+
 /// 统一内容块。
 #[derive(Clone, Debug, PartialEq)]
 pub enum ContentBlock {
     Text {
         text: String,
+        cache_control: Option<CacheControl>,
     },
     Image {
         url: String,
         detail: Option<String>,
+        cache_control: Option<CacheControl>,
     },
     ToolUse {
         id: String,
@@ -69,7 +153,10 @@ pub enum ContentBlock {
 
 impl ContentBlock {
     pub fn text(text: impl Into<String>) -> Self {
-        ContentBlock::Text { text: text.into() }
+        ContentBlock::Text {
+            text: text.into(),
+            cache_control: None,
+        }
     }
 
     pub fn tool_use(id: impl Into<String>, name: impl Into<String>, input: Value) -> Self {
@@ -115,7 +202,7 @@ impl Message {
     pub fn text_content(&self) -> String {
         let mut text = String::new();
         for block in &self.content {
-            if let ContentBlock::Text { text: part } = block {
+            if let ContentBlock::Text { text: part, .. } = block {
                 text.push_str(part);
             }
         }
@@ -129,6 +216,49 @@ pub struct Tool {
     pub name: String,
     pub description: Option<String>,
     pub parameters: Value,
+    pub cache_control: Option<CacheControl>,
+    pub strict: Option<bool>,
+}
+
+/// 结构化输出格式（OpenAI response_format / Responses text.format / Anthropic output_config.format）。
+#[derive(Clone, Debug, PartialEq)]
+pub enum ResponseFormat {
+    Text,
+    JsonObject,
+    JsonSchema {
+        name: String,
+        description: Option<String>,
+        schema: Value,
+        strict: Option<bool>,
+    },
+}
+
+/// 服务档位（OpenAI service_tier 与 Anthropic service_tier 的公共语义）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceTier {
+    Auto,
+    Standard,
+    Flex,
+    Priority,
+}
+
+impl ServiceTier {
+    pub fn anthropic_str(self) -> Option<&'static str> {
+        match self {
+            ServiceTier::Auto => Some("auto"),
+            ServiceTier::Standard => Some("standard_only"),
+            ServiceTier::Flex | ServiceTier::Priority => None,
+        }
+    }
+
+    pub fn openai_str(self) -> &'static str {
+        match self {
+            ServiceTier::Auto => "auto",
+            ServiceTier::Standard => "default",
+            ServiceTier::Flex => "flex",
+            ServiceTier::Priority => "priority",
+        }
+    }
 }
 
 /// 工具选择策略。
@@ -264,16 +394,23 @@ pub fn budget_to_effort(budget: i64) -> &'static str {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct ChatRequest {
     pub model: String,
-    pub system: Option<String>,
+    pub system: Vec<SystemBlock>,
     pub messages: Vec<Message>,
     pub tools: Vec<Tool>,
     pub tool_choice: Option<ToolChoice>,
     pub temperature: Option<f64>,
     pub top_p: Option<f64>,
+    pub top_k: Option<i64>,
     pub max_tokens: Option<i64>,
     pub stop: Vec<String>,
     pub stream: bool,
     pub thinking: Option<ThinkingConfig>,
+    pub parallel_tool_calls: Option<bool>,
+    pub response_format: Option<ResponseFormat>,
+    pub service_tier: Option<ServiceTier>,
+    pub prompt_cache_options: Option<Value>,
+    pub prompt_cache_key: Option<String>,
+    pub metadata: Option<Map<String, Value>>,
     pub extra: Map<String, Value>,
 }
 
@@ -281,13 +418,13 @@ impl ChatRequest {
     /// 估算用 prompt 文本（system + 消息文本/工具参数/工具结果）。
     pub fn prompt_text(&self) -> String {
         let mut text = String::new();
-        if let Some(system) = &self.system {
-            text.push_str(system);
+        for block in &self.system {
+            text.push_str(&block.text);
         }
         for message in &self.messages {
             for block in &message.content {
                 match block {
-                    ContentBlock::Text { text: part } => text.push_str(part),
+                    ContentBlock::Text { text: part, .. } => text.push_str(part),
                     ContentBlock::ToolUse { input, .. } => {
                         text.push_str(&arguments_to_string(input))
                     }
@@ -396,7 +533,7 @@ impl ChatResponse {
     pub fn output_text(&self) -> String {
         let mut text = String::new();
         for block in &self.content {
-            if let ContentBlock::Text { text: part } = block {
+            if let ContentBlock::Text { text: part, .. } = block {
                 text.push_str(part);
             }
         }
@@ -514,21 +651,237 @@ pub fn usage_completion_tokens(raw: &Value) -> i64 {
         .max(0)
 }
 
+fn usage_metric(raw: &Value, paths: &[&[&str]]) -> i64 {
+    for path in paths {
+        let mut current = raw;
+        let mut found = true;
+        for key in *path {
+            match current.get(*key) {
+                Some(next) => current = next,
+                None => {
+                    found = false;
+                    break;
+                }
+            }
+        }
+        if !found {
+            continue;
+        }
+        let parsed = current
+            .as_i64()
+            .or_else(|| current.as_str().and_then(|text| text.trim().parse().ok()))
+            .map(|value| value.max(0));
+        if let Some(value) = parsed {
+            if value > 0 {
+                return value;
+            }
+        }
+    }
+    0
+}
+
+fn sum_detail_fields(value: Option<&Value>, keys: &[&str]) -> i64 {
+    value
+        .map(|details| {
+            keys.iter()
+                .filter_map(|key| details.get(*key).and_then(Value::as_i64))
+                .map(|value| value.max(0))
+                .sum()
+        })
+        .unwrap_or(0)
+}
+
+pub fn usage_cache_read_tokens(raw: &Value) -> i64 {
+    usage_metric(
+        raw,
+        &[
+            &["cache_read_input_tokens"],
+            &["cached_input_tokens"],
+            &["input_tokens_details", "cached_tokens"],
+            &["prompt_tokens_details", "cached_tokens"],
+        ],
+    )
+}
+
+pub fn usage_cache_write_tokens(raw: &Value) -> i64 {
+    let direct = usage_metric(
+        raw,
+        &[
+            &["cache_creation_input_tokens"],
+            &["cache_write_tokens"],
+            &["input_tokens_details", "cache_write_tokens"],
+            &["prompt_tokens_details", "cache_write_tokens"],
+            &["input_tokens_details", "cache_creation_tokens"],
+            &["prompt_tokens_details", "cache_creation_tokens"],
+        ],
+    );
+    if direct > 0 {
+        return direct;
+    }
+    let responses_details = sum_detail_fields(
+        raw.pointer("/input_tokens_details/cache_write_tokens_details"),
+        &["ttl_30m_tokens", "ttl_12h_tokens"],
+    );
+    if responses_details > 0 {
+        return responses_details;
+    }
+    let chat_details = sum_detail_fields(
+        raw.pointer("/prompt_tokens_details/cache_write_tokens_details"),
+        &["ttl_30m_tokens", "ttl_12h_tokens"],
+    );
+    if chat_details > 0 {
+        return chat_details;
+    }
+    sum_detail_fields(
+        raw.get("cache_creation"),
+        &["ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"],
+    )
+}
+
+fn usage_reasoning_tokens(raw: &Value) -> i64 {
+    usage_metric(
+        raw,
+        &[
+            &["output_tokens_details", "reasoning_tokens"],
+            &["completion_tokens_details", "reasoning_tokens"],
+            &["reasoning_tokens"],
+            &["output_tokens_details", "thinking_tokens"],
+        ],
+    )
+}
+
+fn anthropic_style_usage(raw: &Value) -> bool {
+    raw.get("cache_read_input_tokens").is_some()
+        || raw.get("cache_creation_input_tokens").is_some()
+        || raw.get("cache_creation").is_some()
+}
+
+fn usage_input_totals(raw: &Value) -> (i64, i64) {
+    let prompt = usage_prompt_tokens(raw);
+    let cache_read = usage_cache_read_tokens(raw);
+    let cache_write = usage_cache_write_tokens(raw);
+    if anthropic_style_usage(raw) {
+        let total = prompt
+            .saturating_add(cache_read)
+            .saturating_add(cache_write);
+        (total, prompt)
+    } else {
+        let exclusive = prompt
+            .saturating_sub(cache_read)
+            .saturating_sub(cache_write)
+            .max(0);
+        (prompt, exclusive)
+    }
+}
+
+fn usage_total_tokens(raw: &Value, input_tokens: i64, completion_tokens: i64) -> i64 {
+    raw.get("total_tokens")
+        .and_then(Value::as_i64)
+        .map(|value| value.max(0))
+        .unwrap_or_else(|| input_tokens.saturating_add(completion_tokens))
+}
+
+fn openai_cache_details_from_raw(raw: &Value) -> Option<Value> {
+    let cache_read = usage_cache_read_tokens(raw);
+    let cache_write = usage_cache_write_tokens(raw);
+    if !anthropic_style_usage(raw) && cache_read == 0 && cache_write == 0 {
+        return None;
+    }
+    let mut details = Map::new();
+    details.insert("cached_tokens".to_owned(), json!(cache_read));
+    details.insert("cache_write_tokens".to_owned(), json!(cache_write));
+    if let Some(creation) = raw.get("cache_creation") {
+        let mut ttl_details = Map::new();
+        if let Some(value) = creation.get("ephemeral_5m_input_tokens") {
+            ttl_details.insert("ttl_30m_tokens".to_owned(), value.clone());
+        }
+        if let Some(value) = creation.get("ephemeral_1h_input_tokens") {
+            ttl_details.insert("ttl_12h_tokens".to_owned(), value.clone());
+        }
+        if !ttl_details.is_empty() {
+            details.insert(
+                "cache_write_tokens_details".to_owned(),
+                Value::Object(ttl_details),
+            );
+        }
+    }
+    Some(Value::Object(details))
+}
+
+fn openai_output_details_from_raw(raw: &Value) -> Option<Value> {
+    if let Some(details) = raw
+        .get("output_tokens_details")
+        .or_else(|| raw.get("completion_tokens_details"))
+    {
+        let mut cloned = details.clone();
+        if let Some(object) = cloned.as_object_mut() {
+            if !object.contains_key("reasoning_tokens") {
+                if let Some(value) = object.get("thinking_tokens").cloned() {
+                    object.insert("reasoning_tokens".to_owned(), value);
+                }
+            }
+        }
+        return Some(cloned);
+    }
+    let reasoning = usage_reasoning_tokens(raw);
+    if reasoning > 0 {
+        Some(json!({"reasoning_tokens": reasoning}))
+    } else {
+        None
+    }
+}
+
+fn anthropic_output_details_from_raw(raw: &Value) -> Option<Value> {
+    if let Some(details) = raw.get("output_tokens_details") {
+        let mut cloned = details.clone();
+        if let Some(object) = cloned.as_object_mut() {
+            if !object.contains_key("thinking_tokens") {
+                if let Some(value) = object.get("reasoning_tokens").cloned() {
+                    object.insert("thinking_tokens".to_owned(), value);
+                }
+            }
+        }
+        return Some(cloned);
+    }
+    let reasoning = usage_reasoning_tokens(raw);
+    if reasoning > 0 {
+        Some(json!({"thinking_tokens": reasoning}))
+    } else {
+        None
+    }
+}
+
+fn anthropic_cache_creation_from_raw(raw: &Value) -> Option<Value> {
+    if let Some(creation) = raw.get("cache_creation") {
+        return Some(creation.clone());
+    }
+    let details = raw
+        .pointer("/input_tokens_details/cache_write_tokens_details")
+        .or_else(|| raw.pointer("/prompt_tokens_details/cache_write_tokens_details"))?;
+    let mut out = Map::new();
+    if let Some(value) = details.get("ttl_30m_tokens") {
+        out.insert("ephemeral_5m_input_tokens".to_owned(), value.clone());
+    }
+    if let Some(value) = details.get("ttl_12h_tokens") {
+        out.insert("ephemeral_1h_input_tokens".to_owned(), value.clone());
+    }
+    (!out.is_empty()).then(|| Value::Object(out))
+}
+
 /// 把上游原始 usage 映射为入口协议展示用 usage 形状（计费仍使用原始 usage）。
 pub fn map_usage_for(protocol: &str, raw: &Value) -> Value {
     if raw_usage_is_empty(raw) {
         return Value::Null;
     }
-    let prompt = usage_prompt_tokens(raw);
     let completion = usage_completion_tokens(raw);
-    let total = raw
-        .get("total_tokens")
-        .and_then(Value::as_i64)
-        .unwrap_or(prompt + completion);
+    let cache_read = usage_cache_read_tokens(raw);
+    let cache_write = usage_cache_write_tokens(raw);
+    let (total_input, anthropic_input) = usage_input_totals(raw);
+    let total = usage_total_tokens(raw, total_input, completion);
     let mut out = Map::new();
     match protocol {
         OPENAI_RESPONSES => {
-            out.insert("input_tokens".to_owned(), json!(prompt));
+            out.insert("input_tokens".to_owned(), json!(total_input));
             out.insert("output_tokens".to_owned(), json!(completion));
             out.insert("total_tokens".to_owned(), json!(total));
             if let Some(details) = raw
@@ -536,38 +889,44 @@ pub fn map_usage_for(protocol: &str, raw: &Value) -> Value {
                 .or_else(|| raw.get("prompt_tokens_details"))
             {
                 out.insert("input_tokens_details".to_owned(), details.clone());
+            } else if let Some(details) = openai_cache_details_from_raw(raw) {
+                out.insert("input_tokens_details".to_owned(), details);
             }
-            if let Some(details) = raw
-                .get("output_tokens_details")
-                .or_else(|| raw.get("completion_tokens_details"))
-            {
-                out.insert("output_tokens_details".to_owned(), details.clone());
+            if let Some(details) = openai_output_details_from_raw(raw) {
+                out.insert("output_tokens_details".to_owned(), details);
             }
         }
         ANTHROPIC_MESSAGES => {
-            out.insert("input_tokens".to_owned(), json!(prompt));
+            out.insert("input_tokens".to_owned(), json!(anthropic_input));
             out.insert("output_tokens".to_owned(), json!(completion));
-            for key in [
-                "cache_creation_input_tokens",
-                "cache_read_input_tokens",
-                "cache_creation",
-                "service_tier",
-            ] {
-                if let Some(value) = raw.get(key) {
-                    out.insert(key.to_owned(), value.clone());
-                }
+            out.insert("cache_creation_input_tokens".to_owned(), json!(cache_write));
+            out.insert("cache_read_input_tokens".to_owned(), json!(cache_read));
+            if let Some(creation) = anthropic_cache_creation_from_raw(raw) {
+                out.insert("cache_creation".to_owned(), creation);
+            }
+            if let Some(details) = anthropic_output_details_from_raw(raw) {
+                out.insert("output_tokens_details".to_owned(), details);
             }
         }
         _ => {
-            out.insert("prompt_tokens".to_owned(), json!(prompt));
+            out.insert("prompt_tokens".to_owned(), json!(total_input));
             out.insert("completion_tokens".to_owned(), json!(completion));
             out.insert("total_tokens".to_owned(), json!(total));
-            for key in ["prompt_tokens_details", "completion_tokens_details"] {
-                if let Some(value) = raw.get(key) {
-                    out.insert(key.to_owned(), value.clone());
-                }
+            if let Some(details) = raw
+                .get("prompt_tokens_details")
+                .or_else(|| raw.get("input_tokens_details"))
+            {
+                out.insert("prompt_tokens_details".to_owned(), details.clone());
+            } else if let Some(details) = openai_cache_details_from_raw(raw) {
+                out.insert("prompt_tokens_details".to_owned(), details);
+            }
+            if let Some(details) = openai_output_details_from_raw(raw) {
+                out.insert("completion_tokens_details".to_owned(), details);
             }
         }
+    }
+    if let Some(tier) = raw.get("service_tier") {
+        out.insert("service_tier".to_owned(), tier.clone());
     }
     Value::Object(out)
 }

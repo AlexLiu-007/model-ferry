@@ -1,6 +1,7 @@
 import {
   ApiOutlined,
-  CopyOutlined
+  CopyOutlined,
+  SearchOutlined
 } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -12,6 +13,7 @@ import {
   Descriptions,
   Drawer,
   Empty,
+  Input,
   Row,
   Select,
   Space,
@@ -969,7 +971,9 @@ export function ModelPlazaPage() {
     null
   );
   const [minContextTokens, setMinContextTokens] = useState<number | null>(null);
+  const [searchText, setSearchText] = useState('');
   const [selectedModel, setSelectedModel] = useState<PortalModel | null>(null);
+  const keyword = searchText.trim().toLowerCase();
 
   const modelsQuery = useQuery({
     queryKey: ['portal-models'],
@@ -987,7 +991,10 @@ export function ModelPlazaPage() {
     CONTEXT_FILTERS.find((option) => option.value === minContextTokens) ??
     CONTEXT_FILTERS[0];
   const activeContextTokens = activeContextOption.value;
-  const hasFilters = selectedProvider !== null || activeContextTokens !== null;
+  const hasFilters =
+    selectedProvider !== null ||
+    activeContextTokens !== null ||
+    keyword.length > 0;
   const models = allModels.filter((model) => {
     if (
       selectedProvider &&
@@ -996,10 +1003,24 @@ export function ModelPlazaPage() {
       return false;
     }
     if (activeContextTokens !== null) {
-      return (
-        typeof model.max_context_tokens === 'number' &&
-        model.max_context_tokens >= activeContextTokens
-      );
+      if (
+        typeof model.max_context_tokens !== 'number' ||
+        model.max_context_tokens < activeContextTokens
+      ) {
+        return false;
+      }
+    }
+    if (keyword.length > 0) {
+      const haystack = [
+        model.name,
+        supplierName(model),
+        model.description ?? ''
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (!haystack.includes(keyword)) {
+        return false;
+      }
     }
     return true;
   });
@@ -1010,6 +1031,7 @@ export function ModelPlazaPage() {
   const clearFilters = () => {
     setSelectedProviderId(null);
     setMinContextTokens(null);
+    setSearchText('');
   };
 
   const handleProviderClick = (model: PortalModel) => {
@@ -1084,20 +1106,29 @@ export function ModelPlazaPage() {
       title="模型广场"
       subtitle="查看平台已上架的可用模型及其能力信息"
     >
-      {hasFilters && (
-        <div className="model-plaza-toolbar">
-          <Typography.Text type="secondary">当前筛选</Typography.Text>
-          {selectedProvider && (
-            <Tag color="blue">{`供应商：${selectedProvider.name}`}</Tag>
-          )}
-          {activeContextTokens !== null && (
-            <Tag color="blue">{`上下文：${activeContextOption.label}`}</Tag>
-          )}
-          <Button size="small" onClick={clearFilters}>
-            清除筛选
-          </Button>
-        </div>
-      )}
+      <div className="model-plaza-toolbar">
+        <Typography.Text type="secondary">
+          共 {models.length} 个可用模型
+        </Typography.Text>
+        {hasFilters && (
+          <>
+            <span className="model-plaza-toolbar__divider" aria-hidden="true" />
+            <Typography.Text type="secondary">当前筛选</Typography.Text>
+            {selectedProvider && (
+              <Tag color="blue">{`供应商：${selectedProvider.name}`}</Tag>
+            )}
+            {activeContextTokens !== null && (
+              <Tag color="blue">{`上下文：${activeContextOption.label}`}</Tag>
+            )}
+            {keyword.length > 0 && (
+              <Tag color="blue">{`关键词：${searchText.trim()}`}</Tag>
+            )}
+            <Button size="small" onClick={clearFilters}>
+              清除筛选
+            </Button>
+          </>
+        )}
+      </div>
       {loadError && (
         <Alert
           type="error"
@@ -1110,6 +1141,17 @@ export function ModelPlazaPage() {
       <Spin spinning={modelsQuery.isLoading}>
         <div className="model-plaza-layout">
           <aside className="model-plaza-filters" aria-label="模型筛选">
+            <div className="model-plaza-filter-group">
+              <div className="model-plaza-filter-group__title">搜索模型</div>
+              <Input
+                allowClear
+                value={searchText}
+                prefix={<SearchOutlined aria-hidden="true" />}
+                placeholder="模型名称 / 供应商"
+                aria-label="搜索模型"
+                onChange={(event) => setSearchText(event.target.value)}
+              />
+            </div>
             <div
               className="model-plaza-filter-group"
               role="group"
@@ -1194,7 +1236,7 @@ export function ModelPlazaPage() {
                   (model.thinking_enabled !== false ? '思考' : null);
                 const pricing = model.pricing;
                 return (
-                  <Col xs={24} md={12} xl={8} key={model.id}>
+                  <Col xs={24} md={12} xxl={8} key={model.id}>
                     <Card
                       className="portal-card model-plaza-card"
                       hoverable

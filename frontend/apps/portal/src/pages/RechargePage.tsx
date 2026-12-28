@@ -1,15 +1,21 @@
-import { DownloadOutlined, UploadOutlined } from '@ant-design/icons';
+import {
+  DownloadOutlined,
+  SafetyCertificateOutlined,
+  UploadOutlined
+} from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert,
   App,
   Button,
   Card,
+  Col,
   Descriptions,
   Drawer,
   Form,
   Input,
   Result,
+  Row,
   Select,
   Space,
   Table,
@@ -270,104 +276,156 @@ function RechargeContent() {
       title="充值"
       subtitle="提交对公转账凭证申请充值，审核通过后自动记入钱包余额"
     >
-      <Card title="申请充值" className="portal-card">
-        <Form<RechargeFormValues>
-          form={form}
-          layout="vertical"
-          requiredMark={false}
-          onFinish={handleSubmit}
-        >
-          <Form.Item
-            label="金额（元）"
-            name="amountText"
-            rules={[{ required: true, validator: validateAmount }]}
-            extra="最多两位小数，最小单位 0.01 元"
-          >
-            <Input
-              placeholder="例如 1000.00"
-              aria-label="充值金额"
-              autoComplete="off"
-            />
-          </Form.Item>
-          <Form.Item
-            label="转账流水号"
-            name="transferRef"
-            rules={[
-              { required: true, message: '请输入转账流水号' },
-              { max: 128, message: '转账流水号不能超过 128 个字符' }
-            ]}
-          >
-            <Input
-              maxLength={128}
-              placeholder="银行转账流水号"
-              aria-label="转账流水号"
-              autoComplete="off"
-            />
-          </Form.Item>
-          <Form.Item
-            label="备注"
-            name="remark"
-            rules={[{ max: 500, message: '备注不能超过 500 个字符' }]}
-          >
-            <Input.TextArea
-              maxLength={500}
-              rows={3}
-              placeholder="选填，例如汇款银行或到账时间"
-              aria-label="备注"
-            />
-          </Form.Item>
-          <Form.Item
-            label="转账凭证"
-            extra="最多 3 个，单个不超过 2 MiB，支持 PNG / JPEG / WEBP / PDF"
-          >
-            <Upload
-              multiple
-              accept={ALLOWED_MIME.join(',')}
-              fileList={fileList}
-              beforeUpload={beforeUpload}
-              onChange={handleFileListChange}
-              onRemove={(file) => {
-                setFileList((current) =>
-                  current.filter((item) => item.uid !== file.uid)
-                );
-                return false;
-              }}
+      <Row gutter={[20, 20]} className="recharge-layout" align="stretch">
+        <Col xs={24} xl={15}>
+          <Card title="申请充值" className="portal-card recharge-form-card">
+            <p className="portal-section-hint">
+              完成对公转账后填写到账信息并上传凭证，审核通过后将自动计入账户余额。
+            </p>
+            <Form<RechargeFormValues>
+              form={form}
+              layout="vertical"
+              requiredMark={false}
+              onFinish={handleSubmit}
             >
-              <Button icon={<UploadOutlined aria-hidden="true" />}>
-                选择凭证文件
-              </Button>
-            </Upload>
-          </Form.Item>
-          <Button
-            type="primary"
-            htmlType="submit"
-            loading={createMutation.isPending}
+              <Row gutter={16}>
+                <Col xs={24} md={12}>
+                  <Form.Item
+                    label="金额（元）"
+                    name="amountText"
+                    rules={[{ required: true, validator: validateAmount }]}
+                    extra="最多两位小数，最小单位 0.01 元"
+                  >
+                    <Input
+                      size="large"
+                      placeholder="例如 1000.00"
+                      aria-label="充值金额"
+                      autoComplete="off"
+                    />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} md={12}>
+                  <Form.Item
+                    label="转账流水号"
+                    name="transferRef"
+                    rules={[
+                      { required: true, message: '请输入转账流水号' },
+                      { max: 128, message: '转账流水号不能超过 128 个字符' }
+                    ]}
+                  >
+                    <Input
+                      size="large"
+                      maxLength={128}
+                      placeholder="银行转账流水号"
+                      aria-label="转账流水号"
+                      autoComplete="off"
+                    />
+                  </Form.Item>
+                </Col>
+              </Row>
+              <Form.Item
+                label="备注"
+                name="remark"
+                rules={[{ max: 500, message: '备注不能超过 500 个字符' }]}
+              >
+                <Input.TextArea
+                  maxLength={500}
+                  rows={3}
+                  placeholder="选填，例如汇款银行或到账时间"
+                  aria-label="备注"
+                />
+              </Form.Item>
+              <Form.Item
+                label="转账凭证"
+                extra="最多 3 个，单个不超过 2 MiB，支持 PNG / JPEG / WEBP / PDF"
+              >
+                <Upload
+                  multiple
+                  accept={ALLOWED_MIME.join(',')}
+                  fileList={fileList}
+                  beforeUpload={beforeUpload}
+                  onChange={handleFileListChange}
+                  onRemove={(file) => {
+                    setFileList((current) =>
+                      current.filter((item) => item.uid !== file.uid)
+                    );
+                    return false;
+                  }}
+                >
+                  <Button icon={<UploadOutlined aria-hidden="true" />}>
+                    选择凭证文件
+                  </Button>
+                </Upload>
+              </Form.Item>
+              <div className="recharge-form-actions">
+                <Button
+                  type="primary"
+                  size="large"
+                  htmlType="submit"
+                  loading={createMutation.isPending}
+                >
+                  提交申请
+                </Button>
+              </div>
+            </Form>
+          </Card>
+        </Col>
+        <Col xs={24} xl={9}>
+          <Card
+            title="充值说明"
+            className="portal-card recharge-guide-card"
+            extra={<SafetyCertificateOutlined aria-hidden="true" />}
           >
-            提交申请
-          </Button>
-        </Form>
-      </Card>
-      <Card
-        title="我的充值订单"
-        className="portal-card"
-        extra={
-          <Select
-            allowClear
-            value={status}
-            placeholder="订单状态"
-            aria-label="筛选订单状态"
-            options={STATUS_OPTIONS}
-            style={{ width: 140 }}
-            onChange={(value) => {
-              setStatus(value);
-              setPage(1);
-            }}
-          />
-        }
-      >
-        <Text type="secondary">
-          租户管理员可查看本租户全部订单，成员仅可查看本人提交的订单。
-        </Text>
+            <ol className="recharge-guide-list">
+              <li>
+                <strong>对公转账</strong>
+                <span>向平台指定收款账户完成转账，并保留银行回单。</span>
+              </li>
+              <li>
+                <strong>提交凭证</strong>
+                <span>填写到账金额与流水号，上传清晰凭证以便快速审核。</span>
+              </li>
+              <li>
+                <strong>审核入账</strong>
+                <span>审核通过后余额自动更新，可立即用于模型调用。</span>
+              </li>
+            </ol>
+            <Alert
+              type="info"
+              showIcon
+              message="提示"
+              description="请确保金额、流水号与银行回单一致；审核结果与备注可在右侧订单详情中查看。"
+            />
+          </Card>
+        </Col>
+      </Row>
+      <Card title="我的充值订单" className="portal-card">
+        <div className="portal-scope-note">
+          <SafetyCertificateOutlined aria-hidden="true" />
+          <Text type="secondary">
+            租户管理员可查看本租户全部订单，成员仅可查看本人提交的订单。
+          </Text>
+        </div>
+        <div className="portal-filter-bar" role="search" aria-label="充值订单筛选">
+          <div className="portal-filter-field portal-filter-field--compact">
+            <span className="portal-filter-label">订单状态</span>
+            <Select
+              allowClear
+              value={status}
+              placeholder="全部状态"
+              aria-label="筛选订单状态"
+              options={STATUS_OPTIONS}
+              style={{ width: 160 }}
+              onChange={(value) => {
+                setStatus(value);
+                setPage(1);
+              }}
+            />
+          </div>
+          <span className="portal-filter-count">
+            共 {listQuery.data?.total ?? 0} 条订单
+          </span>
+        </div>
         {listError && (
           <Alert
             className="portal-error"

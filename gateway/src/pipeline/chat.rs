@@ -1255,6 +1255,7 @@ async fn handle_entry(
                     } else {
                         vec![ContentBlock::Text {
                             text: output_text.clone(),
+                            cache_control: None,
                         }]
                     },
                     finish_reason: finish_reason

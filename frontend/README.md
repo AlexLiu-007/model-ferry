@@ -211,7 +211,7 @@ npm run dev:portal
 | `/members` | 需要登录且 `role=owner`；member 显示无权限提示且不请求数据 | 租户成员列表（分页/搜索，展示禁用原因标签；普通成员行提供「移除」操作，经 Popconfirm 确认后调用 `DELETE /api/portal/v1/tenant/members/{id}`，owner 行不显示移除）；「邀请成员」弹窗（生成链接、展示过期时间、`Space.Compact` 复制输入框）；邀请记录（pending/accepted/revoked/expired）与撤销（仅 pending/expired） |
 | `/keys` | 需要登录（owner/member 均可见，后端按角色过滤） | 租户 API Key 管理：列表（名称、等宽前缀、状态 Tag、审批 Tag（待审批/已通过/已拒绝）、模型范围、速率限制、创建者、分配对象、最近使用、创建时间；模型范围空数组显示「无法访问任何模型」，否则以 Tag 展示所选模型名；速率限制在 `rpm_limit`/`tpm_limit` 均为空时显示「不限额」，否则显示 `RPM x · TPM y`，缺项显示「不限」；名称/前缀/创建者/分配对象/速率限制/时间等文本单元格单行省略并以 title 提示全文）、状态筛选/关键字搜索/分页；「创建 Key」弹窗（名称；「可访问模型」多选下拉，选项来自 `GET /api/portal/v1/models`，支持搜索/清空并提示「不选择任何模型时，该 Key 将无法访问任何模型」，提交 `allowed_models`（空选择提交空数组=不可访问任何模型）；owner 另有可清空的「分配给成员（可选）」下拉，选项含 owner 自己，以及「RPM 限额（次/分钟，可选）」「TPM 限额（Token/分钟，可选）」输入（正整数，上限分别为 1,000,000 与 1,000,000,000，留空不提交）；提交成功后同一弹窗切换为一次性密钥视图：明文 + 复制按钮 + 「仅显示一次」警告，关闭后 state 清空、不写 localStorage、列表只显示前缀；member 创建返回 `approval_status='pending'` 时额外显示「已提交租户管理员审批，审批通过后方可使用」，owner 创建不显示）；审批列：仅 owner 对 `approval_status='pending'` 行在 Tag 旁显示紧凑「通过」「拒绝」（拒绝带 Popconfirm「确认拒绝该 Key？」，请求中 loading 防重复，成功后刷新列表并提示），member 永不显示审批按钮；操作列按权限：owner 全部操作（启用/停用、编辑、分配/取消分配、删除），member 仅自己创建的 Key 可启用/停用、编辑、删除，分配给自己的 Key 显示只读提示且无操作按钮；分配弹窗仅提交 PATCH `{assigned_user_id}`（清空选择即取消分配）；「编辑 Key」弹窗回显名称与已选模型（「可访问模型」提示同创建弹窗），owner 额外显示并回显「RPM 限额（次/分钟，可选）」「TPM 限额（Token/分钟，可选）」输入（校验后保存 PATCH `{name, allowed_models, rpm_limit, tpm_limit}`，清空输入提交 `null`），member 编辑时仅提交 `{name, allowed_models}`；编辑/分配弹窗与删除确认均带 loading，成功后刷新列表 |
 | `/recharge` | 需要登录且 `role=owner`；member 导航不显示「充值」，直达显示无权限提示且不请求数据 | 充值申请表单（金额元文本严格解析为 micro-CNY（最小单位 0.01 元）、流水号 1~128 字、备注 ≤500 字、凭证上传 ≤3 个且单个 ≤2 MiB、支持 PNG/JPEG/WEBP/PDF，提交前读为 base64）；订单列表（状态筛选、分页、待审核/已通过/已驳回 Tag）与详情抽屉（字段与凭证下载）；owner 可见本租户全部订单 |
-| `/usage` | 需要登录（owner/member 均可见，后端按 Key 可见性收敛） | 仪表盘（导航「仪表盘」）：卡片标题「今日用量」，KPI 8 项顺序为 请求数/总 Token/输入/输出/缓存写入/缓存命中/成功率/平均首包（`xs=12 md=6 xl=3`，空数据为 0 并显示「暂无用量数据」），移除成本卡片、不渲染上游成本/利润；概览查询默认传今天 Asia/Shanghai（UTC+8）00:00~24:00 的 from/to 且 queryKey 含今天范围。Tabs「请求日志」「账单（按 Key）」：请求日志支持关键字/模型/状态/日期范围筛选（默认 [今天, 今天]，Asia/Shanghai，可修改/清空）、分页列表与详情抽屉（无成本列；请求字段 + 上游尝试，空态「暂无上游尝试」），账单列「消费金额」（= `cost_micro`，不展示上游成本/利润）支持按 Key/模型切换维度、日期范围筛选（默认 [今天, 今天]）与分页，空态「暂无账单数据」；详情抽屉「消费金额」标签与尝试列不展示上游成本/利润；member 只渲染后端返回的可见 Key 数据，前端不额外隐藏 |
+| `/usage` | 需要登录（owner/member 均可见，后端按 Key 可见性收敛） | 仪表盘（导航「仪表盘」）：卡片标题「今日用量」，KPI 7 项顺序为 请求数/总 Token/输入/输出/缓存/成功率/平均首包（`xs=12 md=6 xl=3`，xl 下 7 项等宽铺满；缓存为缓存命中+缓存写入之和，悬停标题展示拆分；空数据为 0 并显示「暂无用量数据」），移除成本卡片、不渲染上游成本/利润；概览查询默认传今天 Asia/Shanghai（UTC+8）00:00~24:00 的 from/to 且 queryKey 含今天范围。Tabs「请求日志」「账单（按 Key）」：请求日志支持关键字/模型/状态/日期范围筛选（默认 [今天, 今天]，Asia/Shanghai，可修改/清空）、分页列表（Key 列仅展示 Key 名称，缺失时回退前缀；Token 拆分为总 Token/输入/输出/缓存，缓存为命中+写入之和）与详情抽屉（无成本列；请求字段 + 上游尝试，空态「暂无上游尝试」），账单列「消费金额」（= `cost_micro`，不展示上游成本/利润）支持按 Key/模型切换维度、日期范围筛选（默认 [今天, 今天]）与分页，空态「暂无账单数据」；详情抽屉「消费金额」标签与尝试列不展示上游成本/利润；member 只渲染后端返回的可见 Key 数据，前端不额外隐藏 |
 
 portal 接口（`/api/portal/v1`）：`GET /auth/credential-challenge?purpose=tenant_register|member_register|portal_login`、`POST /auth/email-verification/send`、`POST /auth/register/tenant`、`GET /auth/registration-info?token=`、`POST /auth/register/member`、`POST /auth/login`、`GET /auth/me`、`POST /auth/logout`、`PUT /tenant/profile`、`GET /wallet`、`GET /tenant/members`、`DELETE /tenant/members/{id}`、`GET/POST /tenant/member-invites`、`DELETE /tenant/member-invites/{id}`、`GET/POST /recharge-orders`、`GET /recharge-orders/{id}`、`GET /recharge-orders/{id}/attachments/{attachment_id}`、`GET /models`、`GET/POST /keys`、`GET/PATCH/DELETE /keys/{id}`、`POST /keys/{id}/approve`、`POST /keys/{id}/reject`、`GET /usage/requests`、`GET /usage/requests/{request_id}`、`GET /usage/overview`、`GET /usage/report`。充值订单金额与钱包余额一律以 micro-CNY 整数传输与保存（1 元 = 1,000,000 micro），前端仅在展示/输入时按 `formatMicroCny` / `parseYuanToMicroCny`（严格字符串解析、最多两位小数、上限 1e15，禁止 `parseFloat*100`）转换为元；凭证限制为每单 ≤3 个、单个解码后 ≤2 MiB、MIME 仅 `image/png|jpeg|webp|application/pdf`。错误体沿用统一 `{error:{code,message,request_id}}`，公开端点限流超限返回 429 `too_many_requests`。
 
@@ -325,7 +325,15 @@ npm run preview:admin
   51. REQ-058 路由目标改抽屉与按渠道配置协议：`RouteTargetFormDrawer`（宽 800）替换旧弹窗，创建支持动态渠道行（渠道/上游模型/上游协议/优先级/权重，新增行优先级上一行 +1），按行顺序逐条 POST；每行按模型 `entry_protocols` 与所选上游协议实时展示「协议变换预览」（`透传` 绿色 / `归一化` 橙色 Tooltip 与首个上游协议转换目标，未选协议提示「请选择上游协议」，模型对外协议子集仅展示对应协议）；编辑加载该版本全部路由目标为渠道行（含已有标识），提交按差异执行 PATCH/POST/DELETE 并刷新缓存；校验至少一行、每行必填、至少一个上游协议、同版本 `channel_id + lower(upstream_model)` 不可重复；相关用例 0 console.error。
   52. REQ-059 路由目标归一化目标上游协议可选：抽屉渠道行新增 `normalize_targets` 状态，协议变换预览对入口协议不在行 `protocols` 的「归一化」项渲染目标上游协议下拉（选项为该行已选上游协议，默认首个协议，改选实时更新预览与提交值；行协议变更时清理失效映射；未选协议提示「请选择上游协议」），提交前仅保留非透传入口协议映射并在创建/编辑 POST/PATCH 携带 `normalize_targets`；编辑回显 API 返回的 `normalize_targets`，`targetChanged` 纳入归一化映射比较，仅变化行 PATCH；全支持渠道无下拉且 `normalize_targets` 为 `{}`；`req039/040/042/045` 断言同步，`req058` 新增归一化目标选择、协议变更清理、编辑回显与差异 PATCH 用例，相关用例 0 console.error。
   53. REQ-060 路由目标列表按模型+版本聚合：同一 `alias_id + version_id` 的多条路由目标合并为一行（渠道列去重保序 Tag 不含 base_url、协议并集按白名单顺序、优先级/权重去重升序 ` / ` 连接且相同显示单值、更新时间取最大），不同模型或版本分别成行；点击编辑打开抽屉并请求该版本全部路由目标；删除 Popconfirm 文案含组内路由数量，确认后逐条 `DELETE` 并刷新列表；模型/版本筛选、关键字搜索、空态与加载失败正常；`req060.test.tsx` 新增聚合/编辑/删除/筛选/空态/失败用例，`req045` 列表断言同步为聚合行，相关用例 0 console.error。
-- `npm run test:portal`：Vitest + jsdom + Testing Library 共 54 条测试（覆盖 REQ-035/043/045/049/056/057 等）：
+### portal 布局重构（租户视角，当前实现）
+
+- 侧边栏导航：工作台（仪表盘）、用量分析（请求日志、用量账单）、模型与访问（模型广场、API Key）、财务与团队（owner：充值、成员管理）、账户（个人中心）；顶栏展示页面上下文、账户余额/快捷充值（owner）、用户信息与退出登录。
+- 路由：`/usage` 仪表盘（默认落地）、`/requests` 请求日志、`/bills` 用量账单；原仪表盘 Tabs 已拆为独立菜单页。
+- 仪表盘：统一 7 项指标卡（请求数、平均 RPM、Tokens、平均 TPM、缓存命中率、实际费用、平均首包），右上角周期筛选默认今日，支持今日/近一周/近一个月/近半年/近一年；含调用趋势折线图、资源消耗柱状图（Token/消费切换）、模型 Top 5 与 API Key Top 5 表格；不渲染上游成本与利润。
+- 请求日志：统一筛选表单（关键词/模型/状态/时间范围 + 重置/搜索），点击搜索总是应用全部草稿条件并刷新（条件不变也刷新）；日期快捷预设今天/近 7 天/近 30 天；Token 列顺序为 输入 Tokens / 输出 Tokens / 缓存 Tokens / 总 Tokens。
+- 其他页面：API Key/成员搜索在条件不变时也刷新；充值页双栏（申请表单 + 充值说明）；个人中心两栏（账号信息 + 钱包余额，公司信息通栏）；模型广场增加搜索与结果数；全局卡片/筛选栏/表格视觉统一。
+
+- `npm run test:portal`：Vitest + jsdom + Testing Library 共 58 条测试（覆盖 REQ-035/043/045/049/056/057 等）：
   1. 租户注册表单不展示公司信息、校验显示名/邮箱/验证码/密码与确认密码，并仅提交加密凭证信封（含 WebCrypto 往返解密）；
   2. 邀请链接有效时预填只读邮箱，无效时提示并隐藏表单；
   3. owner 可生成邀请链接并复制，member 访问成员管理提示无权限且不请求数据；
@@ -364,7 +372,7 @@ npm run preview:admin
   36. REQ-049 点击卡片打开详情抽屉展示模型详情与三种官方协议 curl 示例（端点/请求头/模型名/复制），复制提示出现后可立即关闭抽屉、关闭后恢复列表且 0 console.error；
   37. REQ-049 详情抽屉对未内置模板的协议提示「该协议请求示例待补充」，对空协议展示「暂无支持协议」。
   38. REQ-043 `shanghaiTodayRange` 固定 UTC+8 计算今天并覆盖 UTC 15:59:59.999999/16:00:00 跨日边界（上海次日 00:00）；
-  39. REQ-043 仪表盘「今日用量」8 卡片顺序与布局（`xs=12 md=6 xl=3`）、无成本卡片与上游成本/利润、overview 与请求列表默认带今天 from/to、DatePicker 默认 [今天, 今天]、请求日志无成本列且 0 console.error；
+  39. REQ-043 仪表盘「今日用量」7 卡片顺序与布局（`xs=12 md=6 xl=3`）、无成本卡片与上游成本/利润、overview 与请求列表默认带今天 from/to、DatePicker 默认 [今天, 今天]、请求日志无成本列且 0 console.error；
   40. REQ-043 账单与请求详情展示「消费金额」（`cost_micro`）且不渲染上游成本/利润，账单默认今天范围；
   41. REQ-043 成员与管理员分别只渲染后端返回的可见范围数据且 0 console.error。
 

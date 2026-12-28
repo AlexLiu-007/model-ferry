@@ -5,8 +5,9 @@ use super::{
 };
 use crate::error::{ProtoError, ProtocolError};
 use crate::ir::{
-    arguments_to_string, non_empty_usage, parse_tool_arguments, raw_usage_or_empty, ChatRequest,
-    ChatResponse, ContentBlock, FinishReason, Role, StreamEvent, ToolChoice, OPENAI_RESPONSES,
+    arguments_to_string, non_empty_usage, parse_tool_arguments, prompt_cache_options_ttl,
+    raw_usage_or_empty, ChatRequest, ChatResponse, ContentBlock, FinishReason, ResponseFormat,
+    Role, StreamEvent, SystemBlock, ToolChoice, OPENAI_RESPONSES,
 };
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -19,38 +20,104 @@ pub fn build_request(
     if !request.stop.is_empty() {
         return Err(ProtoError::unsupported_capability("stop", OPENAI_RESPONSES));
     }
+    if request.top_k.is_some() {
+        return Err(ProtoError::unsupported_capability(
+            "top_k",
+            OPENAI_RESPONSES,
+        ));
+    }
     if let Some((key, _)) = request.extra.iter().next() {
         return Err(ProtoError::unsupported_capability(key, OPENAI_RESPONSES));
     }
-    let mut instructions_parts: Vec<String> = Vec::new();
-    if let Some(system) = request
+    let default_ttl = prompt_cache_options_ttl(request.prompt_cache_options.as_ref());
+    let system_blocks: Vec<SystemBlock> = request
         .system
-        .as_ref()
-        .filter(|system| !system.trim().is_empty())
-    {
-        instructions_parts.push(system.clone());
-    }
+        .iter()
+        .filter(|block| !block.text.trim().is_empty() || block.cache_control.is_some())
+        .cloned()
+        .collect();
+    let mut instructions_parts: Vec<String> = Vec::new();
     let mut input: Vec<Value> = Vec::new();
+    if system_blocks
+        .iter()
+        .any(|block| block.cache_control.is_some())
+    {
+        let parts: Vec<Value> = system_blocks
+            .iter()
+            .map(|block| {
+                let mut part = json!({"type": "input_text", "text": block.text});
+                if let Some(marker) = &block.cache_control {
+                    part["prompt_cache_breakpoint"] = marker.openai_json(default_ttl);
+                }
+                part
+            })
+            .collect();
+        if !parts.is_empty() {
+            input.push(json!({
+                "type": "message",
+                "role": "developer",
+                "content": parts
+            }));
+        }
+    } else {
+        instructions_parts = system_blocks
+            .iter()
+            .map(|block| block.text.clone())
+            .collect::<Vec<_>>();
+    }
     for message in &request.messages {
         match message.role {
             Role::System | Role::Developer => {
-                for block in &message.content {
-                    if let ContentBlock::Text { text } = block {
-                        instructions_parts.push(text.clone());
-                    }
+                let parts: Vec<Value> = message
+                    .content
+                    .iter()
+                    .filter_map(|block| match block {
+                        ContentBlock::Text {
+                            text,
+                            cache_control,
+                        } if !text.trim().is_empty() || cache_control.is_some() => {
+                            let mut part = json!({"type": "input_text", "text": text});
+                            if let Some(marker) = cache_control {
+                                part["prompt_cache_breakpoint"] = marker.openai_json(default_ttl);
+                            }
+                            Some(part)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                if !parts.is_empty() {
+                    input.push(json!({
+                        "type": "message",
+                        "role": "developer",
+                        "content": parts
+                    }));
                 }
             }
             Role::User => {
                 let mut parts: Vec<Value> = Vec::new();
                 for block in &message.content {
                     match block {
-                        ContentBlock::Text { text } => {
-                            parts.push(json!({"type": "input_text", "text": text}));
+                        ContentBlock::Text {
+                            text,
+                            cache_control,
+                        } => {
+                            let mut part = json!({"type": "input_text", "text": text});
+                            if let Some(marker) = cache_control {
+                                part["prompt_cache_breakpoint"] = marker.openai_json(default_ttl);
+                            }
+                            parts.push(part);
                         }
-                        ContentBlock::Image { url, detail } => {
+                        ContentBlock::Image {
+                            url,
+                            detail,
+                            cache_control,
+                        } => {
                             let mut image = json!({"type": "input_image", "image_url": url});
                             if let Some(detail) = detail {
                                 image["detail"] = json!(detail);
+                            }
+                            if let Some(marker) = cache_control {
+                                image["prompt_cache_breakpoint"] = marker.openai_json(default_ttl);
                             }
                             parts.push(image);
                         }
@@ -76,7 +143,7 @@ pub fn build_request(
                 let mut parts: Vec<Value> = Vec::new();
                 for block in &message.content {
                     match block {
-                        ContentBlock::Text { text } => {
+                        ContentBlock::Text { text, .. } => {
                             parts.push(json!({"type": "output_text", "text": text}));
                         }
                         ContentBlock::Thinking { thinking, .. } => {
@@ -132,6 +199,12 @@ pub fn build_request(
         );
     }
     object.insert("input".to_owned(), Value::Array(input));
+    if let Some(options) = &request.prompt_cache_options {
+        object.insert("prompt_cache_options".to_owned(), options.clone());
+    }
+    if let Some(key) = &request.prompt_cache_key {
+        object.insert("prompt_cache_key".to_owned(), json!(key));
+    }
     if let Some(max_tokens) = request.max_tokens {
         object.insert("max_output_tokens".to_owned(), json!(max_tokens));
     }
@@ -153,6 +226,9 @@ pub fn build_request(
                     item.insert("description".to_owned(), json!(description));
                 }
                 item.insert("parameters".to_owned(), tool.parameters.clone());
+                if let Some(strict) = tool.strict {
+                    item.insert("strict".to_owned(), json!(strict));
+                }
                 Value::Object(item)
             })
             .collect();
@@ -167,10 +243,44 @@ pub fn build_request(
         };
         object.insert("tool_choice".to_owned(), value);
     }
+    if let Some(parallel) = request.parallel_tool_calls {
+        object.insert("parallel_tool_calls".to_owned(), json!(parallel));
+    }
+    if let Some(format) = &request.response_format {
+        let format_value = match format {
+            ResponseFormat::Text => json!({"type": "text"}),
+            ResponseFormat::JsonObject => json!({"type": "json_object"}),
+            ResponseFormat::JsonSchema {
+                name,
+                description,
+                schema,
+                strict,
+            } => {
+                let mut format_object = Map::new();
+                format_object.insert("type".to_owned(), json!("json_schema"));
+                format_object.insert("name".to_owned(), json!(name));
+                if let Some(description) = description {
+                    format_object.insert("description".to_owned(), json!(description));
+                }
+                format_object.insert("schema".to_owned(), schema.clone());
+                if let Some(strict) = strict {
+                    format_object.insert("strict".to_owned(), json!(strict));
+                }
+                Value::Object(format_object)
+            }
+        };
+        object.insert("text".to_owned(), json!({"format": format_value}));
+    }
     if let Some(thinking) = &request.thinking {
         if let Some(effort) = thinking.effective_effort() {
             object.insert("reasoning".to_owned(), json!({"effort": effort}));
         }
+    }
+    if let Some(metadata) = &request.metadata {
+        object.insert("metadata".to_owned(), Value::Object(metadata.clone()));
+    }
+    if let Some(tier) = request.service_tier {
+        object.insert("service_tier".to_owned(), json!(tier.openai_str()));
     }
     object.insert("stream".to_owned(), json!(stream));
     Ok(Value::Object(object))
@@ -228,6 +338,7 @@ pub fn parse_response(body: &Value) -> Result<ChatResponse, ProtoError> {
                                         if !text.is_empty() {
                                             content.push(ContentBlock::Text {
                                                 text: text.to_owned(),
+                                                cache_control: None,
                                             });
                                         }
                                     }
@@ -239,6 +350,7 @@ pub fn parse_response(body: &Value) -> Result<ChatResponse, ProtoError> {
                                         if !text.is_empty() {
                                             content.push(ContentBlock::Text {
                                                 text: text.to_owned(),
+                                                cache_control: None,
                                             });
                                         }
                                     }
@@ -248,7 +360,10 @@ pub fn parse_response(body: &Value) -> Result<ChatResponse, ProtoError> {
                         }
                     }
                     Some(Value::String(text)) if !text.is_empty() => {
-                        content.push(ContentBlock::Text { text: text.clone() });
+                        content.push(ContentBlock::Text {
+                            text: text.clone(),
+                            cache_control: None,
+                        });
                     }
                     _ => {}
                 },
@@ -520,7 +635,7 @@ impl StreamDecoder for Decoder {
                         if let Ok(parsed) = parse_response(response) {
                             for block in parsed.content {
                                 match block {
-                                    ContentBlock::Text { text } => {
+                                    ContentBlock::Text { text, .. } => {
                                         events.push(StreamEvent::ContentDelta { text });
                                     }
                                     ContentBlock::Thinking { thinking, .. } => {

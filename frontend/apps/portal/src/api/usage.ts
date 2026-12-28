@@ -77,6 +77,13 @@ export interface UsageDay {
   cost_micro: number;
 }
 
+export interface UsageHour {
+  hour: string;
+  requests: number;
+  tokens: number;
+  avg_ttft_ms: number | null;
+}
+
 export interface UsageOverview {
   requests: number;
   success_count: number;
@@ -94,6 +101,7 @@ export interface UsageOverview {
   avg_ttft_ms: number;
   avg_duration_ms: number;
   days: UsageDay[];
+  hours?: UsageHour[];
 }
 
 export interface UsageReportItem {

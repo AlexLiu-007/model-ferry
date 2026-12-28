@@ -10,7 +10,7 @@ use crate::modules::usage::dto::{
 use crate::modules::usage::repository::{self, RequestFilter};
 use crate::modules::usage::validation::{self, DefaultRange, GroupBySurface, TimeRange};
 use crate::state::AppState;
-use chrono::Utc;
+use chrono::{Duration, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -235,6 +235,14 @@ impl UsageService {
         let days = repository::overview_days(&self.pool, &filter)
             .await
             .map_err(DomainError::internal)?;
+        let hourly_range = matches!((range.from, range.to), (Some(from), Some(to)) if to - from <= Duration::days(7));
+        let hours = if hourly_range {
+            repository::overview_hours(&self.pool, &filter)
+                .await
+                .map_err(DomainError::internal)?
+        } else {
+            Vec::new()
+        };
         Ok(UsageOverview {
             requests: totals.requests,
             success_count: totals.success_count,
@@ -252,6 +260,7 @@ impl UsageService {
             avg_ttft_ms: totals.avg_ttft_ms,
             avg_duration_ms: totals.avg_duration_ms,
             days,
+            hours,
         })
     }
 

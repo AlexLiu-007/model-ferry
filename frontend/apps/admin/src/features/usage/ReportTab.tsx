@@ -14,6 +14,7 @@ import {
   GROUP_BY_OPTIONS,
   PAGE_SIZE_OPTIONS,
   reportRowKey,
+  requestKeyLabel,
   toUtcEnd,
   toUtcStart
 } from './format';
@@ -47,14 +48,8 @@ const dimensionColumn = (groupBy: UsageGroupBy): ReportColumn => {
       return {
         title: 'Key',
         key: 'key',
-        render: (_value: unknown, record: UsageReportItem) => {
-          if (record.key_name) {
-            return record.key_prefix
-              ? `${record.key_prefix} · ${record.key_name}`
-              : record.key_name;
-          }
-          return record.key_prefix || '—';
-        }
+        render: (_value: unknown, record: UsageReportItem) =>
+          requestKeyLabel(record)
       };
   }
 };

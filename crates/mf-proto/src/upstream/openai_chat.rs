@@ -4,8 +4,8 @@ use super::{default_error_code, default_error_type, fallback_error_message, Stre
 use crate::error::{ProtoError, ProtocolError};
 use crate::ir::{
     arguments_to_string, extract_text_fragments, non_empty_usage, parse_tool_arguments,
-    raw_usage_or_empty, ChatRequest, ChatResponse, ContentBlock, FinishReason, Role, StreamEvent,
-    ToolChoice, OPENAI_CHAT,
+    prompt_cache_options_ttl, raw_usage_or_empty, ChatRequest, ChatResponse, ContentBlock,
+    FinishReason, ResponseFormat, Role, StreamEvent, SystemBlock, ToolChoice, OPENAI_CHAT,
 };
 use serde_json::{json, Map, Value};
 
@@ -15,25 +15,51 @@ struct MessageAccumulator {
     text: String,
     parts: Vec<Value>,
     has_image: bool,
+    has_marker: bool,
     tool_calls: Vec<Value>,
     reasoning: String,
 }
 
 impl MessageAccumulator {
-    fn push_block(&mut self, block: &ContentBlock) {
+    fn push_block(
+        &mut self,
+        block: &ContentBlock,
+        allow_cache_marker: bool,
+        fallback_ttl: Option<&str>,
+    ) {
         match block {
-            ContentBlock::Text { text: part } => {
+            ContentBlock::Text {
+                text: part,
+                cache_control,
+            } => {
                 self.text.push_str(part);
-                self.parts.push(json!({"type": "text", "text": part}));
+                let mut content_part = json!({"type": "text", "text": part});
+                if allow_cache_marker {
+                    if let Some(marker) = cache_control {
+                        content_part["prompt_cache_breakpoint"] = marker.openai_json(fallback_ttl);
+                        self.has_marker = true;
+                    }
+                }
+                self.parts.push(content_part);
             }
-            ContentBlock::Image { url, detail } => {
+            ContentBlock::Image {
+                url,
+                detail,
+                cache_control,
+            } => {
                 self.has_image = true;
                 let mut image_url = json!({"url": url});
                 if let Some(detail) = detail {
                     image_url["detail"] = json!(detail);
                 }
-                self.parts
-                    .push(json!({"type": "image_url", "image_url": image_url}));
+                let mut image_part = json!({"type": "image_url", "image_url": image_url});
+                if allow_cache_marker {
+                    if let Some(marker) = cache_control {
+                        image_part["prompt_cache_breakpoint"] = marker.openai_json(fallback_ttl);
+                        self.has_marker = true;
+                    }
+                }
+                self.parts.push(image_part);
             }
             ContentBlock::ToolUse { id, name, input } => {
                 self.tool_calls.push(json!({
@@ -53,6 +79,7 @@ impl MessageAccumulator {
     fn is_empty(&self) -> bool {
         self.text.is_empty()
             && !self.has_image
+            && !self.has_marker
             && self.tool_calls.is_empty()
             && self.reasoning.is_empty()
     }
@@ -63,7 +90,7 @@ impl MessageAccumulator {
         }
         let mut message_object = Map::new();
         message_object.insert("role".to_owned(), json!(role.as_str()));
-        if self.has_image {
+        if self.has_image || self.has_marker {
             message_object.insert(
                 "content".to_owned(),
                 Value::Array(std::mem::take(&mut self.parts)),
@@ -88,8 +115,18 @@ impl MessageAccumulator {
         self.text.clear();
         self.parts.clear();
         self.has_image = false;
+        self.has_marker = false;
         messages.push(Value::Object(message_object));
     }
+}
+
+fn uses_max_completion_tokens(upstream_model: &str) -> bool {
+    let model = upstream_model.trim().to_ascii_lowercase();
+    model.starts_with("gpt-6")
+        || model.starts_with("gpt-5")
+        || model.starts_with("o1")
+        || model.starts_with("o3")
+        || model.starts_with("o4")
 }
 
 pub fn build_request(
@@ -97,6 +134,9 @@ pub fn build_request(
     upstream_model: &str,
     stream: bool,
 ) -> Result<Value, ProtoError> {
+    if request.top_k.is_some() {
+        return Err(ProtoError::unsupported_capability("top_k", OPENAI_CHAT));
+    }
     if let Some((key, _)) = request
         .extra
         .iter()
@@ -107,22 +147,57 @@ pub fn build_request(
     let mut object = Map::new();
     object.insert("model".to_owned(), json!(upstream_model));
 
-    let mut system_parts: Vec<String> = Vec::new();
-    if let Some(system) = request
+    let default_ttl = prompt_cache_options_ttl(request.prompt_cache_options.as_ref());
+    let system_blocks: Vec<SystemBlock> = request
         .system
-        .as_ref()
-        .filter(|system| !system.trim().is_empty())
-    {
-        system_parts.push(system.clone());
-    }
+        .iter()
+        .filter(|block| !block.text.trim().is_empty() || block.cache_control.is_some())
+        .cloned()
+        .collect();
     let mut messages: Vec<Value> = Vec::new();
     for message in &request.messages {
         match message.role {
             Role::System | Role::Developer => {
-                for block in &message.content {
-                    if let ContentBlock::Text { text } = block {
-                        system_parts.push(text.clone());
-                    }
+                let role = if message.role == Role::Developer {
+                    "developer"
+                } else {
+                    "system"
+                };
+                let text_blocks: Vec<(&str, Option<&crate::ir::CacheControl>)> = message
+                    .content
+                    .iter()
+                    .filter_map(|block| match block {
+                        ContentBlock::Text {
+                            text,
+                            cache_control,
+                        } if !text.trim().is_empty() || cache_control.is_some() => {
+                            Some((text.as_str(), cache_control.as_ref()))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                if text_blocks.is_empty() {
+                    continue;
+                }
+                if text_blocks.iter().any(|(_, marker)| marker.is_some()) {
+                    let parts: Vec<Value> = text_blocks
+                        .iter()
+                        .map(|(text, marker)| {
+                            let mut part = json!({"type": "text", "text": text});
+                            if let Some(marker) = marker {
+                                part["prompt_cache_breakpoint"] = marker.openai_json(default_ttl);
+                            }
+                            part
+                        })
+                        .collect();
+                    messages.push(json!({"role": role, "content": parts}));
+                } else {
+                    let text = text_blocks
+                        .iter()
+                        .map(|(text, _)| *text)
+                        .collect::<Vec<_>>()
+                        .join("\n\n");
+                    messages.push(json!({"role": role, "content": text}));
                 }
             }
             Role::Tool => {
@@ -143,6 +218,7 @@ pub fn build_request(
             }
             Role::User | Role::Assistant => {
                 let role = message.role;
+                let allow_cache_marker = role != Role::Assistant;
                 let mut accumulator = MessageAccumulator::default();
                 for block in &message.content {
                     if let ContentBlock::ToolResult {
@@ -158,22 +234,46 @@ pub fn build_request(
                             "content": content
                         }));
                     } else {
-                        accumulator.push_block(block);
+                        accumulator.push_block(block, allow_cache_marker, default_ttl);
                     }
                 }
                 accumulator.flush(&mut messages, role);
             }
         }
     }
-    if !system_parts.is_empty() {
-        messages.insert(
-            0,
-            json!({"role": "system", "content": system_parts.join("\n\n")}),
-        );
+    if !system_blocks.is_empty() {
+        if system_blocks
+            .iter()
+            .any(|block| block.cache_control.is_some())
+        {
+            let parts: Vec<Value> = system_blocks
+                .iter()
+                .map(|block| {
+                    let mut part = json!({"type": "text", "text": block.text});
+                    if let Some(marker) = &block.cache_control {
+                        part["prompt_cache_breakpoint"] = marker.openai_json(default_ttl);
+                    }
+                    part
+                })
+                .collect();
+            messages.insert(0, json!({"role": "system", "content": parts}));
+        } else {
+            let system_text = system_blocks
+                .iter()
+                .map(|block| block.text.clone())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            messages.insert(0, json!({"role": "system", "content": system_text}));
+        }
     }
     object.insert("messages".to_owned(), Value::Array(messages));
     if let Some(max_tokens) = request.max_tokens {
-        object.insert("max_tokens".to_owned(), json!(max_tokens));
+        let field = if uses_max_completion_tokens(upstream_model) {
+            "max_completion_tokens"
+        } else {
+            "max_tokens"
+        };
+        object.insert(field.to_owned(), json!(max_tokens));
     }
     if let Some(temperature) = request.temperature {
         object.insert("temperature".to_owned(), json!(temperature));
@@ -181,7 +281,9 @@ pub fn build_request(
     if let Some(top_p) = request.top_p {
         object.insert("top_p".to_owned(), json!(top_p));
     }
-    if !request.stop.is_empty() {
+    // GPT-5/GPT-6 与 o1/o3/o4 Chat Completions 上游不支持 stop 参数；
+    // 协议转换仍接受 Anthropic stop_sequences，但此类模型无法无损透传 stop。
+    if !request.stop.is_empty() && !uses_max_completion_tokens(upstream_model) {
         if request.stop.len() == 1 {
             object.insert("stop".to_owned(), json!(request.stop[0]));
         } else {
@@ -199,6 +301,9 @@ pub fn build_request(
                     function.insert("description".to_owned(), json!(description));
                 }
                 function.insert("parameters".to_owned(), tool.parameters.clone());
+                if let Some(strict) = tool.strict {
+                    function.insert("strict".to_owned(), json!(strict));
+                }
                 json!({"type": "function", "function": Value::Object(function)})
             })
             .collect();
@@ -213,10 +318,49 @@ pub fn build_request(
         };
         object.insert("tool_choice".to_owned(), value);
     }
+    if let Some(parallel) = request.parallel_tool_calls {
+        object.insert("parallel_tool_calls".to_owned(), json!(parallel));
+    }
+    if let Some(format) = &request.response_format {
+        let value = match format {
+            ResponseFormat::Text => json!({"type": "text"}),
+            ResponseFormat::JsonObject => json!({"type": "json_object"}),
+            ResponseFormat::JsonSchema {
+                name,
+                description,
+                schema,
+                strict,
+            } => {
+                let mut json_schema = Map::new();
+                json_schema.insert("name".to_owned(), json!(name));
+                if let Some(description) = description {
+                    json_schema.insert("description".to_owned(), json!(description));
+                }
+                json_schema.insert("schema".to_owned(), schema.clone());
+                if let Some(strict) = strict {
+                    json_schema.insert("strict".to_owned(), json!(strict));
+                }
+                json!({"type": "json_schema", "json_schema": Value::Object(json_schema)})
+            }
+        };
+        object.insert("response_format".to_owned(), value);
+    }
     if let Some(thinking) = &request.thinking {
         if let Some(effort) = thinking.effective_effort() {
             object.insert("reasoning_effort".to_owned(), json!(effort));
         }
+    }
+    if let Some(options) = &request.prompt_cache_options {
+        object.insert("prompt_cache_options".to_owned(), options.clone());
+    }
+    if let Some(key) = &request.prompt_cache_key {
+        object.insert("prompt_cache_key".to_owned(), json!(key));
+    }
+    if let Some(metadata) = &request.metadata {
+        object.insert("metadata".to_owned(), Value::Object(metadata.clone()));
+    }
+    if let Some(tier) = request.service_tier {
+        object.insert("service_tier".to_owned(), json!(tier.openai_str()));
     }
     object.insert("stream".to_owned(), json!(stream));
     if stream {
@@ -267,7 +411,10 @@ pub fn parse_response(body: &Value) -> Result<ChatResponse, ProtoError> {
             }
             if let Some(text) = extract_response_text(message.get("content")) {
                 if !text.is_empty() {
-                    content.push(ContentBlock::Text { text });
+                    content.push(ContentBlock::Text {
+                        text,
+                        cache_control: None,
+                    });
                 }
             }
             if let Some(tool_calls) = message.get("tool_calls").and_then(Value::as_array) {

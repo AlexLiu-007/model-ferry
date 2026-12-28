@@ -16,7 +16,7 @@ import type {
 } from '../api/usage';
 import { AppProviders, createAppQueryClient } from '../app/providers';
 import { AppRoutes } from '../app/router';
-import { shanghaiTodayRange } from '../pages/usage/format';
+import { shanghaiRecentRange, shanghaiTodayRange } from '../pages/usage/format';
 
 configure({ asyncUtilTimeout: 8000 });
 
@@ -179,14 +179,6 @@ const detail: UsageRequestDetail = {
   ]
 };
 
-const activePane = (): HTMLElement => {
-  const pane = document.querySelector<HTMLElement>('.ant-tabs-tabpane-active');
-  if (!pane) {
-    throw new Error('未找到激活的 Tabs 面板');
-  }
-  return pane;
-};
-
 const queryParam = (url: string, name: string): string | null =>
   new URL(url, 'http://localhost').searchParams.get(name);
 
@@ -210,6 +202,34 @@ const mockUsageFetch = (
     }
     if (url === '/api/portal/v1/wallet') {
       return walletResponse();
+    }
+    if (url === '/api/portal/v1/models') {
+      return jsonResponse({
+        items: [
+          {
+            id: 'model-1',
+            name: 'gpt-4o',
+            owned_by: 'openai',
+            provider_id: 'provider-1',
+            provider_name: 'OpenAI',
+            protocols: ['openai_chat'],
+            description: '',
+            thinking_enabled: false,
+            reasoning_efforts: []
+          },
+          {
+            id: 'model-2',
+            name: 'deepseek-v4.1-flash',
+            owned_by: 'deepseek',
+            provider_id: 'provider-2',
+            provider_name: 'DeepSeek',
+            protocols: ['openai_chat', 'openai_responses'],
+            description: '',
+            thinking_enabled: true,
+            reasoning_efforts: ['low', 'medium', 'high']
+          }
+        ]
+      });
     }
     if (url.startsWith('/api/portal/v1/usage/overview')) {
       urls.overview.push(url);
@@ -256,7 +276,7 @@ it('shanghaiTodayRange 固定 UTC+8 计算今天并覆盖 UTC 跨日边界', () 
   expect(atShanghaiMidnight.dayjsEnd.format('YYYY-MM-DD')).toBe('2026-12-27');
 });
 
-it('仪表盘展示今日用量 8 卡片顺序且无成本，默认今天 Asia/Shanghai 范围并 0 console.error', async () => {
+it('仪表盘展示统一指标看板与 Top 列表，请求日志独立成页并 0 console.error', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(FIXED_NOW);
   const errorSpy = vi
@@ -272,67 +292,97 @@ it('仪表盘展示今日用量 8 卡片顺序且无成本，默认今天 Asia/S
       await screen.findByRole('heading', { name: '仪表盘' })
     ).toBeInTheDocument();
 
-    const kpiCard = document.querySelector<HTMLElement>('.portal-usage-card');
-    expect(kpiCard).not.toBeNull();
-    expect(within(kpiCard as HTMLElement).getByText('今日用量')).toBeInTheDocument();
-    expect(within(kpiCard as HTMLElement).queryByText('近 7 天用量')).not.toBeInTheDocument();
-
-    const labels = Array.from(
-      document.querySelectorAll<HTMLElement>('.usage-kpi-label')
-    ).map((node) => node.textContent);
-    expect(labels).toEqual([
+    const board = document.querySelector<HTMLElement>(
+      '.dashboard-stat-board'
+    );
+    expect(board).not.toBeNull();
+    const stats = board as HTMLElement;
+    for (const label of [
       '请求数',
-      '总 Token',
-      '输入',
-      '输出',
-      '缓存写入',
-      '缓存命中',
-      '成功率',
+      '平均 RPM',
+      'Tokens',
+      '平均 TPM',
+      '缓存命中率',
+      '实际费用',
       '平均首包'
-    ]);
+    ]) {
+      expect(within(stats).getByText(label)).toBeInTheDocument();
+    }
     await waitFor(() => {
-      const values = Array.from(
-        document.querySelectorAll<HTMLElement>('.usage-kpi-value')
-      ).map((node) => node.textContent);
-      expect(values).toEqual([
-        '7',
-        '1,000',
-        '400',
-        '500',
-        '60',
-        '40',
-        '75.00%',
-        '120 ms'
-      ]);
+      expect(within(stats).getByText('7')).toBeInTheDocument();
+      expect(
+        within(stats).getByText('成功 6 · 失败 1 · 成功率 75.00%')
+      ).toBeInTheDocument();
+      expect(within(stats).getByText('0.23')).toBeInTheDocument();
+      expect(within(stats).getByText('1,000')).toBeInTheDocument();
+      expect(within(stats).getByText('输入 400 · 输出 500')).toBeInTheDocument();
+      expect(within(stats).getByText('33.3')).toBeInTheDocument();
+      expect(within(stats).getByText('10.00%')).toBeInTheDocument();
+      expect(within(stats).getByText('缓存命中 40 · 写入 60')).toBeInTheDocument();
+      expect(within(stats).getByText('¥9.99')).toBeInTheDocument();
+      expect(within(stats).getByText('120 ms')).toBeInTheDocument();
+      expect(within(stats).getByText('平均耗时 800 ms')).toBeInTheDocument();
     });
-    expect(document.querySelectorAll('.usage-kpi-item')).toHaveLength(8);
-    document
-      .querySelectorAll<HTMLElement>('.usage-kpi-item')
-      .forEach((item) => {
-        const col = item.closest<HTMLElement>('.ant-col');
-        expect(col?.className).toContain('ant-col-xs-12');
-        expect(col?.className).toContain('ant-col-md-6');
-        expect(col?.className).toContain('ant-col-xl-3');
-      });
+    expect(
+      within(stats).getByText('10.00%').closest('.dashboard-stat-card')?.getAttribute('title')
+    ).toBe('缓存总量 100 · 缓存命中 40 · 缓存写入 60');
+    expect(await screen.findByText('模型 Top 5 · 今日')).toBeInTheDocument();
+    expect(await screen.findByText('API Key Top 5 · 今日')).toBeInTheDocument();
+    expect(await screen.findByText('member-key')).toBeInTheDocument();
+    expect(screen.queryByText('今日用量')).not.toBeInTheDocument();
     expect(screen.queryByText('成本')).not.toBeInTheDocument();
-    expect(screen.queryByText('9.99')).not.toBeInTheDocument();
+    expect(screen.queryByText('利润')).not.toBeInTheDocument();
     expect(screen.queryByText('7.77')).not.toBeInTheDocument();
     expect(screen.queryByText('8.88')).not.toBeInTheDocument();
 
     await waitFor(() => expect(urls.overview).toHaveLength(1));
     expect(queryParam(urls.overview[0], 'from')).toBe(TODAY_FROM);
     expect(queryParam(urls.overview[0], 'to')).toBe(TODAY_TO);
+    expect(urls.requests).toHaveLength(0);
+    await waitFor(() => expect(urls.report).toHaveLength(2));
+    expect(
+      urls.report.every(
+        (url) =>
+          queryParam(url, 'from') === TODAY_FROM &&
+          queryParam(url, 'to') === TODAY_TO &&
+          queryParam(url, 'page_size') === '5'
+      )
+    ).toBe(true);
 
-    const pane = activePane();
-    expect(await within(pane).findByText('req-portal-043')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: '请求日志' }));
     expect(
-      within(pane).getByRole('columnheader', { name: '总 Token' })
+      await screen.findByRole('heading', { name: '请求日志' })
     ).toBeInTheDocument();
+    const requestCell = await screen.findByText('req-portal-043');
+    expect(requestCell).toBeInTheDocument();
+    const page = document.querySelector<HTMLElement>('.request-log-card');
+    expect(page).not.toBeNull();
+    const pageElement = page as HTMLElement;
+    const tokenHeaders = within(pageElement)
+      .getAllByRole('columnheader')
+      .map((header) => header.textContent?.trim())
+      .filter((title) => title?.includes('Tokens'));
+    expect(tokenHeaders).toEqual([
+      '输入 Tokens',
+      '输出 Tokens',
+      '缓存 Tokens',
+      '总 Tokens'
+    ]);
+    const requestRow = requestCell.closest('tr');
+    expect(requestRow).not.toBeNull();
+    expect(within(requestRow as HTMLElement).getByText('150')).toBeInTheDocument();
+    expect(within(requestRow as HTMLElement).getByText('100')).toBeInTheDocument();
+    expect(within(requestRow as HTMLElement).getByText('50')).toBeInTheDocument();
     expect(
-      within(pane).queryByRole('columnheader', { name: '成本' })
+      within(requestRow as HTMLElement)
+        .getByText('15')
+        .getAttribute('title')
+    ).toBe('缓存命中 10 · 缓存写入 5');
+    expect(
+      within(pageElement).queryByRole('columnheader', { name: '成本' })
     ).not.toBeInTheDocument();
-    expect(within(pane).queryByText('2.5')).not.toBeInTheDocument();
-    expect(rangeValues(pane)).toEqual([TODAY_DATE, TODAY_DATE]);
+    expect(within(pageElement).queryByText('2.5')).not.toBeInTheDocument();
+    expect(rangeValues(pageElement)).toEqual([TODAY_DATE, TODAY_DATE]);
 
     await waitFor(() => expect(urls.requests).toHaveLength(1));
     expect(queryParam(urls.requests[0], 'from')).toBe(TODAY_FROM);
@@ -343,7 +393,7 @@ it('仪表盘展示今日用量 8 卡片顺序且无成本，默认今天 Asia/S
   }
 }, 30000);
 
-it('账单与请求详情展示消费金额、默认今天且不渲染上游成本与利润', async () => {
+it('用量账单与请求详情展示消费金额、默认今天且不渲染上游成本与利润', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(FIXED_NOW);
   const errorSpy = vi
@@ -358,28 +408,45 @@ it('账单与请求详情展示消费金额、默认今天且不渲染上游成�
     expect(
       await screen.findByRole('heading', { name: '仪表盘' })
     ).toBeInTheDocument();
+    await waitFor(() => expect(urls.report).toHaveLength(2));
 
-    fireEvent.click(screen.getByRole('tab', { name: '账单（按 Key）' }));
-    await waitFor(() => expect(urls.report).toHaveLength(1));
-    expect(queryParam(urls.report[0], 'from')).toBe(TODAY_FROM);
-    expect(queryParam(urls.report[0], 'to')).toBe(TODAY_TO);
-
-    const reportPane = activePane();
+    fireEvent.click(screen.getByRole('menuitem', { name: '用量账单' }));
     expect(
-      await within(reportPane).findByRole('columnheader', { name: '消费金额' })
+      await screen.findByRole('heading', { name: '用量账单' })
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        urls.report.some((url) => queryParam(url, 'page_size') === '20')
+      ).toBe(true)
+    );
+    const reportUrl = urls.report.find(
+      (url) => queryParam(url, 'page_size') === '20'
+    ) as string;
+    expect(queryParam(reportUrl, 'from')).toBe(TODAY_FROM);
+    expect(queryParam(reportUrl, 'to')).toBe(TODAY_TO);
+    expect(queryParam(reportUrl, 'group_by')).toBe('key');
+
+    expect(
+      screen.getByRole('columnheader', { name: '消费金额' })
     ).toBeInTheDocument();
     expect(
-      within(reportPane).queryByRole('columnheader', { name: '成本' })
+      screen.queryByRole('columnheader', { name: '成本' })
     ).not.toBeInTheDocument();
-    expect(await within(reportPane).findByText('2.5')).toBeInTheDocument();
-    expect(within(reportPane).queryByText('7.7')).not.toBeInTheDocument();
-    expect(within(reportPane).queryByText('8.8')).not.toBeInTheDocument();
-    expect(rangeValues(reportPane)).toEqual([TODAY_DATE, TODAY_DATE]);
+    expect(await screen.findByText('member-key')).toBeInTheDocument();
+    expect(screen.queryByText(/sk-mf-Memb/)).not.toBeInTheDocument();
+    expect(await screen.findByText('2.5')).toBeInTheDocument();
+    expect(screen.queryByText('7.7')).not.toBeInTheDocument();
+    expect(screen.queryByText('8.8')).not.toBeInTheDocument();
+    expect(rangeValues(document.body)).toEqual([TODAY_DATE, TODAY_DATE]);
 
-    fireEvent.click(screen.getByRole('tab', { name: '请求日志' }));
-    const requestsPane = activePane();
+    fireEvent.click(screen.getByRole('menuitem', { name: '请求日志' }));
+    expect(
+      await screen.findByRole('heading', { name: '请求日志' })
+    ).toBeInTheDocument();
+    const page = document.querySelector<HTMLElement>('.request-log-card');
+    expect(page).not.toBeNull();
     fireEvent.click(
-      await within(requestsPane).findByRole('button', { name: '详情' })
+      await within(page as HTMLElement).findByRole('button', { name: '详情' })
     );
     await screen.findByText('请求详情 · req-portal-043');
     const drawer = document.querySelector<HTMLElement>('.ant-drawer-content');
@@ -389,12 +456,270 @@ it('账单与请求详情展示消费金额、默认今天且不渲染上游成�
         within(drawer as HTMLElement).getAllByText('消费金额').length
       ).toBeGreaterThanOrEqual(1)
     );
+    expect(within(drawer as HTMLElement).getByText('member-key')).toBeInTheDocument();
+    expect(within(drawer as HTMLElement).queryByText(/sk-mf-Memb/)).not.toBeInTheDocument();
     expect(within(drawer as HTMLElement).queryByText('成本')).not.toBeInTheDocument();
     expect(
       within(drawer as HTMLElement).getAllByText('2.5').length
     ).toBeGreaterThanOrEqual(1);
     expect(within(drawer as HTMLElement).queryByText('7.7')).not.toBeInTheDocument();
     expect(within(drawer as HTMLElement).queryByText('8.8')).not.toBeInTheDocument();
+    expect(errorSpy).not.toHaveBeenCalled();
+  } finally {
+    errorSpy.mockRestore();
+  }
+}, 30000);
+
+it('请求日志搜索按钮应用全部筛选并在条件不变时也刷新数据', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(FIXED_NOW);
+  const errorSpy = vi
+    .spyOn(console, 'error')
+    .mockImplementation(() => undefined);
+  const urls = { overview: [] as string[], requests: [] as string[], report: [] as string[] };
+  vi.stubGlobal('fetch', mockUsageFetch(urls));
+  window.localStorage.setItem('mf_portal_token', 'member-token');
+
+  try {
+    renderPortal('/requests');
+    expect(
+      await screen.findByRole('heading', { name: '请求日志' })
+    ).toBeInTheDocument();
+    await waitFor(() => expect(urls.requests).toHaveLength(1));
+
+    const page = document.querySelector<HTMLElement>('.request-log-card');
+    expect(page).not.toBeNull();
+    const pageElement = page as HTMLElement;
+    const keywordInput = within(pageElement).getByLabelText('搜索用量日志');
+    const modelSelect = within(pageElement).getByLabelText('模型');
+    fireEvent.change(keywordInput, { target: { value: 'req-portal-043' } });
+    fireEvent.mouseDown(modelSelect);
+    fireEvent.click(
+      await screen.findByText('gpt-4o', {
+        selector: '.ant-select-item-option-content'
+      })
+    );
+    fireEvent.click(
+      within(pageElement).getByRole('button', { name: /搜\s*索/ })
+    );
+
+    await waitFor(() => expect(urls.requests).toHaveLength(2));
+    const lastUrl = urls.requests[1];
+    expect(queryParam(lastUrl, 'keyword')).toBe('req-portal-043');
+    expect(queryParam(lastUrl, 'model')).toBe('gpt-4o');
+    expect(queryParam(lastUrl, 'page')).toBe('1');
+    expect(queryParam(lastUrl, 'from')).toBe(TODAY_FROM);
+    expect(queryParam(lastUrl, 'to')).toBe(TODAY_TO);
+
+    await waitFor(() =>
+      expect(
+        within(pageElement).getByRole('button', { name: /搜\s*索/ })
+      ).toBeEnabled()
+    );
+    fireEvent.click(
+      within(pageElement).getByRole('button', { name: /搜\s*索/ })
+    );
+    await waitFor(() => expect(urls.requests).toHaveLength(3));
+    expect(queryParam(urls.requests[2], 'keyword')).toBe('req-portal-043');
+    expect(queryParam(urls.requests[2], 'model')).toBe('gpt-4o');
+    expect(errorSpy).not.toHaveBeenCalled();
+  } finally {
+    errorSpy.mockRestore();
+  }
+}, 30000);
+
+it('近 7 天调用趋势渲染折线图与柱状图并支持消费指标切换', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(FIXED_NOW);
+  const errorSpy = vi
+    .spyOn(console, 'error')
+    .mockImplementation(() => undefined);
+  const urls = { overview: [] as string[], requests: [] as string[], report: [] as string[] };
+  const trendData: UsageOverview = {
+    ...overview,
+    days: [
+      { date: '2026-12-21', requests: 3, tokens: 320, cost_micro: 1_000_000 },
+      { date: '2026-12-22', requests: 5, tokens: 520, cost_micro: 2_000_000 },
+      { date: '2026-12-23', requests: 2, tokens: 240, cost_micro: 800_000 },
+      { date: '2026-12-24', requests: 8, tokens: 880, cost_micro: 3_200_000 },
+      { date: '2026-12-25', requests: 6, tokens: 640, cost_micro: 2_500_000 },
+      { date: '2026-12-26', requests: 4, tokens: 410, cost_micro: 1_700_000 },
+      { date: '2026-12-27', requests: 7, tokens: 1_000, cost_micro: 9_990_000 }
+    ]
+  };
+  vi.stubGlobal('fetch', mockUsageFetch(urls, { overviewData: trendData }));
+  window.localStorage.setItem('mf_portal_token', 'member-token');
+
+  try {
+    renderPortal('/usage');
+    expect(
+      await screen.findByRole('heading', { name: '仪表盘' })
+    ).toBeInTheDocument();
+    expect(await screen.findByText('今日调用趋势')).toBeInTheDocument();
+    expect(
+      screen.getByRole('img', { name: '请求数折线图' })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('img', { name: 'Token 消耗柱状图' })
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('消费'));
+    expect(
+      await screen.findByRole('img', { name: '消费金额柱状图' })
+    ).toBeInTheDocument();
+    expect(errorSpy).not.toHaveBeenCalled();
+  } finally {
+    errorSpy.mockRestore();
+  }
+}, 30000);
+
+it('今日图表按时段展示每小时请求数、TPM 与首 Token 延迟', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-27T06:30:00.000Z'));
+  const errorSpy = vi
+    .spyOn(console, 'error')
+    .mockImplementation(() => undefined);
+  const urls = { overview: [] as string[], requests: [] as string[], report: [] as string[] };
+  const hourlyData: UsageOverview = {
+    ...overview,
+    days: [],
+    hours: [
+      {
+        hour: '2026-12-27T02:00:00+08:00',
+        requests: 2,
+        tokens: 120,
+        avg_ttft_ms: 800
+      },
+      {
+        hour: '2026-12-27T09:00:00+08:00',
+        requests: 5,
+        tokens: 300,
+        avg_ttft_ms: 1200
+      },
+      {
+        hour: '2026-12-27T14:00:00+08:00',
+        requests: 1,
+        tokens: 60,
+        avg_ttft_ms: null
+      }
+    ]
+  };
+  vi.stubGlobal('fetch', mockUsageFetch(urls, { overviewData: hourlyData }));
+  window.localStorage.setItem('mf_portal_token', 'member-token');
+
+  try {
+    renderPortal('/usage');
+    expect(
+      await screen.findByRole('heading', { name: '仪表盘' })
+    ).toBeInTheDocument();
+    expect(await screen.findByText('每小时请求数')).toBeInTheDocument();
+    expect(screen.getByText('每小时 TPM')).toBeInTheDocument();
+    expect(screen.getByText('平均首 Token 延迟')).toBeInTheDocument();
+
+    const requestChart = screen.getByRole('img', {
+      name: '每小时请求数柱状图'
+    });
+    expect(within(requestChart).getByText('10:00')).toBeInTheDocument();
+    expect(within(requestChart).getByText('14:00')).toBeInTheDocument();
+    expect(within(requestChart).queryByText('12-27')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('img', { name: '每小时 TPM 柱状图' })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('img', { name: '平均首 Token 延迟折线图' })
+    ).toBeInTheDocument();
+    expect(screen.queryByText('今日调用趋势')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('近一周'));
+    expect(await screen.findByText('近一周调用趋势')).toBeInTheDocument();
+    expect(screen.queryByText('每小时请求数')).not.toBeInTheDocument();
+    expect(errorSpy).not.toHaveBeenCalled();
+  } finally {
+    errorSpy.mockRestore();
+  }
+}, 30000);
+
+it('仪表盘周期筛选默认今日并支持近一周/近一个月/近半年/近一年', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(FIXED_NOW);
+  const errorSpy = vi
+    .spyOn(console, 'error')
+    .mockImplementation(() => undefined);
+  const urls = { overview: [] as string[], requests: [] as string[], report: [] as string[] };
+  vi.stubGlobal('fetch', mockUsageFetch(urls));
+  window.localStorage.setItem('mf_portal_token', 'member-token');
+
+  try {
+    renderPortal('/usage');
+    expect(
+      await screen.findByRole('heading', { name: '仪表盘' })
+    ).toBeInTheDocument();
+    await waitFor(() => expect(urls.overview).toHaveLength(1));
+    expect(screen.getByText('今日平均每分钟请求数')).toBeInTheDocument();
+    expect(await screen.findByText('今日调用趋势')).toBeInTheDocument();
+    expect(
+      urls.overview.some(
+        (url) =>
+          queryParam(url, 'from') === TODAY_FROM &&
+          queryParam(url, 'to') === TODAY_TO
+      )
+    ).toBe(true);
+
+    fireEvent.click(screen.getByText('近一周'));
+    await waitFor(() => expect(urls.overview).toHaveLength(2));
+    expect(
+      urls.overview.some(
+        (url) =>
+          queryParam(url, 'from') === shanghaiRecentRange(7, FIXED_NOW).from &&
+          queryParam(url, 'to') === TODAY_TO
+      )
+    ).toBe(true);
+    expect(
+      await screen.findByText('近一周平均每分钟请求数')
+    ).toBeInTheDocument();
+    expect(await screen.findByText('近一周调用趋势')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('近一个月'));
+    await waitFor(() => expect(urls.overview).toHaveLength(3));
+    expect(
+      urls.overview.some(
+        (url) =>
+          queryParam(url, 'from') ===
+            shanghaiRecentRange(30, FIXED_NOW).from &&
+          queryParam(url, 'to') === TODAY_TO
+      )
+    ).toBe(true);
+    expect(
+      await screen.findByText('近一个月平均每分钟请求数')
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('近半年'));
+    await waitFor(() => expect(urls.overview).toHaveLength(4));
+    expect(
+      urls.overview.some(
+        (url) =>
+          queryParam(url, 'from') ===
+            shanghaiRecentRange(183, FIXED_NOW).from &&
+          queryParam(url, 'to') === TODAY_TO
+      )
+    ).toBe(true);
+    expect(
+      await screen.findByText('近半年平均每分钟请求数')
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('近一年'));
+    await waitFor(() => expect(urls.overview).toHaveLength(5));
+    expect(
+      urls.overview.some(
+        (url) =>
+          queryParam(url, 'from') ===
+            shanghaiRecentRange(365, FIXED_NOW).from &&
+          queryParam(url, 'to') === TODAY_TO
+      )
+    ).toBe(true);
+    expect(
+      await screen.findByText('近一年平均每分钟请求数')
+    ).toBeInTheDocument();
     expect(errorSpy).not.toHaveBeenCalled();
   } finally {
     errorSpy.mockRestore();
@@ -413,15 +738,25 @@ it('成员与管理员按后端返回的可见范围渲染数据且 0 console.er
 
   try {
     const memberView = renderPortal('/usage');
-    const memberKpi = await screen.findByText('今日用量');
-    expect(memberKpi).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: '仪表盘' })
+    ).toBeInTheDocument();
     await waitFor(() => {
-      const card = document.querySelector<HTMLElement>('.portal-usage-card');
-      expect(card).not.toBeNull();
+      const board = document.querySelector<HTMLElement>(
+        '.dashboard-stat-board'
+      );
+      expect(board).not.toBeNull();
       expect(
-        within(card as HTMLElement).getByText('7')
+        within(board as HTMLElement).getByText('7')
+      ).toBeInTheDocument();
+      expect(
+        within(board as HTMLElement).getByText('1,000')
       ).toBeInTheDocument();
     });
+    fireEvent.click(screen.getByRole('menuitem', { name: '请求日志' }));
+    expect(
+      await screen.findByRole('heading', { name: '请求日志' })
+    ).toBeInTheDocument();
     expect(await screen.findByText('req-portal-043')).toBeInTheDocument();
     expect(screen.queryByText('req-portal-owner-2')).not.toBeInTheDocument();
     memberView.unmount();
@@ -441,19 +776,37 @@ it('成员与管理员按后端返回的可见范围渲染数据且 0 console.er
       await screen.findByRole('heading', { name: '仪表盘' })
     ).toBeInTheDocument();
     await waitFor(() => {
-      const card = document.querySelector<HTMLElement>('.portal-usage-card');
-      expect(card).not.toBeNull();
+      const board = document.querySelector<HTMLElement>(
+        '.dashboard-stat-board'
+      );
+      expect(board).not.toBeNull();
       expect(
-        within(card as HTMLElement).getByText('99')
+        within(board as HTMLElement).getByText('99')
       ).toBeInTheDocument();
       expect(
-        within(card as HTMLElement).getByText('9,000')
+        within(board as HTMLElement).getByText('9,000')
       ).toBeInTheDocument();
     });
+    fireEvent.click(screen.getByRole('menuitem', { name: '请求日志' }));
+    expect(
+      await screen.findByRole('heading', { name: '请求日志' })
+    ).toBeInTheDocument();
     expect(await screen.findByText('req-portal-043')).toBeInTheDocument();
     expect(await screen.findByText('req-portal-owner-2')).toBeInTheDocument();
-    expect(queryParam(ownerUrls.overview[0], 'from')).toBe(TODAY_FROM);
-    expect(queryParam(ownerUrls.overview[0], 'to')).toBe(TODAY_TO);
+    expect(
+      ownerUrls.overview.some(
+        (url) =>
+          queryParam(url, 'from') === TODAY_FROM &&
+          queryParam(url, 'to') === TODAY_TO
+      )
+    ).toBe(true);
+    expect(
+      ownerUrls.requests.some(
+        (url) =>
+          queryParam(url, 'from') === TODAY_FROM &&
+          queryParam(url, 'to') === TODAY_TO
+      )
+    ).toBe(true);
     expect(errorSpy).not.toHaveBeenCalled();
   } finally {
     errorSpy.mockRestore();

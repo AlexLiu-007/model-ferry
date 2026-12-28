@@ -287,6 +287,8 @@ enum Behavior {
     StreamErrorEvent,
     /// HTTP 200 SSE 先输出部分文本再发送协议级错误事件。
     StreamPartialThenError,
+    /// 非流式/流式返回含缓存 token 的 usage，用于验证跨协议 usage 映射。
+    CacheUsage,
 }
 
 #[derive(Default)]
@@ -411,6 +413,91 @@ fn responses_usage(stream: bool) -> Value {
         "output_tokens_details": {"reasoning_tokens": 50},
         "custom": {"stream": stream, "source": "responses"}
     })
+}
+
+fn cache_usage_for(protocol: &str) -> Value {
+    match protocol {
+        OPENAI_CHAT => json!({
+            "prompt_tokens": 100,
+            "completion_tokens": 50,
+            "total_tokens": 150,
+            "prompt_tokens_details": {"cached_tokens": 30, "cache_write_tokens": 20},
+            "completion_tokens_details": {"reasoning_tokens": 5}
+        }),
+        OPENAI_RESPONSES => json!({
+            "input_tokens": 7431,
+            "output_tokens": 350,
+            "total_tokens": 7781,
+            "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 7428},
+            "output_tokens_details": {"reasoning_tokens": 61}
+        }),
+        _ => json!({
+            "input_tokens": 300,
+            "output_tokens": 150,
+            "cache_read_input_tokens": 5,
+            "cache_creation_input_tokens": 3,
+            "output_tokens_details": {"thinking_tokens": 9}
+        }),
+    }
+}
+
+fn non_stream_cache_payload(protocol: &str, model: &str) -> Value {
+    let mut payload = non_stream_payload(protocol, model);
+    payload["usage"] = cache_usage_for(protocol);
+    payload
+}
+
+fn stream_chunks_cache(protocol: &str, model: &str) -> Vec<Bytes> {
+    match protocol {
+        OPENAI_RESPONSES => vec![
+            sse_chunk(
+                &json!({
+                    "type": "response.created",
+                    "response": {
+                        "id": "resp-cache",
+                        "object": "response",
+                        "status": "in_progress",
+                        "model": model,
+                        "output": []
+                    }
+                })
+                .to_string(),
+            ),
+            sse_chunk(
+                &json!({
+                    "type": "response.output_text.delta",
+                    "sequence_number": 1,
+                    "item_id": "msg_up",
+                    "output_index": 0,
+                    "content_index": 0,
+                    "delta": "hello from responses"
+                })
+                .to_string(),
+            ),
+            sse_chunk(
+                &json!({
+                    "type": "response.completed",
+                    "sequence_number": 2,
+                    "response": {
+                        "id": "resp-cache",
+                        "object": "response",
+                        "status": "completed",
+                        "model": model,
+                        "output": [{
+                            "type": "message",
+                            "id": "msg_up",
+                            "role": "assistant",
+                            "status": "completed",
+                            "content": [{"type": "output_text", "text": "hello from responses"}]
+                        }],
+                        "usage": cache_usage_for(OPENAI_RESPONSES)
+                    }
+                })
+                .to_string(),
+            ),
+        ],
+        _ => stream_chunks(protocol, model),
+    }
 }
 
 fn anthropic_usage(stream: bool) -> Value {
@@ -718,6 +805,18 @@ async fn mock_handler(
         Behavior::StreamErrorEvent => sse_response(stream_error_chunks(protocol, false), &channel),
         Behavior::StreamPartialThenError => {
             sse_response(stream_error_chunks(protocol, true), &channel)
+        }
+        Behavior::CacheUsage if stream => {
+            sse_response(stream_chunks_cache(protocol, &upstream_model), &channel)
+        }
+        Behavior::CacheUsage => {
+            let payload = non_stream_cache_payload(protocol, &upstream_model);
+            Response::builder()
+                .status(200)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-request-id", format!("up-req-{channel}-cache"))
+                .body(Body::from(payload.to_string()))
+                .unwrap()
         }
         Behavior::Ok => {
             let payload = non_stream_payload(protocol, &upstream_model);
@@ -1542,12 +1641,23 @@ async fn canonical_translation_three_by_three_non_stream_and_stream() {
             assert_eq!(response.status(), 200, "{label}: same={same_protocol}");
             if stream {
                 let body = read_stream_text(response).await;
-                let (prompt, completion) = match upstream_protocol {
-                    OPENAI_CHAT => (100i64, 50i64),
-                    OPENAI_RESPONSES => (200, 150),
-                    _ => (300, 150),
+                let (prompt, completion, cache_read) = match upstream_protocol {
+                    OPENAI_CHAT => (100i64, 50i64, 0i64),
+                    OPENAI_RESPONSES => (200, 150, 0),
+                    _ => (300, 150, 5),
                 };
-                assert_stream_text(entry_protocol, &body, &expected_text, prompt, completion);
+                let expected_prompt = if entry_protocol == ANTHROPIC_MESSAGES {
+                    prompt
+                } else {
+                    prompt + cache_read
+                };
+                assert_stream_text(
+                    entry_protocol,
+                    &body,
+                    &expected_text,
+                    expected_prompt,
+                    completion,
+                );
             } else {
                 let body: Value = response.json().await.unwrap();
                 assert_entry_response_text(entry_protocol, &body, &expected_text);
@@ -2103,6 +2213,25 @@ async fn bugh074_thinking_effort_mapping_default_fallback_and_disable() {
     assert_eq!(
         ctx.mock.requests("chat").last().unwrap()["reasoning_effort"],
         json!("high")
+    );
+
+    // Anthropic 入口 thinking.type=adaptive → Responses 上游默认 high 档。
+    ctx.apply_snapshot(route_resp.clone());
+    let trace = format!("trace-adaptive-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_messages(
+            entry_body(
+                ANTHROPIC_MESSAGES,
+                false,
+                json!({"thinking": {"type": "adaptive"}, "max_tokens": 16000}),
+            ),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        ctx.mock.requests("resp").last().unwrap()["reasoning"],
+        json!({"effort": "high"})
     );
 
     // Anthropic 入口 thinking budget 1024（low）→ Responses 上游 reasoning.effort=low。
@@ -2791,5 +2920,81 @@ async fn route_normalize_targets_selects_configured_upstream_protocol() {
     expected_balance -= expected_charge(OPENAI_CHAT);
 
     assert_eq!(ctx.bal().await, Some(expected_balance));
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn anthropic_cache_control_translates_to_responses_breakpoint_and_cache_usage() {
+    let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
+        return;
+    };
+    let _ = &ctx.state;
+    ctx.apply_snapshot(ctx.with_routes(json!([{
+        "route_target_id": "rt-0",
+        "version_id": "ver-1",
+        "channel_id": "ch-resp",
+        "upstream_model": "gpt-6.2-sol",
+        "protocols": [OPENAI_RESPONSES],
+        "priority": 10,
+        "weight": 1
+    }])));
+    ctx.mock.set_behavior("resp", Behavior::CacheUsage);
+
+    let trace = format!("trace-cache-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_messages(
+            entry_body(
+                ANTHROPIC_MESSAGES,
+                true,
+                json!({
+                    "system": [{
+                        "type": "text",
+                        "text": "stable legal prefix",
+                        "cache_control": {"type": "ephemeral", "ttl": "5m"}
+                    }],
+                    "max_tokens": 16000
+                }),
+            ),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+
+    let upstream = ctx
+        .mock
+        .requests("resp")
+        .last()
+        .cloned()
+        .expect("upstream responses request");
+    assert!(
+        upstream.get("instructions").is_none(),
+        "marked system prompt must be sent as developer input for cacheability: {upstream}"
+    );
+    assert_eq!(
+        upstream["prompt_cache_options"],
+        json!({"mode": "explicit"})
+    );
+    assert_eq!(upstream["input"][0]["role"], "developer");
+    assert_eq!(
+        upstream["input"][0]["content"][0]["prompt_cache_breakpoint"],
+        json!({"mode": "explicit", "ttl": "30m"})
+    );
+
+    let text = read_stream_text(response).await;
+    let message_delta = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .filter_map(|data| serde_json::from_str::<Value>(data).ok())
+        .find(|data| data["type"] == "message_delta")
+        .expect("message_delta frame");
+    assert_eq!(message_delta["usage"]["input_tokens"], 3);
+    assert_eq!(message_delta["usage"]["output_tokens"], 350);
+    assert_eq!(message_delta["usage"]["cache_creation_input_tokens"], 7428);
+    assert_eq!(message_delta["usage"]["cache_read_input_tokens"], 0);
+    assert_eq!(
+        message_delta["usage"]["output_tokens_details"]["thinking_tokens"],
+        61
+    );
+
     ctx.finish().await;
 }

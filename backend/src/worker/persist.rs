@@ -1,7 +1,7 @@
 //! 单事务幂等落库：`usage_requests` / `usage_attempts` / `usage_request_items` /
 //! `quota_ledger` / `wallets`。
 
-use crate::worker::event::UsageEvent;
+use crate::worker::event::{TokenCounts, UsageEvent};
 use chrono::Utc;
 use serde_json::{json, Value};
 use sqlx::{PgPool, Postgres, Transaction};
@@ -187,16 +187,49 @@ async fn insert_attempts(
 ) -> Result<usize, sqlx::Error> {
     let mut inserted = 0usize;
     let created_at = event.completed_at.unwrap_or_else(Utc::now);
-    for attempt in &event.attempts {
+    let success_attempt = if event.outcome == "success" {
+        event
+            .attempts
+            .iter()
+            .rposition(|attempt| attempt.status == "success")
+    } else {
+        None
+    };
+    let zero_tokens = TokenCounts::default();
+    let empty_raw_usage = json!({});
+    for (index, attempt) in event.attempts.iter().enumerate() {
+        let chargeable = success_attempt == Some(index);
+        let tokens = if chargeable {
+            &event.tokens
+        } else {
+            &zero_tokens
+        };
+        let cost_micro = if chargeable {
+            event.charge_cny_micro
+        } else {
+            0
+        };
+        let upstream_cost_micro = if chargeable { event.cost_cny_micro } else { 0 };
+        let raw_usage = if chargeable {
+            &event.raw_usage
+        } else {
+            &empty_raw_usage
+        };
         let result = sqlx::query(
             "INSERT INTO usage_attempts (\
                 request_id, attempt_index, tenant_id, key_id, key_prefix, channel_id, channel_name, \
-                upstream_model, status, error_class, http_status, ttft_ms, duration_ms, error_message, \
+                upstream_model, status, error_class, http_status, \
+                prompt_tokens, completion_tokens, cached_input_tokens, cache_write_tokens, \
+                reasoning_tokens, total_tokens, cost_micro, upstream_cost_micro, \
+                ttft_ms, duration_ms, error_message, raw_usage, \
                 created_at, upstream_ttft_ms, queue_ms, perf\
              ) VALUES (\
                 $1, $2, $3, $4, $5, $6, $7, \
-                $8, $9, $10, $11, $12, $13, $14, \
-                $15, $16, $17, $18\
+                $8, $9, $10, $11, \
+                $12, $13, $14, $15, \
+                $16, $17, $18, $19, \
+                $20, $21, $22, $23, \
+                $24, $25, $26, $27\
              ) ON CONFLICT (request_id, attempt_index) DO NOTHING",
         )
         .bind(&event.request_id)
@@ -210,9 +243,18 @@ async fn insert_attempts(
         .bind(&attempt.status)
         .bind(attempt.error_class.as_deref())
         .bind(attempt.http_status)
+        .bind(tokens.prompt)
+        .bind(tokens.completion)
+        .bind(tokens.cached_input)
+        .bind(tokens.cache_write)
+        .bind(tokens.reasoning)
+        .bind(tokens.total)
+        .bind(cost_micro)
+        .bind(upstream_cost_micro)
         .bind(attempt.ttft_ms)
         .bind(attempt.duration_ms)
         .bind(&attempt.error_message)
+        .bind(raw_usage)
         .bind(created_at)
         .bind(attempt.upstream_ttft_ms)
         .bind(attempt.queue_ms)

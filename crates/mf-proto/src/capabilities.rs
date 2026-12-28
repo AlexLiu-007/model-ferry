@@ -13,6 +13,7 @@ pub enum Feature {
     SystemPrompt,
     MaxTokens,
     Stop,
+    TopK,
 }
 
 impl Feature {
@@ -26,6 +27,7 @@ impl Feature {
             Feature::SystemPrompt => "system",
             Feature::MaxTokens => "max_tokens",
             Feature::Stop => "stop",
+            Feature::TopK => "top_k",
         }
     }
 }
@@ -40,6 +42,7 @@ pub struct Capabilities {
     pub system_prompt: bool,
     pub max_tokens: bool,
     pub stop: bool,
+    pub top_k: bool,
 }
 
 impl Capabilities {
@@ -52,13 +55,23 @@ impl Capabilities {
             system_prompt: true,
             max_tokens: true,
             stop: true,
+            top_k: true,
         }
     }
 
-    /// OpenAI Responses 无原生 stop 参数（显式报错而非静默丢弃）。
+    /// OpenAI Chat 无原生 top_k 参数（显式报错而非静默丢弃）。
+    pub const fn openai_chat() -> Self {
+        Self {
+            top_k: false,
+            ..Self::full()
+        }
+    }
+
+    /// OpenAI Responses 无原生 stop/top_k 参数（显式报错而非静默丢弃）。
     pub const fn responses() -> Self {
         Self {
             stop: false,
+            top_k: false,
             ..Self::full()
         }
     }
@@ -72,6 +85,7 @@ impl Capabilities {
             Feature::SystemPrompt => self.system_prompt,
             Feature::MaxTokens => self.max_tokens,
             Feature::Stop => self.stop,
+            Feature::TopK => self.top_k,
         }
     }
 }
@@ -79,7 +93,7 @@ impl Capabilities {
 /// 入口适配器能力声明。
 pub fn entry_capabilities(protocol: &str) -> Option<Capabilities> {
     match protocol {
-        OPENAI_CHAT => Some(Capabilities::full()),
+        OPENAI_CHAT => Some(Capabilities::openai_chat()),
         OPENAI_RESPONSES => Some(Capabilities::responses()),
         ANTHROPIC_MESSAGES => Some(Capabilities::full()),
         _ => None,
@@ -89,7 +103,7 @@ pub fn entry_capabilities(protocol: &str) -> Option<Capabilities> {
 /// 上游适配器能力声明。
 pub fn upstream_capabilities(protocol: &str) -> Option<Capabilities> {
     match protocol {
-        OPENAI_CHAT => Some(Capabilities::full()),
+        OPENAI_CHAT => Some(Capabilities::openai_chat()),
         OPENAI_RESPONSES => Some(Capabilities::responses()),
         ANTHROPIC_MESSAGES => Some(Capabilities::full()),
         _ => None,
@@ -113,8 +127,8 @@ pub fn required_features(request: &ChatRequest) -> Vec<(Feature, &'static str)> 
     }
     if request
         .system
-        .as_ref()
-        .is_some_and(|system| !system.trim().is_empty())
+        .iter()
+        .any(|block| !block.text.trim().is_empty())
     {
         required.push((Feature::SystemPrompt, "system"));
     }
@@ -123,6 +137,9 @@ pub fn required_features(request: &ChatRequest) -> Vec<(Feature, &'static str)> 
     }
     if !request.stop.is_empty() {
         required.push((Feature::Stop, "stop"));
+    }
+    if request.top_k.is_some() {
+        required.push((Feature::TopK, "top_k"));
     }
     required
 }

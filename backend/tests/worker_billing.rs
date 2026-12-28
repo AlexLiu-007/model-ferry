@@ -132,6 +132,15 @@ struct AttemptRow {
     upstream_ttft_ms: Option<i32>,
     queue_ms: i32,
     error_message: String,
+    prompt_tokens: i64,
+    completion_tokens: i64,
+    cached_input_tokens: i64,
+    cache_write_tokens: i64,
+    reasoning_tokens: i64,
+    total_tokens: i64,
+    cost_micro: i64,
+    upstream_cost_micro: i64,
+    raw_usage: Value,
     perf: Value,
 }
 
@@ -378,7 +387,9 @@ async fn attempts(pool: &PgPool, request_id: &str) -> Vec<AttemptRow> {
     sqlx::query_as(
         "SELECT attempt_index, tenant_id, key_id, key_prefix, channel_id, channel_name, \
                 upstream_model, status, error_class, http_status, ttft_ms, duration_ms, \
-                upstream_ttft_ms, queue_ms, error_message, perf \
+                upstream_ttft_ms, queue_ms, error_message, prompt_tokens, completion_tokens, \
+                cached_input_tokens, cache_write_tokens, reasoning_tokens, total_tokens, \
+                cost_micro, upstream_cost_micro, raw_usage, perf \
          FROM usage_attempts WHERE request_id = $1 ORDER BY attempt_index ASC",
     )
     .bind(request_id)
@@ -570,6 +581,15 @@ async fn strict_success_persists_all_rows_and_replay_is_idempotent() {
     assert_eq!(attempt.duration_ms, 450);
     assert_eq!(attempt.queue_ms, 5);
     assert_eq!(attempt.error_message, "");
+    assert_eq!(attempt.prompt_tokens, 1000);
+    assert_eq!(attempt.completion_tokens, 500);
+    assert_eq!(attempt.cached_input_tokens, 100);
+    assert_eq!(attempt.cache_write_tokens, 30);
+    assert_eq!(attempt.reasoning_tokens, 50);
+    assert_eq!(attempt.total_tokens, 1500);
+    assert_eq!(attempt.cost_micro, 840_000);
+    assert_eq!(attempt.upstream_cost_micro, 720_000);
+    assert_eq!(attempt.raw_usage, parsed.raw_usage);
     assert_eq!(attempt.perf, json!({"attempt_tokens": 10}));
 
     let item_rows = items(pool, request_id).await;
@@ -725,6 +745,17 @@ async fn strict_error_and_canceled_refund_only() {
         assert_eq!(request.cost_micro, 0);
         assert_eq!(request.upstream_cost_micro, 0);
         assert_eq!(request.ttft_ms, None);
+
+        let attempt_rows = attempts(pool, &request_id).await;
+        assert_eq!(attempt_rows.len(), 1);
+        let attempt = &attempt_rows[0];
+        assert_eq!(attempt.status, "error");
+        assert_eq!(attempt.prompt_tokens, 0);
+        assert_eq!(attempt.completion_tokens, 0);
+        assert_eq!(attempt.total_tokens, 0);
+        assert_eq!(attempt.cost_micro, 0);
+        assert_eq!(attempt.upstream_cost_micro, 0);
+        assert_eq!(attempt.raw_usage, json!({}));
 
         let item_rows = items(pool, &request_id).await;
         assert_eq!(item_rows.len(), 1);

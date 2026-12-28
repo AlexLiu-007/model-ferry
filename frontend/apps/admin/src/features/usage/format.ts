@@ -3,7 +3,6 @@ import utc from 'dayjs/plugin/utc';
 import type {
   UsageGroupBy,
   UsageReportItem,
-  UsageRequestItem,
   UsageStatus
 } from '../../api/usage';
 
@@ -83,14 +82,10 @@ export const formatSuccessRate = (rate: number): string => {
 export const formatDateTime = (value: string): string =>
   value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '—';
 
-export const requestKeyLabel = (
-  item: Pick<UsageRequestItem, 'key_prefix' | 'key_name'>
-): string => {
-  if (item.key_name) {
-    return item.key_prefix ? `${item.key_prefix} · ${item.key_name}` : item.key_name;
-  }
-  return item.key_prefix || '—';
-};
+export const requestKeyLabel = (item: {
+  key_prefix?: string | null;
+  key_name?: string | null;
+}): string => item.key_name || item.key_prefix || '—';
 
 export const toUtcStart = (value: Dayjs): string =>
   dayjs.utc(value.format('YYYY-MM-DD')).startOf('day').toISOString();

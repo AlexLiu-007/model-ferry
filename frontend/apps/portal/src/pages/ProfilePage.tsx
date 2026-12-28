@@ -3,10 +3,12 @@ import {
   App,
   Button,
   Card,
+  Col,
   Descriptions,
   Form,
   Input,
   Modal,
+  Row,
   Space,
   Tag
 } from 'antd';
@@ -160,12 +162,14 @@ export function ProfilePage() {
     }
   };
 
+  const isOwner = user.role === 'owner';
+
   return (
     <PageContainer
       title="个人中心"
-      subtitle="查看账号信息，维护公司信息"
+      subtitle="管理账号与公司信息，随时掌握账户余额"
       extra={
-        user.role === 'owner' ? (
+        isOwner ? (
           <Space>
             <Button
               icon={<EditOutlined aria-hidden="true" />}
@@ -184,9 +188,55 @@ export function ProfilePage() {
         ) : undefined
       }
     >
+      <Row gutter={[20, 20]} className="profile-layout" align="stretch">
+        <Col xs={24} xl={12}>
+          <Card
+            title={user.role === 'owner' ? '管理员信息' : '用户信息'}
+            className="portal-card profile-account-card"
+          >
+            <Descriptions column={1} bordered size="middle">
+              <Descriptions.Item label="角色">
+                <Tag color={isOwner ? 'blue' : 'default'}>
+                  {ROLE_LABELS[user.role] ?? user.role}
+                </Tag>
+              </Descriptions.Item>
+              <Descriptions.Item label="显示名称">
+                {user.display_name}
+              </Descriptions.Item>
+              <Descriptions.Item label="邮箱">{user.email}</Descriptions.Item>
+            </Descriptions>
+          </Card>
+        </Col>
+        <Col xs={24} xl={12}>
+          <Card
+            title="钱包余额"
+            className="portal-card wallet-balance-card"
+            extra={
+              isOwner ? (
+                <Button
+                  type="link"
+                  size="small"
+                  onClick={() => navigate('/recharge')}
+                >
+                  去充值
+                </Button>
+              ) : null
+            }
+          >
+            <Descriptions column={1} bordered size="middle">
+              <Descriptions.Item label="当前余额">
+                {wallet ? formatWalletBalance(wallet) : '—'}
+              </Descriptions.Item>
+              <Descriptions.Item label="更新时间">
+                {wallet ? formatWalletUpdatedAt(wallet.updated_at) : '—'}
+              </Descriptions.Item>
+            </Descriptions>
+          </Card>
+        </Col>
+      </Row>
       {hasCompanyInfo(tenant) ? (
-        <Card title="公司信息" className="tenant-profile-card">
-          <Descriptions column={1} bordered size="middle">
+        <Card title="公司信息" className="portal-card tenant-profile-card">
+          <Descriptions column={{ xs: 1, sm: 2 }} bordered size="middle">
             <Descriptions.Item label="公司名称">{tenant.name}</Descriptions.Item>
             <Descriptions.Item label="标识">{tenant.slug}</Descriptions.Item>
             <Descriptions.Item label="联系人邮箱">
@@ -195,7 +245,7 @@ export function ProfilePage() {
             <Descriptions.Item label="联系电话">
               {tenant.contact_phone || '—'}
             </Descriptions.Item>
-            <Descriptions.Item label="租户状态">
+            <Descriptions.Item label="租户状态" span={2}>
               <Tag color={tenant.status === 'active' ? 'green' : 'default'}>
                 {TENANT_STATUS_LABELS[tenant.status] ?? tenant.status}
               </Tag>
@@ -203,27 +253,6 @@ export function ProfilePage() {
           </Descriptions>
         </Card>
       ) : null}
-      <Card title="钱包余额" className="wallet-balance-card">
-        <Descriptions column={1} bordered size="middle">
-          <Descriptions.Item label="当前余额">
-            {wallet ? formatWalletBalance(wallet) : '—'}
-          </Descriptions.Item>
-          <Descriptions.Item label="更新时间">
-            {wallet ? formatWalletUpdatedAt(wallet.updated_at) : '—'}
-          </Descriptions.Item>
-        </Descriptions>
-      </Card>
-      <Card title={user.role === 'owner' ? '管理员信息' : '用户信息'}>
-        <Descriptions column={1} bordered size="middle">
-          <Descriptions.Item label="角色">
-            <Tag color={user.role === 'owner' ? 'blue' : 'default'}>
-              {ROLE_LABELS[user.role] ?? user.role}
-            </Tag>
-          </Descriptions.Item>
-          <Descriptions.Item label="显示名称">{user.display_name}</Descriptions.Item>
-          <Descriptions.Item label="邮箱">{user.email}</Descriptions.Item>
-        </Descriptions>
-      </Card>
       <TenantProfileModal
         open={editing}
         tenant={tenant}

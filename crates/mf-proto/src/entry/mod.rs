@@ -8,7 +8,10 @@ pub mod openai_chat;
 pub mod openai_responses;
 
 use crate::error::{ProtoError, ProtocolError};
-use crate::ir::{ChatRequest, ChatResponse, StreamEvent};
+use crate::ir::{
+    CacheControl, ChatRequest, ChatResponse, ResponseFormat, ServiceTier, StreamEvent,
+    ANTHROPIC_MESSAGES, OPENAI_CHAT, OPENAI_RESPONSES,
+};
 
 /// 入口流式编码器（有状态，逐事件输出 SSE 文本帧）。
 pub trait SseEncoder: Send {
@@ -66,6 +69,233 @@ pub fn render_sse(protocol: &str, model: &str, event: &StreamEvent) -> String {
     match build_encoder(protocol, model) {
         Ok(mut encoder) => encoder.encode(event),
         Err(_) => String::new(),
+    }
+}
+
+/// 解析 Anthropic `cache_control`（`{type:"ephemeral", ttl?}`）。
+pub(crate) fn parse_cache_control(
+    value: Option<&serde_json::Value>,
+    protocol: &str,
+) -> Result<Option<CacheControl>, ProtoError> {
+    let Some(value) = value.filter(|value| !value.is_null()) else {
+        return Ok(None);
+    };
+    let object = value
+        .as_object()
+        .ok_or_else(|| ProtoError::invalid_request("cache_control must be an object."))?;
+    if let Some(kind) = object.get("type").and_then(serde_json::Value::as_str) {
+        if kind != "ephemeral" {
+            return Err(ProtoError::unsupported_capability(
+                format!("cache_control.type={kind}"),
+                protocol,
+            ));
+        }
+    }
+    let ttl = match object.get("ttl") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(ttl)) if matches!(ttl.as_str(), "5m" | "1h") => {
+            Some(ttl.clone())
+        }
+        Some(other) => {
+            return Err(ProtoError::unsupported_capability(
+                format!("cache_control.ttl={other}"),
+                protocol,
+            ));
+        }
+    };
+    Ok(Some(CacheControl::new(ttl)))
+}
+
+/// 解析 OpenAI `prompt_cache_breakpoint`（`{mode:"explicit", ttl?}`）。
+pub(crate) fn parse_prompt_cache_breakpoint(
+    value: Option<&serde_json::Value>,
+    protocol: &str,
+) -> Result<Option<CacheControl>, ProtoError> {
+    let Some(value) = value.filter(|value| !value.is_null()) else {
+        return Ok(None);
+    };
+    let object = value
+        .as_object()
+        .ok_or_else(|| ProtoError::invalid_request("prompt_cache_breakpoint must be an object."))?;
+    if let Some(mode) = object.get("mode").and_then(serde_json::Value::as_str) {
+        if mode != "explicit" {
+            return Err(ProtoError::unsupported_capability(
+                format!("prompt_cache_breakpoint.mode={mode}"),
+                protocol,
+            ));
+        }
+    }
+    let ttl = match object.get("ttl") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(ttl)) if matches!(ttl.as_str(), "30m" | "12h") => {
+            Some(ttl.clone())
+        }
+        Some(other) => {
+            return Err(ProtoError::unsupported_capability(
+                format!("prompt_cache_breakpoint.ttl={other}"),
+                protocol,
+            ));
+        }
+    };
+    Ok(Some(CacheControl::new(ttl)))
+}
+
+/// 解析 OpenAI `prompt_cache_options`（保留原始对象，校验已知字段）。
+pub(crate) fn parse_prompt_cache_options(
+    object: &serde_json::Map<String, serde_json::Value>,
+) -> Result<Option<serde_json::Value>, ProtoError> {
+    let Some(value) = object
+        .get("prompt_cache_options")
+        .filter(|value| !value.is_null())
+    else {
+        return Ok(None);
+    };
+    let options = value
+        .as_object()
+        .ok_or_else(|| ProtoError::invalid_request("prompt_cache_options must be an object."))?;
+    if let Some(mode) = options.get("mode").and_then(serde_json::Value::as_str) {
+        if !matches!(mode, "implicit" | "explicit") {
+            return Err(ProtoError::invalid_request(
+                "prompt_cache_options.mode must be `implicit` or `explicit`.",
+            ));
+        }
+    }
+    if let Some(ttl) = options.get("ttl") {
+        if !ttl.as_str().is_some_and(|ttl| matches!(ttl, "30m" | "12h")) {
+            return Err(ProtoError::invalid_request(
+                "prompt_cache_options.ttl must be `30m` or `12h`.",
+            ));
+        }
+    }
+    Ok(Some(value.clone()))
+}
+
+pub(crate) fn parse_optional_bool(
+    value: Option<&serde_json::Value>,
+    field: &str,
+) -> Result<Option<bool>, ProtoError> {
+    match value {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::Bool(value)) => Ok(Some(*value)),
+        Some(_) => Err(ProtoError::invalid_request(format!(
+            "{field} must be a boolean."
+        ))),
+    }
+}
+
+pub(crate) fn parse_service_tier(
+    value: Option<&serde_json::Value>,
+    protocol: &str,
+) -> Result<Option<ServiceTier>, ProtoError> {
+    let Some(value) = value.filter(|value| !value.is_null()) else {
+        return Ok(None);
+    };
+    let raw = value
+        .as_str()
+        .ok_or_else(|| ProtoError::invalid_request("service_tier must be a string."))?;
+    let normalized = raw.trim().to_ascii_lowercase();
+    let parsed = match protocol {
+        ANTHROPIC_MESSAGES => match normalized.as_str() {
+            "auto" => Some(ServiceTier::Auto),
+            "standard_only" => Some(ServiceTier::Standard),
+            _ => None,
+        },
+        OPENAI_CHAT | OPENAI_RESPONSES => match normalized.as_str() {
+            "auto" => Some(ServiceTier::Auto),
+            "default" => Some(ServiceTier::Standard),
+            "flex" => Some(ServiceTier::Flex),
+            "priority" => Some(ServiceTier::Priority),
+            _ => None,
+        },
+        _ => None,
+    };
+    parsed
+        .map(Some)
+        .ok_or_else(|| ProtoError::unsupported_capability(format!("service_tier={raw}"), protocol))
+}
+
+pub(crate) fn parse_openai_response_format(
+    value: Option<&serde_json::Value>,
+    field: &str,
+    protocol: &str,
+) -> Result<Option<ResponseFormat>, ProtoError> {
+    let Some(value) = value.filter(|value| !value.is_null()) else {
+        return Ok(None);
+    };
+    let object = value
+        .as_object()
+        .ok_or_else(|| ProtoError::invalid_request(format!("{field} must be an object.")))?;
+    let kind = object
+        .get("type")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    match kind {
+        "text" => Ok(Some(ResponseFormat::Text)),
+        "json_object" => Ok(Some(ResponseFormat::JsonObject)),
+        "json_schema" => {
+            let nested = object.get("json_schema");
+            if nested.is_some_and(|value| !value.is_object() && !value.is_null()) {
+                return Err(ProtoError::invalid_request(format!(
+                    "{field}.json_schema must be an object."
+                )));
+            }
+            let schema_object = nested
+                .and_then(serde_json::Value::as_object)
+                .unwrap_or(object);
+            let name = schema_object
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .filter(|name| !name.is_empty())
+                .ok_or_else(|| ProtoError::missing_field(format!("{field}.name")))?
+                .to_owned();
+            let schema = schema_object
+                .get("schema")
+                .cloned()
+                .ok_or_else(|| ProtoError::missing_field(format!("{field}.schema")))?;
+            let description = match schema_object.get("description") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(serde_json::Value::String(description)) => Some(description.clone()),
+                Some(_) => {
+                    return Err(ProtoError::invalid_request(format!(
+                        "{field}.description must be a string."
+                    )));
+                }
+            };
+            let strict =
+                parse_optional_bool(schema_object.get("strict"), &format!("{field}.strict"))?;
+            Ok(Some(ResponseFormat::JsonSchema {
+                name,
+                description,
+                schema,
+                strict,
+            }))
+        }
+        other => Err(ProtoError::unsupported_capability(
+            format!("{field}.type={other}"),
+            protocol,
+        )),
+    }
+}
+
+pub(crate) fn parse_metadata(
+    object: &serde_json::Map<String, serde_json::Value>,
+) -> Result<Option<serde_json::Map<String, serde_json::Value>>, ProtoError> {
+    match object.get("metadata") {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::Object(metadata)) => Ok(Some(metadata.clone())),
+        Some(_) => Err(ProtoError::invalid_request("metadata must be an object.")),
+    }
+}
+
+pub(crate) fn parse_prompt_cache_key(
+    object: &serde_json::Map<String, serde_json::Value>,
+) -> Result<Option<String>, ProtoError> {
+    match object.get("prompt_cache_key") {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(key)) => Ok(Some(key.clone())),
+        Some(_) => Err(ProtoError::invalid_request(
+            "prompt_cache_key must be a string.",
+        )),
     }
 }
 

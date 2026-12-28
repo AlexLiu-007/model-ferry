@@ -2,7 +2,6 @@ import dayjs, { type Dayjs } from 'dayjs';
 import type {
   UsageGroupBy,
   UsageReportItem,
-  UsageRequestItem,
   UsageStatus
 } from '../../api/usage';
 
@@ -43,11 +42,49 @@ export const formatMicroAmount = (micro: number): string => {
   return fraction ? `${sign}${grouped}.${fraction}` : `${sign}${grouped}`;
 };
 
+export const formatCnyDisplay = (micro: number): string => {
+  if (!Number.isFinite(micro)) {
+    return '—';
+  }
+  const sign = micro < 0 ? '-' : '';
+  const cents = Math.round(Math.abs(micro) / 10_000);
+  const whole = Math.floor(cents / 100);
+  const fraction = String(cents % 100).padStart(2, '0');
+  const grouped = String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return `${sign}¥${grouped}.${fraction}`;
+};
+
 export const formatInteger = (value: number): string => {
   if (!Number.isFinite(value)) {
     return '—';
   }
   return String(Math.trunc(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+};
+
+export const formatCompactNumber = (value: number): string => {
+  if (!Number.isFinite(value)) {
+    return '—';
+  }
+  const absolute = Math.abs(value);
+  if (absolute === 0) {
+    return '0';
+  }
+  if (absolute >= 1_000_000_000) {
+    return `${(value / 1_000_000_000).toFixed(2)}B`;
+  }
+  if (absolute >= 1_000_000) {
+    return `${(value / 1_000_000).toFixed(2)}M`;
+  }
+  if (absolute >= 1_000) {
+    return `${(value / 1_000).toFixed(1)}k`;
+  }
+  if (absolute >= 100) {
+    return String(Math.round(value));
+  }
+  if (absolute >= 10) {
+    return value.toFixed(1);
+  }
+  return value.toFixed(2);
 };
 
 export const formatSuccessRate = (rate: number): string => {
@@ -60,14 +97,16 @@ export const formatSuccessRate = (rate: number): string => {
 export const formatDateTime = (value: string): string =>
   value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '—';
 
-export const requestKeyLabel = (
-  item: Pick<UsageRequestItem, 'key_prefix' | 'key_name'>
-): string => {
-  if (item.key_name) {
-    return item.key_prefix ? `${item.key_prefix} · ${item.key_name}` : item.key_name;
-  }
-  return item.key_prefix || '—';
-};
+export const requestKeyLabel = (item: {
+  key_prefix?: string | null;
+  key_name?: string | null;
+}): string => item.key_name || item.key_prefix || '—';
+
+export const totalCacheTokens = (item: {
+  cached_input_tokens?: number | null;
+  cache_write_tokens?: number | null;
+}): number =>
+  (item.cached_input_tokens ?? 0) + (item.cache_write_tokens ?? 0);
 
 const shanghaiDayStartMs = (value: Dayjs): number =>
   Date.UTC(value.year(), value.month(), value.date()) - SHANGHAI_OFFSET_MS;
@@ -87,6 +126,11 @@ export interface ShanghaiTodayRange {
   to: string;
   dayjsStart: Dayjs;
   dayjsEnd: Dayjs;
+}
+
+export interface UsageDatePreset {
+  label: string;
+  value: [Dayjs, Dayjs];
 }
 
 /**
@@ -113,6 +157,49 @@ export const shanghaiTodayRange = (
     dayjsStart: dayjs(todayText),
     dayjsEnd: dayjs(todayText)
   };
+};
+
+export const initialUsageRange = (): [Dayjs, Dayjs] => {
+  const today = shanghaiTodayRange();
+  return [today.dayjsStart, today.dayjsEnd];
+};
+
+export const shanghaiRecentRange = (
+  days: number,
+  now: Date = new Date()
+): ShanghaiTodayRange => {
+  const today = shanghaiTodayRange(now);
+  const count = Math.max(1, Math.trunc(days));
+  const start = today.dayjsStart.subtract(count - 1, 'day');
+  return {
+    from: toShanghaiStart(start),
+    to: today.to,
+    dayjsStart: start,
+    dayjsEnd: today.dayjsEnd
+  };
+};
+
+export const shanghaiMonthRange = (
+  now: Date = new Date()
+): ShanghaiTodayRange => {
+  const today = shanghaiTodayRange(now);
+  const start = today.dayjsStart.startOf('month');
+  return {
+    from: toShanghaiStart(start),
+    to: today.to,
+    dayjsStart: start,
+    dayjsEnd: today.dayjsEnd
+  };
+};
+
+export const shanghaiDatePresets = (): UsageDatePreset[] => {
+  const today = shanghaiTodayRange();
+  const end = today.dayjsEnd;
+  return [
+    { label: '今天', value: [today.dayjsStart, today.dayjsEnd] },
+    { label: '近 7 天', value: [end.subtract(6, 'day'), end] },
+    { label: '近 30 天', value: [end.subtract(29, 'day'), end] }
+  ];
 };
 
 export const reportRowKey = (

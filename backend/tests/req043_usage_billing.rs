@@ -443,6 +443,22 @@ async fn req043_overview_cache_fields_default_today_and_explicit_range() {
     assert_field(&body, "avg_ttft_ms", 100);
     assert_field(&body, "avg_duration_ms", 250);
     assert!((body["success_rate"].as_f64().expect("success_rate") - 0.5).abs() < 1e-9);
+    let today_hours = body["hours"].as_array().expect("hours");
+    assert_eq!(today_hours.len(), 2, "{today_hours:?}");
+    assert!(today_hours[0]["hour"]
+        .as_str()
+        .expect("hour")
+        .ends_with("T00:00:00+08:00"));
+    assert_eq!(today_hours[0]["requests"], 1);
+    assert_eq!(today_hours[0]["tokens"], 16);
+    assert_eq!(today_hours[0]["avg_ttft_ms"], 100);
+    assert!(today_hours[1]["hour"]
+        .as_str()
+        .expect("hour")
+        .ends_with("T23:00:00+08:00"));
+    assert_eq!(today_hours[1]["requests"], 1);
+    assert_eq!(today_hours[1]["tokens"], 31);
+    assert!(today_hours[1]["avg_ttft_ms"].is_null());
 
     // 显式 [昨天 23:59:59, 次日 00:00:00]：含 prev/start/end/next（闭区间），不含 tomorrow。
     let explicit_uri = format!(
@@ -465,6 +481,19 @@ async fn req043_overview_cache_fields_default_today_and_explicit_range() {
     assert_field(&body, "profit_micro", 725);
     assert_field(&body, "avg_ttft_ms", 300);
     assert_field(&body, "avg_duration_ms", 375);
+    let explicit_hours = body["hours"].as_array().expect("hours");
+    assert_eq!(explicit_hours.len(), 4, "{explicit_hours:?}");
+    assert_eq!(explicit_hours[0]["requests"], 1);
+    assert_eq!(explicit_hours[0]["avg_ttft_ms"], 500);
+    assert_eq!(explicit_hours[1]["requests"], 1);
+    assert_eq!(explicit_hours[1]["tokens"], 16);
+    assert_eq!(explicit_hours[1]["avg_ttft_ms"], 100);
+    assert_eq!(explicit_hours[2]["requests"], 1);
+    assert_eq!(explicit_hours[2]["tokens"], 31);
+    assert!(explicit_hours[2]["avg_ttft_ms"].is_null());
+    assert_eq!(explicit_hours[3]["requests"], 1);
+    assert_eq!(explicit_hours[3]["tokens"], 125);
+    assert_eq!(explicit_hours[3]["avg_ttft_ms"], 300);
 
     // admin 与 portal 共用 overview：默认今天与显式范围一致，且保留 cost/upstream/profit。
     let (status, body) = get(&app, "/api/admin/v1/usage/overview", Some(&admin_token)).await;

@@ -1,3 +1,4 @@
+import { SearchOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import {
   Alert,
@@ -11,6 +12,7 @@ import {
 } from 'antd';
 import type { Dayjs } from 'dayjs';
 import { useState } from 'react';
+import { listPortalModels } from '../../api/models';
 import {
   listUsageRequests,
   type UsageRequestItem,
@@ -19,11 +21,14 @@ import {
 import { describeApiError } from '../../app/feedback';
 import {
   formatDateTime,
+  formatInteger,
+  initialUsageRange,
   PAGE_SIZE_OPTIONS,
   requestKeyLabel,
-  shanghaiTodayRange,
+  shanghaiDatePresets,
   STATUS_META,
   STATUS_OPTIONS,
+  totalCacheTokens,
   toShanghaiEnd,
   toShanghaiStart
 } from './format';
@@ -32,15 +37,20 @@ import { RequestDetailDrawer } from './RequestDetailDrawer';
 export function RequestsTab() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
-  const [searchText, setSearchText] = useState('');
+  const [initialRange] = useState(() => initialUsageRange());
+  const [draftKeyword, setDraftKeyword] = useState('');
+  const [draftModel, setDraftModel] = useState('');
+  const [draftStatus, setDraftStatus] = useState<UsageStatus | undefined>(
+    undefined
+  );
+  const [draftRange, setDraftRange] = useState<[Dayjs, Dayjs] | null>(
+    initialRange
+  );
   const [keyword, setKeyword] = useState('');
-  const [modelText, setModelText] = useState('');
   const [model, setModel] = useState('');
   const [status, setStatus] = useState<UsageStatus | undefined>(undefined);
-  const [range, setRange] = useState<[Dayjs, Dayjs] | null>(() => {
-    const today = shanghaiTodayRange();
-    return [today.dayjsStart, today.dayjsEnd];
-  });
+  const [range, setRange] = useState<[Dayjs, Dayjs] | null>(initialRange);
+  const [searchVersion, setSearchVersion] = useState(0);
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(
     null
   );
@@ -57,7 +67,8 @@ export function RequestsTab() {
       model,
       status,
       from,
-      to
+      to,
+      searchVersion
     ],
     queryFn: () =>
       listUsageRequests({
@@ -70,6 +81,48 @@ export function RequestsTab() {
         to
       })
   });
+
+  const modelsQuery = useQuery({
+    queryKey: ['portal-models'],
+    queryFn: () => listPortalModels()
+  });
+  const modelNames = Array.from(
+    new Set([
+      ...(modelsQuery.data?.items ?? []).map((item) => item.name),
+      ...(listQuery.data?.items ?? []).map((item) => item.model)
+    ])
+  ).filter((name) => name.length > 0);
+  if (draftModel && !modelNames.includes(draftModel)) {
+    modelNames.push(draftModel);
+  }
+  modelNames.sort((left, right) => left.localeCompare(right));
+  const modelOptions = modelNames.map((name) => ({
+    value: name,
+    label: name
+  }));
+
+  const applyFilters = () => {
+    setKeyword(draftKeyword.trim());
+    setModel(draftModel.trim());
+    setStatus(draftStatus);
+    setRange(draftRange);
+    setPage(1);
+    setSearchVersion((value) => value + 1);
+  };
+
+  const resetFilters = () => {
+    const nextRange = initialUsageRange();
+    setDraftKeyword('');
+    setDraftModel('');
+    setDraftStatus(undefined);
+    setDraftRange(nextRange);
+    setKeyword('');
+    setModel('');
+    setStatus(undefined);
+    setRange(nextRange);
+    setPage(1);
+    setSearchVersion((value) => value + 1);
+  };
 
   const columns: TableProps<UsageRequestItem>['columns'] = [
     {
@@ -96,10 +149,37 @@ export function RequestsTab() {
       }
     },
     {
-      title: '总 Token',
+      title: '输入 Tokens',
+      dataIndex: 'prompt_tokens',
+      key: 'prompt_tokens',
+      align: 'right',
+      render: (value: number) => formatInteger(value)
+    },
+    {
+      title: '输出 Tokens',
+      dataIndex: 'completion_tokens',
+      key: 'completion_tokens',
+      align: 'right',
+      render: (value: number) => formatInteger(value)
+    },
+    {
+      title: '缓存 Tokens',
+      key: 'cache_tokens',
+      align: 'right',
+      render: (_, record) => (
+        <span
+          title={`缓存命中 ${formatInteger(record.cached_input_tokens)} · 缓存写入 ${formatInteger(record.cache_write_tokens)}`}
+        >
+          {formatInteger(totalCacheTokens(record))}
+        </span>
+      )
+    },
+    {
+      title: '总 Tokens',
       dataIndex: 'total_tokens',
       key: 'total_tokens',
-      align: 'right'
+      align: 'right',
+      render: (value: number) => formatInteger(value)
     },
     {
       title: '耗时',
@@ -138,53 +218,93 @@ export function RequestsTab() {
 
   return (
     <div>
-      <div className="usage-toolbar">
-        <Input.Search
-          allowClear
-          value={searchText}
-          onChange={(event) => setSearchText(event.target.value)}
-          onSearch={(value) => {
-            setKeyword(value.trim());
-            setPage(1);
-          }}
-          placeholder="搜索请求 ID / Key 前缀 / Key 名称"
-          aria-label="搜索用量日志"
-          enterButton="搜索"
-        />
-        <Input
-          allowClear
-          value={modelText}
-          onChange={(event) => setModelText(event.target.value)}
-          onPressEnter={() => {
-            setModel(modelText.trim());
-            setPage(1);
-          }}
-          placeholder="模型（精确）"
-          aria-label="筛选模型"
-        />
-        <Select
-          allowClear
-          value={status}
-          placeholder="状态"
-          aria-label="筛选请求状态"
-          options={STATUS_OPTIONS}
-          onChange={(value) => {
-            setStatus(value);
-            setPage(1);
-          }}
-        />
-        <DatePicker.RangePicker
-          value={range}
-          onChange={(dates) => {
-            if (dates && dates[0] && dates[1]) {
-              setRange([dates[0], dates[1]]);
-            } else {
-              setRange(null);
-            }
-            setPage(1);
-          }}
-        />
-      </div>
+      <form
+        className="usage-filter-panel"
+        aria-label="用量日志筛选"
+        onSubmit={(event) => {
+          event.preventDefault();
+          applyFilters();
+        }}
+      >
+        <div className="usage-filter-grid">
+          <div className="usage-filter-field usage-filter-field--keyword">
+            <span className="usage-filter-label">关键词</span>
+            <Input
+              allowClear
+              value={draftKeyword}
+              prefix={<SearchOutlined aria-hidden="true" />}
+              onChange={(event) => setDraftKeyword(event.target.value)}
+              placeholder="请求 ID / Key 名称 / Key 前缀"
+              aria-label="搜索用量日志"
+            />
+          </div>
+          <div className="usage-filter-field">
+            <label
+              className="usage-filter-label"
+              htmlFor="usage-request-model-filter"
+            >
+              模型
+            </label>
+            <Select
+              id="usage-request-model-filter"
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              value={draftModel || undefined}
+              onChange={(value) => setDraftModel(value ?? '')}
+              placeholder="全部模型"
+              loading={modelsQuery.isLoading}
+              options={modelOptions}
+              style={{ width: '100%' }}
+            />
+          </div>
+          <div className="usage-filter-field">
+            <span className="usage-filter-label">状态</span>
+            <Select
+              allowClear
+              value={draftStatus}
+              placeholder="全部状态"
+              aria-label="筛选请求状态"
+              options={STATUS_OPTIONS}
+              style={{ width: '100%' }}
+              onChange={(value) => setDraftStatus(value)}
+            />
+          </div>
+          <div className="usage-filter-field usage-filter-field--date">
+            <span className="usage-filter-label">时间范围</span>
+            <DatePicker.RangePicker
+              value={draftRange}
+              presets={shanghaiDatePresets()}
+              style={{ width: '100%' }}
+              onChange={(dates) => {
+                if (dates && dates[0] && dates[1]) {
+                  setDraftRange([dates[0], dates[1]]);
+                } else {
+                  setDraftRange(null);
+                }
+              }}
+            />
+          </div>
+        </div>
+        <div className="usage-filter-footer">
+          <span className="usage-filter-summary">
+            {listQuery.isFetching
+              ? '正在刷新数据...'
+              : `共 ${listQuery.data?.total ?? 0} 条记录`}
+          </span>
+          <div className="usage-filter-actions">
+            <Button onClick={resetFilters}>重置</Button>
+            <Button
+              type="primary"
+              htmlType="submit"
+              icon={<SearchOutlined aria-hidden="true" />}
+              loading={listQuery.isFetching}
+            >
+              搜索
+            </Button>
+          </div>
+        </div>
+      </form>
       {listError && (
         <Alert
           className="portal-error"
@@ -200,7 +320,7 @@ export function RequestsTab() {
         dataSource={listQuery.data?.items ?? []}
         loading={listQuery.isFetching}
         locale={{ emptyText: '暂无用量记录' }}
-        scroll={{ x: 1120 }}
+        scroll={{ x: 1360 }}
         onRow={(record) => ({
           onClick: () => setSelectedRequestId(record.request_id)
         })}

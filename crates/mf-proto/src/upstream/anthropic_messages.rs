@@ -5,8 +5,9 @@ use super::{
 };
 use crate::error::{ProtoError, ProtocolError};
 use crate::ir::{
-    non_empty_usage, raw_usage_or_empty, ChatRequest, ChatResponse, ContentBlock, FinishReason,
-    Role, StreamEvent, ToolChoice, ANTHROPIC_MESSAGES,
+    non_empty_usage, prompt_cache_options_ttl, raw_usage_or_empty, ChatRequest, ChatResponse,
+    ContentBlock, FinishReason, ResponseFormat, Role, StreamEvent, SystemBlock, ToolChoice,
+    ANTHROPIC_MESSAGES,
 };
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -49,38 +50,43 @@ pub fn build_request(
     let mut object = Map::new();
     object.insert("model".to_owned(), json!(upstream_model));
 
-    let mut system_parts: Vec<String> = Vec::new();
-    if let Some(system) = request
+    let default_ttl = prompt_cache_options_ttl(request.prompt_cache_options.as_ref());
+    let system_blocks: Vec<SystemBlock> = request
         .system
-        .as_ref()
-        .filter(|system| !system.trim().is_empty())
-    {
-        system_parts.push(system.clone());
-    }
+        .iter()
+        .filter(|block| !block.text.trim().is_empty() || block.cache_control.is_some())
+        .cloned()
+        .collect();
     let mut messages: Vec<Value> = Vec::new();
     for message in &request.messages {
         match message.role {
-            Role::System | Role::Developer => {
-                for block in &message.content {
-                    if let ContentBlock::Text { text } = block {
-                        system_parts.push(text.clone());
-                    }
-                }
-            }
-            Role::User | Role::Assistant | Role::Tool => {
-                let role = if message.role == Role::Assistant {
-                    "assistant"
-                } else {
-                    "user"
+            Role::System | Role::Developer | Role::User | Role::Assistant | Role::Tool => {
+                let role = match message.role {
+                    Role::Assistant => "assistant",
+                    Role::System | Role::Developer => "system",
+                    Role::User | Role::Tool => "user",
                 };
                 let mut blocks: Vec<Value> = Vec::new();
                 for block in &message.content {
                     match block {
-                        ContentBlock::Text { text } => {
-                            blocks.push(json!({"type": "text", "text": text}));
+                        ContentBlock::Text {
+                            text,
+                            cache_control,
+                        } => {
+                            let mut part = json!({"type": "text", "text": text});
+                            if let Some(marker) = cache_control {
+                                part["cache_control"] = marker.anthropic_json(default_ttl);
+                            }
+                            blocks.push(part);
                         }
-                        ContentBlock::Image { url, .. } => {
-                            blocks.push(json!({"type": "image", "source": image_source(url)}));
+                        ContentBlock::Image {
+                            url, cache_control, ..
+                        } => {
+                            let mut part = json!({"type": "image", "source": image_source(url)});
+                            if let Some(marker) = cache_control {
+                                part["cache_control"] = marker.anthropic_json(default_ttl);
+                            }
+                            blocks.push(part);
                         }
                         ContentBlock::ToolUse { id, name, input } => {
                             blocks.push(json!({
@@ -146,8 +152,30 @@ pub fn build_request(
         Some(json!({"type": "enabled", "budget_tokens": budget_tokens}))
     });
     object.insert("max_tokens".to_owned(), json!(max_tokens.unwrap_or(1024)));
-    if !system_parts.is_empty() {
-        object.insert("system".to_owned(), json!(system_parts.join("\n\n")));
+    if !system_blocks.is_empty() {
+        if system_blocks
+            .iter()
+            .any(|block| block.cache_control.is_some())
+        {
+            let parts: Vec<Value> = system_blocks
+                .iter()
+                .map(|block| {
+                    let mut part = json!({"type": "text", "text": block.text});
+                    if let Some(marker) = &block.cache_control {
+                        part["cache_control"] = marker.anthropic_json(default_ttl);
+                    }
+                    part
+                })
+                .collect();
+            object.insert("system".to_owned(), Value::Array(parts));
+        } else {
+            let system_text = system_blocks
+                .iter()
+                .map(|block| block.text.clone())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            object.insert("system".to_owned(), json!(system_text));
+        }
     }
     object.insert("messages".to_owned(), Value::Array(messages));
     if !request.stop.is_empty() {
@@ -170,22 +198,73 @@ pub fn build_request(
                     item.insert("description".to_owned(), json!(description));
                 }
                 item.insert("input_schema".to_owned(), tool.parameters.clone());
+                if let Some(strict) = tool.strict {
+                    item.insert("strict".to_owned(), json!(strict));
+                }
+                if let Some(marker) = &tool.cache_control {
+                    item.insert(
+                        "cache_control".to_owned(),
+                        marker.anthropic_json(default_ttl),
+                    );
+                }
                 Value::Object(item)
             })
             .collect();
         object.insert("tools".to_owned(), Value::Array(tools));
     }
     if let Some(tool_choice) = &request.tool_choice {
-        let value = match tool_choice {
+        let mut value = match tool_choice {
             ToolChoice::Auto => json!({"type": "auto"}),
             ToolChoice::None => json!({"type": "none"}),
             ToolChoice::Required => json!({"type": "any"}),
             ToolChoice::Tool { name } => json!({"type": "tool", "name": name}),
         };
+        if request.parallel_tool_calls == Some(false) {
+            if let Value::Object(choice) = &mut value {
+                choice.insert("disable_parallel_tool_use".to_owned(), json!(true));
+            }
+        }
         object.insert("tool_choice".to_owned(), value);
+    } else if request.parallel_tool_calls == Some(false) && !request.tools.is_empty() {
+        object.insert(
+            "tool_choice".to_owned(),
+            json!({"type": "auto", "disable_parallel_tool_use": true}),
+        );
     }
     if let Some(thinking_value) = thinking_value {
         object.insert("thinking".to_owned(), thinking_value);
+    }
+    if let Some(format) = &request.response_format {
+        match format {
+            ResponseFormat::Text => {}
+            ResponseFormat::JsonObject => {
+                return Err(ProtoError::unsupported_capability(
+                    "response_format=json_object",
+                    ANTHROPIC_MESSAGES,
+                ))
+            }
+            ResponseFormat::JsonSchema { schema, .. } => {
+                object.insert(
+                    "output_config".to_owned(),
+                    json!({"format": {"type": "json_schema", "schema": schema.clone()}}),
+                );
+            }
+        }
+    }
+    if let Some(top_k) = request.top_k {
+        object.insert("top_k".to_owned(), json!(top_k));
+    }
+    if let Some(tier) = request.service_tier {
+        let Some(value) = tier.anthropic_str() else {
+            return Err(ProtoError::unsupported_capability(
+                "service_tier",
+                ANTHROPIC_MESSAGES,
+            ));
+        };
+        object.insert("service_tier".to_owned(), json!(value));
+    }
+    if let Some(metadata) = &request.metadata {
+        object.insert("metadata".to_owned(), Value::Object(metadata.clone()));
     }
     object.insert("stream".to_owned(), json!(stream));
     Ok(Value::Object(object))
@@ -221,6 +300,7 @@ pub fn parse_response(body: &Value) -> Result<ChatResponse, ProtoError> {
                         if !text.is_empty() {
                             content.push(ContentBlock::Text {
                                 text: text.to_owned(),
+                                cache_control: None,
                             });
                         }
                     }

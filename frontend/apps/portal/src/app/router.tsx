@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { PublicOnlyRoute, RequireAuth } from '../components/RouteGuards';
 import { PortalLayout } from '../layouts/PortalLayout';
 import { ProfilePage } from '../pages/ProfilePage';
+import { BillsPage } from '../pages/BillsPage';
 import { KeysPage } from '../pages/KeysPage';
 import { LoginPage } from '../pages/LoginPage';
 import { MembersPage } from '../pages/MembersPage';
@@ -9,6 +10,7 @@ import { ModelPlazaPage } from '../pages/ModelPlazaPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
 import { RechargePage } from '../pages/RechargePage';
 import { RegisterPage } from '../pages/RegisterPage';
+import { RequestsPage } from '../pages/RequestsPage';
 import { UsagePage } from '../pages/UsagePage';
 
 export function AppRoutes() {
@@ -27,6 +29,8 @@ export function AppRoutes() {
           <Route path="/keys" element={<KeysPage />} />
           <Route path="/recharge" element={<RechargePage />} />
           <Route path="/usage" element={<UsagePage />} />
+          <Route path="/requests" element={<RequestsPage />} />
+          <Route path="/bills" element={<BillsPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Route>

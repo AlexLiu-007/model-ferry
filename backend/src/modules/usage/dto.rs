@@ -379,6 +379,14 @@ pub struct UsageDay {
     pub cost_micro: i64,
 }
 
+#[derive(Clone, Debug, FromRow, Serialize)]
+pub struct UsageHour {
+    pub hour: String,
+    pub requests: i64,
+    pub tokens: i64,
+    pub avg_ttft_ms: Option<i64>,
+}
+
 #[derive(Serialize)]
 pub struct UsageOverview {
     pub requests: i64,
@@ -397,6 +405,7 @@ pub struct UsageOverview {
     pub avg_ttft_ms: i64,
     pub avg_duration_ms: i64,
     pub days: Vec<UsageDay>,
+    pub hours: Vec<UsageHour>,
 }
 
 #[derive(FromRow)]

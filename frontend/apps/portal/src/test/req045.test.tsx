@@ -244,7 +244,14 @@ it('模型广场展示已上架模型及能力信息，成员菜单含模型广�
   const menuLabels = screen
     .getAllByRole('menuitem')
     .map((item) => item.textContent?.trim());
-  expect(menuLabels).toEqual(['仪表盘', '模型广场', 'API Key', '个人中心']);
+  expect(menuLabels).toEqual([
+    '仪表盘',
+    '请求日志',
+    '用量账单',
+    '模型广场',
+    'API Key',
+    '个人中心'
+  ]);
   expect(errorSpy).not.toHaveBeenCalled();
   errorSpy.mockRestore();
 }, 60000);

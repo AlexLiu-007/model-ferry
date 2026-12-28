@@ -5,8 +5,9 @@ use mf_proto::capabilities::check_request;
 use mf_proto::entry;
 use mf_proto::error::{ProtoError, ProtocolError};
 use mf_proto::ir::{
-    ChatRequest, ChatResponse, ContentBlock, FinishReason, Message, Role, StreamEvent,
-    ThinkingConfig, Tool, ToolChoice, ANTHROPIC_MESSAGES, OPENAI_CHAT, OPENAI_RESPONSES,
+    ChatRequest, ChatResponse, ContentBlock, FinishReason, Message, ResponseFormat, Role,
+    ServiceTier, StreamEvent, SystemBlock, ThinkingConfig, Tool, ToolChoice, ANTHROPIC_MESSAGES,
+    OPENAI_CHAT, OPENAI_RESPONSES,
 };
 use mf_proto::upstream;
 use serde_json::{json, Value};
@@ -16,7 +17,7 @@ const PROTOCOLS: [&str; 3] = [OPENAI_CHAT, OPENAI_RESPONSES, ANTHROPIC_MESSAGES]
 fn sample_request_ir(include_stop: bool) -> ChatRequest {
     ChatRequest {
         model: "alias-model".to_owned(),
-        system: Some("You are helpful.".to_owned()),
+        system: vec![SystemBlock::new("You are helpful.")],
         messages: vec![
             Message::text(Role::User, "hello"),
             Message::new(
@@ -36,6 +37,8 @@ fn sample_request_ir(include_stop: bool) -> ChatRequest {
             name: "get_weather".to_owned(),
             description: Some("Get weather".to_owned()),
             parameters: json!({"type": "object", "properties": {"city": {"type": "string"}}}),
+            cache_control: None,
+            strict: None,
         }],
         tool_choice: Some(ToolChoice::Auto),
         temperature: Some(0.5),
@@ -263,7 +266,8 @@ fn entry_parsers_produce_equivalent_ir() {
         let ir = entry::parse_request(protocol, &body)
             .unwrap_or_else(|err| panic!("{protocol} parse failed: {err}"));
         assert_eq!(ir.model, "alias-model", "{protocol}");
-        assert_eq!(ir.system.as_deref(), Some("You are helpful."), "{protocol}");
+        assert_eq!(ir.system.len(), 1, "{protocol}");
+        assert_eq!(ir.system[0].text, "You are helpful.", "{protocol}");
         assert_eq!(ir.max_tokens, Some(2048), "{protocol}");
         assert_eq!(ir.temperature, Some(0.5), "{protocol}");
         assert_eq!(ir.top_p, Some(0.9), "{protocol}");
@@ -400,6 +404,19 @@ fn three_by_three_non_stream_matrix_captures_raw_usage() {
             upstream_response_fixture(upstream_protocol);
         let parsed = upstream::parse_response(upstream_protocol, &fixture)
             .unwrap_or_else(|err| panic!("{upstream_protocol} parse failed: {err}"));
+        let (cache_read, cache_write) = match upstream_protocol {
+            OPENAI_RESPONSES => (5, 0),
+            ANTHROPIC_MESSAGES => (7, 0),
+            _ => (0, 0),
+        };
+        let (total_input, anthropic_input) = if upstream_protocol == ANTHROPIC_MESSAGES {
+            (expected_prompt + cache_read + cache_write, expected_prompt)
+        } else {
+            (
+                expected_prompt,
+                (expected_prompt - cache_read - cache_write).max(0),
+            )
+        };
         assert_eq!(parsed.finish_reason, FinishReason::ToolCalls);
         assert_eq!(parsed.content.len(), 3, "{upstream_protocol}");
         assert!(matches!(
@@ -408,7 +425,7 @@ fn three_by_three_non_stream_matrix_captures_raw_usage() {
         ));
         assert!(matches!(
             &parsed.content[1],
-            ContentBlock::Text { text } if text == "hi there"
+            ContentBlock::Text { text, .. } if text == "hi there"
         ));
         assert!(matches!(
             &parsed.content[2],
@@ -457,11 +474,11 @@ fn three_by_three_non_stream_matrix_captures_raw_usage() {
                         "{\"city\":\"Paris\"}"
                     );
                     assert_eq!(rendered["choices"][0]["finish_reason"], "tool_calls");
-                    assert_eq!(rendered["usage"]["prompt_tokens"], expected_prompt);
+                    assert_eq!(rendered["usage"]["prompt_tokens"], total_input);
                     assert_eq!(rendered["usage"]["completion_tokens"], expected_completion);
                     assert_eq!(
                         rendered["usage"]["total_tokens"],
-                        expected_prompt + expected_completion
+                        total_input + expected_completion
                     );
                 }
                 OPENAI_RESPONSES => {
@@ -478,8 +495,18 @@ fn three_by_three_non_stream_matrix_captures_raw_usage() {
                     assert_eq!(function_call["call_id"], "call_9");
                     assert_eq!(function_call["name"], "get_weather");
                     assert_eq!(function_call["arguments"], "{\"city\":\"Paris\"}");
-                    assert_eq!(rendered["usage"]["input_tokens"], expected_prompt);
+                    assert_eq!(rendered["usage"]["input_tokens"], total_input);
                     assert_eq!(rendered["usage"]["output_tokens"], expected_completion);
+                    if upstream_protocol == ANTHROPIC_MESSAGES {
+                        assert_eq!(
+                            rendered["usage"]["input_tokens_details"]["cached_tokens"],
+                            cache_read
+                        );
+                        assert_eq!(
+                            rendered["usage"]["input_tokens_details"]["cache_write_tokens"],
+                            cache_write
+                        );
+                    }
                 }
                 _ => {
                     assert_eq!(rendered["type"], "message");
@@ -503,8 +530,13 @@ fn three_by_three_non_stream_matrix_captures_raw_usage() {
                             .any(|block| block["type"] == "tool_use"
                                 && block["name"] == "get_weather")
                     );
-                    assert_eq!(rendered["usage"]["input_tokens"], expected_prompt);
+                    assert_eq!(rendered["usage"]["input_tokens"], anthropic_input);
                     assert_eq!(rendered["usage"]["output_tokens"], expected_completion);
+                    assert_eq!(rendered["usage"]["cache_read_input_tokens"], cache_read);
+                    assert_eq!(
+                        rendered["usage"]["cache_creation_input_tokens"],
+                        cache_write
+                    );
                 }
             }
         }
@@ -527,6 +559,18 @@ fn three_by_three_streaming_matrix_renders_entry_protocol_and_preserves_raw_usag
         let (fixture, expected_prompt, expected_completion) =
             upstream_stream_fixture(upstream_protocol);
         let ir_events = decode_stream(upstream_protocol, &fixture);
+        let (cache_read, cache_write) = match upstream_protocol {
+            ANTHROPIC_MESSAGES => (7, 0),
+            _ => (0, 0),
+        };
+        let (total_input, anthropic_input) = if upstream_protocol == ANTHROPIC_MESSAGES {
+            (expected_prompt + cache_read + cache_write, expected_prompt)
+        } else {
+            (
+                expected_prompt,
+                (expected_prompt - cache_read - cache_write).max(0),
+            )
+        };
 
         let mut text = String::new();
         let mut tool_id = String::new();
@@ -665,7 +709,7 @@ fn three_by_three_streaming_matrix_renders_entry_protocol_and_preserves_raw_usag
                     assert_eq!(delta_text, "hi there");
                     assert_eq!(arguments, "{\"city\":\"Paris\"}");
                     assert_eq!(finish, "tool_calls");
-                    assert_eq!(usage["prompt_tokens"], expected_prompt);
+                    assert_eq!(usage["prompt_tokens"], total_input);
                     assert_eq!(usage["completion_tokens"], expected_completion);
                 }
                 OPENAI_RESPONSES => {
@@ -689,7 +733,7 @@ fn three_by_three_streaming_matrix_renders_entry_protocol_and_preserves_raw_usag
                     assert_eq!(delta_text, "hi there");
                     assert_eq!(arguments, "{\"city\":\"Paris\"}");
                     assert_eq!(completed["status"], "completed");
-                    assert_eq!(completed["usage"]["input_tokens"], expected_prompt);
+                    assert_eq!(completed["usage"]["input_tokens"], total_input);
                     assert_eq!(completed["usage"]["output_tokens"], expected_completion);
                     assert!(completed["output"].as_array().unwrap().iter().any(|item| {
                         item["type"] == "function_call" && item["call_id"] == "call_9"
@@ -724,12 +768,895 @@ fn three_by_three_streaming_matrix_renders_entry_protocol_and_preserves_raw_usag
                     assert_eq!(delta_text, "hi there");
                     assert_eq!(arguments, "{\"city\":\"Paris\"}");
                     assert_eq!(message_delta["delta"]["stop_reason"], "tool_use");
-                    assert_eq!(message_delta["usage"]["input_tokens"], expected_prompt);
+                    assert_eq!(message_delta["usage"]["input_tokens"], anthropic_input);
                     assert_eq!(message_delta["usage"]["output_tokens"], expected_completion);
+                    assert_eq!(
+                        message_delta["usage"]["cache_read_input_tokens"],
+                        cache_read
+                    );
+                    assert_eq!(
+                        message_delta["usage"]["cache_creation_input_tokens"],
+                        cache_write
+                    );
                 }
             }
         }
     }
+}
+
+#[test]
+fn usage_mapping_preserves_cache_and_reasoning_both_directions() {
+    let responses_raw = json!({
+        "input_tokens": 7431,
+        "output_tokens": 350,
+        "total_tokens": 7781,
+        "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 7428},
+        "output_tokens_details": {"reasoning_tokens": 61}
+    });
+    let anthropic = mf_proto::ir::map_usage_for(ANTHROPIC_MESSAGES, &responses_raw);
+    assert_eq!(anthropic["input_tokens"], 3);
+    assert_eq!(anthropic["output_tokens"], 350);
+    assert_eq!(anthropic["cache_creation_input_tokens"], 7428);
+    assert_eq!(anthropic["cache_read_input_tokens"], 0);
+    assert_eq!(anthropic["output_tokens_details"]["thinking_tokens"], 61);
+
+    let anthropic_raw = json!({
+        "input_tokens": 3,
+        "output_tokens": 350,
+        "cache_creation_input_tokens": 7428,
+        "cache_read_input_tokens": 100,
+        "cache_creation": {
+            "ephemeral_5m_input_tokens": 7428,
+            "ephemeral_1h_input_tokens": 0
+        },
+        "output_tokens_details": {"thinking_tokens": 61},
+        "service_tier": "standard"
+    });
+    let responses = mf_proto::ir::map_usage_for(OPENAI_RESPONSES, &anthropic_raw);
+    assert_eq!(responses["input_tokens"], 7531);
+    assert_eq!(responses["output_tokens"], 350);
+    assert_eq!(responses["total_tokens"], 7881);
+    assert_eq!(responses["input_tokens_details"]["cached_tokens"], 100);
+    assert_eq!(
+        responses["input_tokens_details"]["cache_write_tokens"],
+        7428
+    );
+    assert_eq!(
+        responses["input_tokens_details"]["cache_write_tokens_details"]["ttl_30m_tokens"],
+        7428
+    );
+    assert_eq!(responses["output_tokens_details"]["reasoning_tokens"], 61);
+    assert_eq!(responses["service_tier"], "standard");
+
+    let chat = mf_proto::ir::map_usage_for(OPENAI_CHAT, &anthropic_raw);
+    assert_eq!(chat["prompt_tokens"], 7531);
+    assert_eq!(chat["prompt_tokens_details"]["cached_tokens"], 100);
+    assert_eq!(chat["prompt_tokens_details"]["cache_write_tokens"], 7428);
+    assert_eq!(chat["completion_tokens_details"]["reasoning_tokens"], 61);
+
+    let from_chat = mf_proto::ir::map_usage_for(
+        OPENAI_RESPONSES,
+        &json!({
+            "prompt_tokens": 100,
+            "completion_tokens": 20,
+            "total_tokens": 120,
+            "prompt_tokens_details": {"cached_tokens": 40, "cache_write_tokens": 10},
+            "completion_tokens_details": {"reasoning_tokens": 5}
+        }),
+    );
+    assert_eq!(from_chat["input_tokens"], 100);
+    assert_eq!(from_chat["input_tokens_details"]["cached_tokens"], 40);
+    assert_eq!(from_chat["output_tokens_details"]["reasoning_tokens"], 5);
+
+    let from_responses = mf_proto::ir::map_usage_for(
+        OPENAI_CHAT,
+        &json!({
+            "input_tokens": 100,
+            "output_tokens": 20,
+            "total_tokens": 120,
+            "input_tokens_details": {"cached_tokens": 40, "cache_write_tokens": 10},
+            "output_tokens_details": {"reasoning_tokens": 5}
+        }),
+    );
+    assert_eq!(from_responses["prompt_tokens"], 100);
+    assert_eq!(from_responses["prompt_tokens_details"]["cached_tokens"], 40);
+    assert_eq!(
+        from_responses["completion_tokens_details"]["reasoning_tokens"],
+        5
+    );
+
+    let mut encoder = entry::build_encoder(ANTHROPIC_MESSAGES, "gpt-6-2-sol").unwrap();
+    let mut rendered = String::new();
+    rendered.push_str(&encoder.encode(&StreamEvent::ContentDelta { text: "hi".into() }));
+    rendered.push_str(&encoder.encode(&StreamEvent::Usage(responses_raw)));
+    rendered.push_str(&encoder.finish());
+    let frames = parse_frames(&rendered);
+    let message_delta = frames
+        .iter()
+        .find(|(event, _)| event.as_deref() == Some("message_delta"))
+        .expect("message_delta")
+        .1
+        .clone();
+    assert_eq!(message_delta["usage"]["input_tokens"], 3);
+    assert_eq!(message_delta["usage"]["output_tokens"], 350);
+    assert_eq!(message_delta["usage"]["cache_creation_input_tokens"], 7428);
+    assert_eq!(message_delta["usage"]["cache_read_input_tokens"], 0);
+    assert_eq!(
+        message_delta["usage"]["output_tokens_details"]["thinking_tokens"],
+        61
+    );
+}
+
+#[test]
+fn anthropic_system_messages_preserve_order_and_cache_control() {
+    let body = json!({
+        "model": "gpt-6-2-sol",
+        "system": [
+            {
+                "type": "text",
+                "text": "top-level system",
+                "cache_control": {"type": "ephemeral", "ttl": "5m"}
+            }
+        ],
+        "messages": [
+            {"role": "user", "content": "hello"},
+            {"role": "system", "content": "in-message system"},
+            {
+                "role": "system",
+                "content": [{
+                    "type": "text",
+                    "text": "cached system block",
+                    "cache_control": {"type": "ephemeral"}
+                }]
+            },
+            {"role": "user", "content": "follow up"}
+        ],
+        "max_tokens": 1024
+    });
+    let ir = entry::parse_request(ANTHROPIC_MESSAGES, &body).unwrap();
+    assert_eq!(ir.system.len(), 1);
+    assert_eq!(ir.system[0].text, "top-level system");
+    assert_eq!(
+        ir.messages
+            .iter()
+            .map(|message| message.role)
+            .collect::<Vec<_>>(),
+        vec![Role::User, Role::System, Role::System, Role::User]
+    );
+    assert_eq!(ir.messages[1].text_content(), "in-message system");
+    assert!(matches!(
+        &ir.messages[2].content[0],
+        ContentBlock::Text {
+            cache_control: Some(_),
+            ..
+        }
+    ));
+    assert_eq!(ir.prompt_cache_options, Some(json!({"mode": "explicit"})));
+
+    // Responses 上游按原顺序输出 developer / user 消息；缓存断点保留。
+    let responses = upstream::build_request(OPENAI_RESPONSES, &ir, "gpt-6.2-sol", false).unwrap();
+    assert!(responses.get("instructions").is_none());
+    assert_eq!(responses["input"][0]["role"], "developer");
+    assert_eq!(
+        responses["input"][0]["content"][0]["text"],
+        "top-level system"
+    );
+    assert_eq!(responses["input"][1]["role"], "user");
+    assert_eq!(responses["input"][1]["content"][0]["text"], "hello");
+    assert_eq!(responses["input"][2]["role"], "developer");
+    assert_eq!(
+        responses["input"][2]["content"][0]["text"],
+        "in-message system"
+    );
+    assert_eq!(responses["input"][3]["role"], "developer");
+    assert_eq!(
+        responses["input"][3]["content"][0]["prompt_cache_breakpoint"],
+        json!({"mode": "explicit"})
+    );
+    assert_eq!(responses["input"][4]["role"], "user");
+    assert_eq!(responses["input"][4]["content"][0]["text"], "follow up");
+
+    // Anthropic 上游按原顺序保留顶层 system 与消息内 system。
+    let anthropic = upstream::build_request(ANTHROPIC_MESSAGES, &ir, "claude", false).unwrap();
+    assert_eq!(anthropic["system"][0]["text"], "top-level system");
+    assert_eq!(anthropic["messages"][0]["role"], "user");
+    assert_eq!(anthropic["messages"][1]["role"], "system");
+    assert_eq!(
+        anthropic["messages"][1]["content"][0]["text"],
+        "in-message system"
+    );
+    assert_eq!(
+        anthropic["messages"][1]["content"][1]["text"],
+        "cached system block"
+    );
+    assert_eq!(anthropic["messages"][2]["role"], "user");
+}
+
+#[test]
+fn metadata_round_trips_across_protocols() {
+    let metadata = json!({"user_id": "u-123", "trace": "abc"});
+    let anthropic = entry::parse_request(
+        ANTHROPIC_MESSAGES,
+        &json!({
+            "model": "gpt-6-2-sol",
+            "max_tokens": 64,
+            "metadata": metadata,
+            "messages": [{"role": "user", "content": "hi"}]
+        }),
+    )
+    .unwrap();
+    assert!(!anthropic.extra.contains_key("metadata"));
+    assert_eq!(
+        anthropic
+            .metadata
+            .as_ref()
+            .map(|map| Value::Object(map.clone())),
+        Some(metadata.clone())
+    );
+    for upstream_protocol in PROTOCOLS {
+        let built = upstream::build_request(upstream_protocol, &anthropic, "up", false).unwrap();
+        assert_eq!(built["metadata"], metadata, "{upstream_protocol}");
+    }
+
+    let chat = entry::parse_request(
+        OPENAI_CHAT,
+        &json!({
+            "model": "m",
+            "messages": [{"role": "user", "content": "hi"}],
+            "metadata": metadata
+        }),
+    )
+    .unwrap();
+    let responses = entry::parse_request(
+        OPENAI_RESPONSES,
+        &json!({
+            "model": "m",
+            "input": "hi",
+            "metadata": metadata
+        }),
+    )
+    .unwrap();
+    for (protocol, ir) in [(OPENAI_CHAT, &chat), (OPENAI_RESPONSES, &responses)] {
+        assert!(!ir.extra.contains_key("metadata"), "{protocol}");
+        let anthropic_built = upstream::build_request(ANTHROPIC_MESSAGES, ir, "up", false).unwrap();
+        assert_eq!(anthropic_built["metadata"], metadata, "{protocol}");
+    }
+
+    let null_metadata = entry::parse_request(
+        ANTHROPIC_MESSAGES,
+        &json!({
+            "model": "m",
+            "max_tokens": 64,
+            "messages": [{"role": "user", "content": "hi"}],
+            "metadata": null
+        }),
+    )
+    .unwrap();
+    assert!(null_metadata.metadata.is_none());
+    let built = upstream::build_request(OPENAI_RESPONSES, &null_metadata, "up", false).unwrap();
+    assert!(built.get("metadata").is_none());
+
+    let invalid = entry::parse_request(
+        ANTHROPIC_MESSAGES,
+        &json!({
+            "model": "m",
+            "max_tokens": 64,
+            "messages": [{"role": "user", "content": "hi"}],
+            "metadata": "u-123"
+        }),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        &invalid,
+        ProtoError::InvalidRequest(message) if message.contains("metadata")
+    ));
+}
+
+#[test]
+fn claude_code_request_fields_parse_and_map() {
+    let body = json!({
+        "model": "gpt-6-2-sol",
+        "max_tokens": 128000,
+        "stream": true,
+        "system": [
+            {"type": "text", "text": "billing header"},
+            {
+                "type": "text",
+                "text": "agent prompt",
+                "cache_control": {"type": "ephemeral"}
+            }
+        ],
+        "thinking": {"type": "adaptive", "display": "omitted"},
+        "output_config": {"effort": "medium"},
+        "context_management": {
+            "edits": [{"type": "clear_thinking_20251015", "keep": "all"}]
+        },
+        "metadata": {"user_id": "{\"session_id\":\"s1\"}"},
+        "safeguards": [{"type": "dangerous_tool_use"}],
+        "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "hello"}]},
+            {"role": "system", "content": "# Environment\ncwd=/tmp"},
+            {"role": "system", "content": "", "output_config": {"effort": "low"}}
+        ],
+        "tools": [{
+            "name": "Bash",
+            "description": "run command",
+            "input_schema": {"type": "object", "properties": {}},
+            "strict": true
+        }],
+        "tool_choice": {"type": "auto", "disable_parallel_tool_use": true}
+    });
+    let ir = entry::parse_request(ANTHROPIC_MESSAGES, &body).unwrap();
+    assert!(ir.extra.is_empty(), "{:?}", ir.extra);
+    assert_eq!(
+        ir.thinking
+            .as_ref()
+            .and_then(|thinking| thinking.effort.as_deref()),
+        Some("low")
+    );
+    assert_eq!(ir.parallel_tool_calls, Some(false));
+    assert_eq!(ir.tools[0].strict, Some(true));
+    assert_eq!(
+        ir.metadata
+            .as_ref()
+            .and_then(|metadata| metadata.get("user_id"))
+            .and_then(Value::as_str),
+        Some("{\"session_id\":\"s1\"}")
+    );
+    assert_eq!(
+        ir.messages
+            .iter()
+            .map(|message| message.role)
+            .collect::<Vec<_>>(),
+        vec![Role::User, Role::System]
+    );
+
+    let responses = upstream::build_request(OPENAI_RESPONSES, &ir, "gpt-6.2-sol", true).unwrap();
+    assert_eq!(responses["max_output_tokens"], 128000);
+    assert_eq!(responses["metadata"]["user_id"], "{\"session_id\":\"s1\"}");
+    assert_eq!(responses["reasoning"]["effort"], "low");
+    assert_eq!(responses["parallel_tool_calls"], false);
+    assert_eq!(responses["tools"][0]["strict"], true);
+    assert_eq!(responses["stream"], true);
+    assert!(responses.get("context_management").is_none());
+    assert!(responses.get("output_config").is_none());
+    assert!(responses.get("safeguards").is_none());
+    assert_eq!(responses["input"][0]["role"], "developer");
+    assert_eq!(responses["input"][1]["role"], "user");
+    assert_eq!(responses["input"][2]["role"], "developer");
+    assert_eq!(
+        responses["input"][2]["content"][0]["text"],
+        "# Environment\ncwd=/tmp"
+    );
+
+    let chat = upstream::build_request(OPENAI_CHAT, &ir, "gpt-6.2-sol", true).unwrap();
+    assert_eq!(chat["reasoning_effort"], "low");
+    assert_eq!(chat["parallel_tool_calls"], false);
+    assert_eq!(chat["tools"][0]["function"]["strict"], true);
+    assert_eq!(chat["messages"][0]["role"], "system");
+    assert!(chat["messages"].as_array().unwrap().iter().any(|message| {
+        message["role"] == "system"
+            && message["content"]
+                .as_str()
+                .is_some_and(|content| content.contains("# Environment"))
+    }));
+
+    let anthropic = upstream::build_request(ANTHROPIC_MESSAGES, &ir, "claude", true).unwrap();
+    assert_eq!(anthropic["metadata"]["user_id"], "{\"session_id\":\"s1\"}");
+    assert_eq!(anthropic["tools"][0]["strict"], true);
+    assert_eq!(
+        anthropic["tool_choice"],
+        json!({"type": "auto", "disable_parallel_tool_use": true})
+    );
+    assert_eq!(anthropic["messages"][1]["role"], "system");
+    assert_eq!(
+        anthropic["messages"][1]["content"][0]["text"],
+        "# Environment\ncwd=/tmp"
+    );
+}
+
+#[test]
+fn structured_outputs_translate_across_protocols() {
+    let schema = json!({
+        "type": "object",
+        "properties": {"answer": {"type": "string"}},
+        "required": ["answer"],
+        "additionalProperties": false
+    });
+
+    let anthropic = entry::parse_request(
+        ANTHROPIC_MESSAGES,
+        &json!({
+            "model": "m",
+            "max_tokens": 64,
+            "messages": [{"role": "user", "content": "hi"}],
+            "output_config": {
+                "effort": "high",
+                "format": {"type": "json_schema", "schema": schema}
+            }
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        anthropic
+            .thinking
+            .as_ref()
+            .and_then(|thinking| thinking.effort.as_deref()),
+        Some("high")
+    );
+    assert!(matches!(
+        anthropic.response_format.as_ref(),
+        Some(ResponseFormat::JsonSchema { name, strict: Some(true), .. }) if name == "response"
+    ));
+
+    let responses = upstream::build_request(OPENAI_RESPONSES, &anthropic, "up", false).unwrap();
+    assert_eq!(responses["text"]["format"]["type"], "json_schema");
+    assert_eq!(responses["text"]["format"]["name"], "response");
+    assert_eq!(responses["text"]["format"]["schema"], schema);
+    assert_eq!(responses["text"]["format"]["strict"], true);
+    let chat = upstream::build_request(OPENAI_CHAT, &anthropic, "up", false).unwrap();
+    assert_eq!(chat["response_format"]["type"], "json_schema");
+    assert_eq!(chat["response_format"]["json_schema"]["name"], "response");
+    assert_eq!(chat["response_format"]["json_schema"]["schema"], schema);
+    assert_eq!(chat["response_format"]["json_schema"]["strict"], true);
+    let anthropic_upstream =
+        upstream::build_request(ANTHROPIC_MESSAGES, &anthropic, "up", false).unwrap();
+    assert_eq!(
+        anthropic_upstream["output_config"]["format"],
+        json!({"type": "json_schema", "schema": schema})
+    );
+
+    // Chat response_format → Responses text.format / Anthropic output_config.format
+    let chat_request = entry::parse_request(
+        OPENAI_CHAT,
+        &json!({
+            "model": "m",
+            "messages": [{"role": "user", "content": "hi"}],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "answer",
+                    "description": "structured answer",
+                    "schema": schema,
+                    "strict": true
+                }
+            }
+        }),
+    )
+    .unwrap();
+    let to_responses =
+        upstream::build_request(OPENAI_RESPONSES, &chat_request, "up", false).unwrap();
+    assert_eq!(to_responses["text"]["format"]["name"], "answer");
+    assert_eq!(
+        to_responses["text"]["format"]["description"],
+        "structured answer"
+    );
+    assert_eq!(to_responses["text"]["format"]["strict"], true);
+    let to_anthropic =
+        upstream::build_request(ANTHROPIC_MESSAGES, &chat_request, "up", false).unwrap();
+    assert_eq!(to_anthropic["output_config"]["format"]["schema"], schema);
+
+    // Responses text.format → Chat response_format
+    let responses_request = entry::parse_request(
+        OPENAI_RESPONSES,
+        &json!({
+            "model": "m",
+            "input": "hi",
+            "text": {
+                "format": {
+                    "type": "json_schema",
+                    "name": "resp",
+                    "schema": schema,
+                    "strict": true
+                }
+            }
+        }),
+    )
+    .unwrap();
+    let to_chat = upstream::build_request(OPENAI_CHAT, &responses_request, "up", false).unwrap();
+    assert_eq!(to_chat["response_format"]["json_schema"]["name"], "resp");
+    assert_eq!(to_chat["response_format"]["json_schema"]["strict"], true);
+    let to_anthropic =
+        upstream::build_request(ANTHROPIC_MESSAGES, &responses_request, "up", false).unwrap();
+    assert_eq!(to_anthropic["output_config"]["format"]["schema"], schema);
+
+    // json_object 无法无损映射到 Anthropic（显式 unsupported_capability）。
+    let json_object = entry::parse_request(
+        OPENAI_CHAT,
+        &json!({
+            "model": "m",
+            "messages": [{"role": "user", "content": "hi"}],
+            "response_format": {"type": "json_object"}
+        }),
+    )
+    .unwrap();
+    let to_responses =
+        upstream::build_request(OPENAI_RESPONSES, &json_object, "up", false).unwrap();
+    assert_eq!(
+        to_responses["text"]["format"],
+        json!({"type": "json_object"})
+    );
+    assert!(matches!(
+        &upstream::build_request(ANTHROPIC_MESSAGES, &json_object, "up", false),
+        Err(ProtoError::UnsupportedCapability { field, .. })
+            if field.as_str() == "response_format=json_object"
+    ));
+
+    // Responses text.verbosity 不静默丢弃。
+    let verbosity = entry::parse_request(
+        OPENAI_RESPONSES,
+        &json!({
+            "model": "m",
+            "input": "hi",
+            "text": {"format": {"type": "text"}, "verbosity": "low"}
+        }),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        &verbosity,
+        ProtoError::UnsupportedCapability { field, .. } if field == "text.verbosity"
+    ));
+}
+
+#[test]
+fn openai_mid_conversation_system_messages_preserve_order() {
+    let chat = entry::parse_request(
+        OPENAI_CHAT,
+        &json!({
+            "model": "m",
+            "messages": [
+                {"role": "system", "content": "leading system"},
+                {"role": "user", "content": "hello"},
+                {"role": "system", "content": "mid system"},
+                {"role": "assistant", "content": "hi"}
+            ]
+        }),
+    )
+    .unwrap();
+    assert_eq!(chat.system.len(), 1);
+    assert_eq!(chat.system[0].text, "leading system");
+    assert_eq!(
+        chat.messages
+            .iter()
+            .map(|message| message.role)
+            .collect::<Vec<_>>(),
+        vec![Role::User, Role::System, Role::Assistant]
+    );
+
+    let to_anthropic = upstream::build_request(ANTHROPIC_MESSAGES, &chat, "claude", false).unwrap();
+    assert_eq!(to_anthropic["system"], "leading system");
+    assert_eq!(to_anthropic["messages"][0]["role"], "user");
+    assert_eq!(to_anthropic["messages"][1]["role"], "system");
+    assert_eq!(
+        to_anthropic["messages"][1]["content"][0]["text"],
+        "mid system"
+    );
+    assert_eq!(to_anthropic["messages"][2]["role"], "assistant");
+
+    let to_responses = upstream::build_request(OPENAI_RESPONSES, &chat, "up", false).unwrap();
+    assert_eq!(to_responses["instructions"], "leading system");
+    assert_eq!(to_responses["input"][0]["role"], "user");
+    assert_eq!(to_responses["input"][1]["role"], "developer");
+    assert_eq!(to_responses["input"][1]["content"][0]["text"], "mid system");
+    assert_eq!(to_responses["input"][2]["role"], "assistant");
+
+    let responses = entry::parse_request(
+        OPENAI_RESPONSES,
+        &json!({
+            "model": "m",
+            "instructions": "leading system",
+            "input": [
+                {"type": "message", "role": "user", "content": [
+                    {"type": "input_text", "text": "hello"}
+                ]},
+                {"type": "message", "role": "developer", "content": [
+                    {"type": "input_text", "text": "mid developer"}
+                ]}
+            ]
+        }),
+    )
+    .unwrap();
+    assert_eq!(responses.system.len(), 1);
+    assert_eq!(
+        responses
+            .messages
+            .iter()
+            .map(|message| message.role)
+            .collect::<Vec<_>>(),
+        vec![Role::User, Role::Developer]
+    );
+    let to_chat = upstream::build_request(OPENAI_CHAT, &responses, "up", false).unwrap();
+    assert_eq!(to_chat["messages"][0]["role"], "system");
+    assert_eq!(to_chat["messages"][0]["content"], "leading system");
+    assert_eq!(to_chat["messages"][1]["role"], "user");
+    assert_eq!(to_chat["messages"][2]["role"], "developer");
+    assert_eq!(to_chat["messages"][2]["content"], "mid developer");
+
+    let to_anthropic =
+        upstream::build_request(ANTHROPIC_MESSAGES, &responses, "up", false).unwrap();
+    assert_eq!(to_anthropic["system"], "leading system");
+    assert_eq!(to_anthropic["messages"][0]["role"], "user");
+    assert_eq!(to_anthropic["messages"][1]["role"], "system");
+    assert_eq!(
+        to_anthropic["messages"][1]["content"][0]["text"],
+        "mid developer"
+    );
+}
+
+#[test]
+fn tool_and_service_fields_translate_across_protocols() {
+    let schema = json!({"type": "object", "properties": {"city": {"type": "string"}}});
+    let chat = entry::parse_request(
+        OPENAI_CHAT,
+        &json!({
+            "model": "m",
+            "messages": [{"role": "user", "content": "hi"}],
+            "tools": [{
+                "type": "function",
+                "function": {"name": "f", "parameters": schema, "strict": true}
+            }],
+            "parallel_tool_calls": false,
+            "service_tier": "default"
+        }),
+    )
+    .unwrap();
+    assert_eq!(chat.parallel_tool_calls, Some(false));
+    assert_eq!(chat.service_tier, Some(ServiceTier::Standard));
+    assert_eq!(chat.tools[0].strict, Some(true));
+
+    let to_anthropic = upstream::build_request(ANTHROPIC_MESSAGES, &chat, "claude", false).unwrap();
+    assert_eq!(to_anthropic["tools"][0]["strict"], true);
+    assert_eq!(
+        to_anthropic["tool_choice"],
+        json!({"type": "auto", "disable_parallel_tool_use": true})
+    );
+    assert_eq!(to_anthropic["service_tier"], "standard_only");
+
+    let to_responses = upstream::build_request(OPENAI_RESPONSES, &chat, "up", false).unwrap();
+    assert_eq!(to_responses["tools"][0]["strict"], true);
+    assert_eq!(to_responses["parallel_tool_calls"], false);
+    assert_eq!(to_responses["service_tier"], "default");
+
+    let to_chat = upstream::build_request(OPENAI_CHAT, &chat, "up", false).unwrap();
+    assert_eq!(to_chat["tools"][0]["function"]["strict"], true);
+    assert_eq!(to_chat["parallel_tool_calls"], false);
+    assert_eq!(to_chat["service_tier"], "default");
+
+    let anthropic = entry::parse_request(
+        ANTHROPIC_MESSAGES,
+        &json!({
+            "model": "m",
+            "max_tokens": 64,
+            "messages": [{"role": "user", "content": "hi"}],
+            "tools": [{"name": "f", "input_schema": schema, "strict": true}],
+            "tool_choice": {"type": "any", "disable_parallel_tool_use": true},
+            "top_k": 20,
+            "service_tier": "auto"
+        }),
+    )
+    .unwrap();
+    assert_eq!(anthropic.top_k, Some(20));
+    assert_eq!(anthropic.parallel_tool_calls, Some(false));
+    assert!(matches!(
+        &upstream::build_request(OPENAI_CHAT, &anthropic, "up", false),
+        Err(ProtoError::UnsupportedCapability { field, .. }) if field.as_str() == "top_k"
+    ));
+    assert!(matches!(
+        &upstream::build_request(OPENAI_RESPONSES, &anthropic, "up", false),
+        Err(ProtoError::UnsupportedCapability { field, .. }) if field.as_str() == "top_k"
+    ));
+    assert_eq!(
+        check_request(&anthropic, ANTHROPIC_MESSAGES, OPENAI_RESPONSES),
+        Err(ProtoError::UnsupportedCapability {
+            field: "top_k".to_owned(),
+            protocol: OPENAI_RESPONSES.to_owned()
+        })
+    );
+    let to_anthropic =
+        upstream::build_request(ANTHROPIC_MESSAGES, &anthropic, "up", false).unwrap();
+    assert_eq!(to_anthropic["top_k"], 20);
+    assert_eq!(to_anthropic["service_tier"], "auto");
+    assert_eq!(
+        to_anthropic["tool_choice"],
+        json!({"type": "any", "disable_parallel_tool_use": true})
+    );
+
+    let responses = entry::parse_request(
+        OPENAI_RESPONSES,
+        &json!({
+            "model": "m",
+            "input": "hi",
+            "tools": [{
+                "type": "function",
+                "name": "f",
+                "parameters": schema,
+                "strict": true
+            }],
+            "parallel_tool_calls": false,
+            "service_tier": "flex"
+        }),
+    )
+    .unwrap();
+    assert_eq!(responses.service_tier, Some(ServiceTier::Flex));
+    assert_eq!(responses.parallel_tool_calls, Some(false));
+    assert_eq!(responses.tools[0].strict, Some(true));
+    assert!(matches!(
+        &upstream::build_request(ANTHROPIC_MESSAGES, &responses, "up", false),
+        Err(ProtoError::UnsupportedCapability { field, .. })
+            if field.as_str() == "service_tier"
+    ));
+}
+
+#[test]
+fn cache_markers_translate_between_anthropic_and_openai() {
+    let anthropic_request = json!({
+        "model": "gpt-6-2-sol",
+        "system": [
+            {
+                "type": "text",
+                "text": "stable legal prefix",
+                "cache_control": {"type": "ephemeral", "ttl": "5m"}
+            },
+            {"type": "text", "text": "tail instructions"}
+        ],
+        "messages": [{
+            "role": "user",
+            "content": [{
+                "type": "text",
+                "text": "hello",
+                "cache_control": {"type": "ephemeral", "ttl": "1h"}
+            }]
+        }],
+        "tools": [{
+            "name": "lookup",
+            "description": "lookup",
+            "input_schema": {"type": "object", "properties": {}},
+            "cache_control": {"type": "ephemeral", "ttl": "5m"}
+        }],
+        "max_tokens": 1024
+    });
+    let ir = entry::parse_request(ANTHROPIC_MESSAGES, &anthropic_request).unwrap();
+    assert_eq!(ir.prompt_cache_options, Some(json!({"mode": "explicit"})));
+    assert_eq!(ir.system.len(), 2);
+    assert!(ir.system[0].cache_control.is_some());
+    assert!(ir.tools[0].cache_control.is_some());
+
+    let responses = upstream::build_request(OPENAI_RESPONSES, &ir, "gpt-6.2-sol", false).unwrap();
+    assert!(responses.get("instructions").is_none());
+    assert_eq!(
+        responses["prompt_cache_options"],
+        json!({"mode": "explicit"})
+    );
+    assert_eq!(responses["input"][0]["role"], "developer");
+    assert_eq!(
+        responses["input"][0]["content"][0]["text"],
+        "stable legal prefix"
+    );
+    assert_eq!(
+        responses["input"][0]["content"][0]["prompt_cache_breakpoint"],
+        json!({"mode": "explicit", "ttl": "30m"})
+    );
+    assert_eq!(
+        responses["input"][0]["content"][1]["text"],
+        "tail instructions"
+    );
+    assert!(responses["input"][0]["content"][1]
+        .get("prompt_cache_breakpoint")
+        .is_none());
+    assert_eq!(
+        responses["input"][1]["content"][0]["prompt_cache_breakpoint"],
+        json!({"mode": "explicit", "ttl": "12h"})
+    );
+
+    let chat = upstream::build_request(OPENAI_CHAT, &ir, "gpt-6.2-sol", false).unwrap();
+    assert_eq!(chat["prompt_cache_options"], json!({"mode": "explicit"}));
+    assert_eq!(chat["messages"][0]["role"], "system");
+    assert_eq!(
+        chat["messages"][0]["content"][0]["prompt_cache_breakpoint"],
+        json!({"mode": "explicit", "ttl": "30m"})
+    );
+    assert_eq!(
+        chat["messages"][1]["content"][0]["prompt_cache_breakpoint"],
+        json!({"mode": "explicit", "ttl": "12h"})
+    );
+
+    let openai_request = json!({
+        "model": "gpt-6-2-sol",
+        "prompt_cache_options": {"mode": "explicit", "ttl": "30m"},
+        "prompt_cache_key": "tenant-a",
+        "input": [
+            {
+                "type": "message",
+                "role": "developer",
+                "content": [{
+                    "type": "input_text",
+                    "text": "stable prefix",
+                    "prompt_cache_breakpoint": {"mode": "explicit", "ttl": "12h"}
+                }]
+            },
+            {
+                "type": "message",
+                "role": "user",
+                "content": [{
+                    "type": "input_text",
+                    "text": "hello",
+                    "prompt_cache_breakpoint": {"mode": "explicit"}
+                }]
+            }
+        ]
+    });
+    let ir = entry::parse_request(OPENAI_RESPONSES, &openai_request).unwrap();
+    assert_eq!(ir.prompt_cache_key.as_deref(), Some("tenant-a"));
+    assert_eq!(
+        ir.prompt_cache_options,
+        Some(json!({"mode": "explicit", "ttl": "30m"}))
+    );
+
+    let anthropic = upstream::build_request(ANTHROPIC_MESSAGES, &ir, "claude", false).unwrap();
+    assert_eq!(
+        anthropic["system"][0]["cache_control"],
+        json!({"type": "ephemeral", "ttl": "1h"})
+    );
+    assert_eq!(
+        anthropic["messages"][0]["content"][0]["cache_control"],
+        json!({"type": "ephemeral", "ttl": "5m"})
+    );
+
+    let responses = upstream::build_request(OPENAI_RESPONSES, &ir, "gpt-6.2-sol", false).unwrap();
+    assert_eq!(
+        responses["prompt_cache_options"],
+        json!({"mode": "explicit", "ttl": "30m"})
+    );
+    assert_eq!(responses["prompt_cache_key"], "tenant-a");
+    assert_eq!(responses["input"][0]["role"], "developer");
+    assert_eq!(
+        responses["input"][0]["content"][0]["prompt_cache_breakpoint"],
+        json!({"mode": "explicit", "ttl": "12h"})
+    );
+    assert_eq!(
+        responses["input"][1]["content"][0]["prompt_cache_breakpoint"],
+        json!({"mode": "explicit", "ttl": "30m"})
+    );
+
+    let chat_request = json!({
+        "model": "gpt-6-2-sol",
+        "prompt_cache_key": "tenant-chat",
+        "prompt_cache_options": {"mode": "implicit"},
+        "messages": [
+            {
+                "role": "system",
+                "content": [{
+                    "type": "text",
+                    "text": "stable prefix",
+                    "prompt_cache_breakpoint": {"mode": "explicit", "ttl": "30m"}
+                }]
+            },
+            {
+                "role": "user",
+                "content": [{
+                    "type": "text",
+                    "text": "hello",
+                    "prompt_cache_breakpoint": {"mode": "explicit"}
+                }]
+            }
+        ]
+    });
+    let ir = entry::parse_request(OPENAI_CHAT, &chat_request).unwrap();
+    let responses = upstream::build_request(OPENAI_RESPONSES, &ir, "gpt-6.2-sol", false).unwrap();
+    assert_eq!(
+        responses["prompt_cache_options"],
+        json!({"mode": "implicit"})
+    );
+    assert_eq!(responses["prompt_cache_key"], "tenant-chat");
+    assert_eq!(responses["input"][0]["role"], "developer");
+    assert_eq!(
+        responses["input"][0]["content"][0]["prompt_cache_breakpoint"],
+        json!({"mode": "explicit", "ttl": "30m"})
+    );
+    assert_eq!(
+        responses["input"][1]["content"][0]["prompt_cache_breakpoint"],
+        json!({"mode": "explicit"})
+    );
 }
 
 #[test]
@@ -815,12 +1742,12 @@ fn request_errors_are_explicit() {
 
     let anthropic_role = entry::parse_request(
         ANTHROPIC_MESSAGES,
-        &json!({"model": "m", "messages": [{"role": "system", "content": "x"}]}),
+        &json!({"model": "m", "messages": [{"role": "tool", "content": "x"}]}),
     )
     .unwrap_err();
     assert!(matches!(
         anthropic_role,
-        ProtoError::UnsupportedCapability { ref field, .. } if field.contains("role=system")
+        ProtoError::UnsupportedCapability { ref field, .. } if field.contains("role=tool")
     ));
 }
 
@@ -852,6 +1779,66 @@ fn upstream_error_mapping_extracts_protocol_fields() {
     assert_eq!(anthropic.http_status, 529);
     assert_eq!(anthropic.error_type, "overloaded_error");
     assert_eq!(anthropic.message, "busy");
+}
+
+#[test]
+fn chat_upstream_uses_max_completion_tokens_for_new_openai_models() {
+    let ir = ChatRequest {
+        model: "alias".to_owned(),
+        messages: vec![Message::text(Role::User, "hi")],
+        max_tokens: Some(2048),
+        ..ChatRequest::default()
+    };
+    for model in [
+        "gpt-6.2-sol",
+        "gpt-6-2-sol",
+        "GPT-6-Test",
+        "gpt-5.2",
+        "o1",
+        "o3-mini",
+        "o4-mini",
+    ] {
+        let built = upstream::build_request(OPENAI_CHAT, &ir, model, false).unwrap();
+        assert_eq!(built["max_completion_tokens"], 2048, "{model}");
+        assert!(built.get("max_tokens").is_none(), "{model}");
+    }
+    for model in ["gpt-4o", "deepseek-v3", "qwen3-max", "up-stream-model"] {
+        let built = upstream::build_request(OPENAI_CHAT, &ir, model, false).unwrap();
+        assert_eq!(built["max_tokens"], 2048, "{model}");
+        assert!(built.get("max_completion_tokens").is_none(), "{model}");
+    }
+
+    let from_anthropic = entry::parse_request(
+        ANTHROPIC_MESSAGES,
+        &json!({
+            "model": "gpt-6-2-sol",
+            "max_tokens": 128000,
+            "messages": [{"role": "user", "content": "hi"}]
+        }),
+    )
+    .unwrap();
+    let chat = upstream::build_request(OPENAI_CHAT, &from_anthropic, "gpt-6.2-sol", false).unwrap();
+    assert_eq!(chat["max_completion_tokens"], 128000);
+    assert!(chat.get("max_tokens").is_none());
+
+    let with_stop = ChatRequest {
+        model: "alias".to_owned(),
+        messages: vec![Message::text(Role::User, "hi")],
+        max_tokens: Some(256),
+        stop: vec!["END".to_owned()],
+        ..ChatRequest::default()
+    };
+    for model in ["gpt-6.2-sol", "gpt-5.2", "o3-mini"] {
+        let built = upstream::build_request(OPENAI_CHAT, &with_stop, model, false).unwrap();
+        assert_eq!(built["max_completion_tokens"], 256, "{model}");
+        assert!(built.get("max_tokens").is_none(), "{model}");
+        assert!(built.get("stop").is_none(), "{model}");
+    }
+    for model in ["gpt-4o", "deepseek-v3"] {
+        let built = upstream::build_request(OPENAI_CHAT, &with_stop, model, false).unwrap();
+        assert_eq!(built["max_tokens"], 256, "{model}");
+        assert_eq!(built["stop"], "END", "{model}");
+    }
 }
 
 #[test]
@@ -995,6 +1982,35 @@ fn thinking_round_trips_between_protocols() {
         );
     }
 
+    // Anthropic 自适应思考（thinking.type=adaptive）作为启用思考且未指定预算处理，默认 high 档。
+    let adaptive = entry::parse_request(
+        ANTHROPIC_MESSAGES,
+        &json!({
+            "model": "m",
+            "max_tokens": 16000,
+            "messages": [{"role": "user", "content": "hi"}],
+            "thinking": {"type": "adaptive"}
+        }),
+    )
+    .unwrap();
+    let adaptive_thinking = adaptive.thinking.as_ref().expect("adaptive thinking");
+    assert!(adaptive_thinking.enabled);
+    assert_eq!(adaptive_thinking.effort, None);
+    assert_eq!(adaptive_thinking.budget_tokens, None);
+    assert_eq!(
+        adaptive_thinking.effective_effort().as_deref(),
+        Some("high")
+    );
+    let chat = upstream::build_request(OPENAI_CHAT, &adaptive, "up", false).unwrap();
+    assert_eq!(chat["reasoning_effort"], "high");
+    let responses = upstream::build_request(OPENAI_RESPONSES, &adaptive, "up", false).unwrap();
+    assert_eq!(responses["reasoning"], json!({"effort": "high"}));
+    let anthropic = upstream::build_request(ANTHROPIC_MESSAGES, &adaptive, "up", false).unwrap();
+    assert_eq!(
+        anthropic["thinking"],
+        json!({"type": "enabled", "budget_tokens": 4096})
+    );
+
     // disabled thinking 不下发思考参数。
     let disabled = entry::parse_request(
         ANTHROPIC_MESSAGES,
@@ -1131,7 +2147,8 @@ fn three_by_three_request_matrix_from_entry_parse_to_upstream_build() {
         let body = entry_request_fixture(entry_protocol);
         let ir = entry::parse_request(entry_protocol, &body)
             .unwrap_or_else(|err| panic!("{entry_protocol} parse failed: {err}"));
-        assert_eq!(ir.system.as_deref(), Some("You are helpful."));
+        assert_eq!(ir.system.len(), 1);
+        assert_eq!(ir.system[0].text, "You are helpful.");
         assert_eq!(ir.max_tokens, Some(2048));
         assert!(ir.stream);
         assert!(ir
@@ -1391,18 +2408,18 @@ fn canonical_builders_reject_extra_fields_with_unsupported_capability() {
             json!({
                 "model": "m",
                 "messages": [{"role": "user", "content": "hi"}],
-                "response_format": {"type": "json_schema", "json_schema": {"name": "x"}}
+                "seed": 7
             }),
-            "response_format",
+            "seed",
         ),
         (
             OPENAI_RESPONSES,
             json!({
                 "model": "m",
                 "input": "hi",
-                "text": {"format": {"type": "json_schema"}}
+                "store": true
             }),
-            "text",
+            "store",
         ),
         (
             ANTHROPIC_MESSAGES,
@@ -1410,19 +2427,9 @@ fn canonical_builders_reject_extra_fields_with_unsupported_capability() {
                 "model": "m",
                 "max_tokens": 64,
                 "messages": [{"role": "user", "content": "hi"}],
-                "top_k": 5
+                "container": {"id": "container-1"}
             }),
-            "top_k",
-        ),
-        (
-            ANTHROPIC_MESSAGES,
-            json!({
-                "model": "m",
-                "max_tokens": 64,
-                "messages": [{"role": "user", "content": "hi"}],
-                "metadata": {"user_id": "u1"}
-            }),
-            "metadata",
+            "container",
         ),
     ];
     for (entry_protocol, body, expected_field) in cases {

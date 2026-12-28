@@ -1,13 +1,16 @@
 //! OpenAI Responses 入口适配器。
 
 use super::{
-    parse_optional_f64, parse_optional_i64, parse_stop_list, render_openai_error, SseEncoder,
+    parse_metadata, parse_openai_response_format, parse_optional_bool, parse_optional_f64,
+    parse_optional_i64, parse_prompt_cache_breakpoint, parse_prompt_cache_key,
+    parse_prompt_cache_options, parse_service_tier, parse_stop_list, render_openai_error,
+    SseEncoder,
 };
 use crate::error::{ProtoError, ProtocolError};
 use crate::ir::{
     arguments_to_string, map_usage_for, merge_usage_docs, normalize_effort, parse_tool_arguments,
     raw_usage_is_empty, ChatRequest, ChatResponse, ContentBlock, FinishReason, Message, Role,
-    StreamEvent, ThinkingConfig, Tool, ToolChoice, OPENAI_RESPONSES,
+    StreamEvent, SystemBlock, ThinkingConfig, Tool, ToolChoice, OPENAI_RESPONSES,
 };
 use serde_json::{json, Map, Value};
 
@@ -18,7 +21,10 @@ fn parse_content(content: Option<&Value>) -> Result<Vec<ContentBlock>, ProtoErro
             if text.is_empty() {
                 Ok(Vec::new())
             } else {
-                Ok(vec![ContentBlock::Text { text: text.clone() }])
+                Ok(vec![ContentBlock::Text {
+                    text: text.clone(),
+                    cache_control: None,
+                }])
             }
         }
         Some(Value::Array(parts)) => {
@@ -36,14 +42,20 @@ fn parse_content(content: Option<&Value>) -> Result<Vec<ContentBlock>, ProtoErro
                         let text = object.get("text").and_then(Value::as_str).ok_or_else(|| {
                             ProtoError::invalid_request("content part is missing `text`.")
                         })?;
+                        let cache_control = parse_prompt_cache_breakpoint(
+                            object.get("prompt_cache_breakpoint"),
+                            OPENAI_RESPONSES,
+                        )?;
                         blocks.push(ContentBlock::Text {
                             text: text.to_owned(),
+                            cache_control,
                         });
                     }
                     "refusal" => {
                         if let Some(text) = object.get("refusal").and_then(Value::as_str) {
                             blocks.push(ContentBlock::Text {
                                 text: text.to_owned(),
+                                cache_control: None,
                             });
                         }
                     }
@@ -61,9 +73,14 @@ fn parse_content(content: Option<&Value>) -> Result<Vec<ContentBlock>, ProtoErro
                             .and_then(Value::as_str)
                             .or_else(|| image.and_then(|v| v.get("detail")).and_then(Value::as_str))
                             .map(str::to_owned);
+                        let cache_control = parse_prompt_cache_breakpoint(
+                            object.get("prompt_cache_breakpoint"),
+                            OPENAI_RESPONSES,
+                        )?;
                         blocks.push(ContentBlock::Image {
                             url: url.to_owned(),
                             detail,
+                            cache_control,
                         });
                     }
                     other => {
@@ -85,7 +102,7 @@ fn parse_content(content: Option<&Value>) -> Result<Vec<ContentBlock>, ProtoErro
 fn parse_input_item(
     item: &Value,
     messages: &mut Vec<Message>,
-    system_parts: &mut Vec<String>,
+    system_blocks: &mut Vec<SystemBlock>,
 ) -> Result<(), ProtoError> {
     let object = item
         .as_object()
@@ -108,15 +125,34 @@ fn parse_input_item(
             })?;
             let blocks = parse_content(object.get("content"))?;
             if matches!(role, Role::System | Role::Developer) {
-                for block in blocks {
-                    match block {
-                        ContentBlock::Text { text } => system_parts.push(text),
-                        _ => {
-                            return Err(ProtoError::unsupported_capability(
-                                "input[].content(system)",
-                                OPENAI_RESPONSES,
-                            ));
+                if messages.is_empty() {
+                    for block in blocks {
+                        match block {
+                            ContentBlock::Text {
+                                text,
+                                cache_control,
+                            } => system_blocks
+                                .push(SystemBlock::with_cache_control(text, cache_control)),
+                            _ => {
+                                return Err(ProtoError::unsupported_capability(
+                                    "input[].content(system)",
+                                    OPENAI_RESPONSES,
+                                ));
+                            }
                         }
+                    }
+                } else {
+                    if blocks
+                        .iter()
+                        .any(|block| !matches!(block, ContentBlock::Text { .. }))
+                    {
+                        return Err(ProtoError::unsupported_capability(
+                            "input[].content(system)",
+                            OPENAI_RESPONSES,
+                        ));
+                    }
+                    if !blocks.is_empty() {
+                        messages.push(Message::new(role, blocks));
                     }
                 }
             } else {
@@ -251,10 +287,22 @@ fn parse_tools(object: &Map<String, Value>) -> Result<Vec<Tool>, ProtoError> {
         let name = name
             .filter(|name| !name.is_empty())
             .ok_or_else(|| ProtoError::missing_field("tools[].name"))?;
+        let cache_control =
+            parse_prompt_cache_breakpoint(tool.get("prompt_cache_breakpoint"), OPENAI_RESPONSES)?;
+        let strict = parse_optional_bool(
+            tool.get("strict").or_else(|| {
+                tool.get("function")
+                    .and_then(Value::as_object)
+                    .and_then(|function| function.get("strict"))
+            }),
+            "tools[].strict",
+        )?;
         tools.push(Tool {
             name: name.to_owned(),
             description: description.map(str::to_owned),
             parameters: parameters.unwrap_or_else(|| json!({"type": "object", "properties": {}})),
+            cache_control,
+            strict,
         });
     }
     Ok(tools)
@@ -316,22 +364,30 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
         .filter(|model| !model.is_empty())
         .ok_or_else(|| ProtoError::missing_field("model"))?
         .to_owned();
-    let mut system_parts: Vec<String> = Vec::new();
+    let mut system_blocks: Vec<SystemBlock> = Vec::new();
     if let Some(instructions) = object.get("instructions") {
         match instructions {
             Value::Null => {}
             Value::String(text) => {
                 if !text.trim().is_empty() {
-                    system_parts.push(text.clone());
+                    system_blocks.push(SystemBlock::new(text.clone()));
                 }
             }
             Value::Array(parts) => {
                 for part in parts {
-                    if let Some(text) = part
+                    let text = part
                         .as_str()
-                        .or_else(|| part.get("text").and_then(Value::as_str))
-                    {
-                        system_parts.push(text.to_owned());
+                        .or_else(|| part.get("text").and_then(Value::as_str));
+                    let cache_control = if part.is_object() {
+                        parse_prompt_cache_breakpoint(
+                            part.get("prompt_cache_breakpoint"),
+                            OPENAI_RESPONSES,
+                        )?
+                    } else {
+                        None
+                    };
+                    if let Some(text) = text {
+                        system_blocks.push(SystemBlock::with_cache_control(text, cache_control));
                     }
                 }
             }
@@ -349,7 +405,7 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
         }
         Some(Value::Array(items)) => {
             for item in items {
-                parse_input_item(item, &mut messages, &mut system_parts)?;
+                parse_input_item(item, &mut messages, &mut system_blocks)?;
             }
         }
         Some(Value::Null) | None => {
@@ -389,6 +445,27 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
         .get("stream")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let prompt_cache_options = parse_prompt_cache_options(object)?;
+    let prompt_cache_key = parse_prompt_cache_key(object)?;
+    let metadata = parse_metadata(object)?;
+    let parallel_tool_calls =
+        parse_optional_bool(object.get("parallel_tool_calls"), "parallel_tool_calls")?;
+    let response_format = match object.get("text") {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(text)) => {
+            for key in text.keys() {
+                if key != "format" {
+                    return Err(ProtoError::unsupported_capability(
+                        format!("text.{key}"),
+                        OPENAI_RESPONSES,
+                    ));
+                }
+            }
+            parse_openai_response_format(text.get("format"), "text.format", OPENAI_RESPONSES)?
+        }
+        Some(_) => return Err(ProtoError::invalid_request("text must be an object.")),
+    };
+    let service_tier = parse_service_tier(object.get("service_tier"), OPENAI_RESPONSES)?;
     let mut extra = Map::new();
     for (key, value) in object {
         if !matches!(
@@ -403,22 +480,35 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
                 | "max_output_tokens"
                 | "stream"
                 | "reasoning"
+                | "prompt_cache_options"
+                | "prompt_cache_key"
+                | "metadata"
+                | "text"
+                | "parallel_tool_calls"
+                | "service_tier"
         ) {
             extra.insert(key.clone(), value.clone());
         }
     }
     Ok(ChatRequest {
         model,
-        system: (!system_parts.is_empty()).then(|| system_parts.join("\n\n")),
+        system: system_blocks,
         messages,
         tools,
         tool_choice,
         temperature: parse_optional_f64(object.get("temperature")),
         top_p: parse_optional_f64(object.get("top_p")),
+        top_k: None,
         max_tokens,
         stop,
         stream,
         thinking,
+        parallel_tool_calls,
+        response_format,
+        service_tier,
+        prompt_cache_options,
+        prompt_cache_key,
+        metadata,
         extra,
     })
 }
@@ -430,7 +520,7 @@ pub fn render_response(response: &ChatResponse) -> Value {
     let mut function_calls = Vec::new();
     for block in &response.content {
         match block {
-            ContentBlock::Text { text } => {
+            ContentBlock::Text { text, .. } => {
                 output_text.push_str(text);
                 message_content.push(json!({
                     "type": "output_text",
