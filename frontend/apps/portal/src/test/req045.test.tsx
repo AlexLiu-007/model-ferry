@@ -204,6 +204,7 @@ it('模型广场展示已上架模型及能力信息，成员菜单含模型广�
   expect(screen.getByText('通用多模态模型')).toBeInTheDocument();
   expect(screen.getAllByText('输入')).toHaveLength(2);
   expect(screen.getAllByText('输出')).toHaveLength(2);
+  expect(screen.getAllByText('→')).toHaveLength(2);
   expect(screen.getAllByText('文本').length).toBeGreaterThanOrEqual(2);
   expect(screen.getByText('图片')).toBeInTheDocument();
   expect(screen.getByText('工具')).toBeInTheDocument();

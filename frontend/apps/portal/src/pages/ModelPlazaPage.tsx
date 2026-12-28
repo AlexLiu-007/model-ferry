@@ -1301,8 +1301,8 @@ export function ModelPlazaPage() {
                         >
                           {model.description || '暂无描述'}
                         </Typography.Paragraph>
-                        <div className="model-plaza-card__capabilities">
-                          <div className="model-plaza-card__capability-row">
+                        <div className="model-plaza-card__tags">
+                          <span className="model-plaza-card__modality">
                             <span className="model-plaza-card__field-label">
                               输入
                             </span>
@@ -1310,8 +1310,14 @@ export function ModelPlazaPage() {
                               modalities={model.input_modalities}
                               soft
                             />
-                          </div>
-                          <div className="model-plaza-card__capability-row">
+                          </span>
+                          <span
+                            className="model-plaza-card__modality-arrow"
+                            aria-hidden="true"
+                          >
+                            →
+                          </span>
+                          <span className="model-plaza-card__modality">
                             <span className="model-plaza-card__field-label">
                               输出
                             </span>
@@ -1319,45 +1325,30 @@ export function ModelPlazaPage() {
                               modalities={model.output_modalities}
                               soft
                             />
-                          </div>
+                          </span>
                           {model.supports_tools && (
-                            <div className="model-plaza-card__capability-row">
-                              <span className="model-plaza-card__field-label">
-                                工具
-                              </span>
-                              <Tag
-                                bordered={false}
-                                className="model-plaza-card__capability-tag"
-                              >
-                                支持
-                              </Tag>
-                            </div>
+                            <Tag
+                              bordered={false}
+                              className="model-plaza-card__capability-tag"
+                            >
+                              工具
+                            </Tag>
                           )}
                           {model.supports_structured_output && (
-                            <div className="model-plaza-card__capability-row">
-                              <span className="model-plaza-card__field-label">
-                                结构化输出
-                              </span>
-                              <Tag
-                                bordered={false}
-                                className="model-plaza-card__capability-tag"
-                              >
-                                支持
-                              </Tag>
-                            </div>
+                            <Tag
+                              bordered={false}
+                              className="model-plaza-card__capability-tag"
+                            >
+                              结构化输出
+                            </Tag>
                           )}
-                          {model.thinking_enabled !== false && (
-                            <div className="model-plaza-card__capability-row">
-                              <span className="model-plaza-card__field-label">
-                                思考
-                              </span>
-                              <Tag
-                                bordered={false}
-                                className="model-plaza-card__capability-tag"
-                              >
-                                支持
-                              </Tag>
-                            </div>
+                          {model.thinking_enabled === true && (
+                            <Tag
+                              bordered={false}
+                              className="model-plaza-card__capability-tag"
+                            >
+                              思考
+                            </Tag>
                           )}
                         </div>
                         <Typography.Text
