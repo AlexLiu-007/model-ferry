@@ -5,7 +5,7 @@ import {
   SafetyCertificateOutlined
 } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
-import { Alert, Button, Card, Col, Empty, Row, Segmented, Space, Tag } from 'antd';
+import { Alert, Button, Card, Col, Empty, Row, Segmented, Space } from 'antd';
 import dayjs from 'dayjs';
 import utc from 'dayjs/plugin/utc';
 import { useState } from 'react';
@@ -100,19 +100,6 @@ export function DashboardOverview() {
       title={`欢迎回来，${displayName}`}
       subtitle={`${today} · ${roleLabel}`}
     >
-      <Card className="dashboard-hero">
-        <span className="eyebrow">运营工作台</span>
-        <h2 className="dashboard-hero__title">
-          Model Ferry 模渡 · 统一运营管理端
-        </h2>
-        <p className="dashboard-hero__desc">
-          管理租户、渠道、模型路由与计费审核。下方会话信息来自当前登录账号数据。
-        </p>
-        <div className="dashboard-meta">
-          <Tag color="blue">{roleLabel}</Tag>
-          <span>{today}</span>
-        </div>
-      </Card>
       <Card
         className="dashboard-card dashboard-usage"
         title={`用量概览（${periodLabel(period)}）`}

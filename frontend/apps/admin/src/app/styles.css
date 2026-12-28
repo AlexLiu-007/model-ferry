@@ -677,57 +677,6 @@ input {
   line-height: 1.6;
 }
 
-.dashboard-hero.ant-card {
-  position: relative;
-  overflow: hidden;
-  margin-bottom: 20px;
-  border: 1px solid var(--mf-border);
-  border-radius: var(--mf-radius-lg);
-  background:
-    radial-gradient(circle at 92% 8%, rgba(54, 197, 240, 0.16), transparent 32%),
-    linear-gradient(160deg, #ffffff 0%, #f3f9ff 100%);
-  box-shadow: 0 10px 26px var(--mf-shadow-soft);
-}
-
-.dashboard-hero.ant-card::before {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 3px;
-  background: var(--mf-gradient);
-  content: "";
-}
-
-.dashboard-hero .ant-card-body {
-  padding: 26px 28px;
-}
-
-.dashboard-hero__title {
-  margin: 12px 0 8px;
-  color: var(--mf-navy);
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-}
-
-.dashboard-hero__desc {
-  max-width: 640px;
-  margin: 0;
-  color: var(--mf-text-secondary);
-  font-size: 14px;
-  line-height: 1.7;
-}
-
-.dashboard-meta {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 18px;
-  color: var(--mf-text-muted);
-  font-size: 12.5px;
-}
-
 .dashboard-row {
   margin-bottom: 20px;
 }
@@ -1416,9 +1365,6 @@ input {
     font-size: 23px;
   }
 
-  .dashboard-hero .ant-card-body {
-    padding: 22px;
-  }
 }
 
 @media (max-width: 420px) {
