@@ -24,8 +24,8 @@ export const STATUS_OPTIONS = (
 export const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 
 export const GROUP_BY_OPTIONS = [
-  { value: 'key', label: '按 Key' },
   { value: 'tenant', label: '按租户' },
+  { value: 'key', label: '按 Key' },
   { value: 'model', label: '按模型' },
   { value: 'channel', label: '按渠道' }
 ] as const;

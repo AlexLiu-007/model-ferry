@@ -156,6 +156,8 @@ const reportItem = {
   key_id: 'key-1',
   key_prefix: 'sk-mf-Abcd',
   key_name: 'prod-key',
+  tenant_id: 'tenant-1',
+  tenant_name: 'Acme',
   requests: 1,
   prompt_tokens: 100,
   completion_tokens: 50,
@@ -408,7 +410,7 @@ it('用量日志页渲染 Tabs，筛选发送查询参数并展示空态', async
   fireEvent.click(screen.getByRole('tab', { name: '账单报表' }));
   expect(await screen.findByText('暂无账单数据')).toBeInTheDocument();
   expect(reportUrls[0]).toBe(
-    '/api/admin/v1/usage/report?page=1&page_size=20&group_by=key'
+    '/api/admin/v1/usage/report?page=1&page_size=20&group_by=tenant'
   );
   const reportModelInput = screen.getByLabelText('筛选报表模型');
   fireEvent.mouseDown(
@@ -420,7 +422,7 @@ it('用量日志页渲染 Tabs，筛选发送查询参数并展示空态', async
   fireEvent.click(reportModelOptions[reportModelOptions.length - 1]);
   await waitFor(() =>
     expect(reportUrls.at(-1)).toBe(
-      '/api/admin/v1/usage/report?page=1&page_size=20&group_by=key&model=gpt-4o'
+      '/api/admin/v1/usage/report?page=1&page_size=20&group_by=tenant&model=gpt-4o'
     )
   );
 }, 40000);
@@ -493,7 +495,7 @@ it('请求详情抽屉展示请求字段与上游尝试', async () => {
 
   const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   fireEvent.click(screen.getByRole('tab', { name: '账单报表' }));
-  expect(await screen.findByText('prod-key')).toBeInTheDocument();
+  expect(await screen.findByText('Acme')).toBeInTheDocument();
   expect(screen.queryByText(/sk-mf-Abcd · prod-key/)).not.toBeInTheDocument();
   expect(errorSpy.mock.calls.flat().join(' ')).not.toContain(
     "'index' parameter of 'rowKey'"
