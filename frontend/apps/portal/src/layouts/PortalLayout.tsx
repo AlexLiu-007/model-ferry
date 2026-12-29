@@ -2,8 +2,10 @@ import {
   AccountBookOutlined,
   AppstoreOutlined,
   BarChartOutlined,
+  DownOutlined,
   FileTextOutlined,
   KeyOutlined,
+  LockOutlined,
   LogoutOutlined,
   TeamOutlined,
   UserOutlined,
@@ -13,6 +15,7 @@ import {
   App,
   Avatar,
   Button,
+  Dropdown,
   Layout,
   Menu,
   Tag,
@@ -35,6 +38,10 @@ import {
 import { showApiError } from '../app/feedback';
 import { useAuth } from '../auth/useAuth';
 import { FullPageLoader } from '../components/FullPageLoader';
+import {
+  ChangePasswordProvider,
+  useChangePassword
+} from '../features/auth/ChangePasswordProvider';
 import { hasCompanyInfo } from '../utils/tenant';
 
 const { Header, Content, Sider } = Layout;
@@ -57,7 +64,16 @@ const PAGE_TITLES: Record<string, string> = {
 };
 
 export function PortalLayout() {
+  return (
+    <ChangePasswordProvider>
+      <PortalLayoutContent />
+    </ChangePasswordProvider>
+  );
+}
+
+function PortalLayoutContent() {
   const { user, tenant, logout } = useAuth();
+  const { openChangePassword } = useChangePassword();
   const { notification } = App.useApp();
   const navigate = useNavigate();
   const location = useLocation();
@@ -93,6 +109,22 @@ export function PortalLayout() {
   };
 
   const isOwner = user.role === 'owner';
+  const accountMenuItems: MenuProps['items'] = [
+    {
+      key: 'change-password',
+      icon: <LockOutlined aria-hidden="true" />,
+      label: '修改密码'
+    },
+    {
+      type: 'divider'
+    },
+    {
+      key: 'logout',
+      icon: <LogoutOutlined aria-hidden="true" />,
+      label: loggingOut ? '正在退出...' : '退出登录',
+      disabled: loggingOut
+    }
+  ];
   const menuItems: MenuProps['items'] = [
     {
       type: 'group',
@@ -211,7 +243,9 @@ export function PortalLayout() {
         <Header className="portal-header">
           <div className="portal-header__context">
             <span className="portal-header__eyebrow">租户控制台</span>
-            <span className="portal-header__page">{tenantName}</span>
+            <span className="portal-header__page">
+              {PAGE_TITLES[location.pathname] ?? '工作台'}
+            </span>
           </div>
           <div className="portal-header__right">
             <div className="portal-wallet-balance">
@@ -230,26 +264,38 @@ export function PortalLayout() {
                 </Button>
               ) : null}
             </div>
-            <div className="portal-user">
-              <Avatar size={34} className="portal-user__avatar">
-                {user.display_name.slice(0, 1).toUpperCase()}
-              </Avatar>
-              <div className="portal-user__copy">
-                <Text strong>{user.display_name}</Text>
-                {hasCompanyInfo(tenant) ? (
-                  <Text type="secondary">{tenant.name}</Text>
-                ) : null}
-              </div>
-            </div>
-            <Button
-              type="text"
-              className="portal-logout"
-              icon={<LogoutOutlined aria-hidden="true" />}
-              loading={loggingOut}
-              onClick={() => void handleLogout()}
+            <Dropdown
+              trigger={['click']}
+              placement="bottomRight"
+              menu={{
+                items: accountMenuItems,
+                onClick: ({ key }) => {
+                  if (key === 'change-password') {
+                    openChangePassword();
+                  }
+                  if (key === 'logout') {
+                    void handleLogout();
+                  }
+                }
+              }}
             >
-              退出登录
-            </Button>
+              <button
+                type="button"
+                className="portal-user portal-user-trigger"
+                aria-label={`账号菜单：${user.display_name}，${user.email}`}
+              >
+                <Avatar size={34} className="portal-user__avatar">
+                  {user.display_name.slice(0, 1).toUpperCase()}
+                </Avatar>
+                <span className="portal-user__copy">
+                  <Text strong>{user.display_name}</Text>
+                </span>
+                <DownOutlined
+                  className="portal-user__chevron"
+                  aria-hidden="true"
+                />
+              </button>
+            </Dropdown>
           </div>
         </Header>
         <Content className="portal-content">

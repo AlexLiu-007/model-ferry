@@ -3,7 +3,8 @@ import { httpClient } from './http';
 export type CredentialPurpose =
   | 'tenant_register'
   | 'member_register'
-  | 'portal_login';
+  | 'portal_login'
+  | 'change_password';
 
 export interface CredentialChallenge {
   challenge_id: string;

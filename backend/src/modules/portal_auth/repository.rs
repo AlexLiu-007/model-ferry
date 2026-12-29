@@ -70,6 +70,17 @@ pub async fn find_user_by_email(
     .await
 }
 
+pub async fn find_user_password_hash(
+    pool: &PgPool,
+    user_id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
+        .map(|row| row.flatten())
+}
+
 pub async fn find_session(
     pool: &PgPool,
     token_jti: &str,
@@ -153,6 +164,37 @@ pub async fn create_session_with_audit(
         .await?;
     insert_audit_on(&mut transaction, audit).await?;
     transaction.commit().await
+}
+
+pub async fn update_password_with_audit(
+    pool: &PgPool,
+    user_id: Uuid,
+    current_session_id: Uuid,
+    password_hash: &str,
+    audit: &AuditEntry<'_>,
+) -> Result<bool, sqlx::Error> {
+    let mut transaction = pool.begin().await?;
+    let updated =
+        sqlx::query("UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1")
+            .bind(user_id)
+            .bind(password_hash)
+            .execute(&mut *transaction)
+            .await?;
+    if updated.rows_affected() != 1 {
+        transaction.rollback().await?;
+        return Ok(false);
+    }
+    sqlx::query(
+        "UPDATE portal_sessions SET revoked_at = now() \
+         WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL",
+    )
+    .bind(user_id)
+    .bind(current_session_id)
+    .execute(&mut *transaction)
+    .await?;
+    insert_audit_on(&mut transaction, audit).await?;
+    transaction.commit().await?;
+    Ok(true)
 }
 
 pub async fn revoke_session_with_audit(

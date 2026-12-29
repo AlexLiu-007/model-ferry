@@ -2,13 +2,13 @@ use crate::api::middleware::bearer::bearer_token;
 use crate::api::middleware::client_ip::ClientIp;
 use crate::api::middleware::rate_limit::{rate_limit_middleware, RateLimiter};
 use crate::api::middleware::request_id::RequestId;
-use crate::modules::auth::credential::CredentialPurpose;
+use crate::modules::auth::credential::{ChangePasswordPayload, CredentialPurpose};
 use crate::modules::auth::dto::CredentialChallengeQuery;
 use crate::modules::email_verification::dto::SendEmailCodeRequest;
 use crate::modules::email_verification::service::EmailVerificationService;
 use crate::modules::portal_auth::dto::{
-    AuthenticatedPortalUser, PortalLoginRequest, RegisterMemberRequest, RegisterTenantRequest,
-    RegistrationInfoQuery,
+    AuthenticatedPortalUser, PortalChangePasswordRequest, PortalLoginRequest,
+    RegisterMemberRequest, RegisterTenantRequest, RegistrationInfoQuery,
 };
 use crate::modules::portal_auth::error::PortalError;
 use crate::modules::portal_auth::service::PortalAuthService;
@@ -57,7 +57,8 @@ pub fn router(
             ));
     let session = Router::new()
         .route("/me", get(me))
-        .route("/logout", post(logout));
+        .route("/logout", post(logout))
+        .route("/change-password", post(change_password));
     registration
         .merge(email_verification)
         .merge(login)
@@ -178,6 +179,39 @@ async fn login(
 async fn me(State(state): State<AppState>, auth: PortalAuth) -> Response {
     let service = PortalAuthService::new(&state);
     Json(service.me(&auth.0)).into_response()
+}
+
+async fn change_password(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    Extension(client_ip): Extension<ClientIp>,
+    auth: PortalSessionAuth,
+    payload: Result<Json<PortalChangePasswordRequest>, JsonRejection>,
+) -> Response {
+    let Ok(Json(request)) = payload else {
+        return PortalError::InvalidRequest.into_response(&request_id.0);
+    };
+    let service = PortalAuthService::new(&state);
+    let credential: ChangePasswordPayload = match service
+        .decrypt_credential(CredentialPurpose::ChangePassword, &request.credential)
+        .await
+    {
+        Ok(credential) => credential,
+        Err(error) => return error.into_response(&request_id.0),
+    };
+    match service
+        .change_password(
+            &auth.0,
+            credential.current_password,
+            credential.new_password,
+            &request_id.0,
+            client_ip.0,
+        )
+        .await
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
 }
 
 async fn logout(

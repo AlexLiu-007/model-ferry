@@ -1,4 +1,4 @@
-import { EditOutlined, TeamOutlined } from '@ant-design/icons';
+import { EditOutlined, LockOutlined, TeamOutlined } from '@ant-design/icons';
 import {
   App,
   Button,
@@ -25,6 +25,7 @@ import {
 } from '../api/wallet';
 import { showApiError } from '../app/feedback';
 import { useAuth } from '../auth/useAuth';
+import { useChangePassword } from '../features/auth/ChangePasswordProvider';
 import { hasCompanyInfo } from '../utils/tenant';
 
 const ROLE_LABELS: Record<string, string> = {
@@ -127,6 +128,7 @@ function TenantProfileModal({
 
 export function ProfilePage() {
   const { user, tenant, refreshMe } = useAuth();
+  const { openChangePassword } = useChangePassword();
   const { notification } = App.useApp();
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
@@ -193,6 +195,16 @@ export function ProfilePage() {
           <Card
             title={user.role === 'owner' ? '管理员信息' : '用户信息'}
             className="portal-card profile-account-card"
+            extra={
+              <Button
+                type="link"
+                size="small"
+                icon={<LockOutlined aria-hidden="true" />}
+                onClick={openChangePassword}
+              >
+                修改密码
+              </Button>
+            }
           >
             <Descriptions column={1} bordered size="middle">
               <Descriptions.Item label="角色">

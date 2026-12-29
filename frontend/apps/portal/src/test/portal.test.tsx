@@ -104,6 +104,24 @@ const setInput = (label: string, value: string) => {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 };
 
+const isCredentialEnvelope = (value: unknown): value is CredentialEnvelope => {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  return (
+    'challenge_id' in value &&
+    typeof value.challenge_id === 'string' &&
+    'key_id' in value &&
+    typeof value.key_id === 'string' &&
+    'encrypted_key' in value &&
+    typeof value.encrypted_key === 'string' &&
+    'iv' in value &&
+    typeof value.iv === 'string' &&
+    'ciphertext' in value &&
+    typeof value.ciphertext === 'string'
+  );
+};
+
 it('租户注册表单校验必填与密码确认，并仅提交加密凭证信封', async () => {
   const fetchMock = vi.fn<typeof fetch>();
   const requests: { url: string; method: string; body?: unknown }[] = [];
@@ -365,6 +383,99 @@ it('租户所有者可在个人中心维护公司信息并刷新顶栏租户名'
     contact_email: 'ops@acme.test',
     contact_phone: '021-12345678'
   });
+}, 30000);
+
+it('门户个人中心和账号菜单均可修改密码，并提交加密凭证', async () => {
+  const requests: { url: string; method: string; body?: unknown }[] = [];
+  const fetchMock = vi.fn<typeof fetch>();
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+    requests.push({ url, method, body });
+    if (url === '/api/portal/v1/auth/me') {
+      return jsonResponse({
+        user: {
+          id: 'u-owner',
+          email: 'owner@acme.test',
+          display_name: 'Owner',
+          role: 'owner',
+          tenant_id: 'tenant-1'
+        },
+        tenant: {
+          id: 'tenant-1',
+          name: 'Acme',
+          slug: 'acme',
+          status: 'active',
+          contact_email: null,
+          contact_phone: null
+        }
+      });
+    }
+    if (url === '/api/portal/v1/wallet') {
+      return jsonResponse({
+        balance: 0,
+        currency: 'CNY',
+        updated_at: '2026-12-25T06:00:00Z'
+      });
+    }
+    if (
+      url.startsWith(
+        '/api/portal/v1/auth/credential-challenge?purpose=change_password'
+      )
+    ) {
+      return challengeResponse();
+    }
+    if (url === '/api/portal/v1/auth/change-password' && method === 'POST') {
+      return new Response(null, { status: 204 });
+    }
+    throw new Error(`unexpected fetch ${method} ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  window.localStorage.setItem('mf_portal_token', 'owner-token');
+
+  renderPortal('/profile');
+  expect(await screen.findByText('管理员信息')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: /修改密码/ }));
+  expect(await screen.findByLabelText('当前密码')).toBeInTheDocument();
+  setInput('当前密码', 'Old#2026');
+  setInput('新密码', 'New#2026');
+  setInput('确认新密码', 'New#2026');
+  fireEvent.click(screen.getByRole('button', { name: /确认修改/ }));
+
+  expect(await screen.findByText('密码修改成功')).toBeInTheDocument();
+  const changeRequest = requests.find(
+    (request) =>
+      request.url === '/api/portal/v1/auth/change-password' &&
+      request.method === 'POST'
+  );
+  expect(changeRequest).toBeTruthy();
+  expect(
+    requests.some((request) =>
+      request.url.startsWith(
+        '/api/portal/v1/auth/credential-challenge?purpose=change_password'
+      )
+    )
+  ).toBe(true);
+  const changeBody = changeRequest?.body;
+  const envelope =
+    changeBody && typeof changeBody === 'object' && 'credential' in changeBody
+      ? changeBody.credential
+      : null;
+  expect(isCredentialEnvelope(envelope)).toBe(true);
+  if (!isCredentialEnvelope(envelope)) {
+    throw new Error('missing credential envelope');
+  }
+  expect(await decryptEnvelope(envelope)).toEqual({
+    current_password: 'Old#2026',
+    new_password: 'New#2026'
+  });
+
+  fireEvent.click(screen.getByRole('button', { name: /账号菜单/ }));
+  expect(
+    await screen.findByRole('menuitem', { name: '修改密码' })
+  ).toBeInTheDocument();
 }, 30000);
 
 it('邀请链接有效时预填只读邮箱，无效时提示并隐藏表单', async () => {

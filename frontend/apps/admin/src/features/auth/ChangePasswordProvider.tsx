@@ -7,9 +7,9 @@ import {
   useState,
   type ReactNode
 } from 'react';
+import { ChangePasswordModal } from '@model-ferry/shared-ui';
 import { changePasswordRequest } from '../../api/auth';
 import { showApiError } from '../../app/feedback';
-import { ChangePasswordModal } from './ChangePasswordModal';
 
 interface ChangePasswordContextValue {
   openChangePassword: () => void;

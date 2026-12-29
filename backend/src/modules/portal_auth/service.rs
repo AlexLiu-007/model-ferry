@@ -86,7 +86,7 @@ impl PortalAuthService {
             .map_err(PortalError::from)
     }
 
-    async fn decrypt_credential<T: DeserializeOwned>(
+    pub async fn decrypt_credential<T: DeserializeOwned>(
         &self,
         purpose: CredentialPurpose,
         envelope: &CredentialEnvelope,
@@ -683,6 +683,59 @@ impl PortalAuthService {
             contact_email: updated.contact_email,
             contact_phone: updated.contact_phone,
         })
+    }
+
+    pub async fn change_password(
+        &self,
+        user: &AuthenticatedPortalUser,
+        current_password: String,
+        new_password: String,
+        request_id: &str,
+        client_ip: Option<IpAddr>,
+    ) -> Result<(), PortalError> {
+        if current_password.is_empty()
+            || new_password == current_password
+            || new_password.chars().count() < 8
+            || !password_is_valid(&new_password)
+        {
+            return Err(PortalError::InvalidRequest);
+        }
+        let Some(password_hash) = repository::find_user_password_hash(&self.pool, user.user_id)
+            .await
+            .map_err(PortalError::internal)?
+        else {
+            return Err(PortalError::InvalidRequest);
+        };
+        if !verify_password_blocking(current_password, password_hash).await? {
+            return Err(PortalError::InvalidRequest);
+        }
+        let password_hash = hash_password_blocking(new_password).await?;
+        let audit = AuditEntry {
+            actor_type: "portal_user",
+            actor_id: Some(user.user_id),
+            action: "portal_password_changed",
+            target_type: "portal_user",
+            target_id: Some(user.user_id.to_string()),
+            detail: json!({
+                "email": &user.email,
+                "tenant_id": user.tenant_id,
+            }),
+            request_id: Some(request_id),
+            ip_address: client_ip,
+        };
+        let updated = repository::update_password_with_audit(
+            &self.pool,
+            user.user_id,
+            user.session_id,
+            &password_hash,
+            &audit,
+        )
+        .await
+        .map_err(PortalError::internal)?;
+        if !updated {
+            return Err(PortalError::NotFound);
+        }
+        Ok(())
     }
 
     pub async fn logout(

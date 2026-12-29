@@ -6,7 +6,7 @@ export interface ChangePasswordFormValues {
   confirm_password: string;
 }
 
-interface ChangePasswordModalProps {
+export interface ChangePasswordModalProps {
   open: boolean;
   submitting: boolean;
   onCancel: () => void;

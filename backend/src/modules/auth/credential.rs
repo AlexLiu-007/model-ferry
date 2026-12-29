@@ -54,6 +54,7 @@ impl CredentialPurpose {
             "tenant_register" => Some(Self::TenantRegister),
             "member_register" => Some(Self::MemberRegister),
             "portal_login" => Some(Self::PortalLogin),
+            "change_password" => Some(Self::ChangePassword),
             _ => None,
         }
     }

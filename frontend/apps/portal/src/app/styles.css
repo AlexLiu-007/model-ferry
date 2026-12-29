@@ -701,6 +701,26 @@ input {
   gap: 9px;
 }
 
+.portal-user-trigger {
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.portal-user-trigger:hover {
+  background: #f1f5fb;
+}
+
+.portal-user__chevron {
+  color: var(--mf-text-muted);
+  font-size: 11px;
+}
+
 .portal-user__avatar.ant-avatar {
   background: var(--mf-gradient);
 }

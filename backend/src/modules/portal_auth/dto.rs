@@ -42,6 +42,12 @@ pub struct PortalLoginRequest {
     pub credential: CredentialEnvelope,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PortalChangePasswordRequest {
+    pub credential: CredentialEnvelope,
+}
+
 #[derive(Serialize)]
 pub struct RegisterResponse {
     pub tenant_id: Uuid,

@@ -87,6 +87,11 @@ export interface UpdateTenantProfileInput {
   contact_phone?: string;
 }
 
+export interface ChangePasswordInput {
+  current_password: string;
+  new_password: string;
+}
+
 const AUTH_PATH = '/api/portal/v1/auth';
 
 export const loginRequest = async (
@@ -105,6 +110,22 @@ export const getMeRequest = (): Promise<PortalMeResponse> =>
 
 export const logoutRequest = (): Promise<void> =>
   httpClient.request<void>(`${AUTH_PATH}/logout`, { method: 'POST' });
+
+export const changePasswordRequest = async (
+  input: ChangePasswordInput
+): Promise<void> => {
+  const credential = await encryptCredential(
+    {
+      current_password: input.current_password,
+      new_password: input.new_password
+    },
+    'change_password'
+  );
+  return httpClient.request<void>(`${AUTH_PATH}/change-password`, {
+    method: 'POST',
+    body: { credential }
+  });
+};
 
 export const getRegistrationInfoRequest = (
   token: string
