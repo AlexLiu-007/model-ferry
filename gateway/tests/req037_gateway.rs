@@ -1576,7 +1576,7 @@ async fn all_attempts_failed_refunds_and_emits_error_event() {
 }
 
 #[tokio::test]
-async fn quota_exhausted_returns_429_without_calling_upstream() {
+async fn quota_exhausted_returns_402_without_calling_upstream() {
     let opts = TestOptions {
         balance: 0,
         credit_limit: 0,
@@ -1587,9 +1587,11 @@ async fn quota_exhausted_returns_429_without_calling_upstream() {
     };
     let trace = format!("trace-{}", Uuid::new_v4().simple());
     let response = ctx.chat(default_chat_body(false), &trace).await;
-    assert_eq!(response.status(), 429);
+    assert_eq!(response.status(), 402);
+    assert!(response.headers().get(header::RETRY_AFTER).is_none());
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["error"]["code"], "quota_exhausted");
+    assert_eq!(body["error"]["type"], "insufficient_quota");
     assert_eq!(ctx.mock.calls("primary"), 0);
     let events = events_for_trace(&ctx.redis, &trace).await;
     assert!(
@@ -2784,7 +2786,9 @@ async fn docs_openapi_and_root_redirect_work_without_snapshot() {
         "chat completions must declare bearerAuth"
     );
     let responses = &chat_op["responses"];
-    for code in ["200", "400", "401", "403", "429", "500", "502", "503"] {
+    for code in [
+        "200", "400", "401", "402", "403", "429", "500", "502", "503",
+    ] {
         assert!(responses.get(code).is_some(), "missing response {code}");
     }
     assert!(responses["200"]["content"]

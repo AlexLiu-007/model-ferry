@@ -374,6 +374,7 @@ pub(crate) fn anthropic_error_type(status: u16) -> &'static str {
     match status {
         400 => "invalid_request_error",
         401 => "authentication_error",
+        402 => "insufficient_quota",
         403 => "permission_error",
         404 => "not_found_error",
         413 => "request_too_large",

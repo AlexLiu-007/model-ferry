@@ -24,6 +24,7 @@ impl ApiError {
         let error_type = match status.as_u16() {
             401 => "invalid_request_error",
             403 => "invalid_request_error",
+            402 => "insufficient_quota",
             404 => "invalid_request_error",
             429 => "rate_limit_error",
             500..=599 => "server_error",

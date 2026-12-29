@@ -160,7 +160,7 @@ cargo run -p gateway --bin mf-gateway
 - 预留 `R = price({prompt_tokens: 估算 prompt, completion_tokens: max_tokens, input_tokens, output_tokens})`（按首条能力可满足候选路由的上游协议价格表）；结算 `A = charge.charge_cny_micro`（按最终成功 attempt 的上游协议价格表）。
 - Redis 热账本（`mf-bal:{tenant}` 可用额 = balance+credit_limit-frozen，`mf-frozen:{tenant}`，`mf-gen-seq:{tenant}` 代际序列（INCR 无 TTL），`mf-gen:{tenant}` 当前代际（TTL 与热键一致并随操作刷新），`mf-rsv:{request_id}` hash（含 gen，TTL 900s，**仅作记录/清理**））：
   - 热键代际（generation）：每次热键缺失冷启动时 `INCR mf-gen-seq` 生成新代际并写入 `mf-gen`；热键存在时沿用当前代际并刷新 TTL；Lua 原子完成初始化/代际判定/结算；
-  - reserve（strict）：热键缺失时读 PG `wallets` 冷启动，检查可用额，`bal -= R, frozen += R`，写 `mf-rsv`（含 gen），返回 `LedgerReservation { generation, amount_micro: R }`；不足 429 `quota_exhausted`（不调上游）；
+  - reserve（strict）：热键缺失时读 PG `wallets` 冷启动，检查可用额，`bal -= R, frozen += R`，写 `mf-rsv`（含 gen），返回 `LedgerReservation { generation, amount_micro: R }`；不足 402 `quota_exhausted`（不调上游）；
   - commit（strict）：**不依赖 `mf-rsv` 存在**，使用请求持有的 `(R, receipt_gen)` 与 `A`：
     * 热键缺失 → 冷启动 base（新 gen）：`bal = base_available - A, frozen = base_frozen`（不 +R / 不 -R）；
     * 热键存在且当前 gen == receipt_gen → 该预留仍在本代际热账本中：`bal += R - A, frozen = max(frozen - R, 0)`；

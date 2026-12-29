@@ -76,6 +76,7 @@ pub fn openapi_document() -> Value {
                         },
                         "400": {"$ref": "#/components/responses/BadRequest"},
                         "401": {"$ref": "#/components/responses/Unauthorized"},
+                        "402": {"$ref": "#/components/responses/PaymentRequired"},
                         "403": {"$ref": "#/components/responses/Forbidden"},
                         "429": {"$ref": "#/components/responses/RateLimited"},
                         "500": {"$ref": "#/components/responses/InternalError"},
@@ -135,6 +136,7 @@ pub fn openapi_document() -> Value {
                         },
                         "400": {"$ref": "#/components/responses/BadRequest"},
                         "401": {"$ref": "#/components/responses/Unauthorized"},
+                        "402": {"$ref": "#/components/responses/PaymentRequired"},
                         "403": {"$ref": "#/components/responses/Forbidden"},
                         "429": {"$ref": "#/components/responses/RateLimited"},
                         "500": {"$ref": "#/components/responses/InternalError"},
@@ -189,8 +191,9 @@ pub fn openapi_document() -> Value {
                         },
                         "400": {"description": "参数错误或无法解析/无法降级的结构错误（Anthropic 错误体）"},
                         "401": {"description": "无效或缺失 API Key（401 authentication_error）"},
+                        "402": {"description": "余额不足（402 insufficient_quota）"},
                         "403": {"description": "Key/模型白名单/入口协议禁用（403）"},
-                        "429": {"description": "限流或余额不足（429 rate_limit_error）"},
+                        "429": {"description": "RPM/TPM 限流（429 rate_limit_error）"},
                         "500": {"description": "内部错误（500 api_error）"},
                         "501": {"description": "无可用协议路由（501 protocol_not_supported）"},
                         "502": {"description": "上游失败（502 api_error）"},
@@ -603,8 +606,9 @@ pub fn openapi_document() -> Value {
             "responses": {
                 "BadRequest": error_response("请求参数/请求体错误（400）", "invalid_request_error"),
                 "Unauthorized": error_response("无效或缺失 API Key（401 invalid_api_key）", "invalid_api_key"),
+                "PaymentRequired": error_response("租户余额不足（402 quota_exhausted）", "quota_exhausted"),
                 "Forbidden": error_response("Key 状态/审批/模型白名单/租户限制（403）", "model_not_allowed"),
-                "RateLimited": error_response("RPM/TPM 超限或余额不足（429，rate_limit_exceeded / quota_exhausted）", "rate_limit_exceeded"),
+                "RateLimited": error_response("RPM/TPM 超限（429 rate_limit_exceeded）", "rate_limit_exceeded"),
                 "InternalError": error_response("内部错误（500 internal_error）", "internal_error"),
                 "BadGateway": error_response("上游失败（502 upstream_error）", "upstream_error"),
                 "ServiceUnavailable": error_response("无快照/无可用渠道/计费后端不可用（503）", "billing_unavailable")
@@ -622,7 +626,11 @@ fn error_response(description: &str, example_code: &str) -> Value {
                 "example": {
                     "error": {
                         "message": description,
-                        "type": "invalid_request_error",
+                        "type": if example_code == "quota_exhausted" {
+                            "insufficient_quota"
+                        } else {
+                            "invalid_request_error"
+                        },
                         "param": null,
                         "code": example_code
                     }

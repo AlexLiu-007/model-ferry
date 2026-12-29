@@ -377,7 +377,7 @@ pub async fn ensure_hot_keys(
 
 pub fn quota_exhausted() -> ApiError {
     ApiError::new(
-        StatusCode::TOO_MANY_REQUESTS,
+        StatusCode::PAYMENT_REQUIRED,
         "quota_exhausted",
         "Insufficient quota.",
     )
@@ -386,7 +386,7 @@ pub fn quota_exhausted() -> ApiError {
 
 /// 预留：strict 模式冻结 R 并返回 `LedgerReservation { generation, amount_micro }`；
 /// soft 模式仅预检 available > 0，不扣款、不建 rsv，返回 amount_micro=0 / generation=""。
-/// 余额不足 429 quota_exhausted；Redis/PG 不可用 strict → 503。
+/// 余额不足 402 quota_exhausted；Redis/PG 不可用 strict → 503。
 pub async fn reserve(
     redis: &RedisHandle,
     db: Option<&PgPool>,

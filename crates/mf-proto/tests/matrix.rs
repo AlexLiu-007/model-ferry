@@ -1921,6 +1921,16 @@ fn error_bodies_follow_entry_protocol_format() {
     assert_eq!(status, 401);
     assert_eq!(body["error"]["type"], "authentication_error");
 
+    let quota = ProtocolError::new(
+        402,
+        "quota_exhausted",
+        "insufficient_quota",
+        "Insufficient quota.",
+    );
+    let (status, body) = entry::render_error(ANTHROPIC_MESSAGES, &quota);
+    assert_eq!(status, 402);
+    assert_eq!(body["error"]["type"], "insufficient_quota");
+
     let rate = ProtocolError::new(429, "rate_limit_exceeded", "rate_limit_error", "slow down");
     let (status, body) = entry::render_error(ANTHROPIC_MESSAGES, &rate);
     assert_eq!(status, 429);
