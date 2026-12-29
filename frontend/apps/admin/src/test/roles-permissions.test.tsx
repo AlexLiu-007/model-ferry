@@ -367,7 +367,7 @@ it('运营角色仅展示运营菜单、隐藏财务数据与财务操作', asyn
   for (const label of ['钱包', '充值审核', '账单报表', '租户折扣', '汇率设置', '时段规则', '计费项', '审计日志', '系统设置', '管理员账号']) {
     expect(within(sidebar).queryByRole('menuitem', { name: new RegExp(label) })).not.toBeInTheDocument();
   }
-  expect(within(sidebar).queryByText('折扣限流')).not.toBeInTheDocument();
+  expect(within(sidebar).queryByText('定价与限流')).not.toBeInTheDocument();
   expect(screen.queryByText('利润分析')).not.toBeInTheDocument();
   expect(screen.queryByText('渠道利润贡献')).not.toBeInTheDocument();
   expect(screen.queryByText('上游成本')).not.toBeInTheDocument();
