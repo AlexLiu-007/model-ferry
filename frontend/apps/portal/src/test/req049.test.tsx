@@ -350,7 +350,35 @@ it('卡片展示供应商与默认档位价格，点击卡片供应商与筛选�
   errorSpy.mockRestore();
 }, 60000);
 
+it('curl 示例网关地址支持通过 VITE_GATEWAY_PUBLIC_BASE_URL 配置', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  vi.stubEnv('VITE_GATEWAY_PUBLIC_BASE_URL', 'http://127.0.0.1:8090/');
+  try {
+    setupModelsBackend([openaiModel]);
+    window.localStorage.setItem('mf_portal_token', 'member-token');
+
+    renderPortal('/models');
+    expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('gpt-4o'));
+    const dialog = await screen.findByRole('dialog');
+    const details = within(dialog);
+    const codeText =
+      dialog.querySelector('.model-plaza-curl code')?.textContent ?? '';
+    expect(codeText).toContain(
+      'curl -X POST http://127.0.0.1:8090/v1/responses'
+    );
+    expect(
+      details.getByText(/http:\/\/127\.0\.0\.1:8090 为当前网关地址/)
+    ).toBeInTheDocument();
+    expect(errorSpy).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+    errorSpy.mockRestore();
+  }
+}, 60000);
+
 it('点击卡片打开详情抽屉展示模型详情与三种官方协议 curl 示例，复制提示出现后可立即关闭抽屉', async () => {
+  vi.stubEnv('VITE_GATEWAY_PUBLIC_BASE_URL', '');
   const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   setupModelsBackend([openaiModel]);
   window.localStorage.setItem('mf_portal_token', 'member-token');

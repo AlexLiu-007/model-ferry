@@ -136,9 +136,10 @@ npm run dev:portal
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `VITE_API_BASE_URL` | 空 | 生产环境 API 源或前缀。留空表示与前端同源，请求路径以 `/api/admin/v1` 开头；若前后端分域可填 `https://api.example.com` 或统一前缀 |
+| `VITE_GATEWAY_PUBLIC_BASE_URL` | `https://api.example.com` | 门户模型广场 Rest API curl 示例使用的公网网关地址；本地开发建议 `http://127.0.0.1:8090`，生产构建配置真实公网地址；末尾 `/` 会自动去除 |
 | `VITE_PROXY_TARGET` | `http://127.0.0.1:8080` | 仅开发服务器使用，`/api` 请求转发到此后端地址 |
 
-`VITE_API_BASE_URL` 在构建时注入；`VITE_PROXY_TARGET` 由 Vite 开发代理读取。认证 token 存于 `localStorage` 的 `mf_admin_token`，符合当前 MVP 约定，不使用 Cookie。
+`VITE_API_BASE_URL` 在构建时注入；`VITE_PROXY_TARGET` 由 Vite 开发代理读取。`VITE_GATEWAY_PUBLIC_BASE_URL` 同样在构建时注入：本地 `apps/portal/.env` 配 `http://127.0.0.1:8090`，生产构建配置真实公网网关地址；未配置时 curl 示例回退 `https://api.example.com`。认证 token 存于 `localStorage` 的 `mf_admin_token`，符合当前 MVP 约定，不使用 Cookie。
 
 ## 认证与路由
 

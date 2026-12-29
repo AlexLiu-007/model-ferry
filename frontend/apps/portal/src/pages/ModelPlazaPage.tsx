@@ -97,11 +97,31 @@ const PRICING_UNIT_LABELS: Record<string, string> = {
   custom: '次'
 };
 
-const PLACEHOLDER_BASE_URL = 'https://api.example.com';
+const FALLBACK_GATEWAY_PUBLIC_BASE_URL = 'https://api.example.com';
 const PLACEHOLDER_API_KEY = '$API_KEY';
-const PLACEHOLDER_HINT =
-  `示例中的 ${PLACEHOLDER_BASE_URL} 为占位网关地址，请替换为实际网关地址；` +
-  `选择 API Key 后复制示例将自动替换 ${PLACEHOLDER_API_KEY} 为完整 Key，完整 Key 仅保存在当前页面内存、不落盘。`;
+
+function configuredGatewayPublicBaseUrl(): string {
+  const raw = import.meta.env.VITE_GATEWAY_PUBLIC_BASE_URL;
+  if (typeof raw !== 'string') {
+    return '';
+  }
+  return raw.trim().replace(/\/+$/, '');
+}
+
+function resolveGatewayPublicBaseUrl(): string {
+  return configuredGatewayPublicBaseUrl() || FALLBACK_GATEWAY_PUBLIC_BASE_URL;
+}
+
+function exampleHint(baseUrl: string): string {
+  const configured = configuredGatewayPublicBaseUrl().length > 0;
+  const addressHint = configured
+    ? `示例中的 ${baseUrl} 为当前网关地址；`
+    : `示例中的 ${baseUrl} 为占位网关地址，请配置 VITE_GATEWAY_PUBLIC_BASE_URL 或替换为实际网关地址；`;
+  return (
+    addressHint +
+    `选择 API Key 后复制示例将自动替换 ${PLACEHOLDER_API_KEY} 为完整 Key，完整 Key 仅保存在当前页面内存、不落盘。`
+  );
+}
 const NO_KEY_COPY_WARNING = '请先选择 API Key，已复制占位示例';
 const SECRET_UNAVAILABLE_COPY_WARNING =
   '该 API Key 需重新创建后才能自动填充完整 Key，已复制占位示例';
@@ -380,7 +400,11 @@ function pickDefaultProtocol(protocols: readonly string[]): string {
   return protocols[0] ?? '';
 }
 
-function buildCurlExample(protocol: string, modelName: string): string | null {
+function buildCurlExample(
+  protocol: string,
+  modelName: string,
+  baseUrl: string
+): string | null {
   const model = JSON.stringify(modelName);
   const curl = (args: {
     path: string;
@@ -388,7 +412,7 @@ function buildCurlExample(protocol: string, modelName: string): string | null {
     body: string;
   }): string => {
     const lines = [
-      `curl -X POST ${PLACEHOLDER_BASE_URL}${args.path} \\`,
+      `curl -X POST ${baseUrl}${args.path} \\`,
       ...args.headers.map((header) => `  -H "${header}" \\`),
       '  -H "Content-Type: application/json" \\',
       `  -d '${args.body.replace(/'/g, `'\\''`)}'`
@@ -626,7 +650,12 @@ function ModelRestExample({
     new Map()
   );
   const warnedFailuresRef = useRef<Set<string>>(new Set());
-  const example = buildCurlExample(selectedProtocol, model.name);
+  const gatewayBaseUrl = resolveGatewayPublicBaseUrl();
+  const example = buildCurlExample(
+    selectedProtocol,
+    model.name,
+    gatewayBaseUrl
+  );
   const protocolOptions = protocols.map((protocol) => ({
     value: protocol,
     label: (
@@ -832,7 +861,7 @@ function ModelRestExample({
             type="secondary"
             className="model-plaza-drawer__hint"
           >
-            {PLACEHOLDER_HINT}
+            {exampleHint(gatewayBaseUrl)}
           </Typography.Paragraph>
           {example ? (
             <div className="model-plaza-curl-wrap">
