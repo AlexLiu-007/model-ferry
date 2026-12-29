@@ -1,6 +1,7 @@
 import {
   BellOutlined,
   DownOutlined,
+  LockOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
@@ -180,6 +181,7 @@ function AdminShell() {
   const accountMenuItems: MenuProps['items'] = [
     {
       key: 'change-password',
+      icon: <LockOutlined aria-hidden="true" />,
       label: '修改密码'
     },
     {
