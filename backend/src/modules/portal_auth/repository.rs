@@ -95,11 +95,16 @@ pub async fn find_session(
                 t.slug AS tenant_slug, t.status AS tenant_status, \
                 t.contact_email AS tenant_contact_email, \
                 t.contact_phone AS tenant_contact_phone, \
-                t.rpm_limit AS tenant_rpm_limit, \
-                t.tpm_limit AS tenant_tpm_limit \
+                trl.rpm_limit AS tenant_rpm_limit, \
+                trl.tpm_limit AS tenant_tpm_limit \
          FROM portal_sessions s \
          JOIN users u ON u.id = s.user_id \
          JOIN tenants t ON t.id = u.tenant_id \
+         LEFT JOIN LATERAL ( \
+             SELECT rpm_limit, tpm_limit FROM tenant_rate_limits \
+             WHERE tenant_id = t.id AND alias_id IS NULL \
+             LIMIT 1 \
+         ) trl ON TRUE \
          WHERE s.token_jti = $1 AND s.user_id = $2 \
            AND s.revoked_at IS NULL AND s.expires_at > now() \
          LIMIT 1",

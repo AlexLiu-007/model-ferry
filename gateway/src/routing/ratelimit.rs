@@ -1,7 +1,9 @@
-//! 租户级 + Key 级 RPM/TPM 原子限流（Redis Lua，60 个一秒桶滚动窗口）。
+//! 租户/租户+模型 + Key 级 RPM/TPM 原子限流（Redis Lua，60 个一秒桶滚动窗口）。
 //!
 //! - 每层两个维度：RPM（每次请求 1）与 TPM（按本次估算 Token 数）；
-//! - 租户级统计该租户下所有 Key 的聚合流量，Key 级限制单个 Key；
+//! - 请求命中顺序：租户+模型规则 → 租户级规则 → 平台默认限流（开关打开时）→ 不限流；
+//! - 模型规则使用独立 `tenant:model:{alias_id}` 桶，其他模型不占用该桶；
+//! - Key 级限制始终独立生效，并与选中的租户/模型桶单次 Lua 原子检查；
 //! - 四桶单次 Lua 原子检查：任一维度不足则不写入任何桶（不会出现 RPM 已扣、TPM 拒绝的半更新）；
 //! - 固定 60 个一秒时间片桶，单请求成本 O(1)（与 QPS/限额无关），且保持“任意 60 秒内
 //!   总量不超过 limit”的语义；当前滑窗 ZSET 方案在限额 1e6 时会出现 O(N) 扫描；
@@ -10,7 +12,7 @@
 use crate::api::error::ApiError;
 use crate::config::GatewayConfig;
 use crate::infra::redis::RedisHandle;
-use crate::snapshot::{PlatformRateLimitCfg, TenantCfg, VirtualKeyCfg};
+use crate::snapshot::{PlatformRateLimitCfg, RateLimitRuleCfg, TenantRateLimitCfg, VirtualKeyCfg};
 use redis::Script;
 use std::sync::Arc;
 
@@ -95,12 +97,68 @@ impl RateLimitLimits {
         }
     }
 
-    pub fn from_tenant(tenant: &TenantCfg) -> Self {
+    pub fn from_rule(rule: &RateLimitRuleCfg) -> Self {
         Self {
-            rpm: tenant.rpm_limit,
-            tpm: tenant.tpm_limit,
+            rpm: rule.rpm_limit,
+            tpm: rule.tpm_limit,
         }
     }
+
+    fn is_unlimited(&self) -> bool {
+        self.rpm.is_none() && self.tpm.is_none()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TenantRateScope {
+    Tenant,
+    TenantModel,
+}
+
+impl TenantRateScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Tenant => "tenant",
+            Self::TenantModel => "tenant_model",
+        }
+    }
+}
+
+/// 解析本次请求适用的租户/模型限流：
+/// 1. 租户+模型规则（exact alias_id）
+/// 2. 租户级规则（alias_id NULL）
+/// 3. 平台默认配置（开关打开时）
+/// 4. 不限流（平台开关关闭时）
+pub fn resolve_tenant_limits(
+    rules: Option<&TenantRateLimitCfg>,
+    alias_id: &str,
+    platform: &PlatformRateLimitCfg,
+) -> (RateLimitLimits, TenantRateScope) {
+    if let Some(rule) = rules.and_then(|rules| rules.models.get(alias_id)) {
+        return (
+            RateLimitLimits::from_rule(rule),
+            TenantRateScope::TenantModel,
+        );
+    }
+    if let Some(rule) = rules.and_then(|rules| rules.tenant.as_ref()) {
+        return (RateLimitLimits::from_rule(rule), TenantRateScope::Tenant);
+    }
+    if platform.enabled {
+        return (
+            RateLimitLimits {
+                rpm: (platform.rpm_limit > 0).then_some(platform.rpm_limit),
+                tpm: (platform.tpm_limit > 0).then_some(platform.tpm_limit),
+            },
+            TenantRateScope::Tenant,
+        );
+    }
+    (
+        RateLimitLimits {
+            rpm: None,
+            tpm: None,
+        },
+        TenantRateScope::Tenant,
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,9 +179,9 @@ impl Bucket {
         }
     }
 
-    fn scope(self) -> &'static str {
+    fn scope(self, tenant_scope: TenantRateScope) -> &'static str {
         match self {
-            Self::TenantRpm | Self::TenantTpm => "tenant",
+            Self::TenantRpm | Self::TenantTpm => tenant_scope.as_str(),
             Self::KeyRpm | Self::KeyTpm => "key",
         }
     }
@@ -135,10 +193,16 @@ impl Bucket {
         }
     }
 
-    fn label(self) -> &'static str {
+    fn label(self, tenant_scope: TenantRateScope) -> &'static str {
         match self {
-            Self::TenantRpm => "tenant requests-per-minute",
-            Self::TenantTpm => "tenant tokens-per-minute",
+            Self::TenantRpm => match tenant_scope {
+                TenantRateScope::Tenant => "tenant requests-per-minute",
+                TenantRateScope::TenantModel => "tenant model requests-per-minute",
+            },
+            Self::TenantTpm => match tenant_scope {
+                TenantRateScope::Tenant => "tenant tokens-per-minute",
+                TenantRateScope::TenantModel => "tenant model tokens-per-minute",
+            },
             Self::KeyRpm => "requests-per-minute",
             Self::KeyTpm => "tokens-per-minute",
         }
@@ -153,6 +217,14 @@ pub fn tenant_tpm_key(tenant_id: &str) -> String {
     format!("mf-rl:{{{tenant_id}}}:tenant:tpm")
 }
 
+pub fn tenant_model_rpm_key(tenant_id: &str, alias_id: &str) -> String {
+    format!("mf-rl:{{{tenant_id}}}:model:{alias_id}:rpm")
+}
+
+pub fn tenant_model_tpm_key(tenant_id: &str, alias_id: &str) -> String {
+    format!("mf-rl:{{{tenant_id}}}:model:{alias_id}:tpm")
+}
+
 pub fn key_rpm_key(tenant_id: &str, key_id: &str) -> String {
     format!("mf-rl:{{{tenant_id}}}:key:{key_id}:rpm")
 }
@@ -165,37 +237,19 @@ fn limit_arg(limit: Option<i64>) -> i64 {
     limit.filter(|value| *value > 0).unwrap_or(0)
 }
 
-/// 检查租户级与 Key 级 RPM/TPM；返回 `Ok(())` 或 429/503 ApiError。
+/// 检查租户/模型规则级与 Key 级 RPM/TPM；返回 `Ok(())` 或 429/503 ApiError。
 pub async fn check_rate_limits(
     redis: &Arc<RedisHandle>,
     config: &GatewayConfig,
     key: &VirtualKeyCfg,
-    tenant: &TenantCfg,
+    alias_id: &str,
+    tenant_rules: Option<&TenantRateLimitCfg>,
     platform: &PlatformRateLimitCfg,
     estimated_tokens: i64,
 ) -> Result<(), ApiError> {
-    // 租户配置优先（任一维度非空即视为租户已配置，整组采用租户值，不与平台默认混合）；
-    // 租户未配置时按平台开关回退：开启用平台默认值，关闭不限流。
-    let tenant_configured = tenant.rpm_limit.is_some() || tenant.tpm_limit.is_some();
-    let tenant_limits = if tenant_configured {
-        RateLimitLimits::from_tenant(tenant)
-    } else if platform.enabled {
-        RateLimitLimits {
-            rpm: (platform.rpm_limit > 0).then_some(platform.rpm_limit),
-            tpm: (platform.tpm_limit > 0).then_some(platform.tpm_limit),
-        }
-    } else {
-        RateLimitLimits {
-            rpm: None,
-            tpm: None,
-        }
-    };
+    let (tenant_limits, tenant_scope) = resolve_tenant_limits(tenant_rules, alias_id, platform);
     let key_limits = RateLimitLimits::from_key(key);
-    if tenant_limits.rpm.is_none()
-        && tenant_limits.tpm.is_none()
-        && key_limits.rpm.is_none()
-        && key_limits.tpm.is_none()
-    {
+    if tenant_limits.is_unlimited() && key_limits.is_unlimited() {
         return Ok(());
     }
     let mut conn = match redis.connection().await {
@@ -211,9 +265,19 @@ pub async fn check_rate_limits(
             return Ok(());
         }
     };
+    let (tenant_rpm_key, tenant_tpm_key) = match tenant_scope {
+        TenantRateScope::TenantModel => (
+            tenant_model_rpm_key(&key.tenant_id, alias_id),
+            tenant_model_tpm_key(&key.tenant_id, alias_id),
+        ),
+        TenantRateScope::Tenant => (
+            tenant_rpm_key(&key.tenant_id),
+            tenant_tpm_key(&key.tenant_id),
+        ),
+    };
     let result = Script::new(BUCKET_LUA)
-        .key(tenant_rpm_key(&key.tenant_id))
-        .key(tenant_tpm_key(&key.tenant_id))
+        .key(tenant_rpm_key)
+        .key(tenant_tpm_key)
         .key(key_rpm_key(&key.tenant_id, &key.id))
         .key(key_tpm_key(&key.tenant_id, &key.id))
         .arg(WINDOW_SECS)
@@ -254,10 +318,12 @@ pub async fn check_rate_limits(
         Bucket::KeyRpm => key_limits.rpm,
         Bucket::KeyTpm => key_limits.tpm,
     };
+    let scope = bucket.scope(tenant_scope);
     tracing::warn!(
         tenant_id = %key.tenant_id,
         key_id = %key.id,
-        scope = bucket.scope(),
+        alias_id = alias_id,
+        scope = scope,
         dimension = bucket.dimension(),
         limit = ?limit,
         retry_after_ms = retry_ms,
@@ -265,10 +331,10 @@ pub async fn check_rate_limits(
     );
     Err(ApiError::rate_limit(
         "rate_limit_exceeded",
-        &format!("You exceeded your current {}.", bucket.label()),
+        &format!("You exceeded your current {}.", bucket.label(tenant_scope)),
     )
     .with_retry_after(retry_after)
-    .with_header("x-mf-ratelimit-scope", bucket.scope())
+    .with_header("x-mf-ratelimit-scope", scope)
     .with_header("x-mf-ratelimit-dimension", bucket.dimension()))
 }
 
@@ -276,6 +342,64 @@ pub async fn check_rate_limits(
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    fn rule(rpm: Option<i64>, tpm: Option<i64>) -> RateLimitRuleCfg {
+        RateLimitRuleCfg {
+            rpm_limit: rpm,
+            tpm_limit: tpm,
+        }
+    }
+
+    #[test]
+    fn resolves_model_rule_then_tenant_rule_then_platform() {
+        let platform = PlatformRateLimitCfg {
+            enabled: true,
+            rpm_limit: 100,
+            tpm_limit: 1_000_000,
+        };
+        let mut rules = TenantRateLimitCfg::default();
+        rules.tenant = Some(rule(Some(10), None));
+        rules
+            .models
+            .insert("alias-a".to_owned(), rule(Some(2), Some(500)));
+
+        let (model, scope) = resolve_tenant_limits(Some(&rules), "alias-a", &platform);
+        assert_eq!(
+            model,
+            RateLimitLimits {
+                rpm: Some(2),
+                tpm: Some(500)
+            }
+        );
+        assert_eq!(scope, TenantRateScope::TenantModel);
+
+        let (tenant, scope) = resolve_tenant_limits(Some(&rules), "alias-b", &platform);
+        assert_eq!(
+            tenant,
+            RateLimitLimits {
+                rpm: Some(10),
+                tpm: None
+            }
+        );
+        assert_eq!(scope, TenantRateScope::Tenant);
+
+        let (fallback, scope) = resolve_tenant_limits(None, "alias-b", &platform);
+        assert_eq!(
+            fallback,
+            RateLimitLimits {
+                rpm: Some(100),
+                tpm: Some(1_000_000)
+            }
+        );
+        assert_eq!(scope, TenantRateScope::Tenant);
+
+        let disabled = PlatformRateLimitCfg {
+            enabled: false,
+            ..platform
+        };
+        let (none, _) = resolve_tenant_limits(None, "alias-b", &disabled);
+        assert!(none.is_unlimited());
+    }
 
     /// 纯逻辑复现 60 个一秒桶滑动窗口（不依赖 Redis）。
     #[derive(Default)]

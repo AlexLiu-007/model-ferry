@@ -84,6 +84,8 @@ pub struct SnapshotPayload {
     #[serde(default)]
     pub tenant_discounts: Vec<SnapshotTenantDiscount>,
     #[serde(default)]
+    pub tenant_rate_limits: Vec<SnapshotTenantRateLimit>,
+    #[serde(default)]
     pub users: Vec<SnapshotUser>,
     #[serde(default)]
     pub fx: BTreeMap<String, SnapshotFxRate>,
@@ -299,6 +301,16 @@ pub struct SnapshotTenant {
     pub id: String,
     #[serde(default)]
     pub status: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Default)]
+pub struct SnapshotTenantRateLimit {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub tenant_id: String,
+    #[serde(default)]
+    pub alias_id: Option<String>,
     #[serde(default)]
     pub rpm_limit: Option<i64>,
     #[serde(default)]

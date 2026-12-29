@@ -903,6 +903,17 @@ fn build_snapshot(
     .unwrap()
     .effective_rate
     .format_decimal();
+    let tenant_rate_limits = if opts.tenant_rpm_limit.is_some() || opts.tenant_tpm_limit.is_some() {
+        vec![json!({
+            "id": "trl-tenant",
+            "tenant_id": tenant_id,
+            "alias_id": null,
+            "rpm_limit": opts.tenant_rpm_limit,
+            "tpm_limit": opts.tenant_tpm_limit
+        })]
+    } else {
+        Vec::<Value>::new()
+    };
 
     json!({
         "schema_version": 1,
@@ -931,10 +942,9 @@ fn build_snapshot(
         "tenants": [{
             "id": tenant_id,
             "status": "active",
-            "group_id": null,
-            "rpm_limit": opts.tenant_rpm_limit,
-            "tpm_limit": opts.tenant_tpm_limit
+            "group_id": null
         }],
+        "tenant_rate_limits": tenant_rate_limits,
         "users": [{"id": user_id, "tenant_id": tenant_id, "status": "active"}],
         "groups": {},
         "fx": {
@@ -1717,7 +1727,7 @@ async fn tenant_and_key_rate_limits_are_atomic_together() {
 
     // 仅放开 TPM，保留 tenant RPM=1；若上一步原子性正确，RPM 仍可放行一次。
     let mut snapshot = ctx.snapshot_value.clone();
-    snapshot["tenants"][0]["tpm_limit"] = Value::Null;
+    snapshot["tenant_rate_limits"][0]["tpm_limit"] = Value::Null;
     ctx.apply_snapshot(snapshot);
     let response = ctx
         .chat(
@@ -1764,8 +1774,8 @@ async fn tenant_and_key_rate_limits_are_atomic_together() {
     )
     .await;
     let mut snapshot = ctx.snapshot_value.clone();
-    snapshot["tenants"][0]["rpm_limit"] = json!(2);
-    snapshot["tenants"][0]["tpm_limit"] = Value::Null;
+    snapshot["tenant_rate_limits"][0]["rpm_limit"] = json!(2);
+    snapshot["tenant_rate_limits"][0]["tpm_limit"] = Value::Null;
     snapshot["virtual_keys"][0]["tpm_limit"] = json!(10);
     ctx.apply_snapshot(snapshot.clone());
     let response = ctx
@@ -1893,8 +1903,13 @@ async fn platform_default_rate_limit_switch_and_tenant_override() {
         "platform_default_rpm_limit": 1,
         "platform_default_tpm_limit": 1,
     });
-    snapshot["tenants"][0]["rpm_limit"] = json!(2);
-    snapshot["tenants"][0]["tpm_limit"] = Value::Null;
+    snapshot["tenant_rate_limits"] = json!([{
+        "id": "trl-tenant",
+        "tenant_id": ctx.tenant_id,
+        "alias_id": null,
+        "rpm_limit": 2,
+        "tpm_limit": null
+    }]);
     ctx.apply_snapshot(snapshot);
     for index in 0..2 {
         let response = ctx
@@ -1918,6 +1933,98 @@ async fn platform_default_rate_limit_switch_and_tenant_override() {
             .get("x-mf-ratelimit-dimension")
             .and_then(|v| v.to_str().ok()),
         Some("rpm")
+    );
+    assert_eq!(ctx.mock.calls("primary"), 5);
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn tenant_model_rate_limit_uses_model_bucket_and_other_models_use_platform_default() {
+    let opts = TestOptions {
+        allowed_models: Some(vec!["test-model".to_owned(), "other-model".to_owned()]),
+        extra_aliases: vec!["other-model"],
+        ..TestOptions::default()
+    };
+    let Some(ctx) = TestEnv::start(opts).await else {
+        return;
+    };
+    let mut snapshot = ctx.snapshot_value.clone();
+    snapshot["settings"] = json!({
+        "platform_rate_limit_enabled": true,
+        "platform_default_rpm_limit": 2,
+        "platform_default_tpm_limit": 1_000_000,
+    });
+    snapshot["tenant_rate_limits"] = json!([{
+        "id": "trl-model",
+        "tenant_id": ctx.tenant_id,
+        "alias_id": "alias-test-model",
+        "rpm_limit": 3,
+        "tpm_limit": 1_000_000
+    }]);
+    ctx.apply_snapshot(snapshot);
+
+    // 模型规则独立 3 次/分钟，不占用平台默认桶。
+    for index in 0..3 {
+        let response = ctx
+            .chat(
+                default_chat_body(false),
+                &format!("trace-model-rl-{index}-{}", Uuid::new_v4().simple()),
+            )
+            .await;
+        assert_eq!(response.status(), 200);
+    }
+    let rejected = ctx
+        .chat(
+            default_chat_body(false),
+            &format!("trace-model-rl-4-{}", Uuid::new_v4().simple()),
+        )
+        .await;
+    assert_eq!(rejected.status(), 429);
+    assert_eq!(
+        rejected
+            .headers()
+            .get("x-mf-ratelimit-scope")
+            .and_then(|value| value.to_str().ok()),
+        Some("tenant_model")
+    );
+    assert_eq!(
+        rejected
+            .headers()
+            .get("x-mf-ratelimit-dimension")
+            .and_then(|value| value.to_str().ok()),
+        Some("rpm")
+    );
+    let body: Value = rejected.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "rate_limit_exceeded");
+    assert_eq!(ctx.mock.calls("primary"), 3);
+
+    // 同租户其他模型走平台统一配置（RPM=2），与模型规则桶互不影响。
+    for index in 0..2 {
+        let mut request = default_chat_body(false);
+        request["model"] = json!("other-model");
+        let response = ctx
+            .chat(
+                request,
+                &format!("trace-other-rl-{index}-{}", Uuid::new_v4().simple()),
+            )
+            .await;
+        assert_eq!(response.status(), 200);
+    }
+    let mut request = default_chat_body(false);
+    request["model"] = json!("other-model");
+    let rejected = ctx
+        .chat(
+            request,
+            &format!("trace-other-rl-3-{}", Uuid::new_v4().simple()),
+        )
+        .await;
+    assert_eq!(rejected.status(), 429);
+    assert_eq!(
+        rejected
+            .headers()
+            .get("x-mf-ratelimit-scope")
+            .and_then(|value| value.to_str().ok()),
+        Some("tenant")
     );
     assert_eq!(ctx.mock.calls("primary"), 5);
     ctx.finish().await;

@@ -261,7 +261,7 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=51).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=52).collect::<Vec<u32>>());
 
     // ---------- 全新库：内嵌迁移 1..41 重复执行幂等 ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "fresh").await;
@@ -275,7 +275,7 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 51);
+    assert_eq!(latest_version, 52);
 
     {
         let mut connection = pool.acquire().await.expect("acquire");
@@ -285,6 +285,10 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
             ("users", "trg_users_config_revision"),
             ("holiday_calendar", "trg_holiday_calendar_config_revision"),
             ("system_settings", "trg_system_settings_config_revision"),
+            (
+                "tenant_rate_limits",
+                "trg_tenant_rate_limits_config_revision",
+            ),
         ] {
             assert_trigger(&mut connection, table, trigger).await;
         }
@@ -316,7 +320,7 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
         .expect("table comment");
         assert!(table_comment
             .as_deref()
-            .is_some_and(|value| value.contains("17 张配置表")));
+            .is_some_and(|value| value.contains("18 张配置表")));
         let column_comment: Option<String> = sqlx::query_scalar(
             "SELECT col_description(c.oid, a.attnum) FROM pg_class c \
              JOIN pg_attribute a ON a.attrelid = c.oid \
@@ -337,7 +341,7 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
         .expect("function comment");
         assert!(function_comment
             .as_deref()
-            .is_some_and(|value| value.contains("17 张配置表")));
+            .is_some_and(|value| value.contains("18 张配置表")));
 
         // 白名单拒绝未知表。
         let rejected = sqlx::query(
@@ -442,8 +446,11 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
         ] {
             assert_trigger(&mut connection, table, trigger).await;
         }
-        // 重新应用 0051 后验证 system_settings 以 key 作为行标识写入 revision。
+        // 重新应用 0051 后验证 system_settings 以 key 作为行标识写入 revision；
+        // 再重跑 0052 验证最新迁移幂等并恢复 tenant_rate_limits 白名单/触发器。
         apply_migration_files(&mut connection, 51, 51).await;
+        apply_migration_files(&mut connection, 52, 52).await;
+        apply_migration_files(&mut connection, 52, 52).await;
         sqlx::query(
             "INSERT INTO system_settings (key, value) VALUES ('platform_rate_limit_enabled', 'true'::jsonb)",
         )
@@ -710,6 +717,7 @@ struct SeedIds {
     provider_id: Uuid,
     disabled_provider_id: Uuid,
     tenant_id: Uuid,
+    tenant_rate_limit_id: Uuid,
     disabled_tenant_id: Uuid,
     user_id: Uuid,
     disabled_user_id: Uuid,
@@ -720,6 +728,7 @@ struct SeedIds {
     channel_key_id: Uuid,
     disabled_channel_key_id: Uuid,
     alias_id: Uuid,
+    model_rate_limit_id: Uuid,
     version_id: Uuid,
     route_id: Uuid,
     schedule_id: Uuid,
@@ -742,12 +751,20 @@ async fn seed_snapshot_fixtures(pool: &PgPool) -> SeedIds {
     .await
     .expect("disabled provider");
     let tenant_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO tenants (name, slug, rpm_limit, tpm_limit) \
-         VALUES ('Tenant A', 'tenant-a', 120, 50000) RETURNING id",
+        "INSERT INTO tenants (name, slug) \
+         VALUES ('Tenant A', 'tenant-a') RETURNING id",
     )
     .fetch_one(pool)
     .await
     .expect("tenant");
+    let tenant_rate_limit_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO tenant_rate_limits (tenant_id, rpm_limit, tpm_limit) \
+         VALUES ($1, 120, 50000) RETURNING id",
+    )
+    .bind(tenant_id)
+    .fetch_one(pool)
+    .await
+    .expect("tenant rate limit");
     let disabled_tenant_id: Uuid = sqlx::query_scalar(
         "INSERT INTO tenants (name, slug, status) VALUES ('Tenant B', 'tenant-b', 'disabled') RETURNING id",
     )
@@ -863,6 +880,15 @@ async fn seed_snapshot_fixtures(pool: &PgPool) -> SeedIds {
     .fetch_one(pool)
     .await
     .expect("alias");
+    let model_rate_limit_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO tenant_rate_limits (tenant_id, alias_id, rpm_limit, tpm_limit) \
+         VALUES ($1, $2, 30, 30000) RETURNING id",
+    )
+    .bind(tenant_id)
+    .bind(alias_id)
+    .fetch_one(pool)
+    .await
+    .expect("model rate limit");
     let version_id: Uuid = sqlx::query_scalar(
         "INSERT INTO model_versions (alias_id, version, status, activated_at) \
          VALUES ($1, 'v1', 'active', now()) RETURNING id",
@@ -1077,6 +1103,7 @@ async fn seed_snapshot_fixtures(pool: &PgPool) -> SeedIds {
         provider_id,
         disabled_provider_id,
         tenant_id,
+        tenant_rate_limit_id,
         disabled_tenant_id,
         user_id,
         disabled_user_id,
@@ -1087,6 +1114,7 @@ async fn seed_snapshot_fixtures(pool: &PgPool) -> SeedIds {
         channel_key_id,
         disabled_channel_key_id,
         alias_id,
+        model_rate_limit_id,
         version_id,
         route_id,
         schedule_id,
@@ -1333,12 +1361,30 @@ async fn gateway_snapshot_content_hash_and_revision_semantics() {
     // ---------- tenants / users / billing_items / fx / holidays / settings ----------
     let tenant = find_by(&body["tenants"], "id", &ids.tenant_id.to_string());
     assert_eq!(tenant["status"], "active");
-    assert_eq!(tenant["rpm_limit"], 120);
-    assert_eq!(tenant["tpm_limit"], 50_000);
     let disabled_tenant = find_by(&body["tenants"], "id", &ids.disabled_tenant_id.to_string());
     assert_eq!(disabled_tenant["status"], "disabled");
-    assert!(disabled_tenant["rpm_limit"].is_null());
-    assert!(disabled_tenant["tpm_limit"].is_null());
+    let tenant_rate_limits = body["tenant_rate_limits"]
+        .as_array()
+        .expect("tenant_rate_limits");
+    assert_eq!(tenant_rate_limits.len(), 2);
+    let tenant_rate = find_by(
+        &body["tenant_rate_limits"],
+        "id",
+        &ids.tenant_rate_limit_id.to_string(),
+    );
+    assert_eq!(tenant_rate["tenant_id"], ids.tenant_id.to_string());
+    assert_eq!(tenant_rate["alias_id"], Value::Null);
+    assert_eq!(tenant_rate["rpm_limit"], 120);
+    assert_eq!(tenant_rate["tpm_limit"], 50_000);
+    let model_rate = find_by(
+        &body["tenant_rate_limits"],
+        "id",
+        &ids.model_rate_limit_id.to_string(),
+    );
+    assert_eq!(model_rate["tenant_id"], ids.tenant_id.to_string());
+    assert_eq!(model_rate["alias_id"], ids.alias_id.to_string());
+    assert_eq!(model_rate["rpm_limit"], 30);
+    assert_eq!(model_rate["tpm_limit"], 30_000);
 
     let user = find_by(&body["users"], "id", &ids.user_id.to_string());
     assert_eq!(user["tenant_id"], ids.tenant_id.to_string());

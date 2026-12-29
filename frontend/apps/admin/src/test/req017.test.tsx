@@ -80,7 +80,7 @@ const memberUser = {
   role: 'member'
 };
 
-it('编辑租户可配置租户级 RPM/TPM 限额', async () => {
+it('编辑租户不再展示 RPM/TPM 配置，仅提交租户基础字段', async () => {
   const requests: { url: string; method: string; body?: unknown }[] = [];
   const fetchMock = vi.fn<typeof fetch>();
   fetchMock.mockImplementation(async (input, init) => {
@@ -94,7 +94,7 @@ it('编辑租户可配置租户级 RPM/TPM 限额', async () => {
     }
     if (url.startsWith('/api/admin/v1/tenants/tree?')) {
       return jsonResponse({
-        items: [{ ...tenant, rpm_limit: null, tpm_limit: null, users: [] }],
+        items: [{ ...tenant, users: [] }],
         total: 1,
         page: 1,
         page_size: 20
@@ -118,10 +118,11 @@ it('编辑租户可配置租户级 RPM/TPM 限额', async () => {
   expect(await screen.findByText('Acme')).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: /编\s*辑/ }));
-  const rpmInput = await screen.findByLabelText('租户 RPM 限额');
-  const tpmInput = screen.getByLabelText('租户 TPM 限额');
-  fireEvent.change(rpmInput, { target: { value: '120' } });
-  fireEvent.change(tpmInput, { target: { value: '50000' } });
+  expect(screen.queryByLabelText('租户 RPM 限额')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('租户 TPM 限额')).not.toBeInTheDocument();
+  fireEvent.change(await screen.findByLabelText('备注'), {
+    target: { value: '备注更新' }
+  });
   fireEvent.click(screen.getByRole('button', { name: /保存修改/ }));
 
   await waitFor(() => {
@@ -130,7 +131,7 @@ it('编辑租户可配置租户级 RPM/TPM 限额', async () => {
         request.url === '/api/admin/v1/tenants/tenant-1' &&
         request.method === 'PATCH'
     );
-    expect(patch?.body).toEqual({ rpm_limit: 120, tpm_limit: 50000 });
+    expect(patch?.body).toEqual({ remark: '备注更新' });
   });
 });
 

@@ -62,6 +62,11 @@ const BillingSchedulesPage = lazy(() =>
     default: module.BillingSchedulesPage
   }))
 );
+const TenantRateLimitsPage = lazy(() =>
+  import('../features/discounts/TenantRateLimitsPage').then((module) => ({
+    default: module.TenantRateLimitsPage
+  }))
+);
 const BillingReportsPage = lazy(() =>
   import('../features/usage/BillingReportsPage').then((module) => ({
     default: module.BillingReportsPage
@@ -195,6 +200,14 @@ export function AppRoutes() {
             element={
               <RequirePermission permission="schedule:read">
                 <BillingSchedulesPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/tenant-rate-limits"
+            element={
+              <RequirePermission permission="tenant_rate_limit:read">
+                <TenantRateLimitsPage />
               </RequirePermission>
             }
           />

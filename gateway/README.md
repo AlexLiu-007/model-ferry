@@ -126,9 +126,9 @@ cargo run -p gateway --bin mf-gateway
 
 ### 限流
 
-- 两级限额：租户级聚合总闸与 `virtual_keys.rpm_limit/tpm_limit`（单个 Key 子闸），任一维度超限即拒绝，其他维度不部分扣减。租户级来源：租户配置了 `rpm_limit`/`tpm_limit` 任一字段时整组采用租户值（另一维度为空即不限）；租户未配置时按快照 `settings.platform_rate_limit_enabled` 回退，开启则使用 `platform_default_rpm_limit`（默认 100）/`platform_default_tpm_limit`（默认 1000000），关闭则租户层不限流。
-- 单次 Redis Lua 原子检查租户/Key 的 RPM/TPM 四桶，使用 60 个一秒时间片 Hash 桶（`mf-rl:{tenant_id}:tenant:{rpm|tpm}`、`mf-rl:{tenant_id}:key:{key_id}:{rpm|tpm}`），成本与 QPS/限额无关；TTL 120s。
-- TPM 按估算 `prompt + max_tokens`（缺省 max_tokens=1024）计；超限返回 429 `rate_limit_exceeded`，`Retry-After` 按最早时间片失效动态计算，并带 `X-MF-RateLimit-Scope: tenant|key`、`X-MF-RateLimit-Dimension: rpm|tpm`；strict 模式 Redis 不可用返回 503 `billing_unavailable`。
+- 两级限额：租户/模型规则级总闸与 `virtual_keys.rpm_limit/tpm_limit`（单个 Key 子闸），任一维度超限即拒绝，其他维度不部分扣减。解析顺序：快照 `tenant_rate_limits` 中精确 `tenant_id + alias_id` 的模型规则 → 同租户 `alias_id` 为空的租户级规则 → 平台默认配置（`settings.platform_rate_limit_enabled` 开启时使用 `platform_default_rpm_limit` 默认 100 / `platform_default_tpm_limit` 默认 1000000，关闭时不限流）。模型规则只约束该租户+模型，同租户其他未配置模型走平台默认配置；规则命中后整组采用规则值（空维度不限）。
+- 单次 Redis Lua 原子检查选中的租户/模型桶与 Key 的 RPM/TPM 四桶，使用 60 个一秒时间片 Hash 桶（租户/平台桶 `mf-rl:{tenant_id}:tenant:{rpm|tpm}`、模型桶 `mf-rl:{tenant_id}:model:{alias_id}:{rpm|tpm}`、Key 桶 `mf-rl:{tenant_id}:key:{key_id}:{rpm|tpm}`），成本与 QPS/限额无关；TTL 120s。
+- TPM 按估算 `prompt + max_tokens`（缺省 max_tokens=1024）计；超限返回 429 `rate_limit_exceeded`，`Retry-After` 按最早时间片失效动态计算，并带 `X-MF-RateLimit-Scope: tenant|tenant_model|key`、`X-MF-RateLimit-Dimension: rpm|tpm`；strict 模式 Redis 不可用返回 503 `billing_unavailable`。
 
 ### 路由与转发
 

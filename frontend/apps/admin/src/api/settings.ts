@@ -93,7 +93,8 @@ export const CONFIG_TABLE_OPTIONS = [
   { value: 'billing_items', label: 'billing_items' },
   { value: 'usage_mappings', label: 'usage_mappings' },
   { value: 'billing_schedules', label: 'billing_schedules' },
-  { value: 'system_settings', label: 'system_settings' }
+  { value: 'system_settings', label: 'system_settings' },
+  { value: 'tenant_rate_limits', label: 'tenant_rate_limits' }
 ];
 
 export const getSettings = (): Promise<SettingsResponse> =>

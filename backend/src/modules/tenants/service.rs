@@ -293,16 +293,6 @@ impl TenantsService {
                 return Err(DomainError::InvalidRequest);
             }
         }
-        if let Some(Some(limit)) = request.rpm_limit {
-            if !crate::modules::virtual_keys::validation::rpm_limit_is_valid(limit) {
-                return Err(DomainError::InvalidRequest);
-            }
-        }
-        if let Some(Some(limit)) = request.tpm_limit {
-            if !crate::modules::virtual_keys::validation::tpm_limit_is_valid(limit) {
-                return Err(DomainError::InvalidRequest);
-            }
-        }
         let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
         let current = repository::find_tenant_for_update(&mut transaction, target_id)
             .await
@@ -338,8 +328,6 @@ impl TenantsService {
             contact_phone: request.contact_phone.as_deref(),
             remark: request.remark.as_deref(),
             status: request.status.as_deref(),
-            rpm_limit: request.rpm_limit,
-            tpm_limit: request.tpm_limit,
         };
         let updated = match repository::update_tenant(&mut transaction, target_id, &update).await {
             Ok(updated) => updated,
@@ -367,12 +355,6 @@ impl TenantsService {
         }
         if request.restore_user_ids.is_some() {
             changed_fields.push("restore_user_ids");
-        }
-        if request.rpm_limit.is_some() {
-            changed_fields.push("rpm_limit");
-        }
-        if request.tpm_limit.is_some() {
-            changed_fields.push("tpm_limit");
         }
         let target_id_string = updated.id.to_string();
         let audit = AuditEntry {
@@ -562,8 +544,6 @@ mod tests {
             remark: None,
             status: None,
             restore_user_ids: None,
-            rpm_limit: None,
-            tpm_limit: None,
         };
         assert!(!empty.has_fields());
 

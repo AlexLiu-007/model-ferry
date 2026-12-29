@@ -173,52 +173,82 @@ async fn req061_role_permissions_and_financial_redaction() {
         .await
         .expect("wallet");
 
-    // 租户级 RPM/TPM：运营可配置，财务只读（403），0 值拒绝，null 清空。
-    let tenant_uri = format!("/api/admin/v1/tenants/{tenant_id}");
-    let (status, updated) = send(
+    // 租户限流：运营可管理；财务只读；0 值拒绝；租户编辑不再接受 RPM/TPM 字段。
+    let (status, _) = send(
         &app,
         Method::PATCH,
-        &tenant_uri,
+        &format!("/api/admin/v1/tenants/{tenant_id}"),
         &operations,
-        Some(json!({"rpm_limit": 60, "tpm_limit": 100000})),
+        Some(json!({"rpm_limit": 60})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, created) = send(
+        &app,
+        Method::POST,
+        "/api/admin/v1/tenant-rate-limits",
+        &operations,
+        Some(json!({"tenant_id": tenant_id, "rpm_limit": 60, "tpm_limit": 100000})),
     )
     .await;
     assert_eq!(
         status,
-        StatusCode::OK,
-        "operations update tenant limits: {updated}"
+        StatusCode::CREATED,
+        "operations create tenant limit: {created}"
     );
-    assert_eq!(updated["rpm_limit"], 60);
-    assert_eq!(updated["tpm_limit"], 100_000);
+    assert_eq!(created["rpm_limit"], 60);
+    assert_eq!(created["tpm_limit"], 100_000);
+    let rate_limit_id = created["id"].as_str().expect("id").to_owned();
+
     let (status, _) = send(
         &app,
-        Method::PATCH,
-        &tenant_uri,
+        Method::POST,
+        "/api/admin/v1/tenant-rate-limits",
         &finance,
-        Some(json!({"rpm_limit": 10})),
+        Some(json!({"tenant_id": tenant_id, "rpm_limit": 10})),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, listed) = send(
+        &app,
+        Method::GET,
+        "/api/admin/v1/tenant-rate-limits",
+        &finance,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listed["total"], 1);
     let (status, _) = send(
         &app,
         Method::PATCH,
-        &tenant_uri,
+        &format!("/api/admin/v1/tenant-rate-limits/{rate_limit_id}"),
         &operations,
         Some(json!({"rpm_limit": 0})),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    let (status, cleared) = send(
+    let (status, updated) = send(
         &app,
         Method::PATCH,
-        &tenant_uri,
+        &format!("/api/admin/v1/tenant-rate-limits/{rate_limit_id}"),
         &operations,
-        Some(json!({"rpm_limit": null, "tpm_limit": null})),
+        Some(json!({"rpm_limit": 30, "tpm_limit": null})),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(cleared["rpm_limit"].is_null());
-    assert!(cleared["tpm_limit"].is_null());
+    assert_eq!(updated["rpm_limit"], 30);
+    assert!(updated["tpm_limit"].is_null());
+    let (status, _) = send(
+        &app,
+        Method::DELETE,
+        &format!("/api/admin/v1/tenant-rate-limits/{rate_limit_id}"),
+        &operations,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
 
     let channel_id: Uuid = sqlx::query_scalar(
         "INSERT INTO channels (name, base_url, cost_discount_bp) \
@@ -267,6 +297,7 @@ async fn req061_role_permissions_and_financial_redaction() {
         "/api/admin/v1/route-targets",
         "/api/admin/v1/usage/requests",
         "/api/admin/v1/usage/overview",
+        "/api/admin/v1/tenant-rate-limits",
     ] {
         let (status, body) = send(&app, Method::GET, uri, &operations, None).await;
         assert_eq!(status, StatusCode::OK, "operations GET {uri}: {body}");
@@ -461,6 +492,7 @@ async fn req061_role_permissions_and_financial_redaction() {
         "/api/admin/v1/usage/report",
         "/api/admin/v1/fx/rates",
         "/api/admin/v1/models/prices",
+        "/api/admin/v1/tenant-rate-limits",
     ] {
         let (status, body) = send(&app, Method::GET, uri, &finance, None).await;
         assert_eq!(status, StatusCode::OK, "finance GET {uri}: {body}");

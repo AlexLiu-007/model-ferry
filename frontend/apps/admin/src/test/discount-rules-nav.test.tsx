@@ -40,7 +40,7 @@ const renderAdmin = (initialEntry: string) =>
     </MemoryRouter>
   );
 
-it('定价与限流菜单包含租户折扣、汇率设置与时段规则并路由到独立页面', async () => {
+it('定价与限流菜单包含租户折扣、汇率设置、时段规则与租户限流并路由到独立页面', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -57,6 +57,9 @@ it('定价与限流菜单包含租户折扣、汇率设置与时段规则并路�
       if (url === '/api/admin/v1/billing-schedules') {
         return jsonResponse({ items: [] });
       }
+      if (url.startsWith('/api/admin/v1/tenant-rate-limits?')) {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+      }
       throw new Error(`unexpected fetch ${url}`);
     })
   );
@@ -68,7 +71,7 @@ it('定价与限流菜单包含租户折扣、汇率设置与时段规则并路�
   ).toBeInTheDocument();
   const sidebar = screen.getByRole('menu');
   expect(within(sidebar).getByText('定价与限流')).toBeInTheDocument();
-  const discountItems = ['租户折扣', '汇率设置', '时段规则'];
+  const discountItems = ['租户折扣', '汇率设置', '时段规则', '租户限流'];
   for (const label of discountItems) {
     expect(
       within(sidebar).getByRole('menuitem', { name: new RegExp(label) })
@@ -97,4 +100,13 @@ it('定价与限流菜单包含租户折扣、汇率设置与时段规则并路�
     await screen.findByText('暂无时段规则')
   ).toBeInTheDocument();
   expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+
+  fireEvent.click(
+    within(sidebar).getByRole('menuitem', { name: /租户限流/ })
+  );
+  expect(
+    await screen.findByRole('heading', { name: '租户限流' })
+  ).toBeInTheDocument();
+  expect(await screen.findByText('暂无租户限流规则')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '新建租户限流' })).toBeInTheDocument();
 }, 60000);

@@ -3,8 +3,8 @@ use crate::modules::common::DomainError;
 use crate::modules::gateway::dto::{
     SnapshotAlias, SnapshotAliasItem, SnapshotAliasRoute, SnapshotBillingItem, SnapshotBody,
     SnapshotChannel, SnapshotChannelKey, SnapshotFxRate, SnapshotHolidays, SnapshotProvider,
-    SnapshotTenant, SnapshotTenantDiscount, SnapshotUser, SnapshotVirtualKey,
-    SNAPSHOT_SCHEMA_VERSION,
+    SnapshotTenant, SnapshotTenantDiscount, SnapshotTenantRateLimit, SnapshotUser,
+    SnapshotVirtualKey, SNAPSHOT_SCHEMA_VERSION,
 };
 use crate::modules::gateway::repository::{self, PriceItemRow};
 use crate::modules::protocols::{mapping_protocol_code, STANDARD_MAPPING_PROTOCOLS};
@@ -447,6 +447,17 @@ impl GatewayService {
             .map(|row| SnapshotTenant {
                 id: row.id,
                 status: row.status,
+            })
+            .collect();
+
+        let tenant_rate_limits = repository::list_tenant_rate_limits(&self.pool)
+            .await
+            .map_err(DomainError::internal)?
+            .into_iter()
+            .map(|row| SnapshotTenantRateLimit {
+                id: row.id,
+                tenant_id: row.tenant_id,
+                alias_id: row.alias_id,
                 rpm_limit: row.rpm_limit,
                 tpm_limit: row.tpm_limit,
             })
@@ -543,6 +554,7 @@ impl GatewayService {
             virtual_keys,
             tenants,
             tenant_discounts,
+            tenant_rate_limits,
             users,
             billing_items,
             fx,

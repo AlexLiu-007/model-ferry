@@ -291,6 +291,9 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
     within(sidebar).getByRole('menuitem', { name: /时段规则/ })
   ).toBeInTheDocument();
   expect(
+    within(sidebar).getByRole('menuitem', { name: /租户限流/ })
+  ).toBeInTheDocument();
+  expect(
     within(sidebar).getByRole('menuitem', { name: /计费项/ })
   ).toBeInTheDocument();
 

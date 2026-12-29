@@ -176,9 +176,9 @@ export function BasicSettingsTab() {
             平台限流配置
           </Typography.Title>
           <Typography.Paragraph type="secondary" className="settings-section-note">
-            开关打开且租户未配置 RPM/TPM 时，使用平台默认限流（对租户下所有 Key
-            聚合生效）；开关关闭且租户未配置时不限流；租户只要配置了 RPM 或
-            TPM，就整组采用租户配置。
+            开关打开且请求未命中「租户限流」规则时，使用平台默认限流（对租户下
+            所有 Key 聚合生效）；开关关闭且未命中规则时不限流。租户/租户+模型
+            规则在「定价与限流 → 租户限流」维护，命中后整组采用规则配置。
           </Typography.Paragraph>
           <Row gutter={16} align="bottom">
             <Col xs={24} sm={8}>

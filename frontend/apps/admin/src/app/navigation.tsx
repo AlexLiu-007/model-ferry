@@ -14,6 +14,7 @@ import {
   SettingOutlined,
   TagsOutlined,
   TeamOutlined,
+  ThunderboltOutlined,
   WalletOutlined
 } from '@ant-design/icons';
 import type { ReactNode } from 'react';
@@ -169,6 +170,14 @@ export const NAV_GROUPS: NavigationGroup[] = [
         group: 'discount_rules',
         requiredPermission: 'schedule:read',
         icon: <ClockCircleOutlined aria-hidden="true" />
+      },
+      {
+        key: '/tenant-rate-limits',
+        label: '租户限流',
+        path: '/tenant-rate-limits',
+        group: 'discount_rules',
+        requiredPermission: 'tenant_rate_limit:read',
+        icon: <ThunderboltOutlined aria-hidden="true" />
       }
     ]
   },
@@ -265,6 +274,7 @@ export const PLACEHOLDER_NAV_ITEMS = NAV_ITEMS.filter(
     item.path !== '/tenant-discounts' &&
     item.path !== '/fx-settings' &&
     item.path !== '/billing-schedules' &&
+    item.path !== '/tenant-rate-limits' &&
     item.path !== '/usage-logs' &&
     item.path !== '/billing-items' &&
     item.path !== '/audit-logs' &&

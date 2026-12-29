@@ -103,8 +103,20 @@ pub struct VirtualKeyCfg {
 #[derive(Clone, Debug, Default)]
 pub struct TenantCfg {
     pub status: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RateLimitRuleCfg {
     pub rpm_limit: Option<i64>,
     pub tpm_limit: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TenantRateLimitCfg {
+    /// 租户级规则（alias_id 为空），对所有未命中模型规则的请求生效。
+    pub tenant: Option<RateLimitRuleCfg>,
+    /// 租户+模型规则，key 为 alias_id。
+    pub models: HashMap<String, RateLimitRuleCfg>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -227,11 +239,36 @@ pub struct CompiledSnapshot {
     pub keys_by_hash: HashMap<[u8; 32], VirtualKeyCfg>,
     pub tenants: HashMap<String, TenantCfg>,
     pub tenant_discounts: HashMap<String, Vec<TenantDiscountCfg>>,
+    pub tenant_rate_limits: HashMap<String, TenantRateLimitCfg>,
     pub users: HashMap<String, UserCfg>,
     pub fx: FxSnapshot,
     pub holidays: HolidaySet,
     pub settings: Value,
     pub platform_rate_limit: PlatformRateLimitCfg,
+}
+
+fn compile_rate_limit_rule(
+    field: &str,
+    rpm_limit: Option<i64>,
+    tpm_limit: Option<i64>,
+) -> Result<RateLimitRuleCfg, String> {
+    if rpm_limit.is_none() && tpm_limit.is_none() {
+        return Err(format!("{field} must configure rpm_limit or tpm_limit"));
+    }
+    if let Some(value) = rpm_limit {
+        if !(1..=1_000_000).contains(&value) {
+            return Err(format!("{field}.rpm_limit must be within 1..=1000000"));
+        }
+    }
+    if let Some(value) = tpm_limit {
+        if !(1..=1_000_000_000).contains(&value) {
+            return Err(format!("{field}.tpm_limit must be within 1..=1000000000"));
+        }
+    }
+    Ok(RateLimitRuleCfg {
+        rpm_limit,
+        tpm_limit,
+    })
 }
 
 fn compile_discount_bp(field: &str, raw: Option<i64>) -> Result<i32, String> {
@@ -589,10 +626,50 @@ pub fn compile_snapshot(payload: &SnapshotPayload) -> Result<CompiledSnapshot, S
                 } else {
                     tenant.status.clone()
                 },
-                rpm_limit: tenant.rpm_limit,
-                tpm_limit: tenant.tpm_limit,
             },
         );
+    }
+    let mut tenant_rate_limits: HashMap<String, TenantRateLimitCfg> = HashMap::new();
+    for rule in &payload.tenant_rate_limits {
+        if rule.tenant_id.trim().is_empty() {
+            return Err("tenant rate limit missing tenant_id".to_owned());
+        }
+        if !tenants.contains_key(&rule.tenant_id) {
+            return Err(format!(
+                "tenant rate limit references unknown tenant {}",
+                rule.tenant_id
+            ));
+        }
+        let limits = compile_rate_limit_rule(
+            &format!("tenant_rate_limit.{}", rule.id),
+            rule.rpm_limit,
+            rule.tpm_limit,
+        )?;
+        let entry = tenant_rate_limits
+            .entry(rule.tenant_id.clone())
+            .or_default();
+        match rule.alias_id.as_deref() {
+            Some(alias_id) if alias_id.trim().is_empty() => {
+                return Err(format!("tenant rate limit {} has empty alias_id", rule.id));
+            }
+            Some(alias_id) => {
+                if entry.models.insert(alias_id.to_owned(), limits).is_some() {
+                    return Err(format!(
+                        "duplicate tenant rate limit for tenant {} model {}",
+                        rule.tenant_id, alias_id
+                    ));
+                }
+            }
+            None => {
+                if entry.tenant.is_some() {
+                    return Err(format!(
+                        "duplicate tenant-level rate limit for tenant {}",
+                        rule.tenant_id
+                    ));
+                }
+                entry.tenant = Some(limits);
+            }
+        }
     }
     let mut tenant_discounts: HashMap<String, Vec<TenantDiscountCfg>> = HashMap::new();
     for discount in &payload.tenant_discounts {
@@ -675,6 +752,7 @@ pub fn compile_snapshot(payload: &SnapshotPayload) -> Result<CompiledSnapshot, S
         keys_by_hash,
         tenants,
         tenant_discounts,
+        tenant_rate_limits,
         users,
         fx,
         holidays,

@@ -121,6 +121,7 @@ pub struct SnapshotBody {
     pub virtual_keys: Vec<SnapshotVirtualKey>,
     pub tenants: Vec<SnapshotTenant>,
     pub tenant_discounts: Vec<SnapshotTenantDiscount>,
+    pub tenant_rate_limits: Vec<SnapshotTenantRateLimit>,
     pub users: Vec<SnapshotUser>,
     pub billing_items: Vec<SnapshotBillingItem>,
     pub fx: BTreeMap<String, SnapshotFxRate>,
@@ -242,6 +243,13 @@ pub struct SnapshotVirtualKey {
 pub struct SnapshotTenant {
     pub id: Uuid,
     pub status: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SnapshotTenantRateLimit {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub alias_id: Option<Uuid>,
     pub rpm_limit: Option<i64>,
     pub tpm_limit: Option<i64>,
 }

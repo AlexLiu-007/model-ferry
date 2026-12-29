@@ -5,8 +5,8 @@ use Permission::{
     ModelRead, ModelVersionRead, ProviderManage, ProviderRead, RechargeRead, RechargeReview,
     RouteTargetManage, RouteTargetRead, ScheduleManage, ScheduleRead, SettingsManage, TenantDelete,
     TenantDiscountManage, TenantDiscountRead, TenantKeyManage, TenantKeyRead, TenantManage,
-    TenantRead, UsageFinancial, UsageMappingManage, UsageMappingRead, UsageRead, UserDelete,
-    UserManage, WalletAdjust, WalletRead,
+    TenantRateLimitManage, TenantRateLimitRead, TenantRead, UsageFinancial, UsageMappingManage,
+    UsageMappingRead, UsageRead, UserDelete, UserManage, WalletAdjust, WalletRead,
 };
 
 pub const ROLE_SUPER_ADMIN: &str = "super_admin";
@@ -50,6 +50,8 @@ pub enum Permission {
     RouteTargetManage,
     TenantDiscountRead,
     TenantDiscountManage,
+    TenantRateLimitRead,
+    TenantRateLimitManage,
     UsageRead,
     UsageFinancial,
     BillingItemRead,
@@ -97,6 +99,8 @@ impl Permission {
             RouteTargetManage => "route_target:manage",
             TenantDiscountRead => "tenant_discount:read",
             TenantDiscountManage => "tenant_discount:manage",
+            TenantRateLimitRead => "tenant_rate_limit:read",
+            TenantRateLimitManage => "tenant_rate_limit:manage",
             UsageRead => "usage:read",
             UsageFinancial => "usage:financial",
             BillingItemRead => "billing_item:read",
@@ -109,7 +113,7 @@ impl Permission {
     }
 }
 
-const ALL_PERMISSIONS: [Permission; 42] = [
+const ALL_PERMISSIONS: [Permission; 44] = [
     AdminUserManage,
     SettingsManage,
     FxRead,
@@ -144,6 +148,8 @@ const ALL_PERMISSIONS: [Permission; 42] = [
     RouteTargetManage,
     TenantDiscountRead,
     TenantDiscountManage,
+    TenantRateLimitRead,
+    TenantRateLimitManage,
     UsageRead,
     UsageFinancial,
     BillingItemRead,
@@ -154,7 +160,7 @@ const ALL_PERMISSIONS: [Permission; 42] = [
     ConfigRead,
 ];
 
-const ADMIN_PERMISSIONS: [Permission; 37] = [
+const ADMIN_PERMISSIONS: [Permission; 39] = [
     FxRead,
     ScheduleRead,
     TenantRead,
@@ -185,6 +191,8 @@ const ADMIN_PERMISSIONS: [Permission; 37] = [
     RouteTargetManage,
     TenantDiscountRead,
     TenantDiscountManage,
+    TenantRateLimitRead,
+    TenantRateLimitManage,
     UsageRead,
     UsageFinancial,
     BillingItemRead,
@@ -194,10 +202,12 @@ const ADMIN_PERMISSIONS: [Permission; 37] = [
     ConfigRead,
 ];
 
-const OPERATIONS_PERMISSIONS: [Permission; 13] = [
+const OPERATIONS_PERMISSIONS: [Permission; 15] = [
     TenantRead,
     TenantManage,
     TenantKeyRead,
+    TenantRateLimitRead,
+    TenantRateLimitManage,
     UserManage,
     ChannelRead,
     ChannelManage,
@@ -210,7 +220,7 @@ const OPERATIONS_PERMISSIONS: [Permission; 13] = [
     UsageRead,
 ];
 
-const FINANCE_PERMISSIONS: [Permission; 27] = [
+const FINANCE_PERMISSIONS: [Permission; 28] = [
     FxRead,
     FxManage,
     ScheduleRead,
@@ -232,6 +242,7 @@ const FINANCE_PERMISSIONS: [Permission; 27] = [
     ModelPriceManage,
     TenantDiscountRead,
     TenantDiscountManage,
+    TenantRateLimitRead,
     UsageRead,
     UsageFinancial,
     BillingItemRead,

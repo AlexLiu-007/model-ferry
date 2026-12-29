@@ -351,6 +351,9 @@ it('运营角色仅展示运营菜单、隐藏财务数据与财务操作', asyn
       if (url.startsWith('/api/admin/v1/channels?')) {
         return jsonResponse({ items: [channel], total: 1, page: 1, page_size: 20 });
       }
+      if (url.startsWith('/api/admin/v1/tenant-rate-limits?')) {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+      }
       throw new Error(`unexpected fetch ${url}`);
     })
   );
@@ -361,13 +364,13 @@ it('运营角色仅展示运营菜单、隐藏财务数据与财务操作', asyn
     await screen.findByText('用量概览（近 7 天）')
   ).toBeInTheDocument();
   const sidebar = screen.getByRole('menu');
-  for (const label of ['仪表盘', '租户管理', '渠道管理', '模型管理', '模型路由', '用量日志']) {
+  for (const label of ['仪表盘', '租户管理', '渠道管理', '模型管理', '模型路由', '用量日志', '租户限流']) {
     expect(within(sidebar).getByRole('menuitem', { name: new RegExp(label) })).toBeInTheDocument();
   }
   for (const label of ['钱包', '充值审核', '账单报表', '租户折扣', '汇率设置', '时段规则', '计费项', '审计日志', '系统设置', '管理员账号']) {
     expect(within(sidebar).queryByRole('menuitem', { name: new RegExp(label) })).not.toBeInTheDocument();
   }
-  expect(within(sidebar).queryByText('定价与限流')).not.toBeInTheDocument();
+  expect(within(sidebar).getByText('定价与限流')).toBeInTheDocument();
   expect(screen.queryByText('利润分析')).not.toBeInTheDocument();
   expect(screen.queryByText('渠道利润贡献')).not.toBeInTheDocument();
   expect(screen.queryByText('上游成本')).not.toBeInTheDocument();
@@ -435,6 +438,15 @@ it('运营角色仅展示运营菜单、隐藏财务数据与财务操作', asyn
     screen.getByRole('switch', { name: '切换 u@acme.test 状态' })
   ).toBeInTheDocument();
   tenants.unmount();
+
+  const rateLimits = renderAdmin('/tenant-rate-limits');
+  expect(
+    await screen.findByRole('heading', { name: '租户限流' })
+  ).toBeInTheDocument();
+  expect(
+    await screen.findByRole('button', { name: '新建租户限流' })
+  ).toBeInTheDocument();
+  rateLimits.unmount();
 
   renderAdmin('/wallets');
   expect(
@@ -533,6 +545,26 @@ it('财务角色可维护价格/成本/汇率/时段，但不能访问运维与�
       if (url.startsWith('/api/admin/v1/tenant-discounts?')) {
         return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
       }
+      if (url.startsWith('/api/admin/v1/tenant-rate-limits?')) {
+        return jsonResponse({
+          items: [
+            {
+              id: 'rate-1',
+              tenant_id: 'tenant-1',
+              tenant_name: 'Acme',
+              alias_id: null,
+              model_name: null,
+              rpm_limit: 100,
+              tpm_limit: null,
+              created_at: '2026-12-25T01:00:00Z',
+              updated_at: '2026-12-25T01:00:00Z'
+            }
+          ],
+          total: 1,
+          page: 1,
+          page_size: 20
+        });
+      }
       throw new Error(`unexpected fetch ${method} ${url}`);
     })
   );
@@ -544,7 +576,7 @@ it('财务角色可维护价格/成本/汇率/时段，但不能访问运维与�
   ).toBeInTheDocument();
   expect(await screen.findByText('gpt-6-2-sol')).toBeInTheDocument();
   const sidebar = screen.getByRole('menu');
-  for (const label of ['租户管理', '充值审核', '钱包', '账单报表', '租户折扣', '汇率设置', '时段规则', '渠道管理', '模型管理', '用量日志', '计费项', '审计日志']) {
+  for (const label of ['租户管理', '充值审核', '钱包', '账单报表', '租户折扣', '汇率设置', '时段规则', '租户限流', '渠道管理', '模型管理', '用量日志', '计费项', '审计日志']) {
     expect(within(sidebar).getByRole('menuitem', { name: new RegExp(label) })).toBeInTheDocument();
   }
   for (const label of ['模型路由', '管理员账号', '系统设置']) {
@@ -632,6 +664,18 @@ it('财务角色可维护价格/成本/汇率/时段，但不能访问运维与�
     await screen.findByRole('button', { name: '新建租户折扣' })
   ).toBeInTheDocument();
   discounts.unmount();
+
+  const rateLimits = renderAdmin('/tenant-rate-limits');
+  expect(
+    await screen.findByRole('heading', { name: '租户限流' })
+  ).toBeInTheDocument();
+  expect(await screen.findByText('全部模型（租户级）')).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: '新建租户限流' })
+  ).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '编辑' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '删除' })).not.toBeInTheDocument();
+  rateLimits.unmount();
 
   const routeTargets = renderAdmin('/route-targets');
   expect(

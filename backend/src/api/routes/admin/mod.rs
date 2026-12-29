@@ -28,6 +28,7 @@ pub mod recharge;
 pub mod route_targets;
 pub mod settings;
 pub mod tenant_discounts;
+pub mod tenant_rate_limits;
 pub mod tenants;
 pub mod usage;
 pub mod usage_mappings;
@@ -98,6 +99,8 @@ permission_guard!(RequireRouteTargetRead => RouteTargetRead);
 permission_guard!(RequireRouteTargetManage => RouteTargetManage);
 permission_guard!(RequireTenantDiscountRead => TenantDiscountRead);
 permission_guard!(RequireTenantDiscountManage => TenantDiscountManage);
+permission_guard!(RequireTenantRateLimitRead => TenantRateLimitRead);
+permission_guard!(RequireTenantRateLimitManage => TenantRateLimitManage);
 permission_guard!(RequireUsageRead => UsageRead);
 permission_guard!(RequireBillingItemRead => BillingItemRead);
 permission_guard!(RequireBillingItemManage => BillingItemManage);
@@ -160,6 +163,7 @@ pub fn router() -> Router<AppState> {
                 .merge(wallets::tenant_router()),
         )
         .nest("/tenant-discounts", tenant_discounts::router())
+        .nest("/tenant-rate-limits", tenant_rate_limits::router())
         .nest("/config", config_revisions::router())
         .nest("/settings", settings::router())
         .nest("/usage-mappings", usage_mappings::router())

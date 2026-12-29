@@ -514,7 +514,7 @@ async fn handle_entry(
     let snapshot = state.snapshot().ok_or_else(|| {
         ApiError::unavailable("gateway_unavailable", "Gateway snapshot is not loaded.")
     })?;
-    let (key, tenant) =
+    let (key, _tenant) =
         authenticate_key_for_protocol(&snapshot, &headers, requested_at, entry_protocol)?;
     let key = key.clone();
 
@@ -616,11 +616,13 @@ async fn handle_entry(
 
     // 限流（租户级 + Key 级 RPM/TPM 单次原子检查）；放在模型/协议校验之后，
     // 无效模型与协议错误不消耗额度，且拒绝路径不产生上游调用或计费事件。
+    let tenant_rules = snapshot.tenant_rate_limits.get(&key.tenant_id);
     check_rate_limits(
         &state.redis,
         &state.config,
         &key,
-        tenant,
+        &alias.alias_id,
+        tenant_rules,
         &snapshot.platform_rate_limit,
         tpm_tokens,
     )

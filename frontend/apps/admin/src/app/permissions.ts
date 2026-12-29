@@ -37,6 +37,8 @@ export type AdminPermission =
   | 'route_target:manage'
   | 'tenant_discount:read'
   | 'tenant_discount:manage'
+  | 'tenant_rate_limit:read'
+  | 'tenant_rate_limit:manage'
   | 'usage:read'
   | 'usage:financial'
   | 'billing_item:read'
@@ -91,6 +93,8 @@ const ALL_ADMIN_PERMISSIONS: AdminPermission[] = [
   'route_target:manage',
   'tenant_discount:read',
   'tenant_discount:manage',
+  'tenant_rate_limit:read',
+  'tenant_rate_limit:manage',
   'usage:read',
   'usage:financial',
   'billing_item:read',
@@ -114,6 +118,8 @@ const ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     'tenant:read',
     'tenant:manage',
     'tenant_key:read',
+    'tenant_rate_limit:read',
+    'tenant_rate_limit:manage',
     'user:manage',
     'channel:read',
     'channel:manage',
@@ -147,6 +153,7 @@ const ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     'model_price:manage',
     'tenant_discount:read',
     'tenant_discount:manage',
+    'tenant_rate_limit:read',
     'usage:read',
     'usage:financial',
     'billing_item:read',

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
 /// 触发器会写入 `config_revisions.table_name` 的配置表白名单（与迁移 CHECK 一致）。
-pub const CONFIG_TABLE_NAMES: [&str; 17] = [
+pub const CONFIG_TABLE_NAMES: [&str; 18] = [
     "providers",
     "channels",
     "channel_keys",
@@ -21,6 +21,7 @@ pub const CONFIG_TABLE_NAMES: [&str; 17] = [
     "holiday_calendar",
     "tenant_discounts",
     "system_settings",
+    "tenant_rate_limits",
 ];
 
 #[derive(Debug, Deserialize)]

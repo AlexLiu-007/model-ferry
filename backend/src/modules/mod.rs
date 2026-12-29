@@ -29,6 +29,7 @@ pub mod route_targets;
 pub mod settings;
 pub mod tenant_discounts;
 pub mod tenant_invites;
+pub mod tenant_rate_limits;
 pub mod tenants;
 pub mod usage;
 pub mod usage_mappings;
