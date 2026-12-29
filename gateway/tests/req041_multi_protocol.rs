@@ -1214,8 +1214,10 @@ impl TestEnv {
             format!("mf-frozen:{}", self.tenant_id),
             format!("mf-gen:{}", self.tenant_id),
             format!("mf-gen-seq:{}", self.tenant_id),
-            format!("mf-rl:{}:rpm", self.key_id),
-            format!("mf-rl:{}:tpm", self.key_id),
+            format!("mf-rl:{{{}}}:tenant:rpm", self.tenant_id),
+            format!("mf-rl:{{{}}}:tenant:tpm", self.tenant_id),
+            format!("mf-rl:{{{}}}:key:{}:rpm", self.tenant_id, self.key_id),
+            format!("mf-rl:{{{}}}:key:{}:tpm", self.tenant_id, self.key_id),
         ];
         redis_del(&self.redis, &keys).await;
         if let Ok(mut conn) = self.redis.connection().await {

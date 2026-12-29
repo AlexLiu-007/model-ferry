@@ -30,6 +30,10 @@ use chrono::Utc;
 use redis::Script;
 use sqlx::PgPool;
 
+/// 冷启动初始化热键的默认 TTL（秒）；后续 Lua 调用会按实际配置的
+/// `LedgerContext::hot_ttl_secs` 刷新，因此这里只需要短时覆盖初始化窗口。
+const DEFAULT_HOT_TTL_INIT_SECS: u64 = 300;
+
 const RESERVE_LUA: &str = r#"
 local bal_key = KEYS[1]
 local frozen_key = KEYS[2]
@@ -295,12 +299,18 @@ fn internal_unavailable(message: &str) -> ApiError {
     ApiError::unavailable("billing_unavailable", message)
 }
 
-/// 热键缺失时从 PG wallets 冷启动读取 `(available, frozen)`；热键存在时返回占位 (0, 0)。
+/// 热键缺失时从 PG wallets 冷启动并初始化热键；热键已存在时直接返回。
+///
+/// 高并发下同一租户只允许一个请求进入 PG 查询（租户级单飞锁），查询完成后通过
+/// PRECHECK_LUA 原子写入热键；后续请求在锁内二次检查 EXISTS 后快速返回，避免
+/// 热键过期瞬间出现大量重复 DB 查询。初始化后调用方的 RESERVE/COMMIT/REFUND
+/// Lua 会走“热键存在”分支，数值与原先冷启动分支一致。
 async fn cold_start_values(
     redis: &RedisHandle,
     db: Option<&PgPool>,
     tenant_id: &str,
 ) -> Result<(i64, i64), String> {
+    let _singleflight = redis.tenant_lock(tenant_id).await;
     let mut conn = match redis.connection().await {
         Ok(conn) => conn,
         Err(err) => {
@@ -334,7 +344,23 @@ async fn cold_start_values(
     .map_err(|err| err.to_string())?;
     let (balance, frozen, credit_limit) = row.unwrap_or((0, 0, 0));
     let available = balance.saturating_add(credit_limit).saturating_sub(frozen);
-    Ok((available, frozen.max(0)))
+    let frozen = frozen.max(0);
+    // 原子初始化热键；若期间被并行操作重建，Lua 仍保持既有键不变。
+    let initialized: Result<i64, redis::RedisError> = Script::new(PRECHECK_LUA)
+        .key(bal_key(tenant_id))
+        .key(frozen_key(tenant_id))
+        .key(gen_key(tenant_id))
+        .key(gen_seq_key(tenant_id))
+        .arg(available)
+        .arg(frozen)
+        .arg(DEFAULT_HOT_TTL_INIT_SECS)
+        .invoke_async(&mut conn)
+        .await;
+    if let Err(err) = initialized {
+        redis.invalidate().await;
+        return Err(err.to_string());
+    }
+    Ok((available, frozen))
 }
 
 /// 确保热键存在（用于 soft 预检），返回当前可用额。

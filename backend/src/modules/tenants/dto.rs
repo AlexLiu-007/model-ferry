@@ -1,9 +1,17 @@
 use crate::modules::tenants::repository::TenantSummary;
 use crate::modules::users::repository::UserSummary;
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
+
+fn deserialize_optional_field<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,6 +43,10 @@ pub struct UpdateTenantRequest {
     pub status: Option<String>,
     #[serde(default)]
     pub restore_user_ids: Option<Vec<Uuid>>,
+    #[serde(default, deserialize_with = "deserialize_optional_field")]
+    pub rpm_limit: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "deserialize_optional_field")]
+    pub tpm_limit: Option<Option<i64>>,
 }
 
 impl UpdateTenantRequest {
@@ -46,6 +58,8 @@ impl UpdateTenantRequest {
             || self.remark.is_some()
             || self.status.is_some()
             || self.restore_user_ids.is_some()
+            || self.rpm_limit.is_some()
+            || self.tpm_limit.is_some()
     }
 }
 
@@ -94,4 +108,27 @@ pub struct DisabledUserItem {
 #[derive(Serialize)]
 pub struct DisabledUsersResponse {
     pub items: Vec<DisabledUserItem>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rate_limit_fields_distinguish_absent_null_and_value() {
+        let absent: UpdateTenantRequest = serde_json::from_str("{}").expect("absent");
+        assert!(!absent.has_fields());
+        assert_eq!(absent.rpm_limit, None);
+
+        let cleared: UpdateTenantRequest =
+            serde_json::from_str(r#"{"rpm_limit":null,"tpm_limit":null}"#).expect("cleared");
+        assert!(cleared.has_fields());
+        assert_eq!(cleared.rpm_limit, Some(None));
+        assert_eq!(cleared.tpm_limit, Some(None));
+
+        let set: UpdateTenantRequest =
+            serde_json::from_str(r#"{"rpm_limit":60,"tpm_limit":100000}"#).expect("set");
+        assert_eq!(set.rpm_limit, Some(Some(60)));
+        assert_eq!(set.tpm_limit, Some(Some(100_000)));
+    }
 }

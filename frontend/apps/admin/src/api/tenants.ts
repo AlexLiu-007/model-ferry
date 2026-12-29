@@ -15,6 +15,8 @@ export interface TenantRecord {
   owner_display_name?: string | null;
   remark: string;
   balance: number;
+  rpm_limit?: number | null;
+  tpm_limit?: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -52,6 +54,8 @@ export interface UpdateTenantInput {
   remark?: string;
   status?: TenantStatus;
   restore_user_ids?: string[];
+  rpm_limit?: number | null;
+  tpm_limit?: number | null;
 }
 
 export interface DisabledUserItem {

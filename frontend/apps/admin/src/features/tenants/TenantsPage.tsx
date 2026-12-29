@@ -164,6 +164,14 @@ export function TenantsPage() {
     if ((values.remark ?? '').trim() !== editing.remark) {
       input.remark = (values.remark ?? '').trim();
     }
+    const nextRpm = values.rpm_limit ?? null;
+    if (nextRpm !== editing.rpm_limit) {
+      input.rpm_limit = nextRpm;
+    }
+    const nextTpm = values.tpm_limit ?? null;
+    if (nextTpm !== editing.tpm_limit) {
+      input.tpm_limit = nextTpm;
+    }
     if (Object.keys(input).length === 0) {
       setEditing(null);
       return;

@@ -1278,6 +1278,8 @@ async fn req035_services_crud_validation_audit_and_units() {
         tenant_status: "active".into(),
         tenant_contact_email: None,
         tenant_contact_phone: None,
+        tenant_rpm_limit: None,
+        tenant_tpm_limit: None,
         session_id: Uuid::new_v4(),
         token_jti: "jti".into(),
     };

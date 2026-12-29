@@ -472,7 +472,7 @@ async fn migration_0043_fx_state_idempotent_and_gateway_fx_revision_reads_it() {
             .fetch_all(pool)
             .await
             .expect("migration versions");
-    assert_eq!(versions, (1..=49).collect::<Vec<i64>>());
+    assert_eq!(versions, (1..=51).collect::<Vec<i64>>());
 
     let state_rows: Vec<(i32, i64)> =
         sqlx::query_as("SELECT id, revision FROM fx_state ORDER BY id")

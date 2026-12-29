@@ -196,6 +196,7 @@ fn upstream_failure_error(
                         error_type: "upstream_error".to_owned(),
                         param: None,
                         retry_after: (status == Some(429)).then_some(60),
+                        extra_headers: Vec::new(),
                         passthrough_body: Some(body),
                         passthrough_content_type: content_type,
                     };
@@ -222,6 +223,7 @@ fn api_error_from_protocol_error(error: mf_proto::ProtocolError) -> ApiError {
         error_type: error.error_type,
         param: error.param,
         retry_after: (status.as_u16() == 429).then_some(60),
+        extra_headers: Vec::new(),
         passthrough_body: None,
         passthrough_content_type: None,
     }
@@ -512,7 +514,7 @@ async fn handle_entry(
     let snapshot = state.snapshot().ok_or_else(|| {
         ApiError::unavailable("gateway_unavailable", "Gateway snapshot is not loaded.")
     })?;
-    let (key, _tenant) =
+    let (key, tenant) =
         authenticate_key_for_protocol(&snapshot, &headers, requested_at, entry_protocol)?;
     let key = key.clone();
 
@@ -564,9 +566,6 @@ async fn handle_entry(
         metrics: Arc::clone(&state.metrics),
     };
 
-    // 限流（RPM/TPM）
-    check_rate_limits(&state.redis, &state.config, &key, &request_id, tpm_tokens).await?;
-
     // 模型别名（已上架 = active + 有生效路由目标）
     let alias = snapshot
         .aliases
@@ -614,6 +613,19 @@ async fn handle_entry(
     } else {
         candidates
     };
+
+    // 限流（租户级 + Key 级 RPM/TPM 单次原子检查）；放在模型/协议校验之后，
+    // 无效模型与协议错误不消耗额度，且拒绝路径不产生上游调用或计费事件。
+    check_rate_limits(
+        &state.redis,
+        &state.config,
+        &key,
+        tenant,
+        &snapshot.platform_rate_limit,
+        tpm_tokens,
+    )
+    .await?;
+
     let reserve_sale_discount_bp =
         billing::reserve_sale_discount_bp(&snapshot, &key.tenant_id, alias);
 

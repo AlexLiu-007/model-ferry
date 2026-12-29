@@ -19,12 +19,15 @@ use sqlx::PgPool;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use uuid::Uuid;
 
-const FX_SETTING_KEYS: [&str; 5] = [
+const GATEWAY_SETTING_KEYS: [&str; 8] = [
     settings_dto::KEY_FX_MARKUP,
     settings_dto::KEY_FX_PROVIDER_URL,
     settings_dto::KEY_FX_REFRESH_SECONDS,
     settings_dto::KEY_FX_STALE_SECONDS,
     settings_dto::KEY_FX_MANUAL_RATES,
+    settings_dto::KEY_PLATFORM_RATE_LIMIT_ENABLED,
+    settings_dto::KEY_PLATFORM_DEFAULT_RPM_LIMIT,
+    settings_dto::KEY_PLATFORM_DEFAULT_TPM_LIMIT,
 ];
 
 const DEFAULT_CURRENCY: &str = "CNY";
@@ -444,6 +447,8 @@ impl GatewayService {
             .map(|row| SnapshotTenant {
                 id: row.id,
                 status: row.status,
+                rpm_limit: row.rpm_limit,
+                tpm_limit: row.tpm_limit,
             })
             .collect();
 
@@ -514,13 +519,13 @@ impl GatewayService {
         };
 
         let mut settings: BTreeMap<String, Value> = BTreeMap::new();
-        for key in FX_SETTING_KEYS {
+        for key in GATEWAY_SETTING_KEYS {
             settings.insert(
                 key.to_owned(),
                 settings_dto::default_value(key).unwrap_or(Value::Null),
             );
         }
-        for row in repository::list_settings(&self.pool, &FX_SETTING_KEYS)
+        for row in repository::list_settings(&self.pool, &GATEWAY_SETTING_KEYS)
             .await
             .map_err(DomainError::internal)?
         {

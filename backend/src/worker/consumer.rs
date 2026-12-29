@@ -8,8 +8,12 @@ use crate::worker::redis_util;
 use anyhow::{anyhow, Result};
 use chrono::Utc;
 use redis::aio::MultiplexedConnection;
+use redis::Script;
 use sqlx::PgPool;
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
 
 pub const USAGE_STREAM: &str = "mf-usage:stream";
 pub const USAGE_DLQ: &str = "mf-usage:dlq";
@@ -56,6 +60,20 @@ pub struct ConsumerStats {
     pub claimed: u64,
     pub acked: u64,
     pub spooled: u64,
+    pub replayed: u64,
+}
+
+impl ConsumerStats {
+    pub fn merge(&mut self, other: ConsumerStats) {
+        self.processed += other.processed;
+        self.duplicates += other.duplicates;
+        self.failed += other.failed;
+        self.dead_lettered += other.dead_lettered;
+        self.claimed += other.claimed;
+        self.acked += other.acked;
+        self.spooled += other.spooled;
+        self.replayed += other.replayed;
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,6 +176,53 @@ pub async fn consume_batch(
     Ok(count)
 }
 
+/// 并发处理一个已读取批次：每条事件独立事务/幂等落库，限制最大并发避免瞬时打满 PG；
+/// 所有任务完成后返回，保证优雅停机等待当前批次落库/ACK。
+pub async fn process_batch_concurrent(
+    pool: &PgPool,
+    conn: &MultiplexedConnection,
+    settings: &ConsumerSettings,
+    entries: Vec<StreamEntry>,
+    concurrency: usize,
+    stats: &mut ConsumerStats,
+) -> Result<()> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let semaphore = Arc::new(Semaphore::new(concurrency.max(1)));
+    let mut set = JoinSet::new();
+    for entry in entries {
+        let semaphore = Arc::clone(&semaphore);
+        let pool = pool.clone();
+        let mut task_conn = conn.clone();
+        let settings = settings.clone();
+        set.spawn(async move {
+            let _permit = semaphore
+                .acquire_owned()
+                .await
+                .map_err(|_| anyhow!("worker concurrency semaphore closed"))?;
+            let mut local = ConsumerStats::default();
+            process_entry(&pool, &mut task_conn, &settings, entry, &mut local)
+                .await
+                .map(|_| local)
+        });
+    }
+    while let Some(joined) = set.join_next().await {
+        match joined {
+            Ok(Ok(local)) => stats.merge(local),
+            Ok(Err(err)) => {
+                stats.failed += 1;
+                tracing::error!(error = %err, "process usage stream entry failed");
+            }
+            Err(err) => {
+                stats.failed += 1;
+                tracing::error!(error = %err, "usage stream worker task failed");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// 处理单条 stream 消息：解析 → 幂等落库 → ACK；非法事件/超限进 DLQ；落库失败保留 pending 待重试。
 pub async fn process_entry(
     pool: &PgPool,
@@ -173,16 +238,36 @@ pub async fn process_entry(
                 settings,
                 &entry,
                 &format!("unsupported stream schema_version {schema_version:?}"),
+                "invalid",
+                false,
                 stats,
             )
             .await;
         }
     }
     let Some(payload) = entry.fields.get("payload").cloned() else {
-        return dead_letter(conn, settings, &entry, "missing payload field", stats).await;
+        return dead_letter(
+            conn,
+            settings,
+            &entry,
+            "missing payload field",
+            "invalid",
+            false,
+            stats,
+        )
+        .await;
     };
     if payload.trim().is_empty() {
-        return dead_letter(conn, settings, &entry, "empty payload field", stats).await;
+        return dead_letter(
+            conn,
+            settings,
+            &entry,
+            "empty payload field",
+            "invalid",
+            false,
+            stats,
+        )
+        .await;
     }
     let event = match UsageEvent::parse(&payload) {
         Ok(event) => event,
@@ -192,6 +277,8 @@ pub async fn process_entry(
                 settings,
                 &entry,
                 &format!("invalid usage event: {err}"),
+                "invalid",
+                false,
                 stats,
             )
             .await;
@@ -208,6 +295,8 @@ pub async fn process_entry(
                     "request_id mismatch between stream field ({field_request_id}) and payload ({})",
                     event.request_id
                 ),
+                "invalid",
+                false,
                 stats,
             )
             .await;
@@ -264,9 +353,11 @@ async fn dead_letter(
     settings: &ConsumerSettings,
     entry: &StreamEntry,
     reason: &str,
+    error_kind: &str,
+    replayable: bool,
     stats: &mut ConsumerStats,
 ) -> Result<ProcessOutcome> {
-    add_dlq(conn, settings, entry, reason).await?;
+    add_dlq(conn, settings, entry, reason, error_kind, replayable).await?;
     xack(conn, settings, &entry.id).await?;
     stats.dead_lettered += 1;
     stats.acked += 1;
@@ -283,13 +374,28 @@ async fn add_dlq(
     settings: &ConsumerSettings,
     entry: &StreamEntry,
     reason: &str,
+    error_kind: &str,
+    replayable: bool,
 ) -> Result<()> {
     let mut command = redis::cmd("XADD");
     command.arg(&settings.dlq).arg("*");
     for (key, value) in &entry.fields {
-        command.arg(key).arg(value);
+        if key != "replay_count" {
+            command.arg(key).arg(value);
+        }
     }
+    command.arg("replay_count").arg(
+        entry
+            .fields
+            .get("replay_count")
+            .map(String::as_str)
+            .unwrap_or("0"),
+    );
     command.arg("error").arg(reason);
+    command.arg("error_kind").arg(error_kind);
+    command
+        .arg("replayable")
+        .arg(if replayable { "1" } else { "0" });
     command.arg("source_stream").arg(&settings.stream);
     command.arg("source_id").arg(&entry.id);
     command.arg("failed_at").arg(Utc::now().to_rfc3339());
@@ -312,6 +418,16 @@ async fn xack(
         .query_async(conn)
         .await
         .map_err(|err| anyhow!("XACK {} {id}: {err}", settings.stream))?;
+    // 已 ACK 的消息不再需要保留在 stream；删除可避免 worker 落后/长期运行时无限增长，
+    // 同时保留 pending 与 DLQ 中的未完成/失败事件。
+    let delete_result: redis::RedisResult<i64> = redis::cmd("XDEL")
+        .arg(&settings.stream)
+        .arg(id)
+        .query_async(conn)
+        .await;
+    if let Err(err) = delete_result {
+        tracing::warn!(stream_id = %id, error = %err, "XDEL acknowledged usage stream entry failed (best effort)");
+    }
     Ok(())
 }
 
@@ -358,6 +474,8 @@ pub async fn retry_pending_once(
                     "retry limit exceeded (deliveries={}, max={})",
                     info.deliveries, settings.retry_max
                 ),
+                "retry_exhausted",
+                true,
             )
             .await?;
             xack(conn, settings, &info.id).await?;
@@ -397,6 +515,145 @@ pub async fn retry_pending_once(
         }
     }
     Ok(processed)
+}
+
+/// DLQ 重投配置：仅自动重投 `replayable=1`（持久化失败耗尽重试的消息），
+/// 非法事件/结构错误永久标记 `replayable=0`，不会被循环重投。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplaySettings {
+    pub batch: usize,
+    pub max_attempts: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReplayReport {
+    pub scanned: usize,
+    pub replayed: usize,
+    pub skipped: usize,
+    pub failed: usize,
+}
+
+/// DLQ → 主 Stream 原子重投：XADD 主 Stream 与 XDEL DLQ 在同一 Lua 中完成；
+/// 崩溃时不会出现“已投递但仍留在 DLQ”或反之；消费侧仍按 request_id 幂等去重。
+const REPLAY_LUA: &str = r#"
+local fields = {}
+for i = 2, #ARGV do
+  fields[#fields + 1] = ARGV[i]
+end
+local new_id = redis.call('XADD', KEYS[1], '*', unpack(fields))
+redis.call('XDEL', KEYS[2], ARGV[1])
+return new_id
+"#;
+
+pub async fn replay_dlq_once(
+    conn: &mut MultiplexedConnection,
+    stream: &str,
+    dlq: &str,
+    settings: &ReplaySettings,
+) -> Result<ReplayReport> {
+    let mut report = ReplayReport::default();
+    if settings.batch == 0 {
+        return Ok(report);
+    }
+    let reply: redis::Value = redis::cmd("XRANGE")
+        .arg(dlq)
+        .arg("-")
+        .arg("+")
+        .arg("COUNT")
+        .arg(settings.batch as i64)
+        .query_async(conn)
+        .await
+        .map_err(|err| anyhow!("XRANGE {dlq}: {err}"))?;
+    for entry in parse_entries_list(&reply) {
+        report.scanned += 1;
+        let Some(payload) = entry.fields.get("payload").cloned() else {
+            report.skipped += 1;
+            continue;
+        };
+        if payload.trim().is_empty() {
+            report.skipped += 1;
+            continue;
+        }
+        // 兼容旧 DLQ 无 replayable 字段：仅 retry limit 消息允许重投。
+        let replayable = match entry.fields.get("replayable").map(String::as_str) {
+            Some("1") => true,
+            Some(_) => false,
+            None => entry
+                .fields
+                .get("error")
+                .is_some_and(|error| error.contains("retry limit exceeded")),
+        };
+        if !replayable {
+            report.skipped += 1;
+            continue;
+        }
+        let replay_count = entry
+            .fields
+            .get("replay_count")
+            .and_then(|value| value.parse::<u32>().ok())
+            .unwrap_or(0);
+        if replay_count >= settings.max_attempts {
+            report.skipped += 1;
+            tracing::warn!(
+                dlq_id = %entry.id,
+                request_id = entry.fields.get("request_id").map(String::as_str).unwrap_or(""),
+                replay_count,
+                max_attempts = settings.max_attempts,
+                "DLQ entry reached max replay attempts; keeping in DLQ"
+            );
+            continue;
+        }
+        let schema_version = entry
+            .fields
+            .get("schema_version")
+            .map(String::as_str)
+            .unwrap_or("1");
+        let request_id = entry
+            .fields
+            .get("request_id")
+            .map(String::as_str)
+            .unwrap_or("");
+        let next_count = replay_count.saturating_add(1);
+        let script = Script::new(REPLAY_LUA);
+        let mut invocation = script.key(stream);
+        invocation
+            .key(dlq)
+            .arg(&entry.id)
+            .arg("schema_version")
+            .arg(schema_version);
+        if !request_id.is_empty() {
+            invocation.arg("request_id").arg(request_id);
+        }
+        let result: redis::RedisResult<String> = invocation
+            .arg("payload")
+            .arg(&payload)
+            .arg("replay_count")
+            .arg(next_count.to_string())
+            .invoke_async(conn)
+            .await;
+        match result {
+            Ok(new_id) => {
+                report.replayed += 1;
+                tracing::info!(
+                    dlq_id = %entry.id,
+                    stream_id = %new_id,
+                    request_id,
+                    replay_count = next_count,
+                    "DLQ entry replayed into usage stream"
+                );
+            }
+            Err(err) => {
+                report.failed += 1;
+                tracing::warn!(
+                    dlq_id = %entry.id,
+                    request_id,
+                    error = %err,
+                    "DLQ replay failed; keeping entry"
+                );
+            }
+        }
+    }
+    Ok(report)
 }
 
 fn parse_pending(value: &redis::Value) -> Vec<PendingInfo> {

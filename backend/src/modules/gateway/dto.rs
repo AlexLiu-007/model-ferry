@@ -242,6 +242,8 @@ pub struct SnapshotVirtualKey {
 pub struct SnapshotTenant {
     pub id: Uuid,
     pub status: String,
+    pub rpm_limit: Option<i64>,
+    pub tpm_limit: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]

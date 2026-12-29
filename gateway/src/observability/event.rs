@@ -4,7 +4,6 @@ use crate::state::AppState;
 use serde_json::Value;
 
 pub const USAGE_STREAM_KEY: &str = "mf-usage:stream";
-pub const USAGE_STREAM_MAXLEN: usize = 100_000;
 
 /// 写入 spool 文件（返回路径或错误描述）。
 pub async fn spool_event(
@@ -27,9 +26,16 @@ pub async fn spool_event(
         })
         .collect();
     let path = dir.join(format!("{safe_id}.json"));
-    tokio::fs::write(&path, event_json.as_bytes())
-        .await
-        .map_err(|err| format!("write spool file failed: {err}"))?;
+    let tmp_path = dir.join(format!(".{safe_id}.{}.tmp", uuid::Uuid::new_v4().simple()));
+    // 先写临时文件再原子 rename，避免进程崩溃留下半截 JSON 被 spool 扫描误判或丢失。
+    if let Err(err) = tokio::fs::write(&tmp_path, event_json.as_bytes()).await {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(format!("write spool temp file failed: {err}"));
+    }
+    if let Err(err) = tokio::fs::rename(&tmp_path, &path).await {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(format!("commit spool file failed: {err}"));
+    }
     Ok(path.display().to_string())
 }
 
@@ -45,11 +51,17 @@ pub async fn emit_usage_event(state: &AppState, request_id: &str, event: &Value)
     let mut add_error: Option<String> = None;
     match state.redis.connection().await {
         Ok(mut conn) => {
-            let result: Result<String, redis::RedisError> = redis::cmd("XADD")
-                .arg(USAGE_STREAM_KEY)
-                .arg("MAXLEN")
-                .arg("~")
-                .arg(USAGE_STREAM_MAXLEN)
+            let mut command = redis::cmd("XADD");
+            command.arg(USAGE_STREAM_KEY);
+            // 默认 0 不裁剪：XADD MAXLEN 会删除尚未消费/待重投的 pending 事件，
+            // 生产流量高于 worker 消费速度时会造成静默丢账。需要限长时显式配置。
+            if state.config.usage_stream_maxlen > 0 {
+                command
+                    .arg("MAXLEN")
+                    .arg("~")
+                    .arg(state.config.usage_stream_maxlen);
+            }
+            let result: Result<String, redis::RedisError> = command
                 .arg("*")
                 .arg("schema_version")
                 .arg("1")

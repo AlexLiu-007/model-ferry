@@ -485,6 +485,68 @@ async fn pending_retry_xclaim_succeeds_and_exceeding_retry_max_dead_letters() {
             .expect("dead request exists");
     assert!(!dead_exists);
 
+    // DLQ 重投模式：补建租户/钱包后，将可重投事件原子回注主 Stream 并重新消费。
+    let slug = format!("replay-{}", missing_tenant.simple());
+    sqlx::query("INSERT INTO tenants (id, name, slug) VALUES ($1, 'Replay', $2)")
+        .bind(missing_tenant)
+        .bind(&slug)
+        .execute(pool)
+        .await
+        .expect("insert replay tenant");
+    let replay_wallet: Uuid = sqlx::query_scalar(
+        "INSERT INTO wallets (tenant_id, balance, frozen, credit_limit, version, currency) \
+         VALUES ($1, 100000, 0, 0, 0, 'CNY') RETURNING id",
+    )
+    .bind(missing_tenant)
+    .fetch_one(pool)
+    .await
+    .expect("insert replay wallet");
+    let replay = consumer::replay_dlq_once(
+        &mut conn,
+        USAGE_STREAM,
+        USAGE_DLQ,
+        &consumer::ReplaySettings {
+            batch: 10,
+            max_attempts: 2,
+        },
+    )
+    .await
+    .expect("replay dlq");
+    assert_eq!(replay.scanned, 1);
+    assert_eq!(replay.replayed, 1);
+    assert_eq!(replay.failed, 0);
+    assert_eq!(xlen(&mut conn, USAGE_DLQ).await, 0);
+    let entries = consumer::read_batch(&mut conn, &settings)
+        .await
+        .expect("read replayed");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        entries[0].fields.get("replay_count").map(String::as_str),
+        Some("1")
+    );
+    let outcome = consumer::process_entry(
+        pool,
+        &mut conn,
+        &settings,
+        entries.into_iter().next().unwrap(),
+        &mut stats,
+    )
+    .await
+    .expect("process replayed");
+    assert_eq!(outcome, ProcessOutcome::Acked);
+    assert_eq!(pending_count(&mut conn, USAGE_STREAM, group).await, 0);
+    let replayed_exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM usage_requests WHERE request_id = $1)")
+            .bind(dead_id)
+            .fetch_one(pool)
+            .await
+            .expect("replayed request exists");
+    assert!(replayed_exists);
+    assert_eq!(
+        support::wallet_state(pool, replay_wallet).await,
+        (90_000, 0, 1)
+    );
+
     redis_lease.cleanup().await;
     fixture.cleanup().await;
 }
@@ -585,6 +647,11 @@ async fn run_worker_consumes_stream_and_spool_then_gracefully_stops() {
         fx_http_timeout_seconds: 1,
         spool_dir: Some(spool_dir.clone()),
         claim_idle_ms: 0,
+        worker_concurrency: 4,
+        dlq_replay_enabled: true,
+        dlq_replay_interval_seconds: 1,
+        dlq_replay_batch: 50,
+        dlq_replay_max_attempts: 3,
     };
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let worker_pool = pool.clone();
@@ -698,6 +765,11 @@ async fn default_block_ms_2000_does_not_timeout_empty_stream_or_delayed_event() 
         fx_http_timeout_seconds: 1,
         spool_dir: None,
         claim_idle_ms: 0,
+        worker_concurrency: 4,
+        dlq_replay_enabled: true,
+        dlq_replay_interval_seconds: 1,
+        dlq_replay_batch: 50,
+        dlq_replay_max_attempts: 3,
     };
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let worker_pool = pool.clone();

@@ -103,6 +103,8 @@ pub struct VirtualKeyCfg {
 #[derive(Clone, Debug, Default)]
 pub struct TenantCfg {
     pub status: String,
+    pub rpm_limit: Option<i64>,
+    pub tpm_limit: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -172,6 +174,48 @@ pub struct TenantDiscountCfg {
     pub discount_bp: i32,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlatformRateLimitCfg {
+    pub enabled: bool,
+    pub rpm_limit: i64,
+    pub tpm_limit: i64,
+}
+
+impl Default for PlatformRateLimitCfg {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            rpm_limit: 100,
+            tpm_limit: 1_000_000,
+        }
+    }
+}
+
+impl PlatformRateLimitCfg {
+    pub fn from_settings(settings: &Value) -> Self {
+        let defaults = Self::default();
+        let enabled = settings
+            .get("platform_rate_limit_enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(defaults.enabled);
+        let rpm_limit = settings
+            .get("platform_default_rpm_limit")
+            .and_then(Value::as_i64)
+            .filter(|value| (1..=1_000_000).contains(value))
+            .unwrap_or(defaults.rpm_limit);
+        let tpm_limit = settings
+            .get("platform_default_tpm_limit")
+            .and_then(Value::as_i64)
+            .filter(|value| (1..=1_000_000_000).contains(value))
+            .unwrap_or(defaults.tpm_limit);
+        Self {
+            enabled,
+            rpm_limit,
+            tpm_limit,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CompiledSnapshot {
     pub config_revision: i64,
@@ -187,6 +231,7 @@ pub struct CompiledSnapshot {
     pub fx: FxSnapshot,
     pub holidays: HolidaySet,
     pub settings: Value,
+    pub platform_rate_limit: PlatformRateLimitCfg,
 }
 
 fn compile_discount_bp(field: &str, raw: Option<i64>) -> Result<i32, String> {
@@ -544,6 +589,8 @@ pub fn compile_snapshot(payload: &SnapshotPayload) -> Result<CompiledSnapshot, S
                 } else {
                     tenant.status.clone()
                 },
+                rpm_limit: tenant.rpm_limit,
+                tpm_limit: tenant.tpm_limit,
             },
         );
     }
@@ -616,6 +663,7 @@ pub fn compile_snapshot(payload: &SnapshotPayload) -> Result<CompiledSnapshot, S
         }
     }
     let holidays = HolidaySet::from_dates(dates);
+    let platform_rate_limit = PlatformRateLimitCfg::from_settings(&payload.settings);
 
     Ok(CompiledSnapshot {
         config_revision: payload.config_revision,
@@ -631,6 +679,7 @@ pub fn compile_snapshot(payload: &SnapshotPayload) -> Result<CompiledSnapshot, S
         fx,
         holidays,
         settings: payload.settings.clone(),
+        platform_rate_limit,
     })
 }
 

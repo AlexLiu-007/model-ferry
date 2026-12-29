@@ -173,6 +173,53 @@ async fn req061_role_permissions_and_financial_redaction() {
         .await
         .expect("wallet");
 
+    // 租户级 RPM/TPM：运营可配置，财务只读（403），0 值拒绝，null 清空。
+    let tenant_uri = format!("/api/admin/v1/tenants/{tenant_id}");
+    let (status, updated) = send(
+        &app,
+        Method::PATCH,
+        &tenant_uri,
+        &operations,
+        Some(json!({"rpm_limit": 60, "tpm_limit": 100000})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "operations update tenant limits: {updated}"
+    );
+    assert_eq!(updated["rpm_limit"], 60);
+    assert_eq!(updated["tpm_limit"], 100_000);
+    let (status, _) = send(
+        &app,
+        Method::PATCH,
+        &tenant_uri,
+        &finance,
+        Some(json!({"rpm_limit": 10})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = send(
+        &app,
+        Method::PATCH,
+        &tenant_uri,
+        &operations,
+        Some(json!({"rpm_limit": 0})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, cleared) = send(
+        &app,
+        Method::PATCH,
+        &tenant_uri,
+        &operations,
+        Some(json!({"rpm_limit": null, "tpm_limit": null})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(cleared["rpm_limit"].is_null());
+    assert!(cleared["tpm_limit"].is_null());
+
     let channel_id: Uuid = sqlx::query_scalar(
         "INSERT INTO channels (name, base_url, cost_discount_bp) \
          VALUES ('rbac-channel', 'https://rbac.example.test/v1', 10000) RETURNING id",

@@ -6,6 +6,7 @@ import {
   Col,
   Form,
   Input,
+  InputNumber,
   Row,
   Switch,
   Typography
@@ -13,7 +14,12 @@ import {
 import { useEffect, useState } from 'react';
 import {
   DEFAULT_PLATFORM_NAME,
+  DEFAULT_PLATFORM_RPM_LIMIT,
+  DEFAULT_PLATFORM_TPM_LIMIT,
+  PLATFORM_DEFAULT_RPM_LIMIT_KEY,
+  PLATFORM_DEFAULT_TPM_LIMIT_KEY,
   PLATFORM_NAME_KEY,
+  PLATFORM_RATE_LIMIT_ENABLED_KEY,
   PORTAL_INVITE_KEY,
   PORTAL_REGISTRATION_KEY,
   getSettings,
@@ -32,6 +38,14 @@ export function BasicSettingsTab() {
   const [platformName, setPlatformName] = useState(DEFAULT_PLATFORM_NAME);
   const [registrationEnabled, setRegistrationEnabled] = useState(true);
   const [inviteEnabled, setInviteEnabled] = useState(true);
+  const [platformRateLimitEnabled, setPlatformRateLimitEnabled] =
+    useState(true);
+  const [platformDefaultRpm, setPlatformDefaultRpm] = useState<number | null>(
+    DEFAULT_PLATFORM_RPM_LIMIT
+  );
+  const [platformDefaultTpm, setPlatformDefaultTpm] = useState<number | null>(
+    DEFAULT_PLATFORM_TPM_LIMIT
+  );
 
   const settingsQuery = useQuery({
     queryKey: ['settings'],
@@ -56,6 +70,21 @@ export function BasicSettingsTab() {
         typeof item.value === 'boolean'
       ) {
         setInviteEnabled(item.value);
+      } else if (
+        item.key === PLATFORM_RATE_LIMIT_ENABLED_KEY &&
+        typeof item.value === 'boolean'
+      ) {
+        setPlatformRateLimitEnabled(item.value);
+      } else if (
+        item.key === PLATFORM_DEFAULT_RPM_LIMIT_KEY &&
+        typeof item.value === 'number'
+      ) {
+        setPlatformDefaultRpm(item.value);
+      } else if (
+        item.key === PLATFORM_DEFAULT_TPM_LIMIT_KEY &&
+        typeof item.value === 'number'
+      ) {
+        setPlatformDefaultTpm(item.value);
       }
     }
   }, [settingsQuery.data]);
@@ -65,11 +94,22 @@ export function BasicSettingsTab() {
   });
 
   const handleSave = async () => {
+    if (
+      platformDefaultRpm === null ||
+      platformDefaultTpm === null ||
+      platformDefaultRpm < 1 ||
+      platformDefaultTpm < 1
+    ) {
+      return;
+    }
     try {
       await mutation.mutateAsync({
         [PLATFORM_NAME_KEY]: platformName.trim(),
         [PORTAL_REGISTRATION_KEY]: registrationEnabled,
-        [PORTAL_INVITE_KEY]: inviteEnabled
+        [PORTAL_INVITE_KEY]: inviteEnabled,
+        [PLATFORM_RATE_LIMIT_ENABLED_KEY]: platformRateLimitEnabled,
+        [PLATFORM_DEFAULT_RPM_LIMIT_KEY]: platformDefaultRpm,
+        [PLATFORM_DEFAULT_TPM_LIMIT_KEY]: platformDefaultTpm
       });
       notification.success({ message: '系统设置已保存' });
       await queryClient.invalidateQueries({ queryKey: ['settings'] });
@@ -131,11 +171,74 @@ export function BasicSettingsTab() {
             </Form.Item>
           </Col>
         </Row>
+        <div className="settings-rate-limit">
+          <Typography.Title level={5} className="settings-section-title">
+            平台限流配置
+          </Typography.Title>
+          <Typography.Paragraph type="secondary" className="settings-section-note">
+            开关打开且租户未配置 RPM/TPM 时，使用平台默认限流（对租户下所有 Key
+            聚合生效）；开关关闭且租户未配置时不限流；租户只要配置了 RPM 或
+            TPM，就整组采用租户配置。
+          </Typography.Paragraph>
+          <Row gutter={16} align="bottom">
+            <Col xs={24} sm={8}>
+              <Form.Item
+                label="启用平台默认限流"
+                htmlFor="settings-platform-rate-limit-enabled"
+              >
+                <Switch
+                  id="settings-platform-rate-limit-enabled"
+                  checked={platformRateLimitEnabled}
+                  disabled={!canManage}
+                  onChange={setPlatformRateLimitEnabled}
+                />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={8}>
+              <Form.Item
+                label="默认 RPM（次/分钟）"
+                htmlFor="settings-platform-default-rpm"
+              >
+                <InputNumber
+                  id="settings-platform-default-rpm"
+                  min={1}
+                  max={1_000_000}
+                  precision={0}
+                  style={{ width: '100%' }}
+                  value={platformDefaultRpm}
+                  disabled={!canManage}
+                  onChange={setPlatformDefaultRpm}
+                />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={8}>
+              <Form.Item
+                label="默认 TPM（Token/分钟）"
+                htmlFor="settings-platform-default-tpm"
+              >
+                <InputNumber
+                  id="settings-platform-default-tpm"
+                  min={1}
+                  max={1_000_000_000}
+                  precision={0}
+                  style={{ width: '100%' }}
+                  value={platformDefaultTpm}
+                  disabled={!canManage}
+                  onChange={setPlatformDefaultTpm}
+                />
+              </Form.Item>
+            </Col>
+          </Row>
+        </div>
         {canManage && (
           <Button
             type="primary"
             loading={mutation.isPending}
-            disabled={platformName.trim().length === 0}
+            disabled={
+              platformName.trim().length === 0 ||
+              platformDefaultRpm === null ||
+              platformDefaultTpm === null
+            }
             onClick={() => void handleSave()}
           >
             保存

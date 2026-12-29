@@ -299,6 +299,10 @@ pub struct SnapshotTenant {
     pub id: String,
     #[serde(default)]
     pub status: String,
+    #[serde(default)]
+    pub rpm_limit: Option<i64>,
+    #[serde(default)]
+    pub tpm_limit: Option<i64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Default)]

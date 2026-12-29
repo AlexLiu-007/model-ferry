@@ -33,6 +33,8 @@ export interface PortalMeTenant {
   status: string;
   contact_email: string | null;
   contact_phone: string | null;
+  rpm_limit?: number | null;
+  tpm_limit?: number | null;
 }
 
 export interface PortalMeResponse {

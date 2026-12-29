@@ -486,7 +486,23 @@ input {
 }
 
 .settings-form {
-  max-width: 520px;
+  max-width: 640px;
+}
+
+.settings-rate-limit {
+  margin: 4px 0 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.settings-section-title.ant-typography {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+
+.settings-section-note.ant-typography {
+  margin-bottom: 14px;
+  font-size: 12px;
 }
 
 .settings-phase-note {

@@ -137,6 +137,8 @@ pub struct TenantDiscountRow {
 pub struct TenantRow {
     pub id: Uuid,
     pub status: String,
+    pub rpm_limit: Option<i64>,
+    pub tpm_limit: Option<i64>,
 }
 
 #[derive(Debug, FromRow)]
@@ -354,9 +356,11 @@ pub async fn list_tenant_discounts(pool: &PgPool) -> Result<Vec<TenantDiscountRo
 }
 
 pub async fn list_tenants(pool: &PgPool) -> Result<Vec<TenantRow>, sqlx::Error> {
-    sqlx::query_as::<_, TenantRow>("SELECT id, status FROM tenants ORDER BY id ASC")
-        .fetch_all(pool)
-        .await
+    sqlx::query_as::<_, TenantRow>(
+        "SELECT id, status, rpm_limit, tpm_limit FROM tenants ORDER BY id ASC",
+    )
+    .fetch_all(pool)
+    .await
 }
 
 pub async fn list_users(pool: &PgPool) -> Result<Vec<UserRow>, sqlx::Error> {

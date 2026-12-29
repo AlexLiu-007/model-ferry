@@ -76,6 +76,12 @@ export const FX_REFRESH_SECONDS_KEY = 'fx_refresh_seconds';
 export const FX_STALE_SECONDS_KEY = 'fx_stale_seconds';
 export const FX_MANUAL_RATES_KEY = 'fx_manual_rates';
 
+export const PLATFORM_RATE_LIMIT_ENABLED_KEY = 'platform_rate_limit_enabled';
+export const PLATFORM_DEFAULT_RPM_LIMIT_KEY = 'platform_default_rpm_limit';
+export const PLATFORM_DEFAULT_TPM_LIMIT_KEY = 'platform_default_tpm_limit';
+export const DEFAULT_PLATFORM_RPM_LIMIT = 100;
+export const DEFAULT_PLATFORM_TPM_LIMIT = 1_000_000;
+
 export const CONFIG_TABLE_OPTIONS = [
   { value: 'providers', label: 'providers' },
   { value: 'channels', label: 'channels' },
@@ -86,7 +92,8 @@ export const CONFIG_TABLE_OPTIONS = [
   { value: 'model_price_items', label: 'model_price_items' },
   { value: 'billing_items', label: 'billing_items' },
   { value: 'usage_mappings', label: 'usage_mappings' },
-  { value: 'billing_schedules', label: 'billing_schedules' }
+  { value: 'billing_schedules', label: 'billing_schedules' },
+  { value: 'system_settings', label: 'system_settings' }
 ];
 
 export const getSettings = (): Promise<SettingsResponse> =>

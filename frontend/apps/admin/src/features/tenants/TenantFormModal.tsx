@@ -1,4 +1,4 @@
-import { Form, Input, Modal } from 'antd';
+import { Form, Input, InputNumber, Modal } from 'antd';
 import type { TenantRecord } from '../../api/tenants';
 
 export interface TenantFormValues {
@@ -7,6 +7,8 @@ export interface TenantFormValues {
   contact_email?: string;
   contact_phone?: string;
   remark?: string;
+  rpm_limit?: number | null;
+  tpm_limit?: number | null;
 }
 
 interface TenantFormModalProps {
@@ -30,7 +32,9 @@ export function TenantFormModal({
     slug: record?.slug ?? '',
     contact_email: record?.contact_email ?? '',
     contact_phone: record?.contact_phone ?? '',
-    remark: record?.remark ?? ''
+    remark: record?.remark ?? '',
+    rpm_limit: record?.rpm_limit ?? null,
+    tpm_limit: record?.tpm_limit ?? null
   };
 
   return (
@@ -92,6 +96,50 @@ export function TenantFormModal({
           rules={[{ max: 32, message: '联系电话不能超过 32 个字符' }]}
         >
           <Input maxLength={32} autoComplete="off" placeholder="可选" />
+        </Form.Item>
+        <Form.Item
+          label="租户 RPM 限额（次/分钟）"
+          name="rpm_limit"
+          extra="留空表示租户层不额外限制；统计该租户下所有 Key 的聚合请求数"
+          rules={[
+            {
+              type: 'integer',
+              min: 1,
+              max: 1_000_000,
+              message: 'RPM 限额必须为 1~1000000 的整数'
+            }
+          ]}
+        >
+          <InputNumber
+            min={1}
+            max={1_000_000}
+            precision={0}
+            style={{ width: '100%' }}
+            placeholder="不限额"
+            aria-label="租户 RPM 限额"
+          />
+        </Form.Item>
+        <Form.Item
+          label="租户 TPM 限额（Token/分钟）"
+          name="tpm_limit"
+          extra="留空表示租户层不额外限制；统计该租户下所有 Key 的聚合 Token 数"
+          rules={[
+            {
+              type: 'integer',
+              min: 1,
+              max: 1_000_000_000,
+              message: 'TPM 限额必须为 1~1000000000 的整数'
+            }
+          ]}
+        >
+          <InputNumber
+            min={1}
+            max={1_000_000_000}
+            precision={0}
+            style={{ width: '100%' }}
+            placeholder="不限额"
+            aria-label="租户 TPM 限额"
+          />
         </Form.Item>
         <Form.Item
           label="备注"

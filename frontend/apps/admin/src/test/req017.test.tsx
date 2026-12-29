@@ -80,6 +80,60 @@ const memberUser = {
   role: 'member'
 };
 
+it('编辑租户可配置租户级 RPM/TPM 限额', async () => {
+  const requests: { url: string; method: string; body?: unknown }[] = [];
+  const fetchMock = vi.fn<typeof fetch>();
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    const body =
+      typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+    requests.push({ url, method, body });
+    if (url === '/api/admin/v1/auth/me') {
+      return jsonResponse(adminUser);
+    }
+    if (url.startsWith('/api/admin/v1/tenants/tree?')) {
+      return jsonResponse({
+        items: [{ ...tenant, rpm_limit: null, tpm_limit: null, users: [] }],
+        total: 1,
+        page: 1,
+        page_size: 20
+      });
+    }
+    if (url === '/api/admin/v1/tenants/tenant-1' && method === 'PATCH') {
+      return jsonResponse({
+        ...tenant,
+        ...(body as Record<string, unknown>)
+      });
+    }
+    throw new Error(`unexpected fetch ${method} ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  renderAdmin('/tenants');
+  expect(
+    await screen.findByRole('heading', { name: '租户管理' })
+  ).toBeInTheDocument();
+  expect(await screen.findByText('Acme')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: /编\s*辑/ }));
+  const rpmInput = await screen.findByLabelText('租户 RPM 限额');
+  const tpmInput = screen.getByLabelText('租户 TPM 限额');
+  fireEvent.change(rpmInput, { target: { value: '120' } });
+  fireEvent.change(tpmInput, { target: { value: '50000' } });
+  fireEvent.click(screen.getByRole('button', { name: /保存修改/ }));
+
+  await waitFor(() => {
+    const patch = requests.find(
+      (request) =>
+        request.url === '/api/admin/v1/tenants/tenant-1' &&
+        request.method === 'PATCH'
+    );
+    expect(patch?.body).toEqual({ rpm_limit: 120, tpm_limit: 50000 });
+  });
+});
+
 it('租户管理页以树状列表合并展示租户与用户，支持搜索与用户启停', async () => {
   const requests: { url: string; method: string; body?: unknown }[] = [];
   const treeUrls: string[] = [];

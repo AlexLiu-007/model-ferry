@@ -18,6 +18,8 @@ pub const DEFAULT_HOT_KEY_TTL_SECS: u64 = 300;
 pub const DEFAULT_UPSTREAM_TIMEOUT_SECS: u64 = 120;
 pub const DEFAULT_UPSTREAM_CONNECT_TIMEOUT_SECS: u64 = 5;
 pub const DEFAULT_SPOOL_DIR: &str = "./gateway-spool";
+/// 0 表示不主动裁剪 usage stream（产生端裁剪会误删尚未消费/待重投的事件）。
+pub const DEFAULT_USAGE_STREAM_MAXLEN: u64 = 0;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -42,6 +44,7 @@ pub struct GatewayConfig {
     pub max_attempts: usize,
     pub strict_mode: bool,
     pub spool_dir: PathBuf,
+    pub usage_stream_maxlen: u64,
     pub snapshot_poll_interval: Duration,
     pub heartbeat_interval: Duration,
     pub reserve_ttl_secs: u64,
@@ -162,6 +165,8 @@ impl GatewayConfig {
         let spool_dir = env_opt("GATEWAY_SPOOL_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(DEFAULT_SPOOL_DIR));
+        let usage_stream_maxlen =
+            parse_u64("GATEWAY_USAGE_STREAM_MAXLEN", DEFAULT_USAGE_STREAM_MAXLEN)?;
         let snapshot_poll_interval = Duration::from_secs(parse_u64(
             "GATEWAY_SNAPSHOT_POLL_SECONDS",
             DEFAULT_SNAPSHOT_POLL_SECS,
@@ -197,6 +202,7 @@ impl GatewayConfig {
             max_attempts: max_attempts as usize,
             strict_mode,
             spool_dir,
+            usage_stream_maxlen,
             snapshot_poll_interval,
             heartbeat_interval,
             reserve_ttl_secs,
@@ -221,6 +227,7 @@ impl GatewayConfig {
             strict_mode: true,
             spool_dir: std::env::temp_dir()
                 .join(format!("mf-gateway-spool-{}", uuid::Uuid::new_v4())),
+            usage_stream_maxlen: DEFAULT_USAGE_STREAM_MAXLEN,
             snapshot_poll_interval: Duration::from_secs(DEFAULT_SNAPSHOT_POLL_SECS),
             heartbeat_interval: Duration::from_secs(DEFAULT_HEARTBEAT_SECS),
             reserve_ttl_secs: DEFAULT_RESERVE_TTL_SECS,

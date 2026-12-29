@@ -261,7 +261,7 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=49).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=51).collect::<Vec<u32>>());
 
     // ---------- 全新库：内嵌迁移 1..41 重复执行幂等 ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "fresh").await;
@@ -275,7 +275,7 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 49);
+    assert_eq!(latest_version, 51);
 
     {
         let mut connection = pool.acquire().await.expect("acquire");
@@ -284,6 +284,7 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
             ("tenants", "trg_tenants_config_revision"),
             ("users", "trg_users_config_revision"),
             ("holiday_calendar", "trg_holiday_calendar_config_revision"),
+            ("system_settings", "trg_system_settings_config_revision"),
         ] {
             assert_trigger(&mut connection, table, trigger).await;
         }
@@ -315,7 +316,7 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
         .expect("table comment");
         assert!(table_comment
             .as_deref()
-            .is_some_and(|value| value.contains("16 张配置表")));
+            .is_some_and(|value| value.contains("17 张配置表")));
         let column_comment: Option<String> = sqlx::query_scalar(
             "SELECT col_description(c.oid, a.attnum) FROM pg_class c \
              JOIN pg_attribute a ON a.attrelid = c.oid \
@@ -336,7 +337,7 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
         .expect("function comment");
         assert!(function_comment
             .as_deref()
-            .is_some_and(|value| value.contains("16 张配置表")));
+            .is_some_and(|value| value.contains("17 张配置表")));
 
         // 白名单拒绝未知表。
         let rejected = sqlx::query(
@@ -441,6 +442,22 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
         ] {
             assert_trigger(&mut connection, table, trigger).await;
         }
+        // 重新应用 0051 后验证 system_settings 以 key 作为行标识写入 revision。
+        apply_migration_files(&mut connection, 51, 51).await;
+        sqlx::query(
+            "INSERT INTO system_settings (key, value) VALUES ('platform_rate_limit_enabled', 'true'::jsonb)",
+        )
+        .execute(&mut *connection)
+        .await
+        .expect("insert system setting");
+        let (op, _, detail) = revision_row(
+            &mut connection,
+            "system_settings",
+            "platform_rate_limit_enabled",
+        )
+        .await;
+        assert_eq!(op, "insert");
+        assert_eq!(detail, json!({"new_id": "platform_rate_limit_enabled"}));
     }
     drop_isolated_database(&maintenance, pool, &db_name).await;
 
@@ -725,7 +742,8 @@ async fn seed_snapshot_fixtures(pool: &PgPool) -> SeedIds {
     .await
     .expect("disabled provider");
     let tenant_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO tenants (name, slug) VALUES ('Tenant A', 'tenant-a') RETURNING id",
+        "INSERT INTO tenants (name, slug, rpm_limit, tpm_limit) \
+         VALUES ('Tenant A', 'tenant-a', 120, 50000) RETURNING id",
     )
     .fetch_one(pool)
     .await
@@ -1315,8 +1333,12 @@ async fn gateway_snapshot_content_hash_and_revision_semantics() {
     // ---------- tenants / users / billing_items / fx / holidays / settings ----------
     let tenant = find_by(&body["tenants"], "id", &ids.tenant_id.to_string());
     assert_eq!(tenant["status"], "active");
+    assert_eq!(tenant["rpm_limit"], 120);
+    assert_eq!(tenant["tpm_limit"], 50_000);
     let disabled_tenant = find_by(&body["tenants"], "id", &ids.disabled_tenant_id.to_string());
     assert_eq!(disabled_tenant["status"], "disabled");
+    assert!(disabled_tenant["rpm_limit"].is_null());
+    assert!(disabled_tenant["tpm_limit"].is_null());
 
     let user = find_by(&body["users"], "id", &ids.user_id.to_string());
     assert_eq!(user["tenant_id"], ids.tenant_id.to_string());
@@ -1357,6 +1379,9 @@ async fn gateway_snapshot_content_hash_and_revision_semantics() {
             "fx_refresh_seconds": 300,
             "fx_stale_seconds": 3600,
             "fx_manual_rates": {},
+            "platform_rate_limit_enabled": true,
+            "platform_default_rpm_limit": 100,
+            "platform_default_tpm_limit": 1_000_000,
         })
     );
 

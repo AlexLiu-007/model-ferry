@@ -715,6 +715,8 @@ struct TestOptions {
     allowed_models: Option<Vec<String>>,
     rpm_limit: Option<i64>,
     tpm_limit: Option<i64>,
+    tenant_rpm_limit: Option<i64>,
+    tenant_tpm_limit: Option<i64>,
     price_input: i64,
     price_output: i64,
     fx_markup_bp: i32,
@@ -745,6 +747,8 @@ impl Default for TestOptions {
             allowed_models: Some(vec!["test-model".to_owned()]),
             rpm_limit: None,
             tpm_limit: None,
+            tenant_rpm_limit: None,
+            tenant_tpm_limit: None,
             price_input: 1_000_000,
             price_output: 2_000_000,
             fx_markup_bp: 200,
@@ -924,7 +928,13 @@ fn build_snapshot(
             "tpm_limit": opts.tpm_limit,
             "expires_at": null
         }],
-        "tenants": [{"id": tenant_id, "status": "active", "group_id": null}],
+        "tenants": [{
+            "id": tenant_id,
+            "status": "active",
+            "group_id": null,
+            "rpm_limit": opts.tenant_rpm_limit,
+            "tpm_limit": opts.tenant_tpm_limit
+        }],
         "users": [{"id": user_id, "tenant_id": tenant_id, "status": "active"}],
         "groups": {},
         "fx": {
@@ -1087,8 +1097,10 @@ impl TestEnv {
             format!("mf-frozen:{}", self.tenant_id),
             format!("mf-gen:{}", self.tenant_id),
             format!("mf-gen-seq:{}", self.tenant_id),
-            format!("mf-rl:{}:rpm", self.key_id),
-            format!("mf-rl:{}:tpm", self.key_id),
+            format!("mf-rl:{{{}}}:tenant:rpm", self.tenant_id),
+            format!("mf-rl:{{{}}}:tenant:tpm", self.tenant_id),
+            format!("mf-rl:{{{}}}:key:{}:rpm", self.tenant_id, self.key_id),
+            format!("mf-rl:{{{}}}:key:{}:tpm", self.tenant_id, self.key_id),
         ];
         redis_del(&self.redis, &keys).await;
         if let Ok(mut conn) = self.redis.connection().await {
@@ -1618,12 +1630,26 @@ async fn rpm_and_tpm_rate_limits_return_429_with_retry_after() {
     let trace = format!("trace-rpm-3-{}", Uuid::new_v4().simple());
     let response = ctx.chat(default_chat_body(false), &trace).await;
     assert_eq!(response.status(), 429);
+    let retry_after = response
+        .headers()
+        .get(header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .expect("retry-after header");
+    assert!((1..=60).contains(&retry_after), "retry-after={retry_after}");
     assert_eq!(
         response
             .headers()
-            .get(header::RETRY_AFTER)
+            .get("x-mf-ratelimit-scope")
             .and_then(|v| v.to_str().ok()),
-        Some("60")
+        Some("key")
+    );
+    assert_eq!(
+        response
+            .headers()
+            .get("x-mf-ratelimit-dimension")
+            .and_then(|v| v.to_str().ok()),
+        Some("rpm")
     );
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["error"]["code"], "rate_limit_exceeded");
@@ -1634,7 +1660,14 @@ async fn rpm_and_tpm_rate_limits_return_429_with_retry_after() {
     );
 
     // 切换为 TPM 限额：清空 rpm 键后，估算 2+64=66 > 10 → 429
-    redis_del(&ctx.redis, &[format!("mf-rl:{}:rpm", ctx.key_id)]).await;
+    redis_del(
+        &ctx.redis,
+        &[format!(
+            "mf-rl:{{{}}}:key:{}:rpm",
+            ctx.tenant_id, ctx.key_id
+        )],
+    )
+    .await;
     let mut snapshot = ctx.snapshot_value.clone();
     snapshot["virtual_keys"][0]["rpm_limit"] = Value::Null;
     snapshot["virtual_keys"][0]["tpm_limit"] = json!(10);
@@ -1645,6 +1678,248 @@ async fn rpm_and_tpm_rate_limits_return_429_with_retry_after() {
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["error"]["code"], "rate_limit_exceeded");
     assert_eq!(ctx.mock.calls("primary"), 2);
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn tenant_and_key_rate_limits_are_atomic_together() {
+    let opts = TestOptions {
+        tenant_rpm_limit: Some(1),
+        tenant_tpm_limit: Some(10),
+        ..TestOptions::default()
+    };
+    let Some(ctx) = TestEnv::start(opts).await else {
+        return;
+    };
+    // TPM 拒绝（66 > 10）时，RPM 令牌不得被部分消耗。
+    let response = ctx
+        .chat(
+            default_chat_body(false),
+            &format!("trace-tenant-tpm-{}", Uuid::new_v4().simple()),
+        )
+        .await;
+    assert_eq!(response.status(), 429);
+    assert_eq!(
+        response
+            .headers()
+            .get("x-mf-ratelimit-scope")
+            .and_then(|v| v.to_str().ok()),
+        Some("tenant")
+    );
+    assert_eq!(
+        response
+            .headers()
+            .get("x-mf-ratelimit-dimension")
+            .and_then(|v| v.to_str().ok()),
+        Some("tpm")
+    );
+    assert_eq!(ctx.mock.calls("primary"), 0);
+
+    // 仅放开 TPM，保留 tenant RPM=1；若上一步原子性正确，RPM 仍可放行一次。
+    let mut snapshot = ctx.snapshot_value.clone();
+    snapshot["tenants"][0]["tpm_limit"] = Value::Null;
+    ctx.apply_snapshot(snapshot);
+    let response = ctx
+        .chat(
+            default_chat_body(false),
+            &format!("trace-tenant-rpm-1-{}", Uuid::new_v4().simple()),
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(ctx.mock.calls("primary"), 1);
+
+    // 第二次触发租户 RPM 上限。
+    let response = ctx
+        .chat(
+            default_chat_body(false),
+            &format!("trace-tenant-rpm-2-{}", Uuid::new_v4().simple()),
+        )
+        .await;
+    assert_eq!(response.status(), 429);
+    assert_eq!(
+        response
+            .headers()
+            .get("x-mf-ratelimit-scope")
+            .and_then(|v| v.to_str().ok()),
+        Some("tenant")
+    );
+    assert_eq!(
+        response
+            .headers()
+            .get("x-mf-ratelimit-dimension")
+            .and_then(|v| v.to_str().ok()),
+        Some("rpm")
+    );
+    assert_eq!(ctx.mock.calls("primary"), 1);
+
+    // 同时配置租户 RPM=2 与 Key TPM=10：Key TPM 拒绝时租户 RPM 不能被部分消耗。
+    redis_del(
+        &ctx.redis,
+        &[
+            format!("mf-rl:{{{}}}:tenant:rpm", ctx.tenant_id),
+            format!("mf-rl:{{{}}}:tenant:tpm", ctx.tenant_id),
+            format!("mf-rl:{{{}}}:key:{}:rpm", ctx.tenant_id, ctx.key_id),
+            format!("mf-rl:{{{}}}:key:{}:tpm", ctx.tenant_id, ctx.key_id),
+        ],
+    )
+    .await;
+    let mut snapshot = ctx.snapshot_value.clone();
+    snapshot["tenants"][0]["rpm_limit"] = json!(2);
+    snapshot["tenants"][0]["tpm_limit"] = Value::Null;
+    snapshot["virtual_keys"][0]["tpm_limit"] = json!(10);
+    ctx.apply_snapshot(snapshot.clone());
+    let response = ctx
+        .chat(
+            default_chat_body(false),
+            &format!("trace-key-tpm-{}", Uuid::new_v4().simple()),
+        )
+        .await;
+    assert_eq!(response.status(), 429);
+    assert_eq!(
+        response
+            .headers()
+            .get("x-mf-ratelimit-scope")
+            .and_then(|v| v.to_str().ok()),
+        Some("key")
+    );
+    assert_eq!(
+        response
+            .headers()
+            .get("x-mf-ratelimit-dimension")
+            .and_then(|v| v.to_str().ok()),
+        Some("tpm")
+    );
+    assert_eq!(ctx.mock.calls("primary"), 1);
+
+    // 放开 Key TPM；上一步若误扣租户 RPM，这里只剩 0 次而不是 2 次。
+    snapshot["virtual_keys"][0]["tpm_limit"] = Value::Null;
+    ctx.apply_snapshot(snapshot);
+    for index in 0..2 {
+        let response = ctx
+            .chat(
+                default_chat_body(false),
+                &format!("trace-tenant-rpm-ok-{index}-{}", Uuid::new_v4().simple()),
+            )
+            .await;
+        assert_eq!(response.status(), 200);
+    }
+    let response = ctx
+        .chat(
+            default_chat_body(false),
+            &format!("trace-tenant-rpm-3-{}", Uuid::new_v4().simple()),
+        )
+        .await;
+    assert_eq!(response.status(), 429);
+    assert_eq!(ctx.mock.calls("primary"), 3);
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn platform_default_rate_limit_switch_and_tenant_override() {
+    let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
+        return;
+    };
+    let reset_rate_keys = || async {
+        redis_del(
+            &ctx.redis,
+            &[
+                format!("mf-rl:{{{}}}:tenant:rpm", ctx.tenant_id),
+                format!("mf-rl:{{{}}}:tenant:tpm", ctx.tenant_id),
+                format!("mf-rl:{{{}}}:key:{}:rpm", ctx.tenant_id, ctx.key_id),
+                format!("mf-rl:{{{}}}:key:{}:tpm", ctx.tenant_id, ctx.key_id),
+            ],
+        )
+        .await;
+    };
+
+    // 开关打开 + 租户未配置：使用平台默认值（这里收紧为 RPM=1 便于验证）。
+    let mut snapshot = ctx.snapshot_value.clone();
+    snapshot["settings"] = json!({
+        "platform_rate_limit_enabled": true,
+        "platform_default_rpm_limit": 1,
+        "platform_default_tpm_limit": 100,
+    });
+    ctx.apply_snapshot(snapshot.clone());
+    let first = ctx
+        .chat(
+            default_chat_body(false),
+            &format!("trace-platform-1-{}", Uuid::new_v4().simple()),
+        )
+        .await;
+    assert_eq!(first.status(), 200);
+    let second = ctx
+        .chat(
+            default_chat_body(false),
+            &format!("trace-platform-2-{}", Uuid::new_v4().simple()),
+        )
+        .await;
+    assert_eq!(second.status(), 429);
+    assert_eq!(
+        second
+            .headers()
+            .get("x-mf-ratelimit-scope")
+            .and_then(|v| v.to_str().ok()),
+        Some("tenant")
+    );
+    assert_eq!(
+        second
+            .headers()
+            .get("x-mf-ratelimit-dimension")
+            .and_then(|v| v.to_str().ok()),
+        Some("rpm")
+    );
+    assert_eq!(ctx.mock.calls("primary"), 1);
+
+    // 开关关闭 + 租户未配置：不限流。
+    reset_rate_keys().await;
+    snapshot["settings"]["platform_rate_limit_enabled"] = json!(false);
+    ctx.apply_snapshot(snapshot.clone());
+    for index in 0..2 {
+        let response = ctx
+            .chat(
+                default_chat_body(false),
+                &format!("trace-platform-off-{index}-{}", Uuid::new_v4().simple()),
+            )
+            .await;
+        assert_eq!(response.status(), 200);
+    }
+    assert_eq!(ctx.mock.calls("primary"), 3);
+
+    // 租户只要配置了 RPM/TPM，就整组采用租户值（不与平台默认混合）。
+    // 平台 TPM=1 若被错误混入，第二次请求会 429 tenant tpm；正确结果应允许 2 次后 RPM 才 429。
+    reset_rate_keys().await;
+    snapshot["settings"] = json!({
+        "platform_rate_limit_enabled": true,
+        "platform_default_rpm_limit": 1,
+        "platform_default_tpm_limit": 1,
+    });
+    snapshot["tenants"][0]["rpm_limit"] = json!(2);
+    snapshot["tenants"][0]["tpm_limit"] = Value::Null;
+    ctx.apply_snapshot(snapshot);
+    for index in 0..2 {
+        let response = ctx
+            .chat(
+                default_chat_body(false),
+                &format!("trace-platform-tenant-{index}-{}", Uuid::new_v4().simple()),
+            )
+            .await;
+        assert_eq!(response.status(), 200);
+    }
+    let third = ctx
+        .chat(
+            default_chat_body(false),
+            &format!("trace-platform-tenant-3-{}", Uuid::new_v4().simple()),
+        )
+        .await;
+    assert_eq!(third.status(), 429);
+    assert_eq!(
+        third
+            .headers()
+            .get("x-mf-ratelimit-dimension")
+            .and_then(|v| v.to_str().ok()),
+        Some("rpm")
+    );
+    assert_eq!(ctx.mock.calls("primary"), 5);
     ctx.finish().await;
 }
 

@@ -171,6 +171,13 @@ it('系统设置基础 Tab 加载默认值、超管保存参数并限制普通�
   expect(screen.getByRole('switch', { name: '门户开放注册' })).toBeChecked();
   const inviteSwitch = screen.getByRole('switch', { name: '门户成员邀请' });
   expect(inviteSwitch).toBeChecked();
+  expect(
+    screen.getByRole('switch', { name: '启用平台默认限流' })
+  ).toBeChecked();
+  expect(screen.getByLabelText('默认 RPM（次/分钟）')).toHaveValue('100');
+  expect(screen.getByLabelText('默认 TPM（Token/分钟）')).toHaveValue(
+    '1000000'
+  );
 
   fireEvent.change(platformInput, { target: { value: '模渡运营' } });
   fireEvent.click(inviteSwitch);
@@ -181,7 +188,10 @@ it('系统设置基础 Tab 加载默认值、超管保存参数并限制普通�
         values: {
           platform_name: '模渡运营',
           portal_registration_enabled: true,
-          portal_invite_enabled: false
+          portal_invite_enabled: false,
+          platform_rate_limit_enabled: true,
+          platform_default_rpm_limit: 100,
+          platform_default_tpm_limit: 1000000
         }
       }
     ])
@@ -210,6 +220,11 @@ it('系统设置基础 Tab 加载默认值、超管保存参数并限制普通�
   expect(screen.getByLabelText('平台名称')).toBeDisabled();
   expect(screen.getByRole('switch', { name: '门户开放注册' })).toBeDisabled();
   expect(screen.getByRole('switch', { name: '门户成员邀请' })).toBeDisabled();
+  expect(
+    screen.getByRole('switch', { name: '启用平台默认限流' })
+  ).toBeDisabled();
+  expect(screen.getByLabelText('默认 RPM（次/分钟）')).toBeDisabled();
+  expect(screen.getByLabelText('默认 TPM（Token/分钟）')).toBeDisabled();
 }, 20000);
 
 it('配置版本 Tab 展示最新版本、版本行与网关节点空态说明', async () => {

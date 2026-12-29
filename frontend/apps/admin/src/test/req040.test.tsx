@@ -545,7 +545,10 @@ it('基础设置门户开放注册与门户成员邀请两个开关位于同一�
     values: {
       platform_name: '模渡测试',
       portal_registration_enabled: true,
-      portal_invite_enabled: false
+      portal_invite_enabled: false,
+      platform_rate_limit_enabled: true,
+      platform_default_rpm_limit: 100,
+      platform_default_tpm_limit: 1000000
     }
   });
 }, 60000);

@@ -571,6 +571,8 @@ impl PortalAuthService {
             tenant_status: session.tenant_status,
             tenant_contact_email: session.tenant_contact_email,
             tenant_contact_phone: session.tenant_contact_phone,
+            tenant_rpm_limit: session.tenant_rpm_limit,
+            tenant_tpm_limit: session.tenant_tpm_limit,
             session_id: session.session_id,
             token_jti: session.token_jti,
         })
@@ -592,6 +594,8 @@ impl PortalAuthService {
                 status: user.tenant_status.clone(),
                 contact_email: user.tenant_contact_email.clone(),
                 contact_phone: user.tenant_contact_phone.clone(),
+                rpm_limit: user.tenant_rpm_limit,
+                tpm_limit: user.tenant_tpm_limit,
             },
         }
     }
@@ -682,6 +686,8 @@ impl PortalAuthService {
             status: updated.status,
             contact_email: updated.contact_email,
             contact_phone: updated.contact_phone,
+            rpm_limit: user.tenant_rpm_limit,
+            tpm_limit: user.tenant_tpm_limit,
         })
     }
 

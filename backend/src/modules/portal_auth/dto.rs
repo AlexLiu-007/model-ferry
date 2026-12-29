@@ -98,6 +98,8 @@ pub struct PortalMeTenant {
     pub status: String,
     pub contact_email: Option<String>,
     pub contact_phone: Option<String>,
+    pub rpm_limit: Option<i64>,
+    pub tpm_limit: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -129,6 +131,8 @@ pub struct AuthenticatedPortalUser {
     pub tenant_status: String,
     pub tenant_contact_email: Option<String>,
     pub tenant_contact_phone: Option<String>,
+    pub tenant_rpm_limit: Option<i64>,
+    pub tenant_tpm_limit: Option<i64>,
     pub session_id: Uuid,
     pub token_jti: String,
 }

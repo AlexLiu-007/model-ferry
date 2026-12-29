@@ -34,6 +34,8 @@ pub struct PortalSessionRow {
     pub tenant_status: String,
     pub tenant_contact_email: Option<String>,
     pub tenant_contact_phone: Option<String>,
+    pub tenant_rpm_limit: Option<i64>,
+    pub tenant_tpm_limit: Option<i64>,
 }
 
 #[derive(FromRow)]
@@ -92,7 +94,9 @@ pub async fn find_session(
                 t.name AS tenant_name, \
                 t.slug AS tenant_slug, t.status AS tenant_status, \
                 t.contact_email AS tenant_contact_email, \
-                t.contact_phone AS tenant_contact_phone \
+                t.contact_phone AS tenant_contact_phone, \
+                t.rpm_limit AS tenant_rpm_limit, \
+                t.tpm_limit AS tenant_tpm_limit \
          FROM portal_sessions s \
          JOIN users u ON u.id = s.user_id \
          JOIN tenants t ON t.id = u.tenant_id \

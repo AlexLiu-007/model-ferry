@@ -12,6 +12,9 @@ pub const KEY_FX_PROVIDER_URL: &str = "fx_provider_url";
 pub const KEY_FX_REFRESH_SECONDS: &str = "fx_refresh_seconds";
 pub const KEY_FX_STALE_SECONDS: &str = "fx_stale_seconds";
 pub const KEY_FX_MANUAL_RATES: &str = "fx_manual_rates";
+pub const KEY_PLATFORM_RATE_LIMIT_ENABLED: &str = "platform_rate_limit_enabled";
+pub const KEY_PLATFORM_DEFAULT_RPM_LIMIT: &str = "platform_default_rpm_limit";
+pub const KEY_PLATFORM_DEFAULT_TPM_LIMIT: &str = "platform_default_tpm_limit";
 
 pub const DEFAULT_PLATFORM_NAME: &str = "模渡";
 pub const DEFAULT_FX_PROVIDER_URL: &str = "https://open.er-api.com/v6/latest/USD";
@@ -21,6 +24,10 @@ pub const MIN_FX_REFRESH_SECONDS: i64 = 60;
 pub const DEFAULT_FX_REFRESH_SECONDS: i64 = 600;
 pub const DEFAULT_FX_STALE_SECONDS: i64 = 3600;
 pub const MAX_FX_MARKUP_BP: i64 = 100_000;
+pub const DEFAULT_PLATFORM_RPM_LIMIT: i64 = 100;
+pub const DEFAULT_PLATFORM_TPM_LIMIT: i64 = 1_000_000;
+pub const MAX_PLATFORM_RPM_LIMIT: i64 = 1_000_000;
+pub const MAX_PLATFORM_TPM_LIMIT: i64 = 1_000_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingKind {
@@ -50,7 +57,7 @@ pub struct SettingDefinition {
 }
 
 /// 白名单顺序即 `GET /settings` 返回顺序。
-pub const DEFINITIONS: [SettingDefinition; 8] = [
+pub const DEFINITIONS: [SettingDefinition; 11] = [
     SettingDefinition {
         key: KEY_PLATFORM_NAME,
         kind: SettingKind::Text,
@@ -100,6 +107,24 @@ pub const DEFINITIONS: [SettingDefinition; 8] = [
         default_value: default_fx_manual_rates,
         description: "手动覆盖汇率，JSON：币种（3 位大写）-> 正数汇率，优先于自动抓取，默认 {}",
     },
+    SettingDefinition {
+        key: KEY_PLATFORM_RATE_LIMIT_ENABLED,
+        kind: SettingKind::Bool,
+        default_value: default_true,
+        description: "平台默认限流开关；true 时未配置租户级 RPM/TPM 的租户使用平台默认限流",
+    },
+    SettingDefinition {
+        key: KEY_PLATFORM_DEFAULT_RPM_LIMIT,
+        kind: SettingKind::Int,
+        default_value: default_platform_rpm_limit,
+        description: "平台默认每分钟请求数（RPM），1~1000000，默认 100",
+    },
+    SettingDefinition {
+        key: KEY_PLATFORM_DEFAULT_TPM_LIMIT,
+        kind: SettingKind::Int,
+        default_value: default_platform_tpm_limit,
+        description: "平台默认每分钟 Token 数（TPM），1~1000000000，默认 1000000",
+    },
 ];
 
 fn default_platform_name() -> Value {
@@ -128,6 +153,14 @@ fn default_fx_stale_seconds() -> Value {
 
 fn default_fx_manual_rates() -> Value {
     json!({})
+}
+
+fn default_platform_rpm_limit() -> Value {
+    Value::Number(DEFAULT_PLATFORM_RPM_LIMIT.into())
+}
+
+fn default_platform_tpm_limit() -> Value {
+    Value::Number(DEFAULT_PLATFORM_TPM_LIMIT.into())
 }
 
 pub fn definition(key: &str) -> Option<SettingDefinition> {
@@ -248,6 +281,16 @@ fn validate_value(key: &str, kind: SettingKind, value: &Value) -> Option<Setting
             match key {
                 KEY_FX_REFRESH_SECONDS if number < MIN_FX_REFRESH_SECONDS => None,
                 KEY_FX_STALE_SECONDS if number < MIN_FX_REFRESH_SECONDS => None,
+                KEY_PLATFORM_DEFAULT_RPM_LIMIT
+                    if !(1..=MAX_PLATFORM_RPM_LIMIT).contains(&number) =>
+                {
+                    None
+                }
+                KEY_PLATFORM_DEFAULT_TPM_LIMIT
+                    if !(1..=MAX_PLATFORM_TPM_LIMIT).contains(&number) =>
+                {
+                    None
+                }
                 _ => Some(SettingValue::Int(number)),
             }
         }
@@ -360,6 +403,9 @@ mod tests {
                 KEY_FX_REFRESH_SECONDS,
                 KEY_FX_STALE_SECONDS,
                 KEY_FX_MANUAL_RATES,
+                KEY_PLATFORM_RATE_LIMIT_ENABLED,
+                KEY_PLATFORM_DEFAULT_RPM_LIMIT,
+                KEY_PLATFORM_DEFAULT_TPM_LIMIT,
             ]
         );
         assert_eq!(
@@ -387,6 +433,18 @@ mod tests {
         assert_eq!(default_value(KEY_FX_REFRESH_SECONDS), Some(json!(600)));
         assert_eq!(default_value(KEY_FX_STALE_SECONDS), Some(json!(3600)));
         assert_eq!(default_value(KEY_FX_MANUAL_RATES), Some(json!({})));
+        assert_eq!(
+            default_value(KEY_PLATFORM_RATE_LIMIT_ENABLED),
+            Some(Value::Bool(true))
+        );
+        assert_eq!(
+            default_value(KEY_PLATFORM_DEFAULT_RPM_LIMIT),
+            Some(json!(100))
+        );
+        assert_eq!(
+            default_value(KEY_PLATFORM_DEFAULT_TPM_LIMIT),
+            Some(json!(1_000_000))
+        );
         assert_eq!(
             definition(KEY_PLATFORM_NAME).unwrap().kind.label(),
             "string"
@@ -473,6 +531,19 @@ mod tests {
         assert!(validate_patch(&patch(json!({"fx_refresh_seconds": 59}))).is_none());
         assert!(validate_patch(&patch(json!({"fx_refresh_seconds": "600"}))).is_none());
         assert!(validate_patch(&patch(json!({"fx_stale_seconds": 59}))).is_none());
+        assert!(validate_patch(&patch(json!({"platform_default_rpm_limit": 0}))).is_none());
+        assert!(validate_patch(&patch(json!({"platform_default_rpm_limit": 1_000_001}))).is_none());
+        assert!(validate_patch(&patch(json!({"platform_default_tpm_limit": 0}))).is_none());
+        assert!(
+            validate_patch(&patch(json!({"platform_default_tpm_limit": 1_000_000_001}))).is_none()
+        );
+        assert!(validate_patch(&patch(json!({"platform_rate_limit_enabled": "on"}))).is_none());
+        assert!(validate_patch(&patch(json!({
+            "platform_rate_limit_enabled": false,
+            "platform_default_rpm_limit": 200,
+            "platform_default_tpm_limit": 2_000_000
+        })))
+        .is_some());
         let ints = validate_patch(&patch(json!({
             "fx_refresh_seconds": 120,
             "fx_stale_seconds": 3600
@@ -518,7 +589,7 @@ mod tests {
     #[test]
     fn build_response_falls_back_to_defaults() {
         let response = build_response(&[]);
-        assert_eq!(response.items.len(), 8);
+        assert_eq!(response.items.len(), 11);
         assert_eq!(response.items[0].key, KEY_PLATFORM_NAME);
         assert_eq!(
             response.items[0].value,
@@ -536,6 +607,10 @@ mod tests {
         );
         assert_eq!(response.items[5].value, json!(600));
         assert_eq!(response.items[6].value, json!(3600));
+        assert_eq!(response.items[8].key, KEY_PLATFORM_RATE_LIMIT_ENABLED);
+        assert_eq!(response.items[8].value, json!(true));
+        assert_eq!(response.items[9].value, json!(100));
+        assert_eq!(response.items[10].value, json!(1_000_000));
         assert!(response
             .items
             .iter()

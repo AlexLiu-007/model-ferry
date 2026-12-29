@@ -2,12 +2,16 @@
 
 use redis::aio::{MultiplexedConnection, PubSub};
 use redis::Client;
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
 pub struct RedisHandle {
     client: Client,
     connection: Mutex<Option<MultiplexedConnection>>,
+    /// 热账本冷启动单飞锁：同一租户热键缺失时只允许一个请求查询 PG 并初始化。
+    cold_start_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 impl RedisHandle {
@@ -16,7 +20,19 @@ impl RedisHandle {
         Ok(Self {
             client,
             connection: Mutex::new(None),
+            cold_start_locks: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// 获取租户级单飞锁（同一租户冷启动串行化，避免高并发下重复查 PG）。
+    pub async fn tenant_lock(&self, tenant_id: &str) -> OwnedMutexGuard<()> {
+        let lock = {
+            let mut map = self.cold_start_locks.lock().await;
+            map.entry(tenant_id.to_owned())
+                .or_insert_with(|| Arc::new(Mutex::new(())))
+                .clone()
+        };
+        lock.lock_owned().await
     }
 
     pub async fn connection(&self) -> Result<MultiplexedConnection, redis::RedisError> {

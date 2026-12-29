@@ -14,6 +14,8 @@ pub struct ApiError {
     pub error_type: String,
     pub param: Option<String>,
     pub retry_after: Option<u64>,
+    /// 响应附加头（限流作用域等；不参与协议 JSON 主体）。
+    pub extra_headers: Vec<(&'static str, String)>,
     /// 上游原始错误体（用于 4xx 透传）
     pub passthrough_body: Option<Bytes>,
     pub passthrough_content_type: Option<String>,
@@ -37,6 +39,7 @@ impl ApiError {
             error_type: error_type.to_owned(),
             param: None,
             retry_after: None,
+            extra_headers: Vec::new(),
             passthrough_body: None,
             passthrough_content_type: None,
         }
@@ -55,6 +58,20 @@ impl ApiError {
     pub fn with_retry_after(mut self, seconds: u64) -> Self {
         self.retry_after = Some(seconds);
         self
+    }
+
+    pub fn with_header(mut self, name: &'static str, value: impl Into<String>) -> Self {
+        self.extra_headers.push((name, value.into()));
+        self
+    }
+
+    fn append_headers(extra_headers: &[(&'static str, String)], response: &mut Response) {
+        let headers = response.headers_mut();
+        for (name, value) in extra_headers {
+            if let Ok(parsed) = HeaderValue::from_str(value) {
+                headers.insert(*name, parsed);
+            }
+        }
     }
 
     pub fn invalid_api_key() -> Self {
@@ -117,6 +134,7 @@ impl ApiError {
                 response.headers_mut().insert(header::RETRY_AFTER, value);
             }
         }
+        Self::append_headers(&self.extra_headers, &mut response);
         response
     }
 }
@@ -138,6 +156,7 @@ impl std::error::Error for ApiError {}
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let retry_after = self.retry_after;
+        let extra_headers = self.extra_headers;
         if let Some(body) = self.passthrough_body {
             let content_type = self
                 .passthrough_content_type
@@ -152,6 +171,7 @@ impl IntoResponse for ApiError {
                     response.headers_mut().insert(header::RETRY_AFTER, value);
                 }
             }
+            Self::append_headers(&extra_headers, &mut response);
             return response;
         }
         let body = json!({
@@ -168,6 +188,7 @@ impl IntoResponse for ApiError {
                 response.headers_mut().insert(header::RETRY_AFTER, value);
             }
         }
+        Self::append_headers(&extra_headers, &mut response);
         response
     }
 }

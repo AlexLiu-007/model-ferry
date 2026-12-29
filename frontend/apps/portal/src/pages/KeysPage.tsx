@@ -592,7 +592,7 @@ function EditKeyModal({
 
 export function KeysPage() {
   const { notification } = App.useApp();
-  const { user } = useAuth();
+  const { user, tenant } = useAuth();
   const queryClient = useQueryClient();
 
   const [page, setPage] = useState(1);
@@ -948,6 +948,18 @@ export function KeysPage() {
           <InfoCircleOutlined aria-hidden="true" />
           <Text type="secondary">
             租户管理员可管理本租户全部 Key；成员可管理自己创建的 Key，分配给自己的 Key 仅可查看。
+            {(tenant?.rpm_limit ?? null) !== null ||
+            (tenant?.tpm_limit ?? null) !== null
+              ? ` 租户上限：${
+                  tenant?.rpm_limit !== null && tenant?.rpm_limit !== undefined
+                    ? `RPM ${tenant.rpm_limit}`
+                    : 'RPM 不限'
+                } · ${
+                  tenant?.tpm_limit !== null && tenant?.tpm_limit !== undefined
+                    ? `TPM ${tenant.tpm_limit}`
+                    : 'TPM 不限'
+                }；所有 Key 共享该上限。`
+              : ''}
           </Text>
         </div>
         <div className="portal-filter-bar" role="search" aria-label="API Key 筛选">

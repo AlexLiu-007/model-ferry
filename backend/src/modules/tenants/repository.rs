@@ -16,6 +16,8 @@ pub struct TenantSummary {
     pub owner_display_name: Option<String>,
     pub remark: String,
     pub balance: i64,
+    pub rpm_limit: Option<i64>,
+    pub tpm_limit: Option<i64>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -30,7 +32,8 @@ pub struct NewTenant<'a> {
 
 const SUMMARY_COLUMNS: &str = "t.id, t.name, t.slug, t.status, t.contact_email, t.contact_phone, \
      owner.email AS owner_email, owner.display_name AS owner_display_name, \
-     t.remark, t.created_at, t.updated_at, COALESCE(w.balance, 0) AS balance";
+     t.remark, COALESCE(w.balance, 0) AS balance, t.rpm_limit, t.tpm_limit, \
+     t.created_at, t.updated_at";
 
 fn like_pattern(keyword: &str) -> String {
     let escaped = keyword
@@ -141,7 +144,8 @@ pub async fn insert_tenant(
          VALUES ($1, $2, $3, $4, $5) \
          RETURNING id, name, slug, status, contact_email, contact_phone, \
                    NULL::text AS owner_email, NULL::text AS owner_display_name, remark, \
-                   0::bigint AS balance, created_at, updated_at",
+                   0::bigint AS balance, NULL::bigint AS rpm_limit, NULL::bigint AS tpm_limit, \
+                   created_at, updated_at",
     )
     .bind(tenant.name)
     .bind(tenant.slug)
@@ -172,6 +176,8 @@ pub struct TenantUpdate<'a> {
     pub contact_phone: Option<&'a str>,
     pub remark: Option<&'a str>,
     pub status: Option<&'a str>,
+    pub rpm_limit: Option<Option<i64>>,
+    pub tpm_limit: Option<Option<i64>>,
 }
 
 pub async fn update_tenant(
@@ -187,11 +193,13 @@ pub async fn update_tenant(
             contact_phone = COALESCE($5, contact_phone), \
             remark = COALESCE($6, remark), \
             status = COALESCE($7, status), \
+            rpm_limit = CASE WHEN $8::boolean THEN $9::bigint ELSE rpm_limit END, \
+            tpm_limit = CASE WHEN $10::boolean THEN $11::bigint ELSE tpm_limit END, \
             updated_at = now() \
          WHERE id = $1 \
          RETURNING id, name, slug, status, contact_email, contact_phone, \
                    NULL::text AS owner_email, NULL::text AS owner_display_name, remark, \
-                   0::bigint AS balance, created_at, updated_at",
+                   0::bigint AS balance, rpm_limit, tpm_limit, created_at, updated_at",
     )
     .bind(id)
     .bind(update.name)
@@ -200,6 +208,10 @@ pub async fn update_tenant(
     .bind(update.contact_phone)
     .bind(update.remark)
     .bind(update.status)
+    .bind(update.rpm_limit.is_some())
+    .bind(update.rpm_limit.flatten())
+    .bind(update.tpm_limit.is_some())
+    .bind(update.tpm_limit.flatten())
     .fetch_one(connection)
     .await
 }
