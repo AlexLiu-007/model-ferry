@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import {
   PublicOnlyRoute,
   RequireAuth,
+  RequirePermission,
   RequireSuperAdmin
 } from '../components/RouteGuards';
 import { AdminLayout } from '../layouts/AdminLayout';
@@ -100,7 +101,14 @@ export function AppRoutes() {
       </Route>
       <Route element={<RequireAuth />}>
         <Route element={<AdminLayout />}>
-          <Route index element={<DashboardPage />} />
+          <Route
+            index
+            element={
+              <RequirePermission permission="usage:read">
+                <DashboardPage />
+              </RequirePermission>
+            }
+          />
           <Route
             path="/admin-users"
             element={
@@ -109,27 +117,119 @@ export function AppRoutes() {
               </RequireSuperAdmin>
             }
           />
-          <Route path="/tenants" element={<TenantsPage />} />
+          <Route
+            path="/tenants"
+            element={
+              <RequirePermission permission="tenant:read">
+                <TenantsPage />
+              </RequirePermission>
+            }
+          />
           <Route path="/users" element={<Navigate to="/tenants" replace />} />
-          <Route path="/wallets" element={<WalletsPage />} />
-          <Route path="/recharges" element={<RechargesPage />} />
-          <Route path="/billing-reports" element={<BillingReportsPage />} />
-          <Route path="/channels" element={<ChannelsPage />} />
-          <Route path="/models" element={<ModelsPage />} />
-          <Route path="/route-targets" element={<RouteTargetsPage />} />
+          <Route
+            path="/wallets"
+            element={
+              <RequirePermission permission="wallet:read">
+                <WalletsPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/recharges"
+            element={
+              <RequirePermission permission="recharge:read">
+                <RechargesPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/billing-reports"
+            element={
+              <RequirePermission permission="billing_report:read">
+                <BillingReportsPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/channels"
+            element={
+              <RequirePermission permission="channel:read">
+                <ChannelsPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/models"
+            element={
+              <RequirePermission permission="model:read">
+                <ModelsPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/route-targets"
+            element={
+              <RequirePermission permission="route_target:read">
+                <RouteTargetsPage />
+              </RequirePermission>
+            }
+          />
           <Route
             path="/tenant-discounts"
-            element={<TenantDiscountsPage />}
+            element={
+              <RequirePermission permission="tenant_discount:read">
+                <TenantDiscountsPage />
+              </RequirePermission>
+            }
           />
-          <Route path="/fx-settings" element={<FxSettingsPage />} />
+          <Route
+            path="/fx-settings"
+            element={
+              <RequirePermission permission="fx:read">
+                <FxSettingsPage />
+              </RequirePermission>
+            }
+          />
           <Route
             path="/billing-schedules"
-            element={<BillingSchedulesPage />}
+            element={
+              <RequirePermission permission="schedule:read">
+                <BillingSchedulesPage />
+              </RequirePermission>
+            }
           />
-          <Route path="/usage-logs" element={<UsageLogsPage />} />
-          <Route path="/billing-items" element={<BillingItemsPage />} />
-          <Route path="/audit-logs" element={<AuditLogsPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
+          <Route
+            path="/usage-logs"
+            element={
+              <RequirePermission permission="usage:read">
+                <UsageLogsPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/billing-items"
+            element={
+              <RequirePermission permission="billing_item:read">
+                <BillingItemsPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/audit-logs"
+            element={
+              <RequirePermission permission="audit:read">
+                <AuditLogsPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/settings"
+            element={
+              <RequirePermission permission="config:read">
+                <SettingsPage />
+              </RequirePermission>
+            }
+          />
           {PLACEHOLDER_NAV_ITEMS.map((item) => (
             <Route
               key={item.path}

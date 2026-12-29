@@ -779,9 +779,12 @@ it('超级管理员侧栏分组、面包屑、页面搜索与通知空态', asyn
 
   const sidebar = screen.getByRole('menu');
   expect(within(sidebar).getByText('工作台')).toBeInTheDocument();
-  expect(within(sidebar).getByText('租户与财务')).toBeInTheDocument();
+  expect(within(sidebar).getByText('租户')).toBeInTheDocument();
   expect(within(sidebar).queryByText('租户与计费')).not.toBeInTheDocument();
   expect(within(sidebar).getByText('财务与账单')).toBeInTheDocument();
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /钱包/ })
+  ).toBeInTheDocument();
   expect(
     within(sidebar).getByRole('menuitem', { name: /充值审核/ })
   ).toBeInTheDocument();

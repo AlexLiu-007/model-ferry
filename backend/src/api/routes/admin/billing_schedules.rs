@@ -1,6 +1,6 @@
 use crate::api::middleware::client_ip::ClientIp;
 use crate::api::middleware::request_id::RequestId;
-use crate::api::routes::admin::{AdminAuth, RequireSuperAdmin};
+use crate::api::routes::admin::{RequireScheduleManage, RequireScheduleRead};
 use crate::modules::billing_schedules::dto::{
     CreateBillingScheduleRequest, UpdateBillingScheduleRequest,
 };
@@ -25,7 +25,7 @@ pub fn router() -> Router<AppState> {
 async fn list(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireScheduleRead,
 ) -> Response {
     let service = BillingSchedulesService::new(&state);
     match service.list().await {
@@ -38,7 +38,7 @@ async fn create(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    RequireSuperAdmin(admin): RequireSuperAdmin,
+    RequireScheduleManage(admin): RequireScheduleManage,
     payload: Result<Json<CreateBillingScheduleRequest>, JsonRejection>,
 ) -> Response {
     let Ok(Json(request)) = payload else {
@@ -58,7 +58,7 @@ async fn update(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    RequireSuperAdmin(admin): RequireSuperAdmin,
+    RequireScheduleManage(admin): RequireScheduleManage,
     path: Result<Path<Uuid>, PathRejection>,
     payload: Result<Json<UpdateBillingScheduleRequest>, JsonRejection>,
 ) -> Response {
@@ -88,7 +88,7 @@ async fn delete_schedule(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    RequireSuperAdmin(admin): RequireSuperAdmin,
+    RequireScheduleManage(admin): RequireScheduleManage,
     path: Result<Path<Uuid>, PathRejection>,
 ) -> Response {
     let Ok(Path(schedule_id)) = path else {

@@ -33,6 +33,14 @@ impl AdminAuth {
     pub fn is_super_admin(&self) -> bool {
         self.0.is_super_admin()
     }
+
+    pub fn can(&self, permission: crate::modules::auth::permissions::Permission) -> bool {
+        crate::modules::auth::permissions::role_has_permission(&self.0.user.role, permission)
+    }
+
+    pub fn permissions(&self) -> Vec<&'static str> {
+        crate::modules::auth::permissions::permission_names_for_role(&self.0.user.role)
+    }
 }
 
 pub fn router() -> Router<AppState> {

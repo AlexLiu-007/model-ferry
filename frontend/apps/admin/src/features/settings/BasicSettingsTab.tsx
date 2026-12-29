@@ -21,13 +21,13 @@ import {
   type SettingsValues
 } from '../../api/settings';
 import { describeApiError, showApiError } from '../../app/feedback';
-import { useAuth } from '../../auth/useAuth';
+import { usePermissions } from '../../auth/usePermissions';
 
 export function BasicSettingsTab() {
-  const { user } = useAuth();
+  const { can } = usePermissions();
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
-  const isSuperAdmin = user?.role === 'super_admin';
+  const canManage = can('settings:manage');
 
   const [platformName, setPlatformName] = useState(DEFAULT_PLATFORM_NAME);
   const [registrationEnabled, setRegistrationEnabled] = useState(true);
@@ -93,7 +93,7 @@ export function BasicSettingsTab() {
           description={settingsError.description}
         />
       )}
-      {!isSuperAdmin && (
+      {!canManage && (
         <Typography.Paragraph className="settings-permission-note" type="secondary">
           仅超级管理员可修改
         </Typography.Paragraph>
@@ -105,7 +105,7 @@ export function BasicSettingsTab() {
             maxLength={64}
             showCount
             value={platformName}
-            disabled={!isSuperAdmin}
+            disabled={!canManage}
             onChange={(event) => setPlatformName(event.target.value)}
           />
         </Form.Item>
@@ -115,7 +115,7 @@ export function BasicSettingsTab() {
               <Switch
                 id="settings-registration"
                 checked={registrationEnabled}
-                disabled={!isSuperAdmin}
+                disabled={!canManage}
                 onChange={setRegistrationEnabled}
               />
             </Form.Item>
@@ -125,13 +125,13 @@ export function BasicSettingsTab() {
               <Switch
                 id="settings-invite"
                 checked={inviteEnabled}
-                disabled={!isSuperAdmin}
+                disabled={!canManage}
                 onChange={setInviteEnabled}
               />
             </Form.Item>
           </Col>
         </Row>
-        {isSuperAdmin && (
+        {canManage && (
           <Button
             type="primary"
             loading={mutation.isPending}

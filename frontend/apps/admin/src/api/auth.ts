@@ -7,6 +7,7 @@ export interface AdminUser {
   email: string;
   display_name: string | null;
   role: string;
+  permissions?: string[];
   status?: string;
   created_at?: string;
   updated_at?: string;

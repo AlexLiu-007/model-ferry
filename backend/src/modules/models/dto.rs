@@ -86,6 +86,22 @@ pub struct UpdateModelAliasRequest {
 }
 
 impl UpdateModelAliasRequest {
+    pub fn has_non_discount_fields(&self) -> bool {
+        self.name.is_some()
+            || self.provider_id.is_some()
+            || self.description.is_some()
+            || self.status.is_some()
+            || self.input_modalities.is_some()
+            || self.output_modalities.is_some()
+            || self.supports_structured_output.is_some()
+            || self.supports_tools.is_some()
+            || self.max_context_tokens.is_some()
+            || self.max_output_tokens.is_some()
+            || self.thinking_enabled.is_some()
+            || self.reasoning_efforts.is_some()
+            || self.entry_protocols.is_some()
+    }
+
     pub fn has_fields(&self) -> bool {
         self.name.is_some()
             || self.provider_id.is_some()

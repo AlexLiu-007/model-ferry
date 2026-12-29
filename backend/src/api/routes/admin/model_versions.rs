@@ -1,6 +1,6 @@
 use crate::api::middleware::client_ip::ClientIp;
 use crate::api::middleware::request_id::RequestId;
-use crate::api::routes::admin::AdminAuth;
+use crate::api::routes::admin::{RequireModelManage, RequireModelVersionRead};
 use crate::modules::common::DomainError;
 use crate::modules::model_versions::dto::{CreateModelVersionRequest, UpdateModelVersionRequest};
 use crate::modules::model_versions::service::ModelVersionsService;
@@ -26,7 +26,7 @@ pub fn router() -> Router<AppState> {
 async fn list(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireModelVersionRead,
     path: Result<Path<Uuid>, PathRejection>,
 ) -> Response {
     let Ok(Path(alias_id)) = path else {
@@ -43,7 +43,7 @@ async fn create(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireModelManage(admin): RequireModelManage,
     path: Result<Path<Uuid>, PathRejection>,
     payload: Result<Json<CreateModelVersionRequest>, JsonRejection>,
 ) -> Response {
@@ -73,7 +73,7 @@ async fn activate(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireModelManage(admin): RequireModelManage,
     path: Result<Path<(Uuid, Uuid)>, PathRejection>,
 ) -> Response {
     let Ok(Path((alias_id, version_id))) = path else {
@@ -99,7 +99,7 @@ async fn update(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireModelManage(admin): RequireModelManage,
     path: Result<Path<(Uuid, Uuid)>, PathRejection>,
     payload: Result<Json<UpdateModelVersionRequest>, JsonRejection>,
 ) -> Response {
@@ -130,7 +130,7 @@ async fn delete_version(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireModelManage(admin): RequireModelManage,
     path: Result<Path<(Uuid, Uuid)>, PathRejection>,
 ) -> Response {
     let Ok(Path((alias_id, version_id))) = path else {

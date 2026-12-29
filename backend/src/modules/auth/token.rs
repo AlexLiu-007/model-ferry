@@ -5,7 +5,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 pub const JWT_ISSUER: &str = "model-ferry";
-pub const ADMIN_ROLES: [&str; 2] = ["admin", "super_admin"];
+pub const ADMIN_ROLES: [&str; 4] = ["admin", "super_admin", "operations", "finance"];
 pub const PORTAL_ROLES: [&str; 2] = ["owner", "member"];
 
 pub fn admin_role_allowed(role: &str) -> bool {

@@ -1,8 +1,10 @@
 use uuid::Uuid;
 
 pub const BUILT_IN_ADMIN_USERNAME: &str = "admin";
-pub const ADMIN_ROLE: &str = "admin";
-pub const SUPER_ADMIN_ROLE: &str = "super_admin";
+pub const ADMIN_ROLE: &str = crate::modules::auth::permissions::ROLE_ADMIN;
+pub const SUPER_ADMIN_ROLE: &str = crate::modules::auth::permissions::ROLE_SUPER_ADMIN;
+pub const OPERATIONS_ROLE: &str = crate::modules::auth::permissions::ROLE_OPERATIONS;
+pub const FINANCE_ROLE: &str = crate::modules::auth::permissions::ROLE_FINANCE;
 pub const ACTIVE_STATUS: &str = "active";
 pub const DISABLED_STATUS: &str = "disabled";
 
@@ -41,7 +43,10 @@ pub fn password_is_valid(password: &str) -> bool {
 }
 
 pub fn role_is_valid(role: &str) -> bool {
-    matches!(role, ADMIN_ROLE | SUPER_ADMIN_ROLE)
+    matches!(
+        role,
+        ADMIN_ROLE | SUPER_ADMIN_ROLE | OPERATIONS_ROLE | FINANCE_ROLE
+    )
 }
 
 pub fn status_is_valid(status: &str) -> bool {
@@ -102,6 +107,8 @@ mod tests {
 
         assert!(role_is_valid("admin"));
         assert!(role_is_valid("super_admin"));
+        assert!(role_is_valid("operations"));
+        assert!(role_is_valid("finance"));
         assert!(!role_is_valid("root"));
         assert!(status_is_valid("active"));
         assert!(status_is_valid("disabled"));

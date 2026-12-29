@@ -13,6 +13,7 @@ import type { ModelPriceSummary } from '../api/prices';
 import { MemoryRouter } from 'react-router-dom';
 import { AppProviders, createAppQueryClient } from '../app/providers';
 import { AppRoutes } from '../app/router';
+import { AuthContext } from '../auth/AuthContext';
 import { PriceConfigDrawer } from '../features/models/PriceConfigDrawer';
 import { ModelsPage } from '../features/models/ModelsPage';
 
@@ -725,6 +726,15 @@ it('试算抽屉前端拦截非法 JSON 且不发送预览请求', async () => {
 }, 60000);
 
 it('/models 的 Tabs 移除计费项与用量映射并保留其余配置页签', async () => {
+  const adminUser = {
+    id: 'admin-1',
+    username: 'admin',
+    email: 'admin@example.com',
+    display_name: '平台管理员',
+    role: 'admin',
+    status: 'active',
+    created_at: '2026-12-25T01:00:00Z'
+  };
   stubApi({
     previewRequests: [],
     previewHandler: () => jsonResponse(previewResponse)
@@ -735,7 +745,16 @@ it('/models 的 Tabs 移除计费项与用量映射并保留其余配置页签',
       future={{ v7_relativeSplatPath: true, v7_startTransition: true }}
     >
       <AppProviders queryClient={createAppQueryClient()}>
-        <ModelsPage />
+        <AuthContext.Provider
+          value={{
+            user: adminUser,
+            initializing: false,
+            login: async () => undefined,
+            logout: async () => undefined
+          }}
+        >
+          <ModelsPage />
+        </AuthContext.Provider>
       </AppProviders>
     </MemoryRouter>
   );

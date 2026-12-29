@@ -31,6 +31,7 @@ pub struct LoginUser {
     pub email: String,
     pub display_name: String,
     pub role: String,
+    pub permissions: Vec<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -40,6 +41,7 @@ pub struct MeResponse {
     pub email: String,
     pub display_name: String,
     pub role: String,
+    pub permissions: Vec<&'static str>,
     pub status: String,
     pub created_at: DateTime<Utc>,
 }
@@ -56,6 +58,9 @@ impl LoginResponse {
                 email: user.email.clone(),
                 display_name: user.display_name.clone(),
                 role: user.role.clone(),
+                permissions: crate::modules::auth::permissions::permission_names_for_role(
+                    &user.role,
+                ),
             },
         }
     }
@@ -69,6 +74,7 @@ impl From<&AdminUser> for MeResponse {
             email: user.email.clone(),
             display_name: user.display_name.clone(),
             role: user.role.clone(),
+            permissions: crate::modules::auth::permissions::permission_names_for_role(&user.role),
             status: user.status.clone(),
             created_at: user.created_at,
         }

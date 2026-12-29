@@ -1,6 +1,6 @@
 use crate::api::middleware::client_ip::ClientIp;
 use crate::api::middleware::request_id::RequestId;
-use crate::api::routes::admin::AdminAuth;
+use crate::api::routes::admin::{RequireWalletAdjust, RequireWalletRead};
 use crate::api::routes::parse_i64;
 use crate::modules::common::DomainError;
 use crate::modules::recharge::dto::AdjustWalletRequest;
@@ -29,7 +29,7 @@ pub fn tenant_router() -> Router<AppState> {
 async fn list(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireWalletRead,
     query: Result<Query<ListWalletsQuery>, QueryRejection>,
 ) -> Response {
     let invalid = || DomainError::InvalidRequest.into_response(&request_id.0);
@@ -63,7 +63,7 @@ async fn list(
 async fn find_wallet(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireWalletRead,
     path: Result<Path<Uuid>, PathRejection>,
 ) -> Response {
     let Ok(Path(tenant_id)) = path else {
@@ -79,7 +79,7 @@ async fn find_wallet(
 async fn ledger(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireWalletRead,
     path: Result<Path<Uuid>, PathRejection>,
     query: Result<Query<ListLedgerQuery>, QueryRejection>,
 ) -> Response {
@@ -107,7 +107,7 @@ async fn adjust_wallet(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireWalletAdjust(admin): RequireWalletAdjust,
     path: Result<Path<Uuid>, PathRejection>,
     payload: Result<Json<AdjustWalletRequest>, JsonRejection>,
 ) -> Response {

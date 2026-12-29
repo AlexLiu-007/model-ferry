@@ -100,6 +100,14 @@ export const patchSettings = (
     body: { values }
   });
 
+export const patchFxSettings = (
+  values: SettingsValues
+): Promise<SettingsResponse> =>
+  httpClient.request<SettingsResponse>('/api/admin/v1/fx/settings', {
+    method: 'PATCH',
+    body: { values }
+  });
+
 export const getConfigRevisions = ({
   table_name,
   from,

@@ -1,6 +1,6 @@
 use crate::api::middleware::client_ip::ClientIp;
 use crate::api::middleware::request_id::RequestId;
-use crate::api::routes::admin::AdminAuth;
+use crate::api::routes::admin::{RequireRouteTargetManage, RequireRouteTargetRead};
 use crate::api::routes::parse_i64;
 use crate::modules::common::DomainError;
 use crate::modules::route_targets::dto::{
@@ -45,7 +45,7 @@ fn parse_optional_uuid(raw: Option<&str>) -> Result<Option<Uuid>, ()> {
 async fn list_global(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireRouteTargetRead,
     query: Result<Query<ListRouteTargetsQuery>, QueryRejection>,
 ) -> Response {
     let invalid = || DomainError::InvalidRequest.into_response(&request_id.0);
@@ -80,7 +80,7 @@ async fn list_global(
 async fn list(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireRouteTargetRead,
     path: Result<Path<Uuid>, PathRejection>,
     query: Result<Query<ListAliasRouteTargetsQuery>, QueryRejection>,
 ) -> Response {
@@ -105,7 +105,7 @@ async fn create(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireRouteTargetManage(admin): RequireRouteTargetManage,
     path: Result<Path<Uuid>, PathRejection>,
     payload: Result<Json<CreateRouteTargetRequest>, JsonRejection>,
 ) -> Response {
@@ -135,7 +135,7 @@ async fn update(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireRouteTargetManage(admin): RequireRouteTargetManage,
     path: Result<Path<(Uuid, Uuid)>, PathRejection>,
     payload: Result<Json<UpdateRouteTargetRequest>, JsonRejection>,
 ) -> Response {
@@ -166,7 +166,7 @@ async fn delete_target(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireRouteTargetManage(admin): RequireRouteTargetManage,
     path: Result<Path<(Uuid, Uuid)>, PathRejection>,
 ) -> Response {
     let Ok(Path((alias_id, target_id))) = path else {

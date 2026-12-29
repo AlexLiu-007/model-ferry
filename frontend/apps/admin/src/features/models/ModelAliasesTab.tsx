@@ -23,6 +23,7 @@ import {
   type ModelAliasSummary
 } from '../../api/models';
 import { describeApiError, showApiError } from '../../app/feedback';
+import { usePermissions } from '../../auth/usePermissions';
 import {
   ModelAliasFormModal,
   type ModelAliasFormValues
@@ -133,6 +134,9 @@ function CapabilitySummary({ record }: { record: ModelAliasSummary }) {
 export function ModelAliasesTab() {
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
+  const { can } = usePermissions();
+  const canManageModel = can('model:manage');
+  const canManagePrice = can('model_price:manage');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [searchText, setSearchText] = useState('');
@@ -303,46 +307,69 @@ export function ModelAliasesTab() {
       key: 'actions',
       width: 200,
       fixed: 'right',
-      render: (_, record) => (
-        <Space size={2} className="model-alias-actions">
-          <Button
-            type="link"
-            size="small"
-            onClick={() => setVersionAlias(record)}
-          >
-            版本管理
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            onClick={() => setPricingAlias(record)}
-          >
-            价格配置
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            onClick={() => {
-              setEditing(record);
-              setFormOpen(true);
-            }}
-          >
-            编辑
-          </Button>
-          <Popconfirm
-            title="确认删除该模型别名？"
-            description="存在模型路由或价格时无法删除"
-            okText="删除"
-            cancelText="取消"
-            okButtonProps={{ danger: true }}
-            onConfirm={() => handleDelete(record)}
-          >
-            <Button type="link" size="small" danger>
-              删除
+      render: (_, record) => {
+        const actions = [];
+        if (canManageModel) {
+          actions.push(
+            <Button
+              key="versions"
+              type="link"
+              size="small"
+              onClick={() => setVersionAlias(record)}
+            >
+              版本管理
             </Button>
-          </Popconfirm>
-        </Space>
-      )
+          );
+        }
+        if (canManagePrice) {
+          actions.push(
+            <Button
+              key="pricing"
+              type="link"
+              size="small"
+              onClick={() => setPricingAlias(record)}
+            >
+              价格配置
+            </Button>
+          );
+        }
+        if (canManageModel) {
+          actions.push(
+            <Button
+              key="edit"
+              type="link"
+              size="small"
+              onClick={() => {
+                setEditing(record);
+                setFormOpen(true);
+              }}
+            >
+              编辑
+            </Button>,
+            <Popconfirm
+              key="delete"
+              title="确认删除该模型别名？"
+              description="存在模型路由或价格时无法删除"
+              okText="删除"
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              onConfirm={() => handleDelete(record)}
+            >
+              <Button type="link" size="small" danger>
+                删除
+              </Button>
+            </Popconfirm>
+          );
+        }
+        if (actions.length === 0) {
+          return '—';
+        }
+        return (
+          <Space size={2} className="model-alias-actions">
+            {actions}
+          </Space>
+        );
+      }
     }
   ];
 
@@ -376,15 +403,17 @@ export function ModelAliasesTab() {
             setPage(1);
           }}
         />
-        <Button
-          type="primary"
-          onClick={() => {
-            setEditing(null);
-            setFormOpen(true);
-          }}
-        >
-          新建模型别名
-        </Button>
+        {canManageModel && (
+          <Button
+            type="primary"
+            onClick={() => {
+              setEditing(null);
+              setFormOpen(true);
+            }}
+          >
+            新建模型别名
+          </Button>
+        )}
       </div>
       {listError && (
         <Alert

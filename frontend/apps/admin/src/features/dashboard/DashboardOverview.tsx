@@ -17,6 +17,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getUsageOverview } from '../../api/usage';
 import { useAuth } from '../../auth/useAuth';
+import { usePermissions } from '../../auth/usePermissions';
 import { useChangePassword } from '../auth/ChangePasswordProvider';
 import {
   formatInteger,
@@ -56,8 +57,8 @@ export function DashboardOverview() {
   const { openChangePassword } = useChangePassword();
   const navigate = useNavigate();
   const [period, setPeriod] = useState<DashboardPeriod>('7d');
-  const isSuperAdmin = user?.role === 'super_admin';
-  const roleLabel = isSuperAdmin ? '超级管理员' : '管理员';
+  const { can, roleLabel } = usePermissions();
+  const canFinancial = can('usage:financial');
   const accountStatus = user?.status === 'disabled' ? '已停用' : '正常';
 
   const overviewEnd = dayjs.utc().endOf('day');
@@ -79,13 +80,18 @@ export function DashboardOverview() {
   const usageItems = [
     { label: '请求数', value: formatInteger(overview?.requests ?? 0) },
     { label: '总 Token', value: formatInteger(overview?.total_tokens ?? 0) },
-    { label: '成本', value: formatMicroAmount(costMicro) },
-    { label: '上游成本', value: formatMicroAmount(upstreamCostMicro) },
-    { label: '毛利', value: formatMicroAmount(profitMicro) },
-    {
-      label: '毛利率',
-      value: profitRate === null ? '—' : `${(profitRate * 100).toFixed(1)}%`
-    },
+    ...(canFinancial
+      ? [
+          { label: '成本', value: formatMicroAmount(costMicro) },
+          { label: '上游成本', value: formatMicroAmount(upstreamCostMicro) },
+          { label: '毛利', value: formatMicroAmount(profitMicro) },
+          {
+            label: '毛利率',
+            value:
+              profitRate === null ? '—' : `${(profitRate * 100).toFixed(1)}%`
+          }
+        ]
+      : []),
     {
       label: '成功率',
       value: formatSuccessRate(overview?.success_rate ?? 0)
@@ -130,20 +136,22 @@ export function DashboardOverview() {
       {overview && (
         <>
           <Row gutter={[20, 20]} className="dashboard-charts-row">
-            <Col xs={24} xl={15}>
-              <Card
-                className="dashboard-card dashboard-chart-card"
-                title="利润分析"
-                extra={
-                  <span className="dashboard-chart-card__hint">
-                    成本 · 上游成本 · 毛利
-                  </span>
-                }
-              >
-                <ProfitTrendChart points={periodDays} />
-              </Card>
-            </Col>
-            <Col xs={24} xl={9}>
+            {canFinancial && (
+              <Col xs={24} xl={15}>
+                <Card
+                  className="dashboard-card dashboard-chart-card"
+                  title="利润分析"
+                  extra={
+                    <span className="dashboard-chart-card__hint">
+                      成本 · 上游成本 · 毛利
+                    </span>
+                  }
+                >
+                  <ProfitTrendChart points={periodDays} />
+                </Card>
+              </Col>
+            )}
+            <Col xs={24} xl={canFinancial ? 9 : 24}>
               <Card
                 className="dashboard-card dashboard-chart-card"
                 title="每日请求数"
@@ -158,7 +166,7 @@ export function DashboardOverview() {
             </Col>
           </Row>
           <Row gutter={[20, 20]} className="dashboard-charts-row">
-            <Col xs={24} xl={12}>
+            <Col xs={24} xl={canFinancial ? 12 : 24}>
               <Card
                 className="dashboard-card dashboard-chart-card"
                 title="渠道 TTFT 延迟"
@@ -171,19 +179,21 @@ export function DashboardOverview() {
                 <ChannelTtftChart channels={channels} />
               </Card>
             </Col>
-            <Col xs={24} xl={12}>
-              <Card
-                className="dashboard-card dashboard-chart-card"
-                title="渠道利润贡献"
-                extra={
-                  <span className="dashboard-chart-card__hint">
-                    按渠道毛利排序
-                  </span>
-                }
-              >
-                <ChannelProfitChart channels={channels} />
-              </Card>
-            </Col>
+            {canFinancial && (
+              <Col xs={24} xl={12}>
+                <Card
+                  className="dashboard-card dashboard-chart-card"
+                  title="渠道利润贡献"
+                  extra={
+                    <span className="dashboard-chart-card__hint">
+                      按渠道毛利排序
+                    </span>
+                  }
+                >
+                  <ChannelProfitChart channels={channels} />
+                </Card>
+              </Col>
+            )}
           </Row>
         </>
       )}
@@ -191,43 +201,55 @@ export function DashboardOverview() {
         <Col xs={24} lg={12}>
           <Card className="dashboard-card" title="快捷入口">
             <Space wrap size={12}>
-              <Button
-                icon={<TeamOutlined aria-hidden="true" />}
-                onClick={() => navigate('/tenants')}
-              >
-                租户管理
-              </Button>
-              <Button
-                icon={<ClusterOutlined aria-hidden="true" />}
-                onClick={() => navigate('/channels')}
-              >
-                渠道管理
-              </Button>
-              <Button
-                icon={<TagsOutlined aria-hidden="true" />}
-                onClick={() => navigate('/models')}
-              >
-                模型管理
-              </Button>
-              <Button
-                icon={<FileSearchOutlined aria-hidden="true" />}
-                onClick={() => navigate('/usage-logs')}
-              >
-                用量日志
-              </Button>
-              <Button
-                icon={<WalletOutlined aria-hidden="true" />}
-                onClick={() => navigate('/recharges')}
-              >
-                充值审核
-              </Button>
-              <Button
-                icon={<SettingOutlined aria-hidden="true" />}
-                onClick={() => navigate('/settings')}
-              >
-                系统设置
-              </Button>
-              {isSuperAdmin && (
+              {can('tenant:read') && (
+                <Button
+                  icon={<TeamOutlined aria-hidden="true" />}
+                  onClick={() => navigate('/tenants')}
+                >
+                  租户管理
+                </Button>
+              )}
+              {can('channel:read') && (
+                <Button
+                  icon={<ClusterOutlined aria-hidden="true" />}
+                  onClick={() => navigate('/channels')}
+                >
+                  渠道管理
+                </Button>
+              )}
+              {can('model:read') && (
+                <Button
+                  icon={<TagsOutlined aria-hidden="true" />}
+                  onClick={() => navigate('/models')}
+                >
+                  模型管理
+                </Button>
+              )}
+              {can('usage:read') && (
+                <Button
+                  icon={<FileSearchOutlined aria-hidden="true" />}
+                  onClick={() => navigate('/usage-logs')}
+                >
+                  用量日志
+                </Button>
+              )}
+              {can('recharge:read') && (
+                <Button
+                  icon={<WalletOutlined aria-hidden="true" />}
+                  onClick={() => navigate('/recharges')}
+                >
+                  充值审核
+                </Button>
+              )}
+              {can('config:read') && (
+                <Button
+                  icon={<SettingOutlined aria-hidden="true" />}
+                  onClick={() => navigate('/settings')}
+                >
+                  系统设置
+                </Button>
+              )}
+              {can('admin_user:manage') && (
                 <Button
                   icon={<SafetyCertificateOutlined aria-hidden="true" />}
                   onClick={() => navigate('/admin-users')}
@@ -274,7 +296,7 @@ export function DashboardOverview() {
           </Card>
         </Col>
       </Row>
-      <RecentActivityCard />
+      {can('audit:read') && <RecentActivityCard />}
     </section>
   );
 }

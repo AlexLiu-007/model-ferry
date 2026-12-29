@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Empty } from 'antd';
 import dayjs from 'dayjs';
 import utc from 'dayjs/plugin/utc';
@@ -95,6 +96,35 @@ const compactCount = (value: number): string => {
 const labelStep = (length: number): number =>
   Math.max(1, Math.ceil(length / 6));
 
+const useChartWidth = (
+  fallback: number
+): [RefObject<HTMLDivElement | null>, number] => {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(fallback);
+
+  useEffect(() => {
+    const element = wrapRef.current;
+    if (!element) {
+      return;
+    }
+    const update = () => {
+      const next = Math.round(element.getBoundingClientRect().width);
+      if (next > 0) {
+        setWidth(next);
+      }
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  return [wrapRef, width];
+};
+
 const chartLine = (
   points: Array<{ x: number; y: number }>
 ): string =>
@@ -116,6 +146,7 @@ export function ProfitTrendChart({
 }: {
   points: DashboardDayPoint[];
 }) {
+  const [wrapRef, width] = useChartWidth(680);
   if (points.length === 0 || allZeroProfit(points)) {
     return (
       <Empty
@@ -125,7 +156,6 @@ export function ProfitTrendChart({
     );
   }
 
-  const width = 680;
   const height = 246;
   const margin = { top: 18, right: 18, bottom: 32, left: 58 };
   const plotWidth = width - margin.left - margin.right;
@@ -176,7 +206,7 @@ export function ProfitTrendChart({
   const showDots = points.length <= 14;
 
   return (
-    <div className="dashboard-chart-wrap">
+    <div className="dashboard-chart-wrap" ref={wrapRef}>
       <div className="dashboard-chart-legend">
         {series.map((item) => (
           <span key={item.key} className="dashboard-chart-legend__item">
@@ -188,6 +218,8 @@ export function ProfitTrendChart({
       <svg
         className="dashboard-chart-svg"
         viewBox={`0 0 ${width} ${height}`}
+        width={width}
+        height={height}
         role="img"
         aria-label="利润趋势折线图"
       >
@@ -296,6 +328,7 @@ export function RequestTrendChart({
 }: {
   points: DashboardDayPoint[];
 }) {
+  const [wrapRef, width] = useChartWidth(720);
   if (points.length === 0 || points.every((point) => point.requests === 0)) {
     return (
       <Empty
@@ -305,7 +338,6 @@ export function RequestTrendChart({
     );
   }
 
-  const width = 360;
   const height = 246;
   const margin = { top: 18, right: 12, bottom: 32, left: 42 };
   const plotWidth = width - margin.left - margin.right;
@@ -319,10 +351,12 @@ export function RequestTrendChart({
     margin.top + plotHeight - (value / max) * plotHeight;
 
   return (
-    <div className="dashboard-chart-wrap">
+    <div className="dashboard-chart-wrap" ref={wrapRef}>
       <svg
         className="dashboard-chart-svg"
         viewBox={`0 0 ${width} ${height}`}
+        width={width}
+        height={height}
         role="img"
         aria-label="每日请求数柱状图"
       >

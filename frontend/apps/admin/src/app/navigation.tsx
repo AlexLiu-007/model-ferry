@@ -17,6 +17,7 @@ import {
   WalletOutlined
 } from '@ant-design/icons';
 import type { ReactNode } from 'react';
+import { getPermissionsForUser, type AdminPermission } from './permissions';
 
 export interface NavigationItem {
   key: string;
@@ -24,12 +25,12 @@ export interface NavigationItem {
   path: string;
   icon: ReactNode;
   group: NavigationGroupKey;
-  superAdminOnly?: boolean;
+  requiredPermission: AdminPermission;
 }
 
 export type NavigationGroupKey =
   | 'workspace'
-  | 'tenant_billing'
+  | 'tenants'
   | 'finance'
   | 'gateway'
   | 'discount_rules'
@@ -44,7 +45,7 @@ export interface NavigationGroup {
 
 const GROUP_LABELS: Record<NavigationGroupKey, string> = {
   workspace: '工作台',
-  tenant_billing: '租户与财务',
+  tenants: '租户',
   finance: '财务与账单',
   gateway: '渠道与模型',
   discount_rules: '折扣规则',
@@ -62,27 +63,22 @@ export const NAV_GROUPS: NavigationGroup[] = [
         label: '仪表盘',
         path: '/',
         group: 'workspace',
+        requiredPermission: 'usage:read',
         icon: <DashboardOutlined aria-hidden="true" />
       }
     ]
   },
   {
-    key: 'tenant_billing',
-    label: GROUP_LABELS.tenant_billing,
+    key: 'tenants',
+    label: GROUP_LABELS.tenants,
     items: [
       {
         key: '/tenants',
         label: '租户管理',
         path: '/tenants',
-        group: 'tenant_billing',
+        group: 'tenants',
+        requiredPermission: 'tenant:read',
         icon: <TeamOutlined aria-hidden="true" />
-      },
-      {
-        key: '/wallets',
-        label: '钱包',
-        path: '/wallets',
-        group: 'tenant_billing',
-        icon: <WalletOutlined aria-hidden="true" />
       }
     ]
   },
@@ -95,13 +91,23 @@ export const NAV_GROUPS: NavigationGroup[] = [
         label: '充值审核',
         path: '/recharges',
         group: 'finance',
+        requiredPermission: 'recharge:read',
         icon: <AuditOutlined aria-hidden="true" />
+      },
+      {
+        key: '/wallets',
+        label: '钱包',
+        path: '/wallets',
+        group: 'finance',
+        requiredPermission: 'wallet:read',
+        icon: <WalletOutlined aria-hidden="true" />
       },
       {
         key: '/billing-reports',
         label: '账单报表',
         path: '/billing-reports',
         group: 'finance',
+        requiredPermission: 'billing_report:read',
         icon: <BarChartOutlined aria-hidden="true" />
       }
     ]
@@ -115,6 +121,7 @@ export const NAV_GROUPS: NavigationGroup[] = [
         label: '渠道管理',
         path: '/channels',
         group: 'gateway',
+        requiredPermission: 'channel:read',
         icon: <ClusterOutlined aria-hidden="true" />
       },
       {
@@ -122,6 +129,7 @@ export const NAV_GROUPS: NavigationGroup[] = [
         label: '模型管理',
         path: '/models',
         group: 'gateway',
+        requiredPermission: 'model:read',
         icon: <ApartmentOutlined aria-hidden="true" />
       },
       {
@@ -129,6 +137,7 @@ export const NAV_GROUPS: NavigationGroup[] = [
         label: '模型路由',
         path: '/route-targets',
         group: 'gateway',
+        requiredPermission: 'route_target:read',
         icon: <NodeIndexOutlined aria-hidden="true" />
       }
     ]
@@ -142,6 +151,7 @@ export const NAV_GROUPS: NavigationGroup[] = [
         label: '租户折扣',
         path: '/tenant-discounts',
         group: 'discount_rules',
+        requiredPermission: 'tenant_discount:read',
         icon: <PercentageOutlined aria-hidden="true" />
       },
       {
@@ -149,6 +159,7 @@ export const NAV_GROUPS: NavigationGroup[] = [
         label: '汇率设置',
         path: '/fx-settings',
         group: 'discount_rules',
+        requiredPermission: 'fx:read',
         icon: <DollarOutlined aria-hidden="true" />
       },
       {
@@ -156,6 +167,7 @@ export const NAV_GROUPS: NavigationGroup[] = [
         label: '时段规则',
         path: '/billing-schedules',
         group: 'discount_rules',
+        requiredPermission: 'schedule:read',
         icon: <ClockCircleOutlined aria-hidden="true" />
       }
     ]
@@ -169,6 +181,7 @@ export const NAV_GROUPS: NavigationGroup[] = [
         label: '用量日志',
         path: '/usage-logs',
         group: 'analytics',
+        requiredPermission: 'usage:read',
         icon: <FileSearchOutlined aria-hidden="true" />
       },
       {
@@ -176,6 +189,7 @@ export const NAV_GROUPS: NavigationGroup[] = [
         label: '计费项',
         path: '/billing-items',
         group: 'analytics',
+        requiredPermission: 'billing_item:read',
         icon: <TagsOutlined aria-hidden="true" />
       }
     ]
@@ -189,14 +203,15 @@ export const NAV_GROUPS: NavigationGroup[] = [
         label: '管理员账号',
         path: '/admin-users',
         group: 'system',
-        icon: <SafetyCertificateOutlined aria-hidden="true" />,
-        superAdminOnly: true
+        requiredPermission: 'admin_user:manage',
+        icon: <SafetyCertificateOutlined aria-hidden="true" />
       },
       {
         key: '/audit-logs',
         label: '审计日志',
         path: '/audit-logs',
         group: 'system',
+        requiredPermission: 'audit:read',
         icon: <HistoryOutlined aria-hidden="true" />
       },
       {
@@ -204,6 +219,7 @@ export const NAV_GROUPS: NavigationGroup[] = [
         label: '系统设置',
         path: '/settings',
         group: 'system',
+        requiredPermission: 'config:read',
         icon: <SettingOutlined aria-hidden="true" />
       }
     ]
@@ -214,16 +230,22 @@ export const NAV_ITEMS: NavigationItem[] = NAV_GROUPS.flatMap(
   (group) => group.items
 );
 
-export const getVisibleNavGroups = (role?: string): NavigationGroup[] =>
-  NAV_GROUPS.map((group) => ({
+export const getVisibleNavGroups = (
+  user?: { role?: string; permissions?: string[] } | null
+): NavigationGroup[] => {
+  const permissions = getPermissionsForUser(user);
+  return NAV_GROUPS.map((group) => ({
     ...group,
-    items: group.items.filter(
-      (item) => !item.superAdminOnly || role === 'super_admin'
+    items: group.items.filter((item) =>
+      permissions.has(item.requiredPermission)
     )
   })).filter((group) => group.items.length > 0);
+};
 
-export const getVisibleNavItems = (role?: string): NavigationItem[] =>
-  getVisibleNavGroups(role).flatMap((group) => group.items);
+export const getVisibleNavItems = (
+  user?: { role?: string; permissions?: string[] } | null
+): NavigationItem[] =>
+  getVisibleNavGroups(user).flatMap((group) => group.items);
 
 export const getNavigationGroupLabel = (
   item: NavigationItem

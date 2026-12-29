@@ -197,7 +197,17 @@ export function AdminUsersPage() {
       dataIndex: 'role',
       key: 'role',
       render: (role: AdminRole) => (
-        <Tag color={role === 'super_admin' ? 'purple' : 'blue'}>
+        <Tag
+          color={
+            role === 'super_admin'
+              ? 'purple'
+              : role === 'operations'
+                ? 'cyan'
+                : role === 'finance'
+                  ? 'gold'
+                  : 'blue'
+          }
+        >
           {ROLE_LABELS[role] ?? role}
         </Tag>
       )

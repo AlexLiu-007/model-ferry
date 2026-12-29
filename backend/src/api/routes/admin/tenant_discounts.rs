@@ -1,6 +1,6 @@
 use crate::api::middleware::client_ip::ClientIp;
 use crate::api::middleware::request_id::RequestId;
-use crate::api::routes::admin::AdminAuth;
+use crate::api::routes::admin::{RequireTenantDiscountManage, RequireTenantDiscountRead};
 use crate::api::routes::parse_i64;
 use crate::modules::common::DomainError;
 use crate::modules::tenant_discounts::dto::{
@@ -29,7 +29,7 @@ pub fn router() -> Router<AppState> {
 async fn list(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireTenantDiscountRead,
     query: Result<Query<ListTenantDiscountsQuery>, QueryRejection>,
 ) -> Response {
     let invalid = || DomainError::InvalidRequest.into_response(&request_id.0);
@@ -53,7 +53,7 @@ async fn create_batch(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireTenantDiscountManage(admin): RequireTenantDiscountManage,
     payload: Result<Json<CreateTenantDiscountBatchRequest>, JsonRejection>,
 ) -> Response {
     let Ok(Json(request)) = payload else {
@@ -72,7 +72,7 @@ async fn create_batch(
 async fn find_batch(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireTenantDiscountRead,
     path: Result<Path<Uuid>, PathRejection>,
 ) -> Response {
     let Ok(Path(batch_id)) = path else {
@@ -89,7 +89,7 @@ async fn update_batch(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireTenantDiscountManage(admin): RequireTenantDiscountManage,
     path: Result<Path<Uuid>, PathRejection>,
     payload: Result<Json<UpdateTenantDiscountBatchRequest>, JsonRejection>,
 ) -> Response {
@@ -119,7 +119,7 @@ async fn remove_batch(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireTenantDiscountManage(admin): RequireTenantDiscountManage,
     path: Result<Path<Uuid>, PathRejection>,
 ) -> Response {
     let Ok(Path(batch_id)) = path else {

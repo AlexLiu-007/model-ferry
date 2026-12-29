@@ -635,7 +635,7 @@ it('汇率与计费 Tab 校验 fx 设置并保存，无节假日日历且普通�
       if (url === '/api/admin/v1/settings' && method === 'GET') {
         return jsonResponse(settingsResponse);
       }
-      if (url === '/api/admin/v1/settings' && method === 'PATCH') {
+      if (url === '/api/admin/v1/fx/settings' && method === 'PATCH') {
         patchBodies.push(JSON.parse(String(init?.body)));
         return jsonResponse(settingsResponse);
       }
@@ -646,8 +646,8 @@ it('汇率与计费 Tab 校验 fx 设置并保存，无节假日日历且普通�
 
   const first = renderWithProviders(<FxSettingsTab />, superAdmin);
   const defaultBp = await screen.findByLabelText('加价默认 bp');
+  expect(await screen.findByLabelText('分币种覆盖币种 1')).toHaveValue('USD');
   await waitFor(() => expect(defaultBp).toHaveValue('200'));
-  expect(screen.getByLabelText('分币种覆盖币种 1')).toHaveValue('USD');
   expect(screen.getByLabelText('分币种覆盖 bp 1')).toHaveValue('300');
   expect(screen.getByLabelText('汇率源 URL')).toHaveValue(
     'https://fx.example.com/rates.json'

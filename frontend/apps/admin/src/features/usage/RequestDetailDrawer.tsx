@@ -6,6 +6,7 @@ import {
   UsageErrorPanel,
   parseUsageError
 } from '@model-ferry/shared-ui';
+import { usePermissions } from '../../auth/usePermissions';
 import {
   getUsageRequest,
   type UsageAttemptItem,
@@ -605,6 +606,8 @@ const groupPricingItems = <T extends { item_code: string }>(
 };
 
 const DetailBody = ({ detail }: { detail: UsageRequestDetail }) => {
+  const { can } = usePermissions();
+  const canFinancial = can('usage:financial');
   const statusMeta = STATUS_META[detail.status];
   const upstreamError = findUpstreamError(detail);
   const providerName =
@@ -959,18 +962,20 @@ const DetailBody = ({ detail }: { detail: UsageRequestDetail }) => {
           )}`}
           hint={tokenHint || undefined}
         />
-        <MetricCard
-          wide
-          label="费用"
-          value={formatMoney(detail.cost_micro, detail.currency)}
-          hint={`上游成本 ${formatMoney(
-            detail.upstream_cost_micro,
-            detail.currency
-          )} · ${formatSaleDiscount(
-            detail.sale_discount_bp,
-            detail.sale_discount_source
-          )}`}
-        />
+        {canFinancial && (
+          <MetricCard
+            wide
+            label="费用"
+            value={formatMoney(detail.cost_micro, detail.currency)}
+            hint={`上游成本 ${formatMoney(
+              detail.upstream_cost_micro,
+              detail.currency
+            )} · ${formatSaleDiscount(
+              detail.sale_discount_bp,
+              detail.sale_discount_source
+            )}`}
+          />
+        )}
       </section>
 
       {timingSegments.length > 0 ? (
@@ -1080,11 +1085,28 @@ const DetailBody = ({ detail }: { detail: UsageRequestDetail }) => {
         </div>
       </div>
 
-      <PairedDetailSection
-        leftTitle="Token 与费用"
-        rightTitle="计费参数"
-        rows={pairedRows}
-      />
+      {canFinancial ? (
+        <PairedDetailSection
+          leftTitle="Token 与费用"
+          rightTitle="计费参数"
+          rows={pairedRows}
+        />
+      ) : (
+        <DetailSection title="Token 与用量">
+          {metricCells.map((cell) => (
+            <DetailRow key={cell.groupKey} label={cell.label}>
+              {cell.value}
+            </DetailRow>
+          ))}
+          {leftPostRows
+            .filter((row) => row.key === 'total' || row.key === 'metering')
+            .map((row) => (
+              <DetailRow key={row.key} label={row.label}>
+                {row.value}
+              </DetailRow>
+            ))}
+        </DetailSection>
+      )}
 
       <div className="usage-detail-columns">
         <div className="usage-detail-column">
@@ -1141,37 +1163,53 @@ const DetailBody = ({ detail }: { detail: UsageRequestDetail }) => {
         </div>
       </div>
 
-      <h3 className="usage-drawer__section-title">扣费明细</h3>
-      <Table<UsageRequestItemDetail>
-        rowKey={(record) =>
-          `${record.item_code}-${record.created_at}-${record.quantity_micro}-${record.amount_cny_micro}`
-        }
-        size="small"
-        columns={itemTableColumns}
-        dataSource={detail.items}
-        pagination={false}
-        scroll={{ x: 2600 }}
-        locale={{ emptyText: '暂无扣费明细' }}
-      />
+      {canFinancial && (
+        <>
+          <h3 className="usage-drawer__section-title">扣费明细</h3>
+          <Table<UsageRequestItemDetail>
+            rowKey={(record) =>
+              `${record.item_code}-${record.created_at}-${record.quantity_micro}-${record.amount_cny_micro}`
+            }
+            size="small"
+            columns={itemTableColumns}
+            dataSource={detail.items}
+            pagination={false}
+            scroll={{ x: 2600 }}
+            locale={{ emptyText: '暂无扣费明细' }}
+          />
+        </>
+      )}
 
       <h3 className="usage-drawer__section-title">上游尝试</h3>
       <Table<UsageAttemptItem>
         rowKey="attempt_index"
         size="small"
-        columns={attemptColumns}
+        columns={
+          canFinancial
+            ? attemptColumns
+            : attemptColumns.filter((column) => column.key !== 'cost_micro')
+        }
         dataSource={detail.attempts}
         pagination={false}
-        scroll={{ x: 1560 }}
+        scroll={{ x: canFinancial ? 1560 : 1400 }}
         locale={{ emptyText: '暂无上游尝试' }}
       />
 
       <details className="usage-detail-raw">
-        <summary>原始数据（价格快照 / 原始用量 / 请求性能）</summary>
+        <summary>
+          {canFinancial
+            ? '原始数据（价格快照 / 原始用量 / 请求性能）'
+            : '原始数据（原始用量 / 请求性能）'}
+        </summary>
         <div className="usage-detail-raw__grid">
-          <div>
-            <span className="usage-detail-raw__label">价格快照</span>
-            <pre className="usage-json">{renderJson(detail.price_snapshot)}</pre>
-          </div>
+          {canFinancial && (
+            <div>
+              <span className="usage-detail-raw__label">价格快照</span>
+              <pre className="usage-json">
+                {renderJson(detail.price_snapshot)}
+              </pre>
+            </div>
+          )}
           <div>
             <span className="usage-detail-raw__label">原始用量</span>
             <pre className="usage-json">{renderJson(detail.raw_usage)}</pre>

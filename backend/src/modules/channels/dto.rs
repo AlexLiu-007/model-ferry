@@ -70,6 +70,12 @@ impl UpdateChannelRequest {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateChannelCostDiscountRequest {
+    pub cost_discount_bp: i64,
+}
+
+#[derive(Deserialize)]
 pub struct ListChannelsQuery {
     pub page: Option<String>,
     pub page_size: Option<String>,

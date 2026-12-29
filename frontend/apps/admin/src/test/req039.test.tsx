@@ -834,7 +834,7 @@ it('系统设置 Tabs 无计费项且含供应商，渠道页无供应商 Tab', 
   ]);
   const settingsSidebar = screen.getByRole('menu');
   expect(
-    within(settingsSidebar).getByText('租户与财务')
+    within(settingsSidebar).getByText('租户')
   ).toBeInTheDocument();
   expect(
     within(settingsSidebar).getByText('用量计费')

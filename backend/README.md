@@ -97,7 +97,8 @@ backend/src/modules/<feature>/
 - 迁移 `0007_portal_registration.sql`：`users` 增加 `password_hash`/`role`/`registered_via`/`registered_at`/`last_login_at` 与部分唯一索引 `users_tenant_owner_key`（每租户至多一个 owner）；新表 `tenant_member_invites`、`portal_sessions`；`credential_challenges.purpose` 扩展为 7 值（新增 `tenant_register`/`member_register`/`portal_login`）。`users.tenant_id` 保持 `NOT NULL`，`0001~0006` 不变。
 - 开放租户注册在单事务内完成：字段校验 → 建租户（slug 缺省 `t-` + 8 位小写字母数字，冲突最多重试 3 次）→ 零余额钱包（CNY）→ `role=owner` 用户（Argon2id `password_hash`、`registered_via='portal_signup'`）→ 审计；不自动登录。建租户 + 钱包复用 `modules/tenants/service.rs::insert_tenant_with_wallet`，管理端 `POST /api/admin/v1/tenants` 与 `POST /api/admin/v1/users` 路由已移除。
 - 成员邀请 token 为 32 字节随机 base64url，仅创建时返回原文，库中只存 SHA-256；接受时使用 `UPDATE ... WHERE status='pending' AND expires_at > now() AND lower(email)=lower($1)` 原子消费并创建 `role=member`/`registered_via='member_invite'` 用户。`registration-info` 与成员注册对未知/已用/撤销/过期/邮箱不匹配统一 `400 invalid_request`。
-- 鉴权隔离：`PortalAuth` 只接受 `role=owner|member`；`AdminAuth` 只接受 `role=admin|super_admin` 且要求 `admin_sessions`。两类令牌互调对方接口均返回 `401 unauthorized`。非 owner 调用成员/邀请接口返回 `403 forbidden`。
+- 鉴权隔离：`PortalAuth` 只接受 `role=owner|member`；`AdminAuth` 只接受 `role=admin|super_admin|operations|finance` 且要求 `admin_sessions`。两类令牌互调对方接口均返回 `401 unauthorized`。非 owner 调用成员/邀请接口返回 `403 forbidden`。
+- 管理端角色权限（REQ-061）：`modules/auth/permissions.rs` 定义角色-权限点矩阵，`/api/admin/v1/auth/login` 与 `/me` 返回 `permissions[]`，路由以 `Require*` 权限守卫校验。`super_admin` 拥有全部权限；`admin` 保留历史权限（除管理员账号/平台设置/汇率与时段写/用量映射写）；`operations` 仅可访问租户（不含删除与余额）、渠道（不含成本折扣）、模型/版本/路由目标、用量日志/概览（财务字段服务端脱敏为 0/null）且不可访问钱包/充值/报表/折扣规则/计费项/审计/系统设置；`finance` 可访问钱包/调账、充值审核、账单报表、租户折扣、汇率设置、时段规则、模型价格/默认折扣、渠道成本折扣、用量日志/报表、计费项与审计日志（租户只读、渠道只读基础信息且脱敏 auth_config、模型只读目录），不可访问渠道/模型写、路由目标、租户写、管理员账号与系统设置。
 - 门户会话鉴权分两步：令牌缺失/无效、jti 无会话、会话已撤销或过期 → `401 unauthorized`；会话有效但用户 `status=disabled` 或已软移除（`removed_at` 非空）→ `403 account_disabled`；会话有效但租户 `status=disabled` → `403 forbidden`。`POST /api/portal/v1/auth/logout` 使用 session-only 校验（`PortalSessionAuth`），用户/租户被禁用时仍可撤销自身会话。
 - 限流：`api/middleware/rate_limit.rs` 按 `ClientIp` 做 60 秒内存滑窗，挂在 portal 公开路由与管理端认证路由上；portal 的 `credential-challenge`/`registration-info`/`register/tenant`/`register/member` 合计 30 次/分钟、`login` 10 次/分钟；管理端 `credential-challenge` 30 次/分钟、`login` 10 次/分钟；超限返回 `429 too_many_requests`。计数为单进程内存，多副本各自计数，生产由网关/Ingress 兜底（不引入 Redis）。
 - 成员邀请链接由可选配置 `PORTAL_PUBLIC_URL` 拼接为 `{base}/register?token=...`（自动去除结尾 `/`）；未配置时返回相对路径 `/register?token=...`。
@@ -106,7 +107,7 @@ backend/src/modules/<feature>/
 
 ## 租户 / 用户 / 钱包与账本
 
-- 模块：`modules/tenants`、`modules/users`、`modules/wallets`（含 `ledger.rs`），路由在 `api/routes/admin/{tenants,users,wallets}.rs` 并挂载到 `/api/admin/v1`；三个模块均使用 `AdminAuth`（任意 active 管理员），不套 `RequireSuperAdmin`。
+- 模块：`modules/tenants`、`modules/users`、`modules/wallets`（含 `ledger.rs`），路由在 `api/routes/admin/{tenants,users,wallets}.rs` 并挂载到 `/api/admin/v1`；按 REQ-061 权限矩阵区分读写：租户读取 `RequireTenantRead`、更新 `RequireTenantManage`（super_admin/admin/operations）、删除 `RequireTenantDelete`（super_admin/admin）；租户 Key 读取/修改 `RequireTenantKeyRead/Manage`；用户状态更新 `RequireUserManage`、删除 `RequireUserDelete`；钱包/账本读取 `RequireWalletRead`、调账 `RequireWalletAdjust`（super_admin/admin/finance）。
 - 写操作在同一事务内写 `audit_logs`（`tenant_created/updated/deleted/disabled/enabled`、`users_restored`、`user_created/updated/deleted`），带 `request_id` 与来源 IP，`detail` 不含敏感信息。
 - 租户禁用级联：`PATCH /tenants/{id}` 的 `status` 实际变为 `disabled` 时，同事务将该租户全部 `active` 用户置 `disabled` 并写 `disabled_reason='tenant_disabled'`（手动禁用者不覆盖）；`disabled→active` 且提供非空 `restore_user_ids` 时先校验 id 全部属于该租户（否则 `400 invalid_request` 回滚），仅恢复所选且当前 `disabled` 的用户并清空原因；同一状态变更不级联/不恢复。`GET /tenants/{id}/disabled-users` 返回该租户被禁用用户（`tenant_disabled` 在前、`manual` 在后，再按邮箱）。
 - 用户手动启停维护原因：`PATCH /users/{id}` 禁用写 `disabled_reason='manual'`、启用清空；`UserSummary` 与门户 `TenantMemberSummary` 均返回 `disabled_reason`。
@@ -195,7 +196,7 @@ backend/src/modules/<feature>/
 ## 时段规则库（REQ-044）
 
 - 迁移 `0032_billing_schedules.sql`（`0001~0031` 未改动，可幂等重跑；全部表/列中文 COMMENT）：新建 `billing_schedules`（`id` PK、`name`（`lower(name)` 唯一索引）、`description`、`timezone` 默认 `Asia/Shanghai`、`holiday_calendar` 默认空串、`rules jsonb`、`created_by`/`updated_by`、`created_at`/`updated_at`）；种子内置规则 `DeepSeek 分时（工作日高峰）`（`Asia/Shanghai`、空节假日日历、0032 初始 3 条规则 `peak-am` 工作日 09:00-12:00 10000bp、`peak-pm` 工作日 14:00-18:00 10000bp、`off-peak` 无条件 5000bp，不写 holiday 条件；`WHERE NOT EXISTS` 幂等；0033 更新为仅高峰 2 条 `peak-am`/`peak-pm` 20000bp、无 `off-peak`，描述为「高峰 2 倍（工作日 09:00-12:00、14:00-18:00），其余时段按基础价（空闲价）1×」）；`model_prices` 增 `schedule_id uuid REFERENCES billing_schedules(id)`（可空），按 `(timezone, holiday_calendar, rules)` 规范化 JSON 去重回填既有非空内嵌 `schedule.rules` 为命名规则（`模型 <alias> 时段规则`，重名追加序号）并关联，空 `{}`/空 rules 保持 `NULL`，随后删除 `model_prices.schedule` 列；`config_revisions` 白名单/触发器扩展至 `billing_schedules`（11 张配置表）。
-- 模块：`modules/billing_schedules/{mod,dto,validation,repository,service,error}.rs` + `api/routes/admin/billing_schedules.rs`，挂 `/api/admin/v1/billing-schedules`；`GET` 登录管理员可读，`POST`/`PATCH`/`DELETE` 要求 `RequireSuperAdmin`（普通 admin `403 forbidden`）。
+- 模块：`modules/billing_schedules/{mod,dto,validation,repository,service,error}.rs` + `api/routes/admin/billing_schedules.rs`，挂 `/api/admin/v1/billing-schedules`；`GET` 要求 `RequireScheduleRead`（super_admin/admin/finance 可读），`POST`/`PATCH`/`DELETE` 要求 `RequireScheduleManage`（super_admin/finance；普通 admin `403 forbidden`）。
   - `GET /api/admin/v1/billing-schedules`：`{items:[{id,name,description,timezone,holiday_calendar,rules,used_by_count,created_at,updated_at}]}`，按 `name` 升序；`used_by_count = count(model_prices where schedule_id=id)`。
   - `POST /api/admin/v1/billing-schedules`：`{name,description?,timezone?,holiday_calendar?,rules}` → 201 返回规则对象；`name` trim 后 1~64 字符且 `lower(name)` 唯一（重名 `409 schedule_name_exists`）；`timezone` 1~64 非空 IANA 简单格式（默认 `Asia/Shanghai`，非法 `400 invalid_request`）；`holiday_calendar` ≤32（默认空串）；`description` ≤500；`rules` 必须为 1~20 条规则数组（复用价格时段校验：`multiplier_bp` 0..=1000000、`key` ≤64、`when` 键仅 `days/time/holiday`、`days`/`time` 格式、`holiday ∈ exclude|only|ignore`、`applies_to ∈ sale|cost|both`；不要求兜底规则（仅高峰 1~2 条或空 `when` 均合法，未命中任何规则按基础价 1×），非法 `400 invalid_schedule`）。
   - `PATCH /api/admin/v1/billing-schedules/{id}`：部分更新 `name/timezone/holiday_calendar/rules/description`（至少一项，校验同上）；不存在 `404`；重名 `409 schedule_name_exists`。
@@ -253,11 +254,12 @@ backend/src/modules/<feature>/
 
 | 方法 | 路径 | 鉴权 | 说明 |
 |------|------|------|------|
-| GET | `/api/admin/v1/audit-logs` | `AdminAuth` | 分页列表 `{items,total,page,page_size}`；`?action&target_type&target_id&actor_type&actor_id&from&to&page&page_size`；items 含 `actor_name`（`actor_type='admin'` 联查 `admin_users.username`）、`detail`、`request_id`、`ip_address`，按 `created_at DESC, id DESC`；读不写审计 |
-| GET | `/api/admin/v1/settings` | `AdminAuth` | `{items:[{key,value,type,description,default_value,updated_by,updated_at}]}`；按白名单顺序，未落库返回默认值与 `updated_at:null` |
+| GET | `/api/admin/v1/audit-logs` | `RequireAuditRead`（super_admin/admin/finance） | 分页列表 `{items,total,page,page_size}`；`?action&target_type&target_id&actor_type&actor_id&from&to&page&page_size`；items 含 `actor_name`（`actor_type='admin'` 联查 `admin_users.username`）、`detail`、`request_id`、`ip_address`，按 `created_at DESC, id DESC`；读不写审计 |
+| GET | `/api/admin/v1/settings` | `AdminAuth`（按角色过滤） | `{items:[{key,value,type,description,default_value,updated_by,updated_at}]}`；按白名单顺序，未落库返回默认值与 `updated_at:null`；super_admin/admin 返回全部，finance 仅返回 `platform_name` 与 `fx_*`，operations 仅返回 `platform_name` |
 | PATCH | `/api/admin/v1/settings` | `RequireSuperAdmin` | 局部更新 `{"values":{"<key>":<json>}}`；校验全部通过后事务内只对**实际变化**的键 upsert 并写审计 `settings.update`，返回更新后全部设置；无实际变化时不 upsert、不写审计，仍返回 200 最新设置；普通 admin `403 forbidden` |
-| GET | `/api/admin/v1/config/revisions` | `AdminAuth` | 分页列表；`?table_name&from&to&page&page_size`（`table_name` 白名单外 `400`），按 `created_at DESC, id DESC`；items 含 `id/table_name/op/row_id/summary/author_type/detail/created_at` |
-| GET | `/api/admin/v1/config/revisions/latest` | `AdminAuth` | `{revision,table_name,op,summary,created_at}`；空库 `{revision:0, 其余 null}`，不报错 |
+| PATCH | `/api/admin/v1/fx/settings` | `RequireFxManage`（super_admin/finance） | 仅允许 `values` 中的 `fx_*` 键，复用设置校验/审计与返回结构；非 `fx_*` 键 `400`，admin/operations `403` |
+| GET | `/api/admin/v1/config/revisions` | `RequireConfigRead`（super_admin/admin） | 分页列表；`?table_name&from&to&page&page_size`（`table_name` 白名单外 `400`），按 `created_at DESC, id DESC`；items 含 `id/table_name/op/row_id/summary/author_type/detail/created_at` |
+| GET | `/api/admin/v1/config/revisions/latest` | `RequireConfigRead`（super_admin/admin） | `{revision,table_name,op,summary,created_at}`；空库 `{revision:0, 其余 null}`，不报错 |
 
 - 设置白名单（`type` 为响应字段，写入 JSON 类型必须匹配；未知键/类型错/空串/超长均 `400 invalid_request`，空 `values` 也 `400`）：
 

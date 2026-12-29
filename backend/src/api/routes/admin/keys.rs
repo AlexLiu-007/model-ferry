@@ -1,6 +1,6 @@
 use crate::api::middleware::client_ip::ClientIp;
 use crate::api::middleware::request_id::RequestId;
-use crate::api::routes::admin::AdminAuth;
+use crate::api::routes::admin::{RequireTenantKeyManage, RequireTenantKeyRead};
 use crate::api::routes::parse_i64;
 use crate::modules::common::DomainError;
 use crate::modules::virtual_keys::dto::{AdminListKeysQuery, AdminUpdateKeyRequest};
@@ -22,7 +22,7 @@ pub fn tenant_router() -> Router<AppState> {
 async fn list(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireTenantKeyRead,
     path: Result<Path<Uuid>, PathRejection>,
     query: Result<Query<AdminListKeysQuery>, QueryRejection>,
 ) -> Response {
@@ -53,7 +53,7 @@ async fn update(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireTenantKeyManage(admin): RequireTenantKeyManage,
     path: Result<Path<(Uuid, Uuid)>, PathRejection>,
     payload: Result<Json<AdminUpdateKeyRequest>, JsonRejection>,
 ) -> Response {

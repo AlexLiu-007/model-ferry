@@ -1,6 +1,6 @@
 use crate::api::middleware::client_ip::ClientIp;
 use crate::api::middleware::request_id::RequestId;
-use crate::api::routes::admin::AdminAuth;
+use crate::api::routes::admin::{RequireTenantRead, RequireUserDelete, RequireUserManage};
 use crate::api::routes::parse_i64;
 use crate::modules::common::DomainError;
 use crate::modules::users::dto::{ListUsersQuery, UpdateUserRequest};
@@ -23,7 +23,7 @@ pub fn router() -> Router<AppState> {
 async fn list(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireTenantRead,
     query: Result<Query<ListUsersQuery>, QueryRejection>,
 ) -> Response {
     let invalid = || DomainError::InvalidRequest.into_response(&request_id.0);
@@ -57,7 +57,7 @@ async fn list(
 async fn find(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireTenantRead,
     path: Result<Path<Uuid>, PathRejection>,
 ) -> Response {
     let Ok(Path(user_id)) = path else {
@@ -74,7 +74,7 @@ async fn update(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireUserManage(admin): RequireUserManage,
     path: Result<Path<Uuid>, PathRejection>,
     payload: Result<Json<UpdateUserRequest>, JsonRejection>,
 ) -> Response {
@@ -104,7 +104,7 @@ async fn delete_user(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireUserDelete(admin): RequireUserDelete,
     path: Result<Path<Uuid>, PathRejection>,
 ) -> Response {
     let Ok(Path(user_id)) = path else {

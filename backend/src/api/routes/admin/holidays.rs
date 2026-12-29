@@ -1,6 +1,6 @@
 use crate::api::middleware::client_ip::ClientIp;
 use crate::api::middleware::request_id::RequestId;
-use crate::api::routes::admin::AdminAuth;
+use crate::api::routes::admin::{RequireFxManage, RequireFxRead};
 use crate::api::routes::parse_i64;
 use crate::modules::common::DomainError;
 use crate::modules::holidays::dto::{CreateHolidayRequest, ListHolidaysQuery};
@@ -22,7 +22,7 @@ pub fn router() -> Router<AppState> {
 async fn list(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireFxRead,
     query: Result<Query<ListHolidaysQuery>, QueryRejection>,
 ) -> Response {
     let invalid = || DomainError::InvalidRequest.into_response(&request_id.0);
@@ -49,7 +49,7 @@ async fn create(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireFxManage(admin): RequireFxManage,
     payload: Result<Json<CreateHolidayRequest>, JsonRejection>,
 ) -> Response {
     let Ok(Json(request)) = payload else {
@@ -69,7 +69,7 @@ async fn delete_holiday(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireFxManage(admin): RequireFxManage,
     path: Result<Path<String>, PathRejection>,
 ) -> Response {
     let Ok(Path(date)) = path else {

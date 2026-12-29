@@ -20,11 +20,11 @@ import {
   FX_REFRESH_SECONDS_KEY,
   FX_STALE_SECONDS_KEY,
   getSettings,
-  patchSettings,
+  patchFxSettings,
   type SettingsValues
 } from '../../api/settings';
 import { describeApiError, showApiError } from '../../app/feedback';
-import { useAuth } from '../../auth/useAuth';
+import { usePermissions } from '../../auth/usePermissions';
 
 interface CurrencyBpRow {
   currency: string;
@@ -50,10 +50,10 @@ const parseJson = (value: unknown): unknown => {
 const currencyCodeValid = (code: string): boolean => /^[A-Z]{3}$/.test(code);
 
 export function FxSettingsTab() {
-  const { user } = useAuth();
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
-  const isSuperAdmin = user?.role === 'super_admin';
+  const { can } = usePermissions();
+  const canManage = can('fx:manage');
 
   const [defaultBp, setDefaultBp] = useState<number | null>(200);
   const [currencyRows, setCurrencyRows] = useState<CurrencyBpRow[]>([]);
@@ -122,7 +122,7 @@ export function FxSettingsTab() {
   }, [settingsQuery.data]);
 
   const saveMutation = useMutation({
-    mutationFn: (values: SettingsValues) => patchSettings(values)
+    mutationFn: (values: SettingsValues) => patchFxSettings(values)
   });
 
   const handleSave = async () => {
@@ -237,7 +237,7 @@ export function FxSettingsTab() {
           description={settingsError.description}
         />
       )}
-      {!isSuperAdmin && (
+      {!canManage && (
         <Typography.Paragraph
           className="settings-permission-note"
           type="secondary"
@@ -261,7 +261,7 @@ export function FxSettingsTab() {
               style={{ width: 240 }}
               precision={0}
               value={defaultBp}
-              disabled={!isSuperAdmin}
+              disabled={!canManage}
               onChange={(value) => setDefaultBp(value)}
               aria-label="加价默认 bp"
             />
@@ -272,7 +272,7 @@ export function FxSettingsTab() {
                 <Input
                   value={row.currency}
                   maxLength={3}
-                  disabled={!isSuperAdmin}
+                  disabled={!canManage}
                   onChange={(event) =>
                     setCurrencyRows((current) =>
                       current.map((item, idx) =>
@@ -291,7 +291,7 @@ export function FxSettingsTab() {
                   style={{ width: '100%' }}
                   precision={0}
                   value={row.bp}
-                  disabled={!isSuperAdmin}
+                  disabled={!canManage}
                   onChange={(value) =>
                     setCurrencyRows((current) =>
                       current.map((item, idx) =>
@@ -306,7 +306,7 @@ export function FxSettingsTab() {
               <Col span={8}>
                 <Button
                   danger
-                  disabled={!isSuperAdmin}
+                  disabled={!canManage}
                   onClick={() =>
                     setCurrencyRows((current) =>
                       current.filter((_, idx) => idx !== index)
@@ -319,7 +319,7 @@ export function FxSettingsTab() {
               </Col>
             </Row>
           ))}
-          {isSuperAdmin && (
+          {canManage && (
             <Button
               size="small"
               onClick={() =>
@@ -342,7 +342,7 @@ export function FxSettingsTab() {
             <Input
               value={providerUrl}
               maxLength={255}
-              disabled={!isSuperAdmin}
+              disabled={!canManage}
               onChange={(event) => setProviderUrl(event.target.value)}
               placeholder={DEFAULT_FX_PROVIDER_URL}
               aria-label="汇率源 URL"
@@ -355,7 +355,7 @@ export function FxSettingsTab() {
                   style={{ width: '100%' }}
                   precision={0}
                   value={refreshSeconds}
-                  disabled={!isSuperAdmin}
+                  disabled={!canManage}
                   onChange={(value) => setRefreshSeconds(value)}
                   aria-label="刷新周期（秒）"
                 />
@@ -367,7 +367,7 @@ export function FxSettingsTab() {
                   style={{ width: '100%' }}
                   precision={0}
                   value={staleSeconds}
-                  disabled={!isSuperAdmin}
+                  disabled={!canManage}
                   onChange={(value) => setStaleSeconds(value)}
                   aria-label="过期阈值（秒）"
                 />
@@ -388,7 +388,7 @@ export function FxSettingsTab() {
                 <Input
                   value={row.currency}
                   maxLength={3}
-                  disabled={!isSuperAdmin}
+                  disabled={!canManage}
                   onChange={(event) =>
                     setManualRows((current) =>
                       current.map((item, idx) =>
@@ -406,7 +406,7 @@ export function FxSettingsTab() {
                 <InputNumber
                   style={{ width: '100%' }}
                   value={row.rate}
-                  disabled={!isSuperAdmin}
+                  disabled={!canManage}
                   onChange={(value) =>
                     setManualRows((current) =>
                       current.map((item, idx) =>
@@ -421,7 +421,7 @@ export function FxSettingsTab() {
               <Col span={8}>
                 <Button
                   danger
-                  disabled={!isSuperAdmin}
+                  disabled={!canManage}
                   onClick={() =>
                     setManualRows((current) =>
                       current.filter((_, idx) => idx !== index)
@@ -434,7 +434,7 @@ export function FxSettingsTab() {
               </Col>
             </Row>
           ))}
-          {isSuperAdmin && (
+          {canManage && (
             <Button
               size="small"
               onClick={() =>
@@ -449,7 +449,7 @@ export function FxSettingsTab() {
           )}
         </Card>
 
-        {isSuperAdmin && (
+        {canManage && (
           <Button
             type="primary"
             loading={saveMutation.isPending}

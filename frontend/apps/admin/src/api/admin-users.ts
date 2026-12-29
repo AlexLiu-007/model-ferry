@@ -1,7 +1,7 @@
 import { encryptCredential } from './credentialCrypto';
 import { httpClient } from './http';
 
-export type AdminRole = 'admin' | 'super_admin';
+export type AdminRole = 'admin' | 'super_admin' | 'operations' | 'finance';
 export type AdminStatus = 'active' | 'disabled';
 
 export interface AdminUserRecord {

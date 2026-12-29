@@ -1,8 +1,9 @@
 use crate::api::middleware::client_ip::ClientIp;
 use crate::api::middleware::request_id::RequestId;
 use crate::api::routes::admin::{AdminAuth, RequireSuperAdmin};
+use crate::modules::auth::permissions::Permission;
 use crate::modules::common::DomainError;
-use crate::modules::settings::dto::UpdateSettingsRequest;
+use crate::modules::settings::dto::{UpdateSettingsRequest, KEY_PLATFORM_NAME};
 use crate::modules::settings::service::SettingsService;
 use crate::state::AppState;
 use axum::extract::rejection::JsonRejection;
@@ -18,11 +19,19 @@ pub fn router() -> Router<AppState> {
 async fn get_settings(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    admin: AdminAuth,
 ) -> Response {
     let service = SettingsService::new(&state);
     match service.list().await {
-        Ok(response) => Json(response).into_response(),
+        Ok(mut response) => {
+            if !admin.is_super_admin() && !admin.can(Permission::ConfigRead) {
+                let include_fx = admin.can(Permission::FxRead);
+                response.items.retain(|item| {
+                    item.key == KEY_PLATFORM_NAME || (include_fx && item.key.starts_with("fx_"))
+                });
+            }
+            Json(response).into_response()
+        }
         Err(error) => error.into_response(&request_id.0),
     }
 }

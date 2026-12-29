@@ -677,7 +677,7 @@ async fn migration_0036_fresh_upgrade_idempotence_and_alias_preserved() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 48);
+    assert_eq!(latest_version, 49);
     assert_video_output_item(&pool).await;
     assert_eq!(db_protocol_map(&pool).await, builtin_map());
     let alias_rows: i64 =
@@ -1042,6 +1042,7 @@ async fn preview_plain_openai_chat_has_no_mapping_miss_and_vendor_falls_back() {
         1_000_000_000i64
     );
 
+    let super_token = issue_admin_token(&pool, "req048-super", "super_admin").await;
     // AC-005：协议模板 upsert 仅接受 7 标准协议；vendor → 400 invalid_request。
     for vendor in [
         "deepseek_chat",
@@ -1053,7 +1054,7 @@ async fn preview_plain_openai_chat_has_no_mapping_miss_and_vendor_falls_back() {
             &app,
             Method::POST,
             "/api/admin/v1/usage-mappings",
-            &token,
+            &super_token,
             Some(json!({
                 "protocol_code": vendor,
                 "item_code": "text_input",
@@ -1068,7 +1069,7 @@ async fn preview_plain_openai_chat_has_no_mapping_miss_and_vendor_falls_back() {
         &app,
         Method::POST,
         "/api/admin/v1/usage-mappings",
-        &token,
+        &super_token,
         Some(json!({
             "protocol_code": "openai_chat",
             "item_code": "text_input",

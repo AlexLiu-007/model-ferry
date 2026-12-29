@@ -263,7 +263,7 @@ async fn req057_migration_fresh_upgrade_and_idempotence() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=48).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=49).collect::<Vec<u32>>());
 
     // ---------- 场景 A：upgrade 1..41 → 42，既有 Key 保持 NULL 不可恢复；0042 重跑×2 幂等 ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "upgrade").await;
@@ -340,7 +340,7 @@ async fn req057_migration_fresh_upgrade_and_idempotence() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 48);
+    assert_eq!(latest_version, 49);
     {
         let mut connection = pool.acquire().await.expect("acquire connection");
         assert_eq!(

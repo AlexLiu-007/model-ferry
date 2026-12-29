@@ -1,5 +1,5 @@
 use crate::api::middleware::request_id::RequestId;
-use crate::api::routes::admin::AdminAuth;
+use crate::api::routes::admin::RequireConfigRead;
 use crate::api::routes::parse_i64;
 use crate::modules::common::DomainError;
 use crate::modules::config_revisions::dto::ConfigRevisionsQuery;
@@ -20,7 +20,7 @@ pub fn router() -> Router<AppState> {
 async fn list_revisions(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireConfigRead,
     query: Result<Query<ConfigRevisionsQuery>, QueryRejection>,
 ) -> Response {
     let invalid = || DomainError::InvalidRequest.into_response(&request_id.0);
@@ -43,7 +43,7 @@ async fn list_revisions(
 async fn latest_revision(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireConfigRead,
 ) -> Response {
     let service = ConfigRevisionsService::new(&state);
     match service.latest().await {

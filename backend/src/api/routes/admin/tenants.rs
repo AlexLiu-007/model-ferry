@@ -1,7 +1,8 @@
 use crate::api::middleware::client_ip::ClientIp;
 use crate::api::middleware::request_id::RequestId;
-use crate::api::routes::admin::AdminAuth;
+use crate::api::routes::admin::{RequireTenantDelete, RequireTenantManage, RequireTenantRead};
 use crate::api::routes::parse_i64;
+use crate::modules::auth::permissions::Permission;
 use crate::modules::common::DomainError;
 use crate::modules::tenants::dto::{ListTenantsQuery, UpdateTenantRequest};
 use crate::modules::tenants::service::TenantsService;
@@ -25,7 +26,7 @@ pub fn router() -> Router<AppState> {
 async fn tree(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    RequireTenantRead(admin): RequireTenantRead,
     query: Result<Query<ListTenantsQuery>, QueryRejection>,
 ) -> Response {
     let invalid = || DomainError::InvalidRequest.into_response(&request_id.0);
@@ -43,7 +44,14 @@ async fn tree(
         .list_tree(page, page_size, query.keyword, query.status)
         .await
     {
-        Ok(response) => Json(response).into_response(),
+        Ok(mut response) => {
+            if !admin.can(Permission::WalletRead) {
+                for item in &mut response.items {
+                    item.tenant.balance = 0;
+                }
+            }
+            Json(response).into_response()
+        }
         Err(error) => error.into_response(&request_id.0),
     }
 }
@@ -51,7 +59,7 @@ async fn tree(
 async fn list(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    RequireTenantRead(admin): RequireTenantRead,
     query: Result<Query<ListTenantsQuery>, QueryRejection>,
 ) -> Response {
     let invalid = || DomainError::InvalidRequest.into_response(&request_id.0);
@@ -69,7 +77,14 @@ async fn list(
         .list(page, page_size, query.keyword, query.status)
         .await
     {
-        Ok(response) => Json(response).into_response(),
+        Ok(mut response) => {
+            if !admin.can(Permission::WalletRead) {
+                for item in &mut response.items {
+                    item.balance = 0;
+                }
+            }
+            Json(response).into_response()
+        }
         Err(error) => error.into_response(&request_id.0),
     }
 }
@@ -77,7 +92,7 @@ async fn list(
 async fn find(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    RequireTenantRead(admin): RequireTenantRead,
     path: Result<Path<Uuid>, PathRejection>,
 ) -> Response {
     let Ok(Path(tenant_id)) = path else {
@@ -85,7 +100,12 @@ async fn find(
     };
     let service = TenantsService::new(&state);
     match service.find(tenant_id).await {
-        Ok(found) => Json(found).into_response(),
+        Ok(mut found) => {
+            if !admin.can(Permission::WalletRead) {
+                found.balance = 0;
+            }
+            Json(found).into_response()
+        }
         Err(error) => error.into_response(&request_id.0),
     }
 }
@@ -93,7 +113,7 @@ async fn find(
 async fn disabled_users(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireTenantRead,
     path: Result<Path<Uuid>, PathRejection>,
 ) -> Response {
     let Ok(Path(tenant_id)) = path else {
@@ -110,7 +130,7 @@ async fn update(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireTenantManage(admin): RequireTenantManage,
     path: Result<Path<Uuid>, PathRejection>,
     payload: Result<Json<UpdateTenantRequest>, JsonRejection>,
 ) -> Response {
@@ -140,7 +160,7 @@ async fn delete_tenant(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireTenantDelete(admin): RequireTenantDelete,
     path: Result<Path<Uuid>, PathRejection>,
 ) -> Response {
     let Ok(Path(tenant_id)) = path else {

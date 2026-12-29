@@ -20,6 +20,7 @@ import {
   type UsageStatus
 } from '../../api/usage';
 import { describeApiError } from '../../app/feedback';
+import { usePermissions } from '../../auth/usePermissions';
 import {
   formatDateTime,
   formatMicroAmount,
@@ -33,6 +34,8 @@ import { KeyLabel } from './KeyLabel';
 import { RequestDetailDrawer } from './RequestDetailDrawer';
 
 export function RequestsTab() {
+  const { can } = usePermissions();
+  const canFinancial = can('usage:financial');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [draftKeyword, setDraftKeyword] = useState('');
@@ -175,15 +178,19 @@ export function RequestsTab() {
       key: 'total_tokens',
       align: 'right'
     },
-    {
-      title: '成本',
-      dataIndex: 'cost_micro',
-      key: 'cost_micro',
-      align: 'right',
-      render: (value: number, record) => (
-        <span title={record.currency}>{formatMicroAmount(value)}</span>
-      )
-    },
+    ...(canFinancial
+      ? [
+          {
+            title: '成本',
+            dataIndex: 'cost_micro',
+            key: 'cost_micro',
+            align: 'right' as const,
+            render: (value: number, record: UsageRequestItem) => (
+              <span title={record.currency}>{formatMicroAmount(value)}</span>
+            )
+          }
+        ]
+      : []),
     {
       title: '耗时',
       dataIndex: 'duration_ms',

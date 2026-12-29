@@ -25,7 +25,7 @@ export interface ChannelSummary {
   status: ChannelStatus;
   remark: string;
   key_count: number;
-  auth_config: AuthConfig;
+  auth_config?: AuthConfig;
   created_at: string;
   updated_at: string;
 }
@@ -152,6 +152,15 @@ export const createChannel = (
   httpClient.request<ChannelSummary>(CHANNELS_PATH, {
     method: 'POST',
     body: input
+  });
+
+export const updateChannelCostDiscount = (
+  channelId: string,
+  costDiscountBp: number
+): Promise<ChannelSummary> =>
+  httpClient.request<ChannelSummary>(`${channelPath(channelId)}/cost-discount`, {
+    method: 'PATCH',
+    body: { cost_discount_bp: costDiscountBp }
   });
 
 export const updateChannel = (

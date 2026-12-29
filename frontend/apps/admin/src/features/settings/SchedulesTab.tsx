@@ -20,7 +20,7 @@ import {
   type BillingSchedule
 } from '../../api/billingSchedules';
 import { describeApiError, showApiError } from '../../app/feedback';
-import { useAuth } from '../../auth/useAuth';
+import { usePermissions } from '../../auth/usePermissions';
 import {
   ScheduleFormModal,
   type ScheduleFormValues
@@ -38,10 +38,10 @@ const formatMultiplier = (multiplierBp: number): string => {
 };
 
 export function SchedulesTab() {
-  const { user } = useAuth();
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
-  const isSuperAdmin = user?.role === 'super_admin';
+  const { can } = usePermissions();
+  const canManage = can('schedule:manage');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<BillingSchedule | null>(null);
 
@@ -153,7 +153,7 @@ export function SchedulesTab() {
     }
   ];
 
-  if (isSuperAdmin) {
+  if (canManage) {
     columns.push({
       title: '操作',
       key: 'actions',
@@ -196,7 +196,7 @@ export function SchedulesTab() {
         <Typography.Text type="secondary">
           管理全局命名时段规则，模型价格可选择启用其中一条
         </Typography.Text>
-        {isSuperAdmin ? (
+        {canManage ? (
           <Button
             type="primary"
             onClick={() => {
@@ -233,7 +233,7 @@ export function SchedulesTab() {
         open={formOpen}
         record={editing}
         submitting={saveMutation.isPending}
-        disabled={!isSuperAdmin}
+        disabled={!canManage}
         onCancel={() => {
           setFormOpen(false);
           setEditing(null);

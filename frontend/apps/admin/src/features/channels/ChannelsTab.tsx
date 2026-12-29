@@ -17,11 +17,17 @@ import {
   deleteChannel,
   listChannels,
   updateChannel,
+  updateChannelCostDiscount,
   type ChannelStatus,
   type ChannelSummary
 } from '../../api/channels';
+import { usePermissions } from '../../auth/usePermissions';
 import { describeApiError, showApiError } from '../../app/feedback';
 import { ChannelAuthConfigModal } from './ChannelAuthConfigModal';
+import {
+  ChannelCostDiscountModal,
+  type ChannelCostDiscountFormValues
+} from './ChannelCostDiscountModal';
 import { ChannelFormModal, type ChannelFormValues } from './ChannelFormModal';
 import { ChannelKeysDrawer } from './ChannelKeysDrawer';
 import { protocolLabel } from '../../utils/protocols';
@@ -37,6 +43,9 @@ import {
 export function ChannelsTab() {
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
+  const { can } = usePermissions();
+  const canManageChannel = can('channel:manage');
+  const canManageCost = can('channel:cost_manage');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [searchText, setSearchText] = useState('');
@@ -47,6 +56,8 @@ export function ChannelsTab() {
   const [authConfigChannel, setAuthConfigChannel] =
     useState<ChannelSummary | null>(null);
   const [viewingKeys, setViewingKeys] = useState<ChannelSummary | null>(null);
+  const [editingCostChannel, setEditingCostChannel] =
+    useState<ChannelSummary | null>(null);
 
   const listQuery = useQuery({
     queryKey: ['channels', page, pageSize, keyword, status],
@@ -71,7 +82,9 @@ export function ChannelsTab() {
         name: values.name.trim(),
         base_url: values.base_url.trim(),
         protocol_base_urls: rowsToProtocolBaseUrls(values.protocol_base_urls),
-        cost_discount_bp: Math.round(values.cost_discount * 10000),
+        ...(canManageCost
+          ? { cost_discount_bp: Math.round(values.cost_discount * 10000) }
+          : {}),
         status: values.status,
         remark: (values.remark ?? '').trim()
       };
@@ -98,6 +111,15 @@ export function ChannelsTab() {
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteChannel(id)
+  });
+  const costMutation = useMutation({
+    mutationFn: ({
+      channelId,
+      costDiscountBp
+    }: {
+      channelId: string;
+      costDiscountBp: number;
+    }) => updateChannelCostDiscount(channelId, costDiscountBp)
   });
 
   const invalidate = async () => {
@@ -132,6 +154,23 @@ export function ChannelsTab() {
       await invalidate();
     } catch (error) {
       showApiError(notification, error, '更新认证配置失败');
+    }
+  };
+
+  const handleCostSubmit = async (values: ChannelCostDiscountFormValues) => {
+    if (!editingCostChannel) {
+      return;
+    }
+    try {
+      await costMutation.mutateAsync({
+        channelId: editingCostChannel.id,
+        costDiscountBp: Math.round(values.cost_discount * 10000)
+      });
+      notification.success({ message: '渠道成本折扣已更新' });
+      setEditingCostChannel(null);
+      await invalidate();
+    } catch (error) {
+      showApiError(notification, error, '更新渠道成本折扣失败');
     }
   };
 
@@ -204,52 +243,71 @@ export function ChannelsTab() {
       )
     },
     { title: '密钥数', dataIndex: 'key_count', key: 'key_count', width: 66 },
-    {
-      title: '操作',
-      key: 'actions',
-      width: 210,
-      fixed: 'right',
-      render: (_, record) => (
-        <Space size="small" className="channel-actions">
-          <Button
-            type="link"
-            size="small"
-            onClick={() => setViewingKeys(record)}
-          >
-            {record.key_count === 0 ? '配置密钥' : '密钥池'}
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            onClick={() => setAuthConfigChannel(record)}
-          >
-            认证配置
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            onClick={() => {
-              setEditing(record);
-              setFormOpen(true);
-            }}
-          >
-            编辑
-          </Button>
-          <Popconfirm
-            title="确认删除该渠道？"
-            description="渠道下存在密钥时无法删除"
-            okText="删除"
-            cancelText="取消"
-            okButtonProps={{ danger: true }}
-            onConfirm={() => handleDelete(record)}
-          >
-            <Button type="link" size="small" danger>
-              删除
-            </Button>
-          </Popconfirm>
-        </Space>
-      )
-    }
+    ...(canManageChannel || canManageCost
+      ? [
+          {
+            title: '操作',
+            key: 'actions',
+            width: 210,
+            fixed: 'right' as const,
+            render: (_: unknown, record: ChannelSummary) => (
+              <Space size="small" className="channel-actions">
+                {canManageChannel && (
+                  <>
+                    <Button
+                      type="link"
+                      size="small"
+                      onClick={() => setViewingKeys(record)}
+                    >
+                      {record.key_count === 0 ? '配置密钥' : '密钥池'}
+                    </Button>
+                    <Button
+                      type="link"
+                      size="small"
+                      onClick={() => setAuthConfigChannel(record)}
+                    >
+                      认证配置
+                    </Button>
+                    <Button
+                      type="link"
+                      size="small"
+                      onClick={() => {
+                        setEditing(record);
+                        setFormOpen(true);
+                      }}
+                    >
+                      编辑
+                    </Button>
+                  </>
+                )}
+                {canManageCost && !canManageChannel && (
+                  <Button
+                    type="link"
+                    size="small"
+                    onClick={() => setEditingCostChannel(record)}
+                  >
+                    设置成本折扣
+                  </Button>
+                )}
+                {canManageChannel && (
+                  <Popconfirm
+                    title="确认删除该渠道？"
+                    description="渠道下存在密钥时无法删除"
+                    okText="删除"
+                    cancelText="取消"
+                    okButtonProps={{ danger: true }}
+                    onConfirm={() => handleDelete(record)}
+                  >
+                    <Button type="link" size="small" danger>
+                      删除
+                    </Button>
+                  </Popconfirm>
+                )}
+              </Space>
+            )
+          }
+        ]
+      : [])
   ];
 
   const listError = listQuery.isError
@@ -282,15 +340,17 @@ export function ChannelsTab() {
             setPage(1);
           }}
         />
-        <Button
-          type="primary"
-          onClick={() => {
-            setEditing(null);
-            setFormOpen(true);
-          }}
-        >
-          新建渠道
-        </Button>
+        {canManageChannel && (
+          <Button
+            type="primary"
+            onClick={() => {
+              setEditing(null);
+              setFormOpen(true);
+            }}
+          >
+            新建渠道
+          </Button>
+        )}
       </div>
       {listError && (
         <Alert
@@ -329,11 +389,18 @@ export function ChannelsTab() {
         open={formOpen}
         record={editing}
         submitting={saveMutation.isPending}
+        canManageCostDiscount={canManageCost}
         onCancel={() => {
           setFormOpen(false);
           setEditing(null);
         }}
         onSubmit={handleSubmit}
+      />
+      <ChannelCostDiscountModal
+        channel={editingCostChannel}
+        submitting={costMutation.isPending}
+        onCancel={() => setEditingCostChannel(null)}
+        onSubmit={handleCostSubmit}
       />
       <ChannelAuthConfigModal
         open={authConfigChannel !== null}

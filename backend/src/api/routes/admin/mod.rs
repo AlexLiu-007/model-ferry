@@ -36,6 +36,76 @@ pub mod wallets;
 
 pub use auth::AdminAuth;
 
+macro_rules! permission_guard {
+    ($name:ident => $permission:ident) => {
+        pub struct $name(pub AdminAuth);
+
+        impl FromRequestParts<AppState> for $name {
+            type Rejection = Response;
+
+            fn from_request_parts(
+                parts: &mut Parts,
+                state: &AppState,
+            ) -> impl Future<Output = Result<Self, Self::Rejection>> + Send {
+                let request_id = parts
+                    .extensions
+                    .get::<RequestId>()
+                    .map(|request_id| request_id.0.clone())
+                    .unwrap_or_else(|| Uuid::new_v4().to_string());
+                async move {
+                    let admin = AdminAuth::from_request_parts(parts, state).await?;
+                    if admin.can(crate::modules::auth::permissions::Permission::$permission) {
+                        Ok($name(admin))
+                    } else {
+                        Err(ApiError::forbidden().into_response(&request_id))
+                    }
+                }
+            }
+        }
+    };
+}
+
+permission_guard!(RequireAdminUserManage => AdminUserManage);
+permission_guard!(RequireSettingsManage => SettingsManage);
+permission_guard!(RequireFxRead => FxRead);
+permission_guard!(RequireFxManage => FxManage);
+permission_guard!(RequireScheduleRead => ScheduleRead);
+permission_guard!(RequireScheduleManage => ScheduleManage);
+permission_guard!(RequireTenantRead => TenantRead);
+permission_guard!(RequireTenantManage => TenantManage);
+permission_guard!(RequireTenantDelete => TenantDelete);
+permission_guard!(RequireTenantKeyRead => TenantKeyRead);
+permission_guard!(RequireTenantKeyManage => TenantKeyManage);
+permission_guard!(RequireUserManage => UserManage);
+permission_guard!(RequireUserDelete => UserDelete);
+permission_guard!(RequireWalletRead => WalletRead);
+permission_guard!(RequireWalletAdjust => WalletAdjust);
+permission_guard!(RequireRechargeRead => RechargeRead);
+permission_guard!(RequireRechargeReview => RechargeReview);
+permission_guard!(RequireBillingReportRead => BillingReportRead);
+permission_guard!(RequireChannelRead => ChannelRead);
+permission_guard!(RequireChannelManage => ChannelManage);
+permission_guard!(RequireChannelCostManage => ChannelCostManage);
+permission_guard!(RequireProviderRead => ProviderRead);
+permission_guard!(RequireProviderManage => ProviderManage);
+permission_guard!(RequireModelRead => ModelRead);
+permission_guard!(RequireModelManage => ModelManage);
+permission_guard!(RequireModelVersionRead => ModelVersionRead);
+permission_guard!(RequireModelDiscountManage => ModelDiscountManage);
+permission_guard!(RequireModelPriceRead => ModelPriceRead);
+permission_guard!(RequireModelPriceManage => ModelPriceManage);
+permission_guard!(RequireRouteTargetRead => RouteTargetRead);
+permission_guard!(RequireRouteTargetManage => RouteTargetManage);
+permission_guard!(RequireTenantDiscountRead => TenantDiscountRead);
+permission_guard!(RequireTenantDiscountManage => TenantDiscountManage);
+permission_guard!(RequireUsageRead => UsageRead);
+permission_guard!(RequireBillingItemRead => BillingItemRead);
+permission_guard!(RequireBillingItemManage => BillingItemManage);
+permission_guard!(RequireUsageMappingRead => UsageMappingRead);
+permission_guard!(RequireUsageMappingManage => UsageMappingManage);
+permission_guard!(RequireAuditRead => AuditRead);
+permission_guard!(RequireConfigRead => ConfigRead);
+
 pub struct RequireSuperAdmin(pub AdminAuth);
 
 impl FromRequestParts<AppState> for RequireSuperAdmin {

@@ -41,6 +41,7 @@ interface ChannelFormModalProps {
   open: boolean;
   record: ChannelSummary | null;
   submitting: boolean;
+  canManageCostDiscount?: boolean;
   onCancel: () => void;
   onSubmit: (values: ChannelFormValues) => Promise<void>;
 }
@@ -49,6 +50,7 @@ export function ChannelFormModal({
   open,
   record,
   submitting,
+  canManageCostDiscount = true,
   onCancel,
   onSubmit
 }: ChannelFormModalProps) {
@@ -233,6 +235,7 @@ export function ChannelFormModal({
             />
           </Form.Item>
         )}
+        {canManageCostDiscount && (
         <Form.Item
           label="成本折扣"
           name="cost_discount"
@@ -266,6 +269,7 @@ export function ChannelFormModal({
             placeholder="1.0 表示无折扣，0.5 表示 5 折"
           />
         </Form.Item>
+        )}
         <Form.Item label="状态" name="status" rules={[{ required: true }]}>
           <Select options={STATUS_OPTIONS} aria-label="渠道状态" />
         </Form.Item>

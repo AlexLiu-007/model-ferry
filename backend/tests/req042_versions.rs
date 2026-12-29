@@ -345,7 +345,7 @@ async fn req042_migration_fresh_upgrade_backfill_indexes_and_constraints() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=48).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=49).collect::<Vec<u32>>());
 
     // ---------- 场景 A：1..33 既有数据 → 0034 回填 + 约束 + 幂等 ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "upgrade").await;

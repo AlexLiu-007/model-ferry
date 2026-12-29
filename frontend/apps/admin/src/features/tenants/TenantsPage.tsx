@@ -30,6 +30,7 @@ import {
   type UserStatus
 } from '../../api/users';
 import { describeApiError, showApiError } from '../../app/feedback';
+import { usePermissions } from '../../auth/usePermissions';
 import { formatMicroCny } from '../../utils/money';
 import { tenantDisplayName } from '../../utils/tenant';
 import {
@@ -62,6 +63,12 @@ const formatTime = (value: string | null | undefined): string =>
 export function TenantsPage() {
   const { modal, notification } = App.useApp();
   const queryClient = useQueryClient();
+  const { can } = usePermissions();
+  const canManageTenant = can('tenant:manage');
+  const canDeleteTenant = can('tenant:delete');
+  const canViewKeys = can('tenant_key:read');
+  const canManageUsers = can('user:manage');
+  const canViewBalance = can('wallet:read');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [searchText, setSearchText] = useState('');
@@ -313,15 +320,22 @@ export function TenantsPage() {
         );
       }
     },
-    {
-      title: '余额（元）',
-      key: 'balance',
-      width: 95,
-      render: (_, record) =>
-        record.rowType === 'tenant'
-          ? formatMicroCny(record.tenant.balance)
-          : '—'
-    },
+    ...(canViewBalance
+      ? [
+          {
+            title: '余额（元）',
+            key: 'balance',
+            width: 95,
+            render: (
+              _: unknown,
+              record: TenantTreeRow
+            ) =>
+              record.rowType === 'tenant'
+                ? formatMicroCny(record.tenant.balance)
+                : '—'
+          }
+        ]
+      : []),
     {
       title: '创建时间',
       key: 'time',
@@ -348,87 +362,102 @@ export function TenantsPage() {
         </span>
       )
     },
-    {
-      title: '操作',
-      key: 'actions',
-      width: 215,
-      render: (_, record) => {
-        if (record.rowType === 'user') {
-          return (
-            <Switch
-              checked={record.user.status === 'active'}
-              loading={
-                userStatusMutation.isPending &&
-                userStatusMutation.variables?.id === record.user.id
-              }
-              aria-label={`切换 ${record.user.email} 状态`}
-              onChange={(checked) =>
-                void handleToggleUserStatus(record.user, checked)
-              }
-            />
-          );
-        }
-        const { tenant } = record;
-        return (
-          <div className="tenant-tree__actions">
-            <Button
-              type="link"
-              size="small"
-              onClick={() => setViewingKeys(tenant)}
-            >
-              API Key
-            </Button>
-            <Button
-              type="link"
-              size="small"
-              onClick={() => setEditing(tenant)}
-            >
-              编辑
-            </Button>
-            {tenant.status === 'active' ? (
-              <Button
-                type="link"
-                size="small"
-                className="tenant-tree__warn-action"
-                onClick={() =>
-                  modal.confirm({
-                    title: '停用租户',
-                    content:
-                      '停用后将连带禁用该租户下所有启用中的成员；手动禁用的成员保持不变。',
-                    okText: '确认停用',
-                    cancelText: '取消',
-                    okButtonProps: { danger: true },
-                    onOk: () => handleDisable(tenant)
-                  })
+    ...(canManageTenant || canViewKeys || canManageUsers || canDeleteTenant
+      ? [
+          {
+            title: '操作',
+            key: 'actions',
+            width: 215,
+            render: (_: unknown, record: TenantTreeRow) => {
+              if (record.rowType === 'user') {
+                if (!canManageUsers) {
+                  return '—';
                 }
-              >
-                停用
-              </Button>
-            ) : (
-              <Button
-                type="link"
-                size="small"
-                onClick={() => setEnablingTenant(tenant)}
-              >
-                启用
-              </Button>
-            )}
-            <Popconfirm
-              title="确认删除该租户？"
-              description="删除后不可恢复，存在用户、账本或非零余额时无法删除"
-              okText="删除"
-              cancelText="取消"
-              okButtonProps={{ danger: true }}
-              onConfirm={() => handleDelete(tenant)}
-            >
-              <Button type="link" size="small" danger>
-                删除
-              </Button>
-            </Popconfirm>
-          </div>
-        );
-      }
-    }
+                return (
+                  <Switch
+                    checked={record.user.status === 'active'}
+                    loading={
+                      userStatusMutation.isPending &&
+                      userStatusMutation.variables?.id === record.user.id
+                    }
+                    aria-label={`切换 ${record.user.email} 状态`}
+                    onChange={(checked) =>
+                      void handleToggleUserStatus(record.user, checked)
+                    }
+                  />
+                );
+              }
+              const { tenant } = record;
+              return (
+                <div className="tenant-tree__actions">
+                  {canViewKeys && (
+                    <Button
+                      type="link"
+                      size="small"
+                      onClick={() => setViewingKeys(tenant)}
+                    >
+                      API Key
+                    </Button>
+                  )}
+                  {canManageTenant && (
+                    <>
+                      <Button
+                        type="link"
+                        size="small"
+                        onClick={() => setEditing(tenant)}
+                      >
+                        编辑
+                      </Button>
+                      {tenant.status === 'active' ? (
+                        <Button
+                          type="link"
+                          size="small"
+                          className="tenant-tree__warn-action"
+                          onClick={() =>
+                            modal.confirm({
+                              title: '停用租户',
+                              content:
+                                '停用后将连带禁用该租户下所有启用中的成员；手动禁用的成员保持不变。',
+                              okText: '确认停用',
+                              cancelText: '取消',
+                              okButtonProps: { danger: true },
+                              onOk: () => handleDisable(tenant)
+                            })
+                          }
+                        >
+                          停用
+                        </Button>
+                      ) : (
+                        <Button
+                          type="link"
+                          size="small"
+                          onClick={() => setEnablingTenant(tenant)}
+                        >
+                          启用
+                        </Button>
+                      )}
+                    </>
+                  )}
+                  {canDeleteTenant && (
+                    <Popconfirm
+                      title="确认删除该租户？"
+                      description="删除后不可恢复，存在用户、账本或非零余额时无法删除"
+                      okText="删除"
+                      cancelText="取消"
+                      okButtonProps={{ danger: true }}
+                      onConfirm={() => handleDelete(tenant)}
+                    >
+                      <Button type="link" size="small" danger>
+                        删除
+                      </Button>
+                    </Popconfirm>
+                  )}
+                </div>
+              );
+            }
+          }
+        ]
+      : [])
   ];
 
   const treeData: TenantTreeRow[] = (listQuery.data?.items ?? []).map(
@@ -451,7 +480,11 @@ export function TenantsPage() {
   return (
     <PageContainer
       title="租户管理"
-      subtitle="查看租户及其用户，支持编辑、启停与删除租户及启停用户；租户注册由门户开放完成"
+      subtitle={
+        canManageTenant
+          ? '查看租户及其用户，支持编辑与启停租户及启停用户；租户注册由门户开放完成'
+          : '只读查看租户、联系人与余额信息；租户注册由门户开放完成'
+      }
     >
       <div className="admin-users-toolbar">
         <Input.Search

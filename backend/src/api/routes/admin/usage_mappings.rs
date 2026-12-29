@@ -1,6 +1,6 @@
 use crate::api::middleware::client_ip::ClientIp;
 use crate::api::middleware::request_id::RequestId;
-use crate::api::routes::admin::AdminAuth;
+use crate::api::routes::admin::{RequireUsageMappingManage, RequireUsageMappingRead};
 use crate::api::routes::parse_i64;
 use crate::modules::common::DomainError;
 use crate::modules::usage_mappings::dto::{
@@ -35,7 +35,7 @@ fn parse_optional_uuid(raw: Option<&str>) -> Result<Option<Uuid>, ()> {
 async fn list(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireUsageMappingRead,
     query: Result<Query<ListUsageMappingsQuery>, QueryRejection>,
 ) -> Response {
     let invalid = || DomainError::InvalidRequest.into_response(&request_id.0);
@@ -61,7 +61,7 @@ async fn list(
 async fn find(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireUsageMappingRead,
     path: Result<Path<Uuid>, PathRejection>,
 ) -> Response {
     let Ok(Path(mapping_id)) = path else {
@@ -78,7 +78,7 @@ async fn upsert(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireUsageMappingManage(admin): RequireUsageMappingManage,
     payload: Result<Json<UpsertUsageMappingRequest>, JsonRejection>,
 ) -> Response {
     let Ok(Json(request)) = payload else {
@@ -105,7 +105,7 @@ async fn update(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireUsageMappingManage(admin): RequireUsageMappingManage,
     path: Result<Path<Uuid>, PathRejection>,
     payload: Result<Json<UpdateUsageMappingRequest>, JsonRejection>,
 ) -> Response {
@@ -135,7 +135,7 @@ async fn delete_mapping(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireUsageMappingManage(admin): RequireUsageMappingManage,
     path: Result<Path<Uuid>, PathRejection>,
 ) -> Response {
     let Ok(Path(mapping_id)) = path else {
@@ -151,7 +151,7 @@ async fn delete_mapping(
     }
 }
 
-async fn templates(State(state): State<AppState>, _admin: AdminAuth) -> Response {
+async fn templates(State(state): State<AppState>, _admin: RequireUsageMappingRead) -> Response {
     let service = UsageMappingsService::new(&state);
     Json(service.templates()).into_response()
 }
@@ -160,7 +160,7 @@ async fn apply_template(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireUsageMappingManage(admin): RequireUsageMappingManage,
     payload: Result<Json<ApplyTemplateRequest>, JsonRejection>,
 ) -> Response {
     let Ok(Json(request)) = payload else {

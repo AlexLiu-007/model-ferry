@@ -260,7 +260,7 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
     within(sidebar).queryByRole('menuitem', { name: '模型与路由' })
   ).not.toBeInTheDocument();
   expect(
-    within(sidebar).getByText('租户与财务')
+    within(sidebar).getByText('租户')
   ).toBeInTheDocument();
   expect(
     within(sidebar).queryByText('租户与计费')

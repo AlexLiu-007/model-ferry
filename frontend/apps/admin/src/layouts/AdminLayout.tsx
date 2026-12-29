@@ -42,6 +42,7 @@ import {
   getVisibleNavItems,
   NAV_ITEMS
 } from '../app/navigation';
+import { getPermissionsForUser } from '../app/permissions';
 import { useAuth } from '../auth/useAuth';
 import { ChangePasswordProvider } from '../features/auth/ChangePasswordProvider';
 import { useChangePassword } from '../features/auth/ChangePasswordProvider';
@@ -92,7 +93,7 @@ function AdminShell() {
   );
   const currentItem =
     knownItem &&
-    (!knownItem.superAdminOnly || user?.role === 'super_admin')
+    getPermissionsForUser(user).has(knownItem.requiredPermission)
       ? knownItem
       : undefined;
   useDocumentTitle(
@@ -113,8 +114,8 @@ function AdminShell() {
     return null;
   }
 
-  const visibleGroups = getVisibleNavGroups(user.role);
-  const visibleItems = getVisibleNavItems(user.role);
+  const visibleGroups = getVisibleNavGroups(user);
+  const visibleItems = getVisibleNavItems(user);
 
   const breadcrumbItems: BreadcrumbProps['items'] = (() => {
     if (!knownItem) {

@@ -1,6 +1,6 @@
 use crate::api::middleware::client_ip::ClientIp;
 use crate::api::middleware::request_id::RequestId;
-use crate::api::routes::admin::AdminAuth;
+use crate::api::routes::admin::{RequireModelPriceManage, RequireModelPriceRead};
 use crate::api::routes::parse_i64;
 use crate::modules::common::DomainError;
 use crate::modules::prices::dto::{
@@ -25,7 +25,7 @@ pub fn router() -> Router<AppState> {
 async fn list(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireModelPriceRead,
     query: Result<Query<ListModelPricesQuery>, QueryRejection>,
 ) -> Response {
     let invalid = || DomainError::InvalidRequest.into_response(&request_id.0);
@@ -49,7 +49,7 @@ async fn create(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireModelPriceManage(admin): RequireModelPriceManage,
     payload: Result<Json<CreateModelPriceRequest>, JsonRejection>,
 ) -> Response {
     let Ok(Json(request)) = payload else {
@@ -68,7 +68,7 @@ async fn create(
 async fn find(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireModelPriceRead,
     path: Result<Path<Uuid>, PathRejection>,
 ) -> Response {
     let Ok(Path(price_id)) = path else {
@@ -85,7 +85,7 @@ async fn update(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireModelPriceManage(admin): RequireModelPriceManage,
     path: Result<Path<Uuid>, PathRejection>,
     payload: Result<Json<UpdateModelPriceRequest>, JsonRejection>,
 ) -> Response {
@@ -115,7 +115,7 @@ async fn delete_price(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireModelPriceManage(admin): RequireModelPriceManage,
     path: Result<Path<Uuid>, PathRejection>,
 ) -> Response {
     let Ok(Path(price_id)) = path else {

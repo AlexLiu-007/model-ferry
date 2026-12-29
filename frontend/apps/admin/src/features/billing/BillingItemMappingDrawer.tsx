@@ -29,7 +29,7 @@ import {
   type UsageMappingSummary
 } from '../../api/usageMappings';
 import { describeApiError, showApiError } from '../../app/feedback';
-import { useAuth } from '../../auth/useAuth';
+import { usePermissions } from '../../auth/usePermissions';
 import {
   STANDARD_MAPPING_PROTOCOL_OPTIONS,
   protocolLabel
@@ -219,11 +219,11 @@ export function BillingItemMappingDrawer({
   onClose
 }: BillingItemMappingDrawerProps) {
   const { notification } = App.useApp();
-  const { user } = useAuth();
+  const { can } = usePermissions();
   const queryClient = useQueryClient();
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<UsageMappingSummary | null>(null);
-  const canManage = user?.role === 'super_admin';
+  const canManage = can('usage_mapping:manage');
   const itemCode = item?.code ?? '';
 
   const templatesQuery = useQuery({

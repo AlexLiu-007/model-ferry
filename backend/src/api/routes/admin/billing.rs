@@ -1,5 +1,5 @@
 use crate::api::middleware::request_id::RequestId;
-use crate::api::routes::admin::AdminAuth;
+use crate::api::routes::admin::RequireModelPriceManage;
 use crate::modules::billing::dto::BillingPreviewRequest;
 use crate::modules::billing::error::BillingPreviewError;
 use crate::modules::billing::service::BillingService;
@@ -17,7 +17,7 @@ pub fn router() -> Router<AppState> {
 async fn preview(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireModelPriceManage,
     payload: Result<Json<BillingPreviewRequest>, JsonRejection>,
 ) -> Response {
     let Ok(Json(request)) = payload else {

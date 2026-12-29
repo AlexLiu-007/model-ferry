@@ -456,7 +456,7 @@ async fn fresh_migrations_seed_protocol_templates_and_match_builtins() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 48);
+    assert_eq!(latest_version, 49);
 
     let rows: Vec<(String, String, Value)> = sqlx::query_as(
         "SELECT protocol_code, item_code, config FROM usage_mappings \
@@ -826,7 +826,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
         &app,
         Method::GET,
         "/api/admin/v1/usage-mappings/templates",
-        &token,
+        &super_token,
         None,
     )
     .await;
@@ -848,7 +848,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
         &app,
         Method::POST,
         "/api/admin/v1/usage-mappings",
-        &token,
+        &super_token,
         Some(json!({
             "protocol_code": "openai_chat",
             "item_code": "video_output_tokens",
@@ -867,7 +867,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
         &app,
         Method::POST,
         "/api/admin/v1/usage-mappings",
-        &token,
+        &super_token,
         Some(json!({
             "protocol_code": "openai_chat",
             "item_code": "video_output_tokens",
@@ -883,7 +883,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
         &app,
         Method::POST,
         "/api/admin/v1/usage-mappings",
-        &token,
+        &super_token,
         Some(json!({
             "alias_id": alias_id,
             "item_code": "text_input",
@@ -913,7 +913,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
             &app,
             Method::POST,
             "/api/admin/v1/usage-mappings",
-            &token,
+            &super_token,
             Some(invalid),
         )
         .await;
@@ -925,7 +925,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
         &app,
         Method::GET,
         "/api/admin/v1/usage-mappings?protocol_code=openai_chat&page_size=100",
-        &token,
+        &super_token,
         None,
     )
     .await;
@@ -940,7 +940,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
         &app,
         Method::GET,
         &format!("/api/admin/v1/usage-mappings?alias_id={alias_id}"),
-        &token,
+        &super_token,
         None,
     )
     .await;
@@ -951,7 +951,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
         &app,
         Method::GET,
         "/api/admin/v1/usage-mappings?protocol_code=unknown_protocol",
-        &token,
+        &super_token,
         None,
     )
     .await;
@@ -961,7 +961,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
         &app,
         Method::PATCH,
         &format!("/api/admin/v1/usage-mappings/{mapping_id}"),
-        &token,
+        &super_token,
         Some(json!({"config": {"constant": 2}, "status": "disabled"})),
     )
     .await;
@@ -973,7 +973,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
         &app,
         Method::POST,
         "/api/admin/v1/usage-mappings/apply-template",
-        &token,
+        &super_token,
         Some(json!({"protocol_code": "openai_chat"})),
     )
     .await;
@@ -984,7 +984,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
         &app,
         Method::POST,
         "/api/admin/v1/usage-mappings/apply-template",
-        &token,
+        &super_token,
         Some(json!({"protocol_code": "openai_chat"})),
     )
     .await;
@@ -995,7 +995,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
         &app,
         Method::POST,
         "/api/admin/v1/usage-mappings/apply-template",
-        &token,
+        &super_token,
         Some(json!({"alias_id": alias_id, "protocol_code": "deepseek_chat"})),
     )
     .await;
@@ -1006,7 +1006,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
         &app,
         Method::POST,
         "/api/admin/v1/usage-mappings/apply-template",
-        &token,
+        &super_token,
         Some(json!({"alias_id": alias_id, "protocol_code": "deepseek_chat"})),
     )
     .await;
@@ -1016,7 +1016,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
         &app,
         Method::GET,
         &format!("/api/admin/v1/usage-mappings?alias_id={alias_id}"),
-        &token,
+        &super_token,
         None,
     )
     .await;
@@ -1033,7 +1033,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
             &app,
             Method::POST,
             "/api/admin/v1/usage-mappings/apply-template",
-            &token,
+            &super_token,
             Some(invalid),
         )
         .await;
@@ -1044,7 +1044,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
         &app,
         Method::DELETE,
         &format!("/api/admin/v1/usage-mappings/{alias_mapping_id}"),
-        &token,
+        &super_token,
         None,
     )
     .await;
@@ -1053,7 +1053,7 @@ async fn req040_http_route_targets_channels_mappings_preview_settings() {
         &app,
         Method::GET,
         &format!("/api/admin/v1/usage-mappings/{alias_mapping_id}"),
-        &token,
+        &super_token,
         None,
     )
     .await;

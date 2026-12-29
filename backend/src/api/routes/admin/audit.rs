@@ -1,5 +1,5 @@
 use crate::api::middleware::request_id::RequestId;
-use crate::api::routes::admin::AdminAuth;
+use crate::api::routes::admin::RequireAuditRead;
 use crate::api::routes::parse_i64;
 use crate::modules::audit::dto::AuditListQuery;
 use crate::modules::audit::service::AuditService;
@@ -18,7 +18,7 @@ pub fn router() -> Router<AppState> {
 async fn list(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireAuditRead,
     query: Result<Query<AuditListQuery>, QueryRejection>,
 ) -> Response {
     let invalid = || DomainError::InvalidRequest.into_response(&request_id.0);

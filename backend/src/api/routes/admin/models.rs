@@ -1,7 +1,9 @@
+use crate::api::error::ApiError;
 use crate::api::middleware::client_ip::ClientIp;
 use crate::api::middleware::request_id::RequestId;
-use crate::api::routes::admin::AdminAuth;
+use crate::api::routes::admin::{AdminAuth, RequireModelManage, RequireModelRead};
 use crate::api::routes::parse_i64;
+use crate::modules::auth::permissions::Permission;
 use crate::modules::common::DomainError;
 use crate::modules::models::dto::{
     CreateModelAliasRequest, ListModelAliasesQuery, UpdateModelAliasRequest,
@@ -25,7 +27,7 @@ pub fn router() -> Router<AppState> {
 async fn list(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireModelRead,
     query: Result<Query<ListModelAliasesQuery>, QueryRejection>,
 ) -> Response {
     let invalid = || DomainError::InvalidRequest.into_response(&request_id.0);
@@ -49,12 +51,15 @@ async fn create(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireModelManage(admin): RequireModelManage,
     payload: Result<Json<CreateModelAliasRequest>, JsonRejection>,
 ) -> Response {
     let Ok(Json(request)) = payload else {
         return DomainError::InvalidRequest.into_response(&request_id.0);
     };
+    if request.discount_bp.is_some() && !admin.can(Permission::ModelDiscountManage) {
+        return ApiError::forbidden().into_response(&request_id.0);
+    }
     let service = ModelsService::new(&state);
     match service
         .create(admin.0.user.id, request, &request_id.0, client_ip.0)
@@ -68,7 +73,7 @@ async fn create(
 async fn find(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireModelRead,
     path: Result<Path<Uuid>, PathRejection>,
 ) -> Response {
     let Ok(Path(model_id)) = path else {
@@ -95,6 +100,16 @@ async fn update(
     let Ok(Json(request)) = payload else {
         return DomainError::InvalidRequest.into_response(&request_id.0);
     };
+    let has_non_discount = request.has_non_discount_fields();
+    if has_non_discount {
+        if !admin.can(Permission::ModelManage)
+            || (request.discount_bp.is_some() && !admin.can(Permission::ModelDiscountManage))
+        {
+            return ApiError::forbidden().into_response(&request_id.0);
+        }
+    } else if !admin.can(Permission::ModelDiscountManage) {
+        return ApiError::forbidden().into_response(&request_id.0);
+    }
     let service = ModelsService::new(&state);
     match service
         .update(
@@ -115,7 +130,7 @@ async fn delete_model(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireModelManage(admin): RequireModelManage,
     path: Result<Path<Uuid>, PathRejection>,
 ) -> Response {
     let Ok(Path(model_id)) = path else {

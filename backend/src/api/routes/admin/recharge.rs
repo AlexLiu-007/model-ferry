@@ -1,6 +1,6 @@
 use crate::api::middleware::client_ip::ClientIp;
 use crate::api::middleware::request_id::RequestId;
-use crate::api::routes::admin::AdminAuth;
+use crate::api::routes::admin::{RequireRechargeRead, RequireRechargeReview};
 use crate::api::routes::parse_i64;
 use crate::modules::common::DomainError;
 use crate::modules::recharge::dto::{
@@ -29,7 +29,7 @@ pub fn router() -> Router<AppState> {
 async fn list(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireRechargeRead,
     query: Result<Query<AdminListOrdersQuery>, QueryRejection>,
 ) -> Response {
     let invalid = || DomainError::InvalidRequest.into_response(&request_id.0);
@@ -63,7 +63,7 @@ async fn list(
 async fn detail(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireRechargeRead,
     path: Result<Path<Uuid>, PathRejection>,
 ) -> Response {
     let Ok(Path(order_id)) = path else {
@@ -80,7 +80,7 @@ async fn approve(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireRechargeReview(admin): RequireRechargeReview,
     path: Result<Path<Uuid>, PathRejection>,
     payload: Result<Json<ApproveOrderRequest>, JsonRejection>,
 ) -> Response {
@@ -104,7 +104,7 @@ async fn reject(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Extension(client_ip): Extension<ClientIp>,
-    admin: AdminAuth,
+    RequireRechargeReview(admin): RequireRechargeReview,
     path: Result<Path<Uuid>, PathRejection>,
     payload: Result<Json<RejectOrderRequest>, JsonRejection>,
 ) -> Response {
@@ -127,7 +127,7 @@ async fn reject(
 async fn download(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-    _admin: AdminAuth,
+    _admin: RequireRechargeRead,
     path: Result<Path<(Uuid, Uuid)>, PathRejection>,
 ) -> Response {
     let Ok(Path((order_id, attachment_id))) = path else {
