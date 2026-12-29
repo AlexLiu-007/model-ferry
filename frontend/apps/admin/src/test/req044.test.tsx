@@ -13,6 +13,7 @@ import type { ModelAliasSummary } from '../api/models';
 import type { ModelPriceSummary } from '../api/prices';
 import { AppProviders, createAppQueryClient } from '../app/providers';
 import { AuthContext } from '../auth/AuthContext';
+import { BillingSchedulesPage } from '../features/discounts/BillingSchedulesPage';
 import { PriceConfigDrawer } from '../features/models/PriceConfigDrawer';
 import { PriceForm } from '../features/models/PriceForm';
 import { SettingsPage } from '../features/settings/SettingsPage';
@@ -160,7 +161,7 @@ const secondSchedule: BillingSchedule = {
   updated_at: '2026-12-25T03:00:00Z'
 };
 
-it('系统设置含时段规则 Tab：列表、DeepSeek 预设新建、编辑与删除引用 409 提示', async () => {
+it('时段规则页：列表、DeepSeek 预设新建、编辑与删除引用 409 提示', async () => {
   const errorSpy = vi
     .spyOn(console, 'error')
     .mockImplementation(() => undefined);
@@ -230,20 +231,10 @@ it('系统设置含时段规则 Tab：列表、DeepSeek 预设新建、编辑与
     })
   );
 
-  renderWithProviders(<SettingsPage />);
+  renderWithProviders(<BillingSchedulesPage />);
   expect(
-    await screen.findByRole('heading', { name: '系统设置' })
+    await screen.findByRole('heading', { name: '时段规则' })
   ).toBeInTheDocument();
-  const tabs = await screen.findAllByRole('tab');
-  expect(tabs.map((tab) => tab.textContent)).toEqual([
-    '基础设置',
-    '供应商',
-    '汇率与计费',
-    '时段规则',
-    '配置版本'
-  ]);
-
-  fireEvent.click(screen.getByRole('tab', { name: '时段规则' }));
   expect(
     await screen.findByText('DeepSeek 分时（工作日高峰）')
   ).toBeInTheDocument();
@@ -419,7 +410,7 @@ it('系统设置含时段规则 Tab：列表、DeepSeek 预设新建、编辑与
   errorSpy.mockRestore();
 }, 60000);
 
-it('时段规则 Tab 普通管理员只读：无新建/编辑/删除按钮', async () => {
+it('时段规则页普通管理员只读：无新建/编辑/删除按钮', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -434,8 +425,7 @@ it('时段规则 Tab 普通管理员只读：无新建/编辑/删除按钮', asy
     })
   );
 
-  renderWithProviders(<SettingsPage />, adminUser);
-  fireEvent.click(await screen.findByRole('tab', { name: '时段规则' }));
+  renderWithProviders(<BillingSchedulesPage />, adminUser);
   expect(
     await screen.findByText('DeepSeek 分时（工作日高峰）')
   ).toBeInTheDocument();
@@ -474,7 +464,7 @@ it('价格表单启用时段规则开关/下拉校验与提交 schedule_id', asy
     screen.queryByRole('combobox', { name: '时段规则' })
   ).not.toBeInTheDocument();
   expect(
-    screen.getByText('时段规则在 系统设置 → 时段规则 维护')
+    screen.getByText('时段规则在 折扣规则 → 时段规则 维护')
   ).toBeInTheDocument();
   expect(screen.getByTitle('人民币（CNY）')).toBeInTheDocument();
 

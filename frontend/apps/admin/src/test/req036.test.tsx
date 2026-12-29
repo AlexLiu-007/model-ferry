@@ -751,7 +751,9 @@ it('/models 的 Tabs 移除计费项与用量映射并保留其余配置页签',
   ).not.toBeInTheDocument();
   expect(screen.queryByRole('tab', { name: '模型路由' })).not.toBeInTheDocument();
   expect(screen.queryByRole('tab', { name: '价格' })).not.toBeInTheDocument();
-  expect(screen.getByRole('tab', { name: '租户折扣' })).toBeInTheDocument();
+  expect(
+    screen.queryByRole('tab', { name: '租户折扣' })
+  ).not.toBeInTheDocument();
   expect(screen.queryByRole('tab', { name: '租户分组' })).not.toBeInTheDocument();
   expect(
     screen.queryByRole('tab', { name: '计费项' })
@@ -838,8 +840,6 @@ it('/settings 无计费项 Tab 且 /billing-items 为独立页面', async () => 
   expect(tabs.map((tab) => tab.textContent)).toEqual([
     '基础设置',
     '供应商',
-    '汇率与计费',
-    '时段规则',
     '配置版本'
   ]);
   expect(screen.queryByRole('tab', { name: '计费项' })).not.toBeInTheDocument();

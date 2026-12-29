@@ -787,9 +787,11 @@ it('模型页 Tabs 仅保留模型别名与分组，不再显示用量映射 Tab
   const tabs = await screen.findAllByRole('tab');
   expect(tabs.map((tab) => tab.textContent)).toEqual([
     '模型别名',
-    '模型折扣',
-    '租户折扣'
+    '模型折扣'
   ]);
+  expect(
+    screen.queryByRole('tab', { name: '租户折扣' })
+  ).not.toBeInTheDocument();
   expect(
     screen.queryByRole('tab', { name: '用量映射' })
   ).not.toBeInTheDocument();
@@ -828,8 +830,6 @@ it('系统设置 Tabs 无计费项且含供应商，渠道页无供应商 Tab', 
   expect(tabs.map((tab) => tab.textContent)).toEqual([
     '基础设置',
     '供应商',
-    '汇率与计费',
-    '时段规则',
     '配置版本'
   ]);
   const settingsSidebar = screen.getByRole('menu');

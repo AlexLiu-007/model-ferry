@@ -278,7 +278,7 @@ pub async fn overview_channels(
 ) -> Result<Vec<UsageChannel>, sqlx::Error> {
     let sql = format!(
         "SELECT r.channel_id, \
-             coalesce(nullif(max(r.channel_name), ''), '未知渠道') AS channel_name, \
+             coalesce(nullif(max(r.channel_name), ''), nullif(max(c.name), ''), '未知渠道') AS channel_name, \
              count(*) AS requests, \
              count(*) FILTER (WHERE r.status = 'success') AS success_count, \
              count(*) FILTER (WHERE r.status = 'error') AS error_count, \
@@ -288,8 +288,10 @@ pub async fn overview_channels(
              coalesce(sum(r.cost_micro), 0)::bigint AS cost_micro, \
              coalesce(sum(r.upstream_cost_micro), 0)::bigint AS upstream_cost_micro, \
              (coalesce(sum(r.cost_micro), 0) - coalesce(sum(r.upstream_cost_micro), 0))::bigint AS profit_micro \
-         FROM usage_requests r {REQUEST_FILTER_SQL} \
-         GROUP BY r.channel_id, r.channel_name \
+         FROM usage_requests r \
+         LEFT JOIN channels c ON c.id = r.channel_id \
+         {REQUEST_FILTER_SQL} AND r.channel_id IS NOT NULL \
+         GROUP BY r.channel_id \
          ORDER BY requests DESC, channel_name ASC LIMIT 20"
     );
     bind_request_filter!(sqlx::query_as::<_, UsageChannel>(&sql), filter)

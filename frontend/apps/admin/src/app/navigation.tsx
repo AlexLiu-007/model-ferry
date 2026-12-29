@@ -2,11 +2,14 @@ import {
   ApartmentOutlined,
   AuditOutlined,
   BarChartOutlined,
+  ClockCircleOutlined,
   ClusterOutlined,
   DashboardOutlined,
+  DollarOutlined,
   FileSearchOutlined,
   HistoryOutlined,
   NodeIndexOutlined,
+  PercentageOutlined,
   SafetyCertificateOutlined,
   SettingOutlined,
   TagsOutlined,
@@ -29,6 +32,7 @@ export type NavigationGroupKey =
   | 'tenant_billing'
   | 'finance'
   | 'gateway'
+  | 'discount_rules'
   | 'analytics'
   | 'system';
 
@@ -43,6 +47,7 @@ const GROUP_LABELS: Record<NavigationGroupKey, string> = {
   tenant_billing: '租户与财务',
   finance: '财务与账单',
   gateway: '渠道与模型',
+  discount_rules: '折扣规则',
   analytics: '用量计费',
   system: '系统'
 };
@@ -129,6 +134,33 @@ export const NAV_GROUPS: NavigationGroup[] = [
     ]
   },
   {
+    key: 'discount_rules',
+    label: GROUP_LABELS.discount_rules,
+    items: [
+      {
+        key: '/tenant-discounts',
+        label: '租户折扣',
+        path: '/tenant-discounts',
+        group: 'discount_rules',
+        icon: <PercentageOutlined aria-hidden="true" />
+      },
+      {
+        key: '/fx-settings',
+        label: '汇率设置',
+        path: '/fx-settings',
+        group: 'discount_rules',
+        icon: <DollarOutlined aria-hidden="true" />
+      },
+      {
+        key: '/billing-schedules',
+        label: '时段规则',
+        path: '/billing-schedules',
+        group: 'discount_rules',
+        icon: <ClockCircleOutlined aria-hidden="true" />
+      }
+    ]
+  },
+  {
     key: 'analytics',
     label: GROUP_LABELS.analytics,
     items: [
@@ -208,6 +240,9 @@ export const PLACEHOLDER_NAV_ITEMS = NAV_ITEMS.filter(
     item.path !== '/channels' &&
     item.path !== '/models' &&
     item.path !== '/route-targets' &&
+    item.path !== '/tenant-discounts' &&
+    item.path !== '/fx-settings' &&
+    item.path !== '/billing-schedules' &&
     item.path !== '/usage-logs' &&
     item.path !== '/billing-items' &&
     item.path !== '/audit-logs' &&

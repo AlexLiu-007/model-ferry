@@ -46,6 +46,21 @@ const RechargesPage = lazy(() =>
     default: module.RechargesPage
   }))
 );
+const TenantDiscountsPage = lazy(() =>
+  import('../features/discounts/TenantDiscountsPage').then((module) => ({
+    default: module.TenantDiscountsPage
+  }))
+);
+const FxSettingsPage = lazy(() =>
+  import('../features/discounts/FxSettingsPage').then((module) => ({
+    default: module.FxSettingsPage
+  }))
+);
+const BillingSchedulesPage = lazy(() =>
+  import('../features/discounts/BillingSchedulesPage').then((module) => ({
+    default: module.BillingSchedulesPage
+  }))
+);
 const BillingReportsPage = lazy(() =>
   import('../features/usage/BillingReportsPage').then((module) => ({
     default: module.BillingReportsPage
@@ -102,6 +117,15 @@ export function AppRoutes() {
           <Route path="/channels" element={<ChannelsPage />} />
           <Route path="/models" element={<ModelsPage />} />
           <Route path="/route-targets" element={<RouteTargetsPage />} />
+          <Route
+            path="/tenant-discounts"
+            element={<TenantDiscountsPage />}
+          />
+          <Route path="/fx-settings" element={<FxSettingsPage />} />
+          <Route
+            path="/billing-schedules"
+            element={<BillingSchedulesPage />}
+          />
           <Route path="/usage-logs" element={<UsageLogsPage />} />
           <Route path="/billing-items" element={<BillingItemsPage />} />
           <Route path="/audit-logs" element={<AuditLogsPage />} />

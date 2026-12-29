@@ -511,6 +511,8 @@ async fn req043_overview_cache_fields_default_today_and_explicit_range() {
         .iter()
         .all(|day| day["upstream_cost_micro"].is_i64() && day["profit_micro"].is_i64()));
     let channels = body["channels"].as_array().expect("channels");
+    // 未分配到渠道的请求（路由/能力校验失败等）不计入渠道维度统计。
+    assert_eq!(channels.len(), 1, "{channels:?}");
     let primary = channels
         .iter()
         .find(|channel| channel["channel_name"] == "deepseek-primary")
@@ -526,7 +528,7 @@ async fn req043_overview_cache_fields_default_today_and_explicit_range() {
     assert_eq!(primary["profit_micro"], 60);
     assert!(channels
         .iter()
-        .any(|channel| channel["channel_name"] == "未知渠道" && channel["requests"] == 3));
+        .all(|channel| channel["channel_name"] != "未知渠道"));
 
     // admin 与 portal 共用 overview：默认今天与显式范围一致，且保留 cost/upstream/profit。
     let (status, body) = get(&app, "/api/admin/v1/usage/overview", Some(&admin_token)).await;

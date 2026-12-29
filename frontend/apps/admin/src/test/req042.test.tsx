@@ -1063,8 +1063,6 @@ it('菜单分组调整为租户与财务与用量计费，计费项独立页可�
   expect(tabs.map((tab) => tab.textContent)).toEqual([
     '基础设置',
     '供应商',
-    '汇率与计费',
-    '时段规则',
     '配置版本'
   ]);
   expect(screen.queryByRole('tab', { name: '计费项' })).not.toBeInTheDocument();

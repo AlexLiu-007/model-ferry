@@ -280,6 +280,16 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
   expect(
     within(sidebar).queryByText('用量分析')
   ).not.toBeInTheDocument();
+  expect(within(sidebar).getByText('折扣规则')).toBeInTheDocument();
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /租户折扣/ })
+  ).toBeInTheDocument();
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /汇率设置/ })
+  ).toBeInTheDocument();
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /时段规则/ })
+  ).toBeInTheDocument();
   expect(
     within(sidebar).getByRole('menuitem', { name: /计费项/ })
   ).toBeInTheDocument();
@@ -287,9 +297,11 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
   const tabs = await screen.findAllByRole('tab');
   expect(tabs.map((tab) => tab.textContent)).toEqual([
     '模型别名',
-    '模型折扣',
-    '租户折扣'
+    '模型折扣'
   ]);
+  expect(
+    screen.queryByRole('tab', { name: '租户折扣' })
+  ).not.toBeInTheDocument();
   expect(screen.queryByRole('tab', { name: '模型路由' })).not.toBeInTheDocument();
   expect(screen.queryByRole('tab', { name: '价格' })).not.toBeInTheDocument();
 
