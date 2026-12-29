@@ -40,7 +40,7 @@ const renderAdmin = (initialEntry: string) =>
     </MemoryRouter>
   );
 
-it('折扣规则菜单包含租户折扣、汇率设置与时段规则并路由到独立页面', async () => {
+it('折扣限流菜单包含租户折扣、汇率设置与时段规则并路由到独立页面', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -67,7 +67,7 @@ it('折扣规则菜单包含租户折扣、汇率设置与时段规则并路由�
     await screen.findByRole('heading', { name: '租户折扣' })
   ).toBeInTheDocument();
   const sidebar = screen.getByRole('menu');
-  expect(within(sidebar).getByText('折扣规则')).toBeInTheDocument();
+  expect(within(sidebar).getByText('折扣限流')).toBeInTheDocument();
   const discountItems = ['租户折扣', '汇率设置', '时段规则'];
   for (const label of discountItems) {
     expect(
@@ -75,7 +75,7 @@ it('折扣规则菜单包含租户折扣、汇率设置与时段规则并路由�
     ).toBeInTheDocument();
   }
   const breadcrumb = screen.getByLabelText('面包屑');
-  expect(within(breadcrumb).getByText('折扣规则')).toBeInTheDocument();
+  expect(within(breadcrumb).getByText('折扣限流')).toBeInTheDocument();
   expect(within(breadcrumb).getByText('租户折扣')).toBeInTheDocument();
 
   fireEvent.click(

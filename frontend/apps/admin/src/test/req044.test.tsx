@@ -464,7 +464,7 @@ it('价格表单启用时段规则开关/下拉校验与提交 schedule_id', asy
     screen.queryByRole('combobox', { name: '时段规则' })
   ).not.toBeInTheDocument();
   expect(
-    screen.getByText('时段规则在 折扣规则 → 时段规则 维护')
+    screen.getByText('时段规则在 折扣限流 → 时段规则 维护')
   ).toBeInTheDocument();
   expect(screen.getByTitle('人民币（CNY）')).toBeInTheDocument();
 

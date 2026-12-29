@@ -826,7 +826,7 @@ export function PriceForm({
             />
           )}
           <Typography.Text type="secondary">
-            时段规则在 折扣规则 → 时段规则 维护
+            时段规则在 折扣限流 → 时段规则 维护
           </Typography.Text>
         </Space>
       </Card>

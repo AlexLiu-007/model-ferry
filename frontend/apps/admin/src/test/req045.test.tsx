@@ -280,7 +280,7 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
   expect(
     within(sidebar).queryByText('用量分析')
   ).not.toBeInTheDocument();
-  expect(within(sidebar).getByText('折扣规则')).toBeInTheDocument();
+  expect(within(sidebar).getByText('折扣限流')).toBeInTheDocument();
   expect(
     within(sidebar).getByRole('menuitem', { name: /租户折扣/ })
   ).toBeInTheDocument();

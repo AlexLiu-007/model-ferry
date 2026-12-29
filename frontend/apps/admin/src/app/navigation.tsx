@@ -48,7 +48,7 @@ const GROUP_LABELS: Record<NavigationGroupKey, string> = {
   tenants: '租户',
   finance: '财务与账单',
   gateway: '渠道与模型',
-  discount_rules: '折扣规则',
+  discount_rules: '折扣限流',
   analytics: '用量计费',
   system: '系统'
 };
