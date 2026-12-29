@@ -60,16 +60,22 @@ input {
   text-decoration-thickness: 1.5px;
 }
 
-.ant-btn-primary:not(:disabled):not(.ant-btn-disabled) {
+.ant-btn-primary:not(:disabled):not(.ant-btn-disabled):not(
+    .ant-btn-background-ghost
+  ) {
   border: none;
   background: var(--mf-gradient);
 }
 
-.ant-btn-primary:not(:disabled):not(.ant-btn-disabled):hover {
+.ant-btn-primary:not(:disabled):not(.ant-btn-disabled):not(
+    .ant-btn-background-ghost
+  ):hover {
   background: linear-gradient(135deg, #0f63c8 0%, #28b4e0 100%);
 }
 
-.ant-btn-primary:not(:disabled):not(.ant-btn-disabled):active {
+.ant-btn-primary:not(:disabled):not(.ant-btn-disabled):not(
+    .ant-btn-background-ghost
+  ):active {
   background: linear-gradient(135deg, #0c55b0 0%, #1e9fc9 100%);
 }
 
@@ -2266,6 +2272,20 @@ input {
 
 .onboarding-step .ant-btn {
   align-self: flex-start;
+}
+
+.onboarding-step .ant-btn-primary.ant-btn-background-ghost {
+  border-color: rgba(15, 99, 200, 0.45);
+  color: var(--mf-primary-strong);
+  background: #fff;
+  box-shadow: none;
+}
+
+.onboarding-step .ant-btn-primary.ant-btn-background-ghost:hover,
+.onboarding-step .ant-btn-primary.ant-btn-background-ghost:focus-visible {
+  border-color: var(--mf-primary-strong);
+  background: var(--mf-primary-strong);
+  color: #fff;
 }
 
 .onboarding-card__footnote {

@@ -1561,8 +1561,9 @@ async fn passthrough_three_protocols_billing_events_and_models() {
     assert_eq!(models["data"][0]["object"], "model");
     assert_eq!(
         models["data"][0]["limit"],
-        json!({"input": 128000, "output": 8192})
+        json!({"context": 128000, "output": 8192})
     );
+    assert!(models["data"][0]["limit"].get("input").is_none());
     assert_eq!(
         models["data"][0]["modalities"],
         json!({"input": ["text", "image"], "output": ["text"]})
@@ -2586,7 +2587,8 @@ async fn bugh075_canonical_extra_fields_rejected_and_passthrough_kept() {
     };
     let _ = &ctx.state;
 
-    // Chat response_format → Anthropic canonical：400 unsupported_capability，不调用上游。
+    // Chat json_object → Anthropic canonical：400 unsupported_capability，不调用上游。
+    // （json_schema 已在 mf-proto 支持 output_config.format 互转，不再作为拒绝用例。）
     let snapshot = ctx.with_routes(json!([{
         "route_target_id": "rt-0", "version_id": "ver-1",
         "channel_id": "ch-anth", "upstream_model": "up-anth",
@@ -2600,7 +2602,7 @@ async fn bugh075_canonical_extra_fields_rejected_and_passthrough_kept() {
             entry_body(
                 OPENAI_CHAT,
                 false,
-                json!({"response_format": {"type": "json_schema", "json_schema": {"name": "x", "schema": {"type": "object"}}}}),
+                json!({"response_format": {"type": "json_object"}}),
             ),
             &trace,
         )
@@ -2608,7 +2610,7 @@ async fn bugh075_canonical_extra_fields_rejected_and_passthrough_kept() {
     assert_eq!(response.status(), 400);
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["error"]["code"], "unsupported_capability");
-    assert_eq!(body["error"]["param"], "response_format");
+    assert_eq!(body["error"]["param"], "response_format=json_object");
     assert_eq!(ctx.mock.calls("anth"), before, "must not call upstream");
 
     // Anthropic top_k → Chat canonical：400 按入口协议格式（含字段名），不调用上游。
@@ -2633,7 +2635,7 @@ async fn bugh075_canonical_extra_fields_rejected_and_passthrough_kept() {
     assert!(body["error"]["message"].as_str().unwrap().contains("top_k"));
     assert_eq!(ctx.mock.calls("chat"), before, "must not call upstream");
 
-    // Responses text.format → Anthropic canonical：400 unsupported_capability，不调用上游。
+    // Responses text.format json_object → Anthropic canonical：400 unsupported_capability，不调用上游。
     let snapshot = ctx.with_routes(json!([{
         "route_target_id": "rt-0", "version_id": "ver-1",
         "channel_id": "ch-anth", "upstream_model": "up-anth",
@@ -2647,7 +2649,7 @@ async fn bugh075_canonical_extra_fields_rejected_and_passthrough_kept() {
             entry_body(
                 OPENAI_RESPONSES,
                 false,
-                json!({"text": {"format": {"type": "json_schema"}}}),
+                json!({"text": {"format": {"type": "json_object"}}}),
             ),
             &trace,
         )
@@ -2655,7 +2657,7 @@ async fn bugh075_canonical_extra_fields_rejected_and_passthrough_kept() {
     assert_eq!(response.status(), 400);
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["error"]["code"], "unsupported_capability");
-    assert_eq!(body["error"]["param"], "text");
+    assert_eq!(body["error"]["param"], "response_format=json_object");
     assert_eq!(ctx.mock.calls("anth"), before, "must not call upstream");
 
     // passthrough 保留未知字段并返回 200。
@@ -2681,6 +2683,24 @@ async fn bugh075_canonical_extra_fields_rejected_and_passthrough_kept() {
         ctx.mock.requests("chat").last().unwrap()["response_format"]["type"],
         json!("json_object")
     );
+
+    // Responses 兼容提示 store/include/text.verbosity 走 canonical 翻译不再被 extra 拒绝。
+    let trace = format!("trace-bug075-compat-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_responses(
+            entry_body(
+                OPENAI_RESPONSES,
+                false,
+                json!({
+                    "store": false,
+                    "include": ["reasoning.encrypted_content"],
+                    "text": {"verbosity": "medium"}
+                }),
+            ),
+            &trace,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
     ctx.finish().await;
 }
 

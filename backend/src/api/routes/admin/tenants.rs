@@ -17,8 +17,35 @@ use uuid::Uuid;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/", get(list))
+        .route("/tree", get(tree))
         .route("/{id}", get(find).patch(update).delete(delete_tenant))
         .route("/{id}/disabled-users", get(disabled_users))
+}
+
+async fn tree(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    _admin: AdminAuth,
+    query: Result<Query<ListTenantsQuery>, QueryRejection>,
+) -> Response {
+    let invalid = || DomainError::InvalidRequest.into_response(&request_id.0);
+    let Ok(Query(query)) = query else {
+        return invalid();
+    };
+    let Some(page) = parse_i64(query.page.as_deref(), 1) else {
+        return invalid();
+    };
+    let Some(page_size) = parse_i64(query.page_size.as_deref(), 20) else {
+        return invalid();
+    };
+    let service = TenantsService::new(&state);
+    match service
+        .list_tree(page, page_size, query.keyword, query.status)
+        .await
+    {
+        Ok(response) => Json(response).into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
 }
 
 async fn list(

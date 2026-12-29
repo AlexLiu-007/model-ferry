@@ -5,12 +5,56 @@ use super::{
 };
 use crate::error::{ProtoError, ProtocolError};
 use crate::ir::{
-    arguments_to_string, non_empty_usage, parse_tool_arguments, prompt_cache_options_ttl,
-    raw_usage_or_empty, ChatRequest, ChatResponse, ContentBlock, FinishReason, ResponseFormat,
-    Role, StreamEvent, SystemBlock, ToolChoice, OPENAI_RESPONSES,
+    arguments_to_string, non_empty_usage, parse_encrypted_reasoning, parse_tool_arguments,
+    prompt_cache_options_ttl, raw_usage_or_empty, redacted_thinking_carrier,
+    thinking_signature_carrier, ChatRequest, ChatResponse, ContentBlock, EncryptedReasoning,
+    FinishReason, ResponseFormat, Role, StreamEvent, SystemBlock, ToolChoice, ToolMedia,
+    OPENAI_RESPONSES,
 };
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+fn flush_message_parts(input: &mut Vec<Value>, parts: &mut Vec<Value>, role: &str) {
+    if !parts.is_empty() {
+        input.push(json!({
+            "type": "message",
+            "role": role,
+            "content": std::mem::take(parts)
+        }));
+    }
+}
+
+fn responses_tool_output(content: &str, media: &[ToolMedia]) -> Value {
+    if media.is_empty() {
+        return json!(content);
+    }
+    let mut parts = Vec::new();
+    if !content.is_empty() {
+        parts.push(json!({"type": "input_text", "text": content}));
+    }
+    for item in media {
+        match item {
+            ToolMedia::Image { url, detail } => {
+                let mut image = json!({"type": "input_image", "image_url": url});
+                if let Some(detail) = detail {
+                    image["detail"] = json!(detail);
+                }
+                parts.push(image);
+            }
+            ToolMedia::File {
+                filename,
+                file_data,
+            } => {
+                let mut file = json!({"type": "input_file", "file_data": file_data});
+                if let Some(filename) = filename {
+                    file["filename"] = json!(filename);
+                }
+                parts.push(file);
+            }
+        }
+    }
+    Value::Array(parts)
+}
 
 pub fn build_request(
     request: &ChatRequest,
@@ -124,20 +168,20 @@ pub fn build_request(
                         ContentBlock::ToolResult {
                             tool_use_id,
                             content,
+                            media,
                             ..
                         } => {
+                            flush_message_parts(&mut input, &mut parts, "user");
                             input.push(json!({
                                 "type": "function_call_output",
                                 "call_id": tool_use_id,
-                                "output": content
+                                "output": responses_tool_output(content, media)
                             }));
                         }
                         _ => {}
                     }
                 }
-                if !parts.is_empty() {
-                    input.push(json!({"type": "message", "role": "user", "content": parts}));
-                }
+                flush_message_parts(&mut input, &mut parts, "user");
             }
             Role::Assistant => {
                 let mut parts: Vec<Value> = Vec::new();
@@ -146,10 +190,30 @@ pub fn build_request(
                         ContentBlock::Text { text, .. } => {
                             parts.push(json!({"type": "output_text", "text": text}));
                         }
-                        ContentBlock::Thinking { thinking, .. } => {
-                            input.push(json!({
+                        ContentBlock::Thinking {
+                            thinking,
+                            signature,
+                        } => {
+                            flush_message_parts(&mut input, &mut parts, "assistant");
+                            let mut item = json!({
                                 "type": "reasoning",
                                 "summary": [{"type": "summary_text", "text": thinking}]
+                            });
+                            if let Some(signature) = signature
+                                .as_deref()
+                                .filter(|signature| !signature.is_empty())
+                            {
+                                item["encrypted_content"] =
+                                    json!(thinking_signature_carrier(signature));
+                            }
+                            input.push(item);
+                        }
+                        ContentBlock::RedactedThinking { data } => {
+                            flush_message_parts(&mut input, &mut parts, "assistant");
+                            input.push(json!({
+                                "type": "reasoning",
+                                "summary": [],
+                                "encrypted_content": redacted_thinking_carrier(data)
                             }));
                         }
                         ContentBlock::ToolUse {
@@ -157,6 +221,7 @@ pub fn build_request(
                             name,
                             input: args,
                         } => {
+                            flush_message_parts(&mut input, &mut parts, "assistant");
                             input.push(json!({
                                 "type": "function_call",
                                 "call_id": id,
@@ -167,22 +232,21 @@ pub fn build_request(
                         _ => {}
                     }
                 }
-                if !parts.is_empty() {
-                    input.push(json!({"type": "message", "role": "assistant", "content": parts}));
-                }
+                flush_message_parts(&mut input, &mut parts, "assistant");
             }
             Role::Tool => {
                 for block in &message.content {
                     if let ContentBlock::ToolResult {
                         tool_use_id,
                         content,
+                        media,
                         ..
                     } = block
                     {
                         input.push(json!({
                             "type": "function_call_output",
                             "call_id": tool_use_id,
-                            "output": content
+                            "output": responses_tool_output(content, media)
                         }));
                     }
                 }
@@ -228,6 +292,12 @@ pub fn build_request(
                 item.insert("parameters".to_owned(), tool.parameters.clone());
                 if let Some(strict) = tool.strict {
                     item.insert("strict".to_owned(), json!(strict));
+                }
+                if let Some(marker) = &tool.cache_control {
+                    item.insert(
+                        "prompt_cache_breakpoint".to_owned(),
+                        marker.openai_json(default_ttl),
+                    );
                 }
                 Value::Object(item)
             })
@@ -378,11 +448,31 @@ pub fn parse_response(body: &Value) -> Result<ChatResponse, ProtoError> {
                             }
                         }
                     }
-                    if !thinking.is_empty() {
-                        content.push(ContentBlock::Thinking {
-                            thinking,
-                            signature: None,
-                        });
+                    let encrypted = item_object
+                        .get("encrypted_content")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty());
+                    match encrypted.and_then(parse_encrypted_reasoning) {
+                        Some(EncryptedReasoning::Redacted(data)) => {
+                            content.push(ContentBlock::RedactedThinking { data });
+                        }
+                        Some(EncryptedReasoning::Signature(signature)) => {
+                            if !thinking.is_empty() || !signature.is_empty() {
+                                content.push(ContentBlock::Thinking {
+                                    thinking,
+                                    signature: Some(signature),
+                                });
+                            }
+                        }
+                        None => {
+                            if !thinking.is_empty() {
+                                content.push(ContentBlock::Thinking {
+                                    thinking,
+                                    signature: None,
+                                });
+                            }
+                        }
                     }
                 }
                 "function_call" => {
@@ -482,6 +572,38 @@ pub fn map_error(http_status: u16, body_text: &str) -> ProtocolError {
     }
 }
 
+fn item_output_text(item: &Map<String, Value>) -> String {
+    let mut text = String::new();
+    match item.get("content") {
+        Some(Value::String(part)) => text.push_str(part),
+        Some(Value::Array(parts)) => {
+            for part in parts {
+                if let Some(part_text) = part.get("text").and_then(Value::as_str) {
+                    text.push_str(part_text);
+                } else if let Some(refusal) = part.get("refusal").and_then(Value::as_str) {
+                    text.push_str(refusal);
+                }
+            }
+        }
+        _ => {}
+    }
+    text
+}
+
+fn item_reasoning_text(item: &Map<String, Value>) -> String {
+    let mut text = String::new();
+    for key in ["summary", "content"] {
+        if let Some(parts) = item.get(key).and_then(Value::as_array) {
+            for part in parts {
+                if let Some(part_text) = part.get("text").and_then(Value::as_str) {
+                    text.push_str(part_text);
+                }
+            }
+        }
+    }
+    text
+}
+
 #[derive(Default)]
 pub struct Decoder {
     started: bool,
@@ -490,8 +612,12 @@ pub struct Decoder {
     response_model: String,
     pending_finish: Option<FinishReason>,
     saw_delta: bool,
+    saw_text_delta: bool,
+    saw_reasoning_delta: bool,
     tool_indices: HashMap<usize, usize>,
     next_tool_index: usize,
+    seen_tool_items: HashSet<usize>,
+    tool_args_streamed: HashSet<usize>,
 }
 
 impl Decoder {
@@ -504,6 +630,86 @@ impl Decoder {
             id: self.response_id.clone(),
             model: self.response_model.clone(),
         });
+    }
+
+    fn tool_index_for(&mut self, raw_index: usize) -> usize {
+        normalize_index(&mut self.tool_indices, &mut self.next_tool_index, raw_index)
+    }
+
+    fn emit_tool_item(
+        &mut self,
+        item: &Map<String, Value>,
+        raw_index: usize,
+        events: &mut Vec<StreamEvent>,
+    ) {
+        let index = self.tool_index_for(raw_index);
+        let id = item
+            .get("call_id")
+            .or_else(|| item.get("id"))
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned);
+        let name = item
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned);
+        let arguments = item
+            .get("arguments")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        if !self.seen_tool_items.contains(&index) {
+            if id.is_none() && name.is_none() && arguments.is_empty() {
+                return;
+            }
+            self.seen_tool_items.insert(index);
+            self.saw_delta = true;
+            let arguments_delta = if self.tool_args_streamed.contains(&index) {
+                String::new()
+            } else {
+                if !arguments.is_empty() {
+                    self.tool_args_streamed.insert(index);
+                }
+                arguments
+            };
+            events.push(StreamEvent::ToolCallDelta {
+                index,
+                id,
+                name,
+                arguments_delta,
+            });
+        } else if !self.tool_args_streamed.contains(&index) && !arguments.is_empty() {
+            self.tool_args_streamed.insert(index);
+            self.saw_delta = true;
+            events.push(StreamEvent::ToolCallDelta {
+                index,
+                id: None,
+                name: None,
+                arguments_delta: arguments,
+            });
+        }
+    }
+
+    fn emit_tool_arguments_fallback(
+        &mut self,
+        raw_index: usize,
+        arguments: &str,
+        events: &mut Vec<StreamEvent>,
+    ) {
+        if arguments.is_empty() {
+            return;
+        }
+        let index = self.tool_index_for(raw_index);
+        if self.tool_args_streamed.insert(index) {
+            self.saw_delta = true;
+            events.push(StreamEvent::ToolCallDelta {
+                index,
+                id: None,
+                name: None,
+                arguments_delta: arguments.to_owned(),
+            });
+        }
     }
 
     fn track_response(&mut self, value: &Value) {
@@ -542,9 +748,41 @@ impl StreamDecoder for Decoder {
                     .filter(|delta| !delta.is_empty())
                 {
                     self.saw_delta = true;
+                    self.saw_text_delta = true;
                     events.push(StreamEvent::ContentDelta {
                         text: delta.to_owned(),
                     });
+                }
+            }
+            "response.refusal.delta" => {
+                self.ensure_started(&mut events);
+                if let Some(delta) = value
+                    .get("delta")
+                    .and_then(Value::as_str)
+                    .filter(|delta| !delta.is_empty())
+                {
+                    self.saw_delta = true;
+                    self.saw_text_delta = true;
+                    events.push(StreamEvent::ContentDelta {
+                        text: delta.to_owned(),
+                    });
+                }
+            }
+            "response.output_text.done" | "response.refusal.done" => {
+                self.ensure_started(&mut events);
+                if !self.saw_text_delta {
+                    let text = value
+                        .get("text")
+                        .or_else(|| value.get("refusal"))
+                        .and_then(Value::as_str)
+                        .filter(|text| !text.is_empty());
+                    if let Some(text) = text {
+                        self.saw_delta = true;
+                        self.saw_text_delta = true;
+                        events.push(StreamEvent::ContentDelta {
+                            text: text.to_owned(),
+                        });
+                    }
                 }
             }
             "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
@@ -555,9 +793,26 @@ impl StreamDecoder for Decoder {
                     .filter(|delta| !delta.is_empty())
                 {
                     self.saw_delta = true;
+                    self.saw_reasoning_delta = true;
                     events.push(StreamEvent::ThinkingDelta {
                         thinking: delta.to_owned(),
                     });
+                }
+            }
+            "response.reasoning_summary_text.done" | "response.reasoning_text.done" => {
+                self.ensure_started(&mut events);
+                if !self.saw_reasoning_delta {
+                    if let Some(text) = value
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .filter(|text| !text.is_empty())
+                    {
+                        self.saw_delta = true;
+                        self.saw_reasoning_delta = true;
+                        events.push(StreamEvent::ThinkingDelta {
+                            thinking: text.to_owned(),
+                        });
+                    }
                 }
             }
             "response.output_item.added" => {
@@ -568,31 +823,60 @@ impl StreamDecoder for Decoder {
                             .get("output_index")
                             .and_then(Value::as_u64)
                             .unwrap_or(0) as usize;
-                        let index = normalize_index(
-                            &mut self.tool_indices,
-                            &mut self.next_tool_index,
-                            raw_index,
-                        );
-                        let id = item
-                            .get("call_id")
-                            .or_else(|| item.get("id"))
-                            .and_then(Value::as_str)
-                            .map(str::to_owned);
-                        let name = item.get("name").and_then(Value::as_str).map(str::to_owned);
-                        let arguments_delta = item
-                            .get("arguments")
-                            .and_then(Value::as_str)
-                            .unwrap_or("")
-                            .to_owned();
-                        if id.is_some() || name.is_some() || !arguments_delta.is_empty() {
-                            self.saw_delta = true;
-                            events.push(StreamEvent::ToolCallDelta {
-                                index,
-                                id,
-                                name,
-                                arguments_delta,
-                            });
+                        self.emit_tool_item(item, raw_index, &mut events);
+                    }
+                }
+            }
+            "response.output_item.done" => {
+                self.ensure_started(&mut events);
+                if let Some(item) = value.get("item").and_then(Value::as_object) {
+                    match item.get("type").and_then(Value::as_str).unwrap_or("") {
+                        "function_call" => {
+                            let raw_index = value
+                                .get("output_index")
+                                .and_then(Value::as_u64)
+                                .unwrap_or(0) as usize;
+                            self.emit_tool_item(item, raw_index, &mut events);
                         }
+                        "message" if !self.saw_text_delta => {
+                            let text = item_output_text(item);
+                            if !text.is_empty() {
+                                self.saw_delta = true;
+                                self.saw_text_delta = true;
+                                events.push(StreamEvent::ContentDelta { text });
+                            }
+                        }
+                        "reasoning" => {
+                            if !self.saw_reasoning_delta {
+                                let thinking = item_reasoning_text(item);
+                                if !thinking.is_empty() {
+                                    self.saw_delta = true;
+                                    self.saw_reasoning_delta = true;
+                                    events.push(StreamEvent::ThinkingDelta { thinking });
+                                }
+                            }
+                            if let Some(encrypted) = item
+                                .get("encrypted_content")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|value| !value.is_empty())
+                            {
+                                match parse_encrypted_reasoning(encrypted) {
+                                    Some(EncryptedReasoning::Signature(signature)) => {
+                                        self.saw_delta = true;
+                                        events.push(StreamEvent::ThinkingSignatureDelta {
+                                            signature,
+                                        });
+                                    }
+                                    Some(EncryptedReasoning::Redacted(data)) => {
+                                        self.saw_delta = true;
+                                        events.push(StreamEvent::RedactedThinking { data });
+                                    }
+                                    None => {}
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -602,20 +886,34 @@ impl StreamDecoder for Decoder {
                     .get("output_index")
                     .and_then(Value::as_u64)
                     .unwrap_or(0) as usize;
-                let index =
-                    normalize_index(&mut self.tool_indices, &mut self.next_tool_index, raw_index);
+                let index = self.tool_index_for(raw_index);
                 if let Some(delta) = value
                     .get("delta")
                     .and_then(Value::as_str)
                     .filter(|delta| !delta.is_empty())
                 {
                     self.saw_delta = true;
+                    self.tool_args_streamed.insert(index);
                     events.push(StreamEvent::ToolCallDelta {
                         index,
                         id: None,
                         name: None,
                         arguments_delta: delta.to_owned(),
                     });
+                }
+            }
+            "response.function_call_arguments.done" => {
+                self.ensure_started(&mut events);
+                let raw_index = value
+                    .get("output_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0) as usize;
+                if let Some(arguments) = value
+                    .get("arguments")
+                    .and_then(Value::as_str)
+                    .filter(|arguments| !arguments.is_empty())
+                {
+                    self.emit_tool_arguments_fallback(raw_index, arguments, &mut events);
                 }
             }
             "response.completed" | "response.incomplete" | "response.failed" => {
@@ -633,21 +931,38 @@ impl StreamDecoder for Decoder {
                     }
                     if !self.saw_delta {
                         if let Ok(parsed) = parse_response(response) {
+                            let mut tool_index = 0usize;
                             for block in parsed.content {
                                 match block {
                                     ContentBlock::Text { text, .. } => {
                                         events.push(StreamEvent::ContentDelta { text });
                                     }
-                                    ContentBlock::Thinking { thinking, .. } => {
-                                        events.push(StreamEvent::ThinkingDelta { thinking });
+                                    ContentBlock::Thinking {
+                                        thinking,
+                                        signature,
+                                    } => {
+                                        if !thinking.is_empty() {
+                                            events.push(StreamEvent::ThinkingDelta { thinking });
+                                        }
+                                        if let Some(signature) =
+                                            signature.filter(|value| !value.is_empty())
+                                        {
+                                            events.push(StreamEvent::ThinkingSignatureDelta {
+                                                signature,
+                                            });
+                                        }
+                                    }
+                                    ContentBlock::RedactedThinking { data } => {
+                                        events.push(StreamEvent::RedactedThinking { data });
                                     }
                                     ContentBlock::ToolUse { id, name, input } => {
                                         events.push(StreamEvent::ToolCallDelta {
-                                            index: 0,
+                                            index: tool_index,
                                             id: Some(id),
                                             name: Some(name),
                                             arguments_delta: arguments_to_string(&input),
                                         });
+                                        tool_index += 1;
                                     }
                                     _ => {}
                                 }
@@ -665,7 +980,15 @@ impl StreamDecoder for Decoder {
                         },
                     );
                     let reason = if status == "incomplete" {
-                        FinishReason::Length
+                        let detail = response
+                            .pointer("/incomplete_details/reason")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        if detail.contains("content_filter") || detail.contains("refusal") {
+                            FinishReason::ContentFilter
+                        } else {
+                            FinishReason::Length
+                        }
                     } else if response
                         .get("output")
                         .and_then(Value::as_array)

@@ -17,6 +17,16 @@ pub trait StreamDecoder: Send {
     fn finish(&mut self) -> Vec<StreamEvent>;
 }
 
+/// 上游协议缺省输出上限（Anthropic 需要显式 `max_tokens`，默认 32000）。
+pub fn default_max_tokens_for_protocol(protocol: &str) -> i64 {
+    match protocol {
+        crate::ir::ANTHROPIC_MESSAGES => {
+            crate::upstream::anthropic_messages::DEFAULT_ANTHROPIC_MAX_TOKENS
+        }
+        _ => 1024,
+    }
+}
+
 /// 上游协议相对路径后缀（不自动补 `/v1`；最终 URL = base.trim_end('/') + "/" + suffix）。
 pub fn endpoint_suffix(protocol: &str) -> Option<&'static str> {
     match protocol {

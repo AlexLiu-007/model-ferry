@@ -1859,3 +1859,101 @@ async fn req045_member_created_key_cannot_be_assigned_and_exposes_creator_role()
 
     drop_isolated_database(&maintenance, pool, &db_name).await;
 }
+
+#[tokio::test]
+async fn tenant_tree_merges_tenants_and_users_with_search_and_filter() {
+    let Some(_maintenance) = maintenance_url() else {
+        eprintln!("skipping tenant tree test: MF_TEST_DATABASE_URL not set");
+        return;
+    };
+    let (pool, app, maintenance, db_name) = setup().await;
+    let admin_token = issue_admin_token(&pool, "admin-tree", "admin").await;
+
+    let acme_id: Uuid =
+        sqlx::query_scalar("INSERT INTO tenants (name, slug) VALUES ('Acme', 'acme') RETURNING id")
+            .fetch_one(&pool)
+            .await
+            .expect("acme tenant");
+    let beta_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO tenants (name, slug, status) VALUES ('Beta', 'beta', 'disabled') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("beta tenant");
+    for (tenant_id, email, display_name, role) in [
+        (acme_id, "owner@acme.test", "Acme Owner", "owner"),
+        (acme_id, "member@acme.test", "Acme Member", "member"),
+        (beta_id, "owner@beta.test", "Beta Owner", "owner"),
+    ] {
+        sqlx::query(
+            "INSERT INTO users (tenant_id, email, display_name, role) \
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(tenant_id)
+        .bind(email)
+        .bind(display_name)
+        .bind(role)
+        .execute(&pool)
+        .await
+        .expect("insert user");
+    }
+
+    let (status, tree) = send_json(
+        &app,
+        Method::GET,
+        "/api/admin/v1/tenants/tree?page=1&page_size=20",
+        &admin_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{tree}");
+    assert_eq!(tree["total"], 2);
+    let items = tree["items"].as_array().expect("tree items");
+    let acme = items
+        .iter()
+        .find(|item| item["slug"] == "acme")
+        .expect("acme row");
+    let acme_users = acme["users"].as_array().expect("acme users");
+    assert_eq!(acme_users.len(), 2);
+    assert_eq!(acme_users[0]["email"], "owner@acme.test");
+    assert_eq!(acme_users[0]["role"], "owner");
+    assert_eq!(acme_users[1]["email"], "member@acme.test");
+
+    let (status, searched) = send_json(
+        &app,
+        Method::GET,
+        "/api/admin/v1/tenants/tree?page=1&page_size=20&keyword=member%40acme.test",
+        &admin_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{searched}");
+    assert_eq!(searched["total"], 1);
+    assert_eq!(searched["items"][0]["slug"], "acme");
+    assert_eq!(searched["items"][0]["users"].as_array().unwrap().len(), 2);
+
+    let (status, disabled) = send_json(
+        &app,
+        Method::GET,
+        "/api/admin/v1/tenants/tree?page=1&page_size=20&status=disabled",
+        &admin_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{disabled}");
+    assert_eq!(disabled["total"], 1);
+    assert_eq!(disabled["items"][0]["slug"], "beta");
+    assert_eq!(disabled["items"][0]["users"].as_array().unwrap().len(), 1);
+
+    let (status, invalid) = send_json(
+        &app,
+        Method::GET,
+        "/api/admin/v1/tenants/tree?page=1&page_size=101",
+        &admin_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
+
+    drop_isolated_database(&maintenance, pool, &db_name).await;
+}

@@ -1,5 +1,5 @@
 import { lazy } from 'react';
-import { Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router-dom';
 import {
   PublicOnlyRoute,
   RequireAuth,
@@ -46,6 +46,11 @@ const RechargesPage = lazy(() =>
     default: module.RechargesPage
   }))
 );
+const BillingReportsPage = lazy(() =>
+  import('../features/usage/BillingReportsPage').then((module) => ({
+    default: module.BillingReportsPage
+  }))
+);
 const RouteTargetsPage = lazy(() =>
   import('../features/route-targets/RouteTargetsPage').then((module) => ({
     default: module.RouteTargetsPage
@@ -64,11 +69,6 @@ const TenantsPage = lazy(() =>
 const UsageLogsPage = lazy(() =>
   import('../features/usage/UsageLogsPage').then((module) => ({
     default: module.UsageLogsPage
-  }))
-);
-const UsersPage = lazy(() =>
-  import('../features/users/UsersPage').then((module) => ({
-    default: module.UsersPage
   }))
 );
 const WalletsPage = lazy(() =>
@@ -95,9 +95,10 @@ export function AppRoutes() {
             }
           />
           <Route path="/tenants" element={<TenantsPage />} />
-          <Route path="/users" element={<UsersPage />} />
+          <Route path="/users" element={<Navigate to="/tenants" replace />} />
           <Route path="/wallets" element={<WalletsPage />} />
           <Route path="/recharges" element={<RechargesPage />} />
+          <Route path="/billing-reports" element={<BillingReportsPage />} />
           <Route path="/channels" element={<ChannelsPage />} />
           <Route path="/models" element={<ModelsPage />} />
           <Route path="/route-targets" element={<RouteTargetsPage />} />

@@ -138,6 +138,9 @@ impl StreamAggregate {
                 self.ok = true;
                 self.output_text.push_str(thinking);
             }
+            StreamEvent::ThinkingSignatureDelta { .. } | StreamEvent::RedactedThinking { .. } => {
+                self.ok = true;
+            }
             StreamEvent::ToolCallDelta { .. } => {
                 self.ok = true;
             }

@@ -5,9 +5,87 @@ use crate::error::{ProtoError, ProtocolError};
 use crate::ir::{
     arguments_to_string, extract_text_fragments, non_empty_usage, parse_tool_arguments,
     prompt_cache_options_ttl, raw_usage_or_empty, ChatRequest, ChatResponse, ContentBlock,
-    FinishReason, ResponseFormat, Role, StreamEvent, SystemBlock, ToolChoice, OPENAI_CHAT,
+    FinishReason, ResponseFormat, Role, StreamEvent, SystemBlock, ToolChoice, ToolMedia,
+    OPENAI_CHAT,
 };
 use serde_json::{json, Map, Value};
+
+const TOOL_IMAGE_PLACEHOLDER: &str =
+    "[Tool returned image content; the images follow in the next user message.]";
+const TOOL_IMAGE_RELAY_NOTICE: &str = "Images returned by the preceding tool call(s):";
+const TOOL_DOCUMENT_PLACEHOLDER: &str =
+    "[Tool returned document content; the documents follow in the next user message.]";
+const TOOL_DOCUMENT_RELAY_NOTICE: &str = "Documents returned by the preceding tool call(s):";
+const TOOL_MEDIA_PLACEHOLDER: &str =
+    "[Tool returned media content; the attachments follow in the next user message.]";
+const TOOL_MEDIA_RELAY_NOTICE: &str = "Media returned by the preceding tool call(s):";
+
+fn tool_media_flags(media: &[ToolMedia]) -> (bool, bool) {
+    let mut has_image = false;
+    let mut has_file = false;
+    for item in media {
+        match item {
+            ToolMedia::Image { .. } => has_image = true,
+            ToolMedia::File { .. } => has_file = true,
+        }
+    }
+    (has_image, has_file)
+}
+
+fn tool_result_content(content: &str, media: &[ToolMedia]) -> String {
+    if !content.is_empty() || media.is_empty() {
+        return content.to_owned();
+    }
+    match tool_media_flags(media) {
+        (true, false) => TOOL_IMAGE_PLACEHOLDER.to_owned(),
+        (false, true) => TOOL_DOCUMENT_PLACEHOLDER.to_owned(),
+        _ => TOOL_MEDIA_PLACEHOLDER.to_owned(),
+    }
+}
+
+fn tool_result_message(tool_use_id: &str, content: &str, media: &[ToolMedia]) -> Value {
+    json!({
+        "role": "tool",
+        "tool_call_id": tool_use_id,
+        "content": tool_result_content(content, media)
+    })
+}
+
+fn flush_tool_media(messages: &mut Vec<Value>, pending: &mut Vec<ToolMedia>) {
+    if pending.is_empty() {
+        return;
+    }
+    let (has_image, has_file) = tool_media_flags(pending);
+    let notice = match (has_image, has_file) {
+        (true, false) => TOOL_IMAGE_RELAY_NOTICE,
+        (false, true) => TOOL_DOCUMENT_RELAY_NOTICE,
+        _ => TOOL_MEDIA_RELAY_NOTICE,
+    };
+    let mut parts = vec![json!({"type": "text", "text": notice})];
+    for item in pending.drain(..) {
+        match item {
+            ToolMedia::Image { url, detail } => {
+                let mut image_url = json!({"url": url});
+                if let Some(detail) = detail {
+                    image_url["detail"] = json!(detail);
+                }
+                parts.push(json!({"type": "image_url", "image_url": image_url}));
+            }
+            ToolMedia::File {
+                filename,
+                file_data,
+            } => {
+                let mut file = Map::new();
+                if let Some(filename) = filename {
+                    file.insert("filename".to_owned(), json!(filename));
+                }
+                file.insert("file_data".to_owned(), json!(file_data));
+                parts.push(json!({"type": "file", "file": Value::Object(file)}));
+            }
+        }
+    }
+    messages.push(json!({"role": "user", "content": parts}));
+}
 
 /// 累积一条 Chat 消息的文本/图片/工具调用/推理内容，必要时输出为单条消息。
 #[derive(Default)]
@@ -72,7 +150,7 @@ impl MessageAccumulator {
                 }));
             }
             ContentBlock::Thinking { thinking, .. } => self.reasoning.push_str(thinking),
-            ContentBlock::ToolResult { .. } => {}
+            ContentBlock::ToolResult { .. } | ContentBlock::RedactedThinking { .. } => {}
         }
     }
 
@@ -137,11 +215,7 @@ pub fn build_request(
     if request.top_k.is_some() {
         return Err(ProtoError::unsupported_capability("top_k", OPENAI_CHAT));
     }
-    if let Some((key, _)) = request
-        .extra
-        .iter()
-        .find(|(key, _)| !(stream && key.as_str() == "stream_options"))
-    {
+    if let Some((key, _)) = request.extra.iter().next() {
         return Err(ProtoError::unsupported_capability(key, OPENAI_CHAT));
     }
     let mut object = Map::new();
@@ -155,7 +229,11 @@ pub fn build_request(
         .cloned()
         .collect();
     let mut messages: Vec<Value> = Vec::new();
+    let mut pending_tool_media: Vec<ToolMedia> = Vec::new();
     for message in &request.messages {
+        if message.role != Role::Tool && !pending_tool_media.is_empty() {
+            flush_tool_media(&mut messages, &mut pending_tool_media);
+        }
         match message.role {
             Role::System | Role::Developer => {
                 let role = if message.role == Role::Developer {
@@ -205,14 +283,12 @@ pub fn build_request(
                     if let ContentBlock::ToolResult {
                         tool_use_id,
                         content,
+                        media,
                         ..
                     } = block
                     {
-                        messages.push(json!({
-                            "role": "tool",
-                            "tool_call_id": tool_use_id,
-                            "content": content
-                        }));
+                        messages.push(tool_result_message(tool_use_id, content, media));
+                        pending_tool_media.extend(media.iter().cloned());
                     }
                 }
             }
@@ -224,16 +300,18 @@ pub fn build_request(
                     if let ContentBlock::ToolResult {
                         tool_use_id,
                         content,
+                        media,
                         ..
                     } = block
                     {
                         accumulator.flush(&mut messages, role);
-                        messages.push(json!({
-                            "role": "tool",
-                            "tool_call_id": tool_use_id,
-                            "content": content
-                        }));
+                        messages.push(tool_result_message(tool_use_id, content, media));
+                        pending_tool_media.extend(media.iter().cloned());
                     } else {
+                        if !pending_tool_media.is_empty() {
+                            accumulator.flush(&mut messages, role);
+                            flush_tool_media(&mut messages, &mut pending_tool_media);
+                        }
                         accumulator.push_block(block, allow_cache_marker, default_ttl);
                     }
                 }
@@ -241,6 +319,7 @@ pub fn build_request(
             }
         }
     }
+    flush_tool_media(&mut messages, &mut pending_tool_media);
     if !system_blocks.is_empty() {
         if system_blocks
             .iter()
@@ -304,7 +383,12 @@ pub fn build_request(
                 if let Some(strict) = tool.strict {
                     function.insert("strict".to_owned(), json!(strict));
                 }
-                json!({"type": "function", "function": Value::Object(function)})
+                let mut tool_value =
+                    json!({"type": "function", "function": Value::Object(function)});
+                if let Some(marker) = &tool.cache_control {
+                    tool_value["prompt_cache_breakpoint"] = marker.openai_json(default_ttl);
+                }
+                tool_value
             })
             .collect();
         object.insert("tools".to_owned(), Value::Array(tools));
@@ -364,7 +448,7 @@ pub fn build_request(
     }
     object.insert("stream".to_owned(), json!(stream));
     if stream {
-        let mut options = match request.extra.get("stream_options") {
+        let mut options = match request.stream_options.as_ref() {
             Some(Value::Object(map)) => map.clone(),
             _ => Map::new(),
         };
@@ -416,6 +500,15 @@ pub fn parse_response(body: &Value) -> Result<ChatResponse, ProtoError> {
                         cache_control: None,
                     });
                 }
+            } else if let Some(refusal) = message
+                .get("refusal")
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+            {
+                content.push(ContentBlock::Text {
+                    text: refusal.to_owned(),
+                    cache_control: None,
+                });
             }
             if let Some(tool_calls) = message.get("tool_calls").and_then(Value::as_array) {
                 for (position, call) in tool_calls.iter().enumerate() {
@@ -561,12 +654,19 @@ impl StreamDecoder for Decoder {
                             thinking: reasoning.to_owned(),
                         });
                     }
-                    if let Some(content) = delta.get("content") {
-                        if let Some(text) = extract_response_text(Some(content)) {
-                            if !text.is_empty() {
-                                events.push(StreamEvent::ContentDelta { text });
-                            }
-                        }
+                    let text = delta
+                        .get("content")
+                        .and_then(|content| extract_response_text(Some(content)))
+                        .filter(|text| !text.is_empty())
+                        .or_else(|| {
+                            delta
+                                .get("refusal")
+                                .and_then(Value::as_str)
+                                .filter(|text| !text.is_empty())
+                                .map(str::to_owned)
+                        });
+                    if let Some(text) = text {
+                        events.push(StreamEvent::ContentDelta { text });
                     }
                     if let Some(tool_calls) = delta.get("tool_calls").and_then(Value::as_array) {
                         for (position, call) in tool_calls.iter().enumerate() {

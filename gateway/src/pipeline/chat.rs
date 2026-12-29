@@ -547,6 +547,9 @@ async fn handle_entry(
 
     // 定价预留估算 R（按首条可用路由的上游协议价格表）
     let reserve_protocol = reserve_protocol_for(&candidates, entry_protocol, &ir);
+    let reserve_max_tokens = ir
+        .max_tokens
+        .unwrap_or_else(|| mf_proto::upstream::default_max_tokens_for_protocol(&reserve_protocol));
     let meta_base = billing::base_meta(&request_id, alias, &trace_id, requested_at);
     let reserve_micro = billing::compute_reserve_micro(
         alias,
@@ -554,7 +557,7 @@ async fn handle_entry(
         reserve_sale_discount_bp,
         &reserve_protocol,
         prompt_estimate,
-        max_tokens,
+        reserve_max_tokens,
         &meta_base,
         requested_at,
     )?;

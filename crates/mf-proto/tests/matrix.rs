@@ -1156,6 +1156,77 @@ fn claude_code_request_fields_parse_and_map() {
 }
 
 #[test]
+fn anthropic_thinking_sanitizes_sampling_and_rejects_forced_tool_choice() {
+    let base = ChatRequest {
+        model: "alias".to_owned(),
+        messages: vec![Message::text(Role::User, "hi")],
+        max_tokens: Some(8192),
+        thinking: Some(ThinkingConfig::from_effort("high")),
+        temperature: Some(0.5),
+        top_p: Some(0.9),
+        top_k: Some(20),
+        tools: vec![Tool {
+            name: "lookup".to_owned(),
+            description: None,
+            parameters: json!({"type": "object", "properties": {}}),
+            cache_control: None,
+            strict: None,
+        }],
+        tool_choice: Some(ToolChoice::Auto),
+        ..ChatRequest::default()
+    };
+    let built = upstream::build_request(ANTHROPIC_MESSAGES, &base, "claude", false).unwrap();
+    assert!(built.get("temperature").is_none());
+    assert!(built.get("top_p").is_none());
+    assert!(built.get("top_k").is_none());
+    assert_eq!(built["thinking"]["type"], "enabled");
+    assert_eq!(built["thinking"]["budget_tokens"], 4096);
+
+    let mut high_top_p = base.clone();
+    high_top_p.top_p = Some(0.97);
+    let built = upstream::build_request(ANTHROPIC_MESSAGES, &high_top_p, "claude", false).unwrap();
+    assert_eq!(built["top_p"], 0.97);
+    assert!(built.get("temperature").is_none());
+    assert!(built.get("top_k").is_none());
+
+    let mut disabled = base.clone();
+    disabled.thinking = Some(ThinkingConfig::disabled());
+    let built = upstream::build_request(ANTHROPIC_MESSAGES, &disabled, "claude", false).unwrap();
+    assert_eq!(built["temperature"], 0.5);
+    assert_eq!(built["top_p"], 0.9);
+    assert_eq!(built["top_k"], 20);
+    assert!(built.get("thinking").is_none());
+
+    for choice in [
+        ToolChoice::Required,
+        ToolChoice::Tool {
+            name: "lookup".to_owned(),
+        },
+    ] {
+        let mut forced = base.clone();
+        forced.top_k = None;
+        forced.tool_choice = Some(choice);
+        assert_eq!(
+            check_request(&forced, OPENAI_CHAT, ANTHROPIC_MESSAGES),
+            Err(ProtoError::UnsupportedCapability {
+                field: "tool_choice".to_owned(),
+                protocol: ANTHROPIC_MESSAGES.to_owned(),
+            })
+        );
+        let err =
+            upstream::build_request(ANTHROPIC_MESSAGES, &forced, "claude", false).unwrap_err();
+        assert!(
+            matches!(err, ProtoError::UnsupportedCapability { ref field, .. } if field == "tool_choice")
+        );
+        forced.max_tokens = Some(1024);
+        assert!(check_request(&forced, OPENAI_CHAT, ANTHROPIC_MESSAGES).is_ok());
+        let built = upstream::build_request(ANTHROPIC_MESSAGES, &forced, "claude", false).unwrap();
+        assert!(built.get("thinking").is_none());
+        assert!(built.get("tool_choice").is_some());
+    }
+}
+
+#[test]
 fn structured_outputs_translate_across_protocols() {
     let schema = json!({
         "type": "object",
@@ -1282,7 +1353,7 @@ fn structured_outputs_translate_across_protocols() {
             if field.as_str() == "response_format=json_object"
     ));
 
-    // Responses text.verbosity 不静默丢弃。
+    // Responses text.verbosity 作为兼容提示接受合法档位，非法档位显式报错。
     let verbosity = entry::parse_request(
         OPENAI_RESPONSES,
         &json!({
@@ -1291,10 +1362,20 @@ fn structured_outputs_translate_across_protocols() {
             "text": {"format": {"type": "text"}, "verbosity": "low"}
         }),
     )
+    .unwrap();
+    assert!(verbosity.extra.is_empty());
+    let invalid_verbosity = entry::parse_request(
+        OPENAI_RESPONSES,
+        &json!({
+            "model": "m",
+            "input": "hi",
+            "text": {"verbosity": "extreme"}
+        }),
+    )
     .unwrap_err();
     assert!(matches!(
-        &verbosity,
-        ProtoError::UnsupportedCapability { field, .. } if field == "text.verbosity"
+        &invalid_verbosity,
+        ProtoError::UnsupportedCapability { field, .. } if field == "text.verbosity=extreme"
     ));
 }
 
@@ -1547,9 +1628,17 @@ fn cache_markers_translate_between_anthropic_and_openai() {
         responses["input"][1]["content"][0]["prompt_cache_breakpoint"],
         json!({"mode": "explicit", "ttl": "12h"})
     );
+    assert_eq!(
+        responses["tools"][0]["prompt_cache_breakpoint"],
+        json!({"mode": "explicit", "ttl": "30m"})
+    );
 
     let chat = upstream::build_request(OPENAI_CHAT, &ir, "gpt-6.2-sol", false).unwrap();
     assert_eq!(chat["prompt_cache_options"], json!({"mode": "explicit"}));
+    assert_eq!(
+        chat["tools"][0]["prompt_cache_breakpoint"],
+        json!({"mode": "explicit", "ttl": "30m"})
+    );
     assert_eq!(chat["messages"][0]["role"], "system");
     assert_eq!(
         chat["messages"][0]["content"][0]["prompt_cache_breakpoint"],
@@ -2036,7 +2125,7 @@ fn anthropic_max_tokens_defaults_and_preserves_explicit_value() {
         ..ChatRequest::default()
     };
     let body = upstream::build_request(ANTHROPIC_MESSAGES, &ir, "up", false).unwrap();
-    assert_eq!(body["max_tokens"], 1024);
+    assert_eq!(body["max_tokens"], 32_000);
     assert!(body.get("thinking").is_none());
     let mut with_max = ir.clone();
     with_max.max_tokens = Some(128);
@@ -2074,7 +2163,7 @@ fn model_selected_final_tier_preserves_medium_and_xhigh_upstream() {
             json!({"type": "enabled", "budget_tokens": budget}),
             "{effort}"
         );
-        assert_eq!(anthropic["max_tokens"], json!(budget + 1024), "{effort}");
+        assert_eq!(anthropic["max_tokens"], json!(32_000), "{effort}");
         assert!(
             anthropic["thinking"]["budget_tokens"].as_i64().unwrap()
                 < anthropic["max_tokens"].as_i64().unwrap(),
@@ -2392,11 +2481,902 @@ fn chat_stream_options_injected_and_explicit_extra_preserved() {
         }),
     )
     .unwrap();
-    assert!(parsed.extra.contains_key("stream_options"));
+    assert_eq!(
+        parsed.stream_options,
+        Some(json!({"include_usage": false, "custom": "keep"}))
+    );
+    assert!(parsed.extra.is_empty());
     let built = upstream::build_request(OPENAI_CHAT, &parsed, "up", true).unwrap();
     assert_eq!(
         built["stream_options"],
         json!({"include_usage": true, "custom": "keep"})
+    );
+    for upstream_protocol in [OPENAI_RESPONSES, ANTHROPIC_MESSAGES] {
+        let built = upstream::build_request(upstream_protocol, &parsed, "up", true).unwrap();
+        assert_eq!(built["stream"], true);
+        assert!(
+            built.get("stream_options").is_none(),
+            "{upstream_protocol} ignores chat-only stream_options"
+        );
+    }
+    let invalid = entry::parse_request(
+        OPENAI_CHAT,
+        &json!({
+            "model": "m",
+            "messages": [{"role": "user", "content": "hi"}],
+            "stream_options": true
+        }),
+    )
+    .unwrap_err();
+    assert!(matches!(invalid, ProtoError::InvalidRequest(_)));
+}
+
+#[test]
+fn responses_upstream_preserves_assistant_item_order_and_groups_parallel_calls() {
+    let request = ChatRequest {
+        model: "alias-model".to_owned(),
+        messages: vec![
+            Message::text(Role::User, "do both"),
+            Message::new(
+                Role::Assistant,
+                vec![
+                    ContentBlock::text("working"),
+                    ContentBlock::tool_use("call_1", "alpha", json!({"x": 1})),
+                    ContentBlock::tool_use("call_2", "beta", json!({})),
+                ],
+            ),
+            Message::new(
+                Role::Tool,
+                vec![ContentBlock::tool_result("call_1", "one", false)],
+            ),
+            Message::new(
+                Role::Tool,
+                vec![ContentBlock::tool_result("call_2", "two", false)],
+            ),
+        ],
+        ..ChatRequest::default()
+    };
+    let responses = upstream::build_request(OPENAI_RESPONSES, &request, "up", false).unwrap();
+    let input = responses["input"].as_array().unwrap();
+    assert_eq!(input.len(), 6);
+    assert_eq!(input[0]["role"], "user");
+    assert_eq!(input[1]["type"], "message");
+    assert_eq!(input[1]["role"], "assistant");
+    assert_eq!(input[1]["content"][0]["text"], "working");
+    assert_eq!(input[2]["type"], "function_call");
+    assert_eq!(input[2]["call_id"], "call_1");
+    assert_eq!(input[3]["type"], "function_call");
+    assert_eq!(input[3]["call_id"], "call_2");
+    assert_eq!(input[4]["type"], "function_call_output");
+    assert_eq!(input[4]["call_id"], "call_1");
+    assert_eq!(input[5]["type"], "function_call_output");
+    assert_eq!(input[5]["call_id"], "call_2");
+
+    let chat = upstream::build_request(OPENAI_CHAT, &request, "up", false).unwrap();
+    let messages = chat["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 4);
+    assert_eq!(messages[1]["role"], "assistant");
+    assert_eq!(messages[1]["content"], "working");
+    assert_eq!(messages[1]["tool_calls"].as_array().unwrap().len(), 2);
+
+    let body = json!({
+        "model": "alias-model",
+        "input": [
+            {"role": "user", "content": "do both"},
+            {"type": "reasoning", "summary": [{"type": "summary_text", "text": "think"}]},
+            {"type": "function_call", "call_id": "call_1", "name": "alpha", "arguments": "{\"x\":1}"},
+            {"type": "function_call", "call_id": "call_2", "name": "beta", "arguments": "{}"},
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "done"}]},
+            {"type": "function_call_output", "call_id": "call_1", "output": "one"},
+            {"type": "function_call_output", "call_id": "call_2", "output": "two"}
+        ]
+    });
+    let ir = entry::parse_request(OPENAI_RESPONSES, &body).unwrap();
+    let roles: Vec<Role> = ir.messages.iter().map(|message| message.role).collect();
+    assert_eq!(
+        roles,
+        vec![Role::User, Role::Assistant, Role::Tool, Role::Tool]
+    );
+    assert_eq!(ir.messages[1].content.len(), 4);
+    let chat = upstream::build_request(OPENAI_CHAT, &ir, "up", false).unwrap();
+    let messages = chat["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 4);
+    assert_eq!(messages[1]["role"], "assistant");
+    assert_eq!(messages[1]["reasoning_content"], "think");
+    assert_eq!(messages[1]["content"], "done");
+    assert_eq!(messages[1]["tool_calls"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn responses_upstream_decoder_recovers_done_items_and_incomplete_reasons() {
+    let mut decoder = upstream::build_decoder(OPENAI_RESPONSES).unwrap();
+    let chunks = [
+        json!({"type":"response.created","response":{"id":"resp_1","object":"response","status":"in_progress","model":"m","output":[]}}),
+        json!({"type":"response.output_item.done","output_index":0,"item":{"id":"msg_1","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"hello"}]}}),
+        json!({"type":"response.output_item.added","output_index":1,"item":{"id":"fc_1","type":"function_call","call_id":"call_1","name":"alpha","arguments":""}}),
+        json!({"type":"response.output_item.done","output_index":1,"item":{"id":"fc_1","type":"function_call","call_id":"call_1","name":"alpha","arguments":"{\"x\":1}"}}),
+        json!({"type":"response.output_item.done","output_index":2,"item":{"id":"fc_2","type":"function_call","call_id":"call_2","name":"beta","arguments":"{\"y\":2}"}}),
+        json!({"type":"response.completed","response":{"id":"resp_1","status":"completed","model":"m","output":[],"usage":{"input_tokens":3,"output_tokens":4}}}),
+    ];
+    let mut events = Vec::new();
+    for chunk in chunks {
+        events.extend(decoder.decode(&chunk.to_string()));
+    }
+    events.extend(decoder.finish());
+
+    let mut text = String::new();
+    let mut calls: Vec<(usize, String, String, String)> = Vec::new();
+    for event in &events {
+        match event {
+            StreamEvent::ContentDelta { text: delta } => text.push_str(delta),
+            StreamEvent::ToolCallDelta {
+                index,
+                id,
+                name,
+                arguments_delta,
+            } => {
+                if let Some(existing) = calls.iter_mut().find(|call| call.0 == *index) {
+                    if let Some(id) = id {
+                        existing.1 = id.clone();
+                    }
+                    if let Some(name) = name {
+                        existing.2 = name.clone();
+                    }
+                    existing.3.push_str(arguments_delta);
+                } else {
+                    calls.push((
+                        *index,
+                        id.clone().unwrap_or_default(),
+                        name.clone().unwrap_or_default(),
+                        arguments_delta.clone(),
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(text, "hello");
+    assert_eq!(calls.len(), 2);
+    assert_eq!(
+        calls[0],
+        (
+            0,
+            "call_1".to_owned(),
+            "alpha".to_owned(),
+            "{\"x\":1}".to_owned()
+        )
+    );
+    assert_eq!(
+        calls[1],
+        (
+            1,
+            "call_2".to_owned(),
+            "beta".to_owned(),
+            "{\"y\":2}".to_owned()
+        )
+    );
+
+    let mut decoder = upstream::build_decoder(OPENAI_RESPONSES).unwrap();
+    let events = decoder.decode(
+        &json!({
+            "type": "response.completed",
+            "response": {
+                "id": "resp_2",
+                "status": "completed",
+                "model": "m",
+                "output": [
+                    {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "ok"}]},
+                    {"type": "function_call", "call_id": "call_a", "name": "a", "arguments": "{}"},
+                    {"type": "function_call", "call_id": "call_b", "name": "b", "arguments": "{}"}
+                ]
+            }
+        })
+        .to_string(),
+    );
+    let indices: Vec<usize> = events
+        .iter()
+        .filter_map(|event| match event {
+            StreamEvent::ToolCallDelta { index, .. } => Some(*index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(indices, vec![0, 1]);
+
+    let mut decoder = upstream::build_decoder(OPENAI_RESPONSES).unwrap();
+    let events = decoder.decode(
+        &json!({
+            "type": "response.incomplete",
+            "response": {
+                "id": "resp_3",
+                "status": "incomplete",
+                "model": "m",
+                "incomplete_details": {"reason": "content_filter"},
+                "output": []
+            }
+        })
+        .to_string(),
+    );
+    let finish = events.iter().find_map(|event| match event {
+        StreamEvent::MessageStop { finish_reason } => Some(finish_reason.clone()),
+        _ => None,
+    });
+    assert_eq!(finish, Some(Some(FinishReason::ContentFilter)));
+}
+
+#[test]
+fn responses_entry_encoder_marks_length_and_filter_as_incomplete() {
+    for (reason, expected) in [
+        (FinishReason::Length, "max_output_tokens"),
+        (FinishReason::ContentFilter, "content_filter"),
+    ] {
+        let response = ChatResponse {
+            id: "resp_1".to_owned(),
+            model: "up".to_owned(),
+            content: vec![ContentBlock::text("partial")],
+            finish_reason: reason.clone(),
+            usage_raw: json!({"input_tokens": 1, "output_tokens": 2}),
+        };
+        let rendered = entry::render_response(OPENAI_RESPONSES, &response).unwrap();
+        assert_eq!(rendered["status"], "incomplete");
+        assert_eq!(rendered["incomplete_details"]["reason"], expected);
+        assert_eq!(rendered["output"][0]["status"], "incomplete");
+
+        let mut encoder = entry::build_encoder(OPENAI_RESPONSES, "alias").unwrap();
+        let mut raw = String::new();
+        raw.push_str(&encoder.encode(&StreamEvent::MessageStart {
+            id: "resp_1".to_owned(),
+            model: "up".to_owned(),
+        }));
+        raw.push_str(&encoder.encode(&StreamEvent::ContentDelta {
+            text: "partial".to_owned(),
+        }));
+        raw.push_str(&encoder.encode(&StreamEvent::MessageStop {
+            finish_reason: Some(reason),
+        }));
+        raw.push_str(&encoder.finish());
+        let frames = parse_frames(&raw);
+        assert!(frames
+            .iter()
+            .any(|(event, _)| event.as_deref() == Some("response.created")));
+        assert!(frames
+            .iter()
+            .any(|(event, _)| event.as_deref() == Some("response.in_progress")));
+        let (event, data) = frames
+            .iter()
+            .find(|(event, _)| {
+                matches!(
+                    event.as_deref(),
+                    Some("response.completed" | "response.incomplete")
+                )
+            })
+            .expect("terminal event");
+        assert_eq!(event.as_deref(), Some("response.incomplete"));
+        assert_eq!(data["response"]["status"], "incomplete");
+        assert_eq!(data["response"]["incomplete_details"]["reason"], expected);
+        let done = frames
+            .iter()
+            .find(|(event, data)| {
+                event.as_deref() == Some("response.output_item.done")
+                    && data["item"]["type"] == "message"
+            })
+            .expect("message item done");
+        assert_eq!(done.1["item"]["status"], "incomplete");
+    }
+}
+
+#[test]
+fn unsupported_tool_and_legacy_shapes_fail_closed() {
+    let err = entry::parse_request(
+        OPENAI_CHAT,
+        &json!({"model":"m","messages":[{"role":"function","name":"f","content":"ok"}]}),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, ProtoError::UnsupportedCapability { ref field, .. } if field == "messages[].role=function")
+    );
+
+    let err = entry::parse_request(
+        OPENAI_CHAT,
+        &json!({
+            "model": "m",
+            "messages": [{
+                "role": "assistant",
+                "content": null,
+                "function_call": {"name": "f", "arguments": "{}"}
+            }]
+        }),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, ProtoError::UnsupportedCapability { ref field, .. } if field == "messages[].function_call")
+    );
+
+    let err = entry::parse_request(
+        OPENAI_CHAT,
+        &json!({
+            "model": "m",
+            "messages": [{
+                "role": "tool",
+                "tool_call_id": "c1",
+                "content": [
+                    {"type": "text", "text": "see"},
+                    {"type": "input_audio", "input_audio": {"data": "AA==", "format": "wav"}}
+                ]
+            }]
+        }),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, ProtoError::UnsupportedCapability { ref field, .. } if field == "messages[].content[].type=input_audio")
+    );
+
+    let err = entry::parse_request(
+        OPENAI_RESPONSES,
+        &json!({
+            "model": "m",
+            "input": [{
+                "type": "function_call_output",
+                "call_id": "c1",
+                "output": [
+                    {"type": "input_text", "text": "see"},
+                    {"type": "input_file", "file_id": "file-123"}
+                ]
+            }]
+        }),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, ProtoError::UnsupportedCapability { ref field, .. } if field == "input[].output[].file_id")
+    );
+
+    let err = entry::parse_request(
+        ANTHROPIC_MESSAGES,
+        &json!({
+            "model": "m",
+            "max_tokens": 64,
+            "messages": [{"role": "user", "content": "hi"}],
+            "tools": [{"type": "web_search_20250305", "name": "web_search"}]
+        }),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, ProtoError::UnsupportedCapability { ref field, .. } if field == "tools[].type=web_search_20250305")
+    );
+    let custom = entry::parse_request(
+        ANTHROPIC_MESSAGES,
+        &json!({
+            "model": "m",
+            "max_tokens": 64,
+            "messages": [{"role": "user", "content": "hi"}],
+            "tools": [{
+                "type": "custom",
+                "name": "lookup",
+                "input_schema": {"type": "object", "properties": {}}
+            }]
+        }),
+    )
+    .unwrap();
+    assert_eq!(custom.tools[0].name, "lookup");
+}
+
+#[test]
+fn tool_media_relays_across_protocols_and_history_is_repaired() {
+    let anthropic_body = json!({
+        "model": "m",
+        "max_tokens": 2048,
+        "messages": [
+            {"role": "user", "content": "run"},
+            {"role": "assistant", "content": [{
+                "type": "tool_use", "id": "call_1", "name": "inspect", "input": {}
+            }]},
+            {"role": "user", "content": [{
+                "type": "tool_result",
+                "tool_use_id": "call_1",
+                "content": [
+                    {"type": "text", "text": "see attached"},
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}},
+                    {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "BBBB"}, "title": "report.pdf"}
+                ]
+            }]}
+        ]
+    });
+    let ir = entry::parse_request(ANTHROPIC_MESSAGES, &anthropic_body).unwrap();
+    let tool_result = &ir.messages[2].content[0];
+    assert!(
+        matches!(tool_result, ContentBlock::ToolResult { content, media, .. } if content == "see attached" && media.len() == 2)
+    );
+
+    let chat = upstream::build_request(OPENAI_CHAT, &ir, "up", false).unwrap();
+    let messages = chat["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 4);
+    assert_eq!(messages[2]["role"], "tool");
+    assert_eq!(messages[2]["tool_call_id"], "call_1");
+    assert_eq!(messages[2]["content"], "see attached");
+    assert_eq!(messages[3]["role"], "user");
+    assert_eq!(
+        messages[3]["content"][0]["text"],
+        "Media returned by the preceding tool call(s):"
+    );
+    assert_eq!(
+        messages[3]["content"][1]["image_url"]["url"],
+        "data:image/png;base64,AAAA"
+    );
+    assert_eq!(messages[3]["content"][2]["type"], "file");
+    assert_eq!(
+        messages[3]["content"][2]["file"]["file_data"],
+        "data:application/pdf;base64,BBBB"
+    );
+
+    let responses = upstream::build_request(OPENAI_RESPONSES, &ir, "up", false).unwrap();
+    let output = responses["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["type"] == "function_call_output")
+        .expect("function_call_output");
+    assert_eq!(output["call_id"], "call_1");
+    assert_eq!(
+        output["output"][0],
+        json!({"type": "input_text", "text": "see attached"})
+    );
+    assert_eq!(
+        output["output"][1],
+        json!({"type": "input_image", "image_url": "data:image/png;base64,AAAA"})
+    );
+    assert_eq!(output["output"][2]["type"], "input_file");
+    assert_eq!(output["output"][2]["filename"], "report.pdf");
+    assert_eq!(
+        output["output"][2]["file_data"],
+        "data:application/pdf;base64,BBBB"
+    );
+
+    let anthropic = upstream::build_request(ANTHROPIC_MESSAGES, &ir, "up", false).unwrap();
+    let tool_message = anthropic["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| {
+            message["content"]
+                .as_array()
+                .is_some_and(|blocks| blocks.iter().any(|block| block["type"] == "tool_result"))
+        })
+        .expect("anthropic tool_result");
+    let result = &tool_message["content"][0];
+    assert_eq!(result["type"], "tool_result");
+    assert_eq!(
+        result["content"][0],
+        json!({"type": "text", "text": "see attached"})
+    );
+    assert_eq!(
+        result["content"][1]["source"],
+        json!({"type": "base64", "media_type": "image/png", "data": "AAAA"})
+    );
+    assert_eq!(
+        result["content"][2]["source"],
+        json!({"type": "base64", "media_type": "application/pdf", "data": "BBBB"})
+    );
+    assert_eq!(result["content"][2]["title"], "report.pdf");
+
+    // 仅图片的 tool_result 在 Chat 上游确保 tool message 非空，并中继到后续 user 消息。
+    let image_only = entry::parse_request(
+        ANTHROPIC_MESSAGES,
+        &json!({
+            "model": "m",
+            "max_tokens": 512,
+            "messages": [
+                {"role": "user", "content": "go"},
+                {"role": "assistant", "content": [{"type": "tool_use", "id": "call_9", "name": "img", "input": {}}]},
+                {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call_9", "content": [
+                    {"type": "image", "source": {"type": "url", "url": "https://example.com/a.png"}}
+                ]}]}
+            ]
+        }),
+    )
+    .unwrap();
+    let chat = upstream::build_request(OPENAI_CHAT, &image_only, "up", false).unwrap();
+    let messages = chat["messages"].as_array().unwrap();
+    assert!(messages[2]["content"]
+        .as_str()
+        .unwrap()
+        .contains("Tool returned image content"));
+    assert_eq!(messages[3]["role"], "user");
+    assert_eq!(
+        messages[3]["content"][1]["image_url"]["url"],
+        "https://example.com/a.png"
+    );
+
+    // Responses 入口 function_call_output 的 input_image/input_file 保留并转 Anthropic。
+    let responses_media = entry::parse_request(
+        OPENAI_RESPONSES,
+        &json!({
+            "model": "m",
+            "input": [
+                {"role": "user", "content": "go"},
+                {"type": "function_call", "call_id": "c1", "name": "f", "arguments": "{}"},
+                {"type": "function_call_output", "call_id": "c1", "output": [
+                    {"type": "input_text", "text": "result"},
+                    {"type": "input_image", "image_url": "data:image/png;base64,AAAA"},
+                    {"type": "input_file", "filename": "a.pdf", "file_data": "data:application/pdf;base64,BBBB"}
+                ]}
+            ]
+        }),
+    )
+    .unwrap();
+    let anthropic =
+        upstream::build_request(ANTHROPIC_MESSAGES, &responses_media, "up", false).unwrap();
+    let last = anthropic["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .expect("last message");
+    assert_eq!(last["content"][0]["type"], "tool_result");
+    assert_eq!(last["content"][0]["content"][0]["text"], "result");
+    assert_eq!(last["content"][0]["content"][1]["type"], "image");
+    assert_eq!(last["content"][0]["content"][2]["type"], "document");
+
+    // 历史修复：孤儿 tool_result 降级为 text；缺失 tool_result 的 tool_use 自动补齐。
+    let broken = ChatRequest {
+        model: "m".to_owned(),
+        messages: vec![
+            Message::new(
+                Role::Tool,
+                vec![ContentBlock::tool_result("orphan", "lost", false)],
+            ),
+            Message::new(Role::User, vec![ContentBlock::text("continue")]),
+            Message::new(
+                Role::Assistant,
+                vec![ContentBlock::tool_use("call_2", "f", json!({}))],
+            ),
+            Message::new(Role::User, vec![ContentBlock::text("next")]),
+        ],
+        ..ChatRequest::default()
+    };
+    let repaired = upstream::build_request(ANTHROPIC_MESSAGES, &broken, "up", false).unwrap();
+    let messages = repaired["messages"].as_array().unwrap();
+    assert_eq!(messages[0]["role"], "user");
+    let first_blocks = messages[0]["content"].as_array().unwrap();
+    assert!(first_blocks
+        .iter()
+        .all(|block| block["type"] != "tool_result"));
+    assert!(first_blocks
+        .iter()
+        .any(|block| block["text"] == "lost" || block["text"] == "lost\n"));
+    let last = messages.last().unwrap();
+    assert_eq!(last["content"][0]["type"], "tool_result");
+    assert_eq!(last["content"][0]["tool_use_id"], "call_2");
+    assert_eq!(last["content"][0]["is_error"], true);
+    assert_eq!(last["content"][1]["type"], "text");
+    assert_eq!(last["content"][1]["text"], "next");
+
+    // Anthropic 要求消息非空且首条为 user：仅 system 或 assistant-first 时补 user 占位。
+    let system_only = ChatRequest {
+        model: "m".to_owned(),
+        system: vec![SystemBlock::new("sys")],
+        ..ChatRequest::default()
+    };
+    let built = upstream::build_request(ANTHROPIC_MESSAGES, &system_only, "up", false).unwrap();
+    assert_eq!(built["max_tokens"], 32_000);
+    assert_eq!(built["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(built["messages"][0]["role"], "user");
+    let assistant_first = ChatRequest {
+        model: "m".to_owned(),
+        messages: vec![Message::text(Role::Assistant, "prefill")],
+        ..ChatRequest::default()
+    };
+    let built = upstream::build_request(ANTHROPIC_MESSAGES, &assistant_first, "up", false).unwrap();
+    let messages = built["messages"].as_array().unwrap();
+    assert_eq!(messages[0]["role"], "user");
+    assert_eq!(messages[1]["role"], "assistant");
+}
+
+#[test]
+fn thinking_signatures_and_redacted_blocks_round_trip_and_stream() {
+    let anthropic_body = json!({
+        "model": "m",
+        "max_tokens": 2048,
+        "messages": [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": [
+                {"type": "thinking", "thinking": "plan", "signature": "sig-1"},
+                {"type": "redacted_thinking", "data": "opaque-1"},
+                {"type": "text", "text": "hello"}
+            ]},
+            {"role": "user", "content": "next"}
+        ]
+    });
+    let ir = entry::parse_request(ANTHROPIC_MESSAGES, &anthropic_body).unwrap();
+    assert!(matches!(
+        &ir.messages[1].content[0],
+        ContentBlock::Thinking { thinking, signature } if thinking == "plan" && signature.as_deref() == Some("sig-1")
+    ));
+    assert!(matches!(
+        &ir.messages[1].content[1],
+        ContentBlock::RedactedThinking { data } if data == "opaque-1"
+    ));
+
+    let responses = upstream::build_request(OPENAI_RESPONSES, &ir, "up", false).unwrap();
+    let input = responses["input"].as_array().unwrap();
+    assert_eq!(input[1]["type"], "reasoning");
+    assert_eq!(
+        input[1]["encrypted_content"],
+        "claude-thinking-signature:sig-1"
+    );
+    assert_eq!(input[1]["summary"][0]["text"], "plan");
+    assert_eq!(input[2]["type"], "reasoning");
+    assert_eq!(
+        input[2]["encrypted_content"],
+        "claude-redacted-thinking:opaque-1"
+    );
+    assert_eq!(input[2]["summary"], json!([]));
+    assert_eq!(input[3]["type"], "message");
+    assert_eq!(input[3]["role"], "assistant");
+    assert_eq!(input[3]["content"][0]["text"], "hello");
+
+    let roundtrip = entry::parse_request(
+        OPENAI_RESPONSES,
+        &json!({
+            "model": "m",
+            "input": [input[1].clone(), input[2].clone(), input[3].clone()]
+        }),
+    )
+    .unwrap();
+    assert_eq!(roundtrip.messages.len(), 1);
+    assert!(matches!(
+        &roundtrip.messages[0].content[0],
+        ContentBlock::Thinking { thinking, signature } if thinking == "plan" && signature.as_deref() == Some("sig-1")
+    ));
+    assert!(matches!(
+        &roundtrip.messages[0].content[1],
+        ContentBlock::RedactedThinking { data } if data == "opaque-1"
+    ));
+
+    let response = ChatResponse {
+        id: "resp_1".to_owned(),
+        model: "up".to_owned(),
+        content: vec![
+            ContentBlock::Thinking {
+                thinking: "plan".to_owned(),
+                signature: Some("sig-1".to_owned()),
+            },
+            ContentBlock::RedactedThinking {
+                data: "opaque-1".to_owned(),
+            },
+            ContentBlock::text("answer"),
+        ],
+        finish_reason: FinishReason::Stop,
+        usage_raw: json!({}),
+    };
+    let rendered = entry::render_response(OPENAI_RESPONSES, &response).unwrap();
+    assert_eq!(
+        rendered["output"][0]["encrypted_content"],
+        "claude-thinking-signature:sig-1"
+    );
+    assert_eq!(
+        rendered["output"][1]["encrypted_content"],
+        "claude-redacted-thinking:opaque-1"
+    );
+    assert_eq!(rendered["output"][2]["type"], "message");
+    let anthropic = entry::render_response(ANTHROPIC_MESSAGES, &response).unwrap();
+    assert_eq!(anthropic["content"][0]["signature"], "sig-1");
+    assert_eq!(anthropic["content"][1]["type"], "redacted_thinking");
+    assert_eq!(anthropic["content"][1]["data"], "opaque-1");
+
+    let parsed_upstream = upstream::parse_response(
+        ANTHROPIC_MESSAGES,
+        &json!({
+            "id": "msg_1",
+            "type": "message",
+            "role": "assistant",
+            "model": "up",
+            "content": [
+                {"type": "thinking", "thinking": "plan", "signature": "sig-1"},
+                {"type": "redacted_thinking", "data": "opaque-1"}
+            ],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 1, "output_tokens": 1}
+        }),
+    )
+    .unwrap();
+    assert!(matches!(
+        &parsed_upstream.content[0],
+        ContentBlock::Thinking { signature, .. } if signature.as_deref() == Some("sig-1")
+    ));
+    assert!(matches!(
+        &parsed_upstream.content[1],
+        ContentBlock::RedactedThinking { data } if data == "opaque-1"
+    ));
+
+    let mut decoder = upstream::build_decoder(ANTHROPIC_MESSAGES).unwrap();
+    let chunks = [
+        json!({"type":"message_start","message":{"id":"msg_s","type":"message","role":"assistant","model":"up","content":[],"usage":{"input_tokens":3,"output_tokens":1}}}),
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"plan"}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig-chunk1"}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig-chunk2"}}),
+        json!({"type":"content_block_stop","index":0}),
+        json!({"type":"content_block_start","index":1,"content_block":{"type":"redacted_thinking","data":"opaque-stream"}}),
+        json!({"type":"content_block_stop","index":1}),
+        json!({"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}),
+        json!({"type":"message_stop"}),
+    ];
+    let mut ir_events = Vec::new();
+    for chunk in chunks {
+        ir_events.extend(decoder.decode(&chunk.to_string()));
+    }
+    ir_events.extend(decoder.finish());
+    assert!(ir_events.iter().any(
+        |event| matches!(event, StreamEvent::ThinkingSignatureDelta { signature } if signature == "sig-chunk1")
+    ));
+    assert!(ir_events.iter().any(
+        |event| matches!(event, StreamEvent::RedactedThinking { data } if data == "opaque-stream")
+    ));
+
+    let mut responses_encoder = entry::build_encoder(OPENAI_RESPONSES, "alias").unwrap();
+    let mut responses_raw = String::new();
+    for event in &ir_events {
+        responses_raw.push_str(&responses_encoder.encode(event));
+    }
+    responses_raw.push_str(&responses_encoder.finish());
+    let responses_frames = parse_frames(&responses_raw);
+    let reasoning_done: Vec<&Value> = responses_frames
+        .iter()
+        .filter(|(event, data)| {
+            event.as_deref() == Some("response.output_item.done")
+                && data["item"]["type"] == "reasoning"
+        })
+        .map(|(_, data)| data)
+        .collect();
+    assert_eq!(reasoning_done.len(), 2);
+    assert_eq!(
+        reasoning_done[0]["item"]["encrypted_content"],
+        "claude-thinking-signature:sig-chunk1sig-chunk2"
+    );
+    assert_eq!(
+        reasoning_done[1]["item"]["encrypted_content"],
+        "claude-redacted-thinking:opaque-stream"
+    );
+
+    let mut anthropic_encoder = entry::build_encoder(ANTHROPIC_MESSAGES, "alias").unwrap();
+    let mut anthropic_raw = String::new();
+    for event in &ir_events {
+        anthropic_raw.push_str(&anthropic_encoder.encode(event));
+    }
+    anthropic_raw.push_str(&anthropic_encoder.finish());
+    let anthropic_frames = parse_frames(&anthropic_raw);
+    assert!(anthropic_frames.iter().any(|(event, data)| {
+        event.as_deref() == Some("content_block_delta")
+            && data["delta"]["type"] == "signature_delta"
+            && data["delta"]["signature"] == "sig-chunk1"
+    }));
+    assert!(anthropic_frames.iter().any(|(event, data)| {
+        event.as_deref() == Some("content_block_start")
+            && data["content_block"]["type"] == "redacted_thinking"
+            && data["content_block"]["data"] == "opaque-stream"
+    }));
+
+    let mut upstream_decoder = upstream::build_decoder(OPENAI_RESPONSES).unwrap();
+    let events = upstream_decoder.decode(
+        &json!({
+            "type": "response.output_item.done",
+            "output_index": 0,
+            "item": {
+                "id": "rs_1",
+                "type": "reasoning",
+                "status": "completed",
+                "summary": [{"type": "summary_text", "text": "plan"}],
+                "encrypted_content": "claude-thinking-signature:sig-upstream"
+            }
+        })
+        .to_string(),
+    );
+    assert!(events.iter().any(
+        |event| matches!(event, StreamEvent::ThinkingDelta { thinking } if thinking == "plan")
+    ));
+    assert!(events.iter().any(
+        |event| matches!(event, StreamEvent::ThinkingSignatureDelta { signature } if signature == "sig-upstream")
+    ));
+}
+
+#[test]
+fn responses_stream_error_finalizes_partial_items_and_emits_failed() {
+    let mut encoder = entry::build_encoder(OPENAI_RESPONSES, "alias").unwrap();
+    let mut raw = String::new();
+    raw.push_str(&encoder.encode(&StreamEvent::MessageStart {
+        id: "resp_1".to_owned(),
+        model: "up".to_owned(),
+    }));
+    raw.push_str(&encoder.encode(&StreamEvent::ContentDelta {
+        text: "partial".to_owned(),
+    }));
+    let error = ProtocolError::new(500, "upstream_error", "api_error", "boom");
+    raw.push_str(&encoder.encode(&StreamEvent::Error(error)));
+    raw.push_str(&encoder.finish());
+    let frames = parse_frames(&raw);
+    assert!(frames
+        .iter()
+        .any(|(event, _)| event.as_deref() == Some("error")));
+    let (_, failed) = frames
+        .iter()
+        .find(|(event, _)| event.as_deref() == Some("response.failed"))
+        .expect("response.failed");
+    assert_eq!(failed["response"]["status"], "failed");
+    assert_eq!(failed["response"]["error"]["message"], "boom");
+    assert_eq!(failed["response"]["output"][0]["status"], "incomplete");
+    assert_eq!(
+        failed["response"]["output"][0]["content"][0]["text"],
+        "partial"
+    );
+    assert!(frames.iter().any(|(event, data)| {
+        event.as_deref() == Some("response.output_item.done")
+            && data["item"]["status"] == "incomplete"
+    }));
+}
+
+#[test]
+fn responses_compat_hints_are_accepted_for_canonical_translation() {
+    let body = json!({
+        "model": "m",
+        "input": "hi",
+        "store": false,
+        "include": ["reasoning.encrypted_content"],
+        "reasoning": {"effort": "high", "summary": "auto"},
+        "prompt_cache_key": "cache-1",
+        "stream": true,
+        "text": {"verbosity": "medium"}
+    });
+    let ir = entry::parse_request(OPENAI_RESPONSES, &body).unwrap();
+    assert!(ir.extra.is_empty());
+    assert_eq!(ir.prompt_cache_key.as_deref(), Some("cache-1"));
+    let chat = upstream::build_request(OPENAI_CHAT, &ir, "up", true).unwrap();
+    assert_eq!(chat["stream"], true);
+    assert_eq!(chat["stream_options"]["include_usage"], true);
+    let anthropic = upstream::build_request(ANTHROPIC_MESSAGES, &ir, "up", true).unwrap();
+    assert_eq!(anthropic["stream"], true);
+    assert_eq!(anthropic["max_tokens"], 32_000);
+
+    for (field, value) in [("store", json!("yes")), ("include", json!("reasoning"))] {
+        let mut invalid = body.clone();
+        invalid[field] = value;
+        let err = entry::parse_request(OPENAI_RESPONSES, &invalid).unwrap_err();
+        assert!(matches!(err, ProtoError::InvalidRequest(_)), "{field}");
+    }
+
+    let with_extra = entry::parse_request(
+        OPENAI_RESPONSES,
+        &json!({"model": "m", "input": "hi", "truncation": "auto"}),
+    )
+    .unwrap();
+    assert!(with_extra.extra.contains_key("truncation"));
+    let err = upstream::build_request(OPENAI_CHAT, &with_extra, "up", false).unwrap_err();
+    assert!(matches!(
+        err,
+        ProtoError::UnsupportedCapability { field, .. } if field == "truncation"
+    ));
+
+    // Chat 工具定义缓存断点与 Anthropic/Responses 互转。
+    let chat_tool = entry::parse_request(
+        OPENAI_CHAT,
+        &json!({
+            "model": "m",
+            "messages": [{"role": "user", "content": "hi"}],
+            "tools": [{
+                "type": "function",
+                "function": {"name": "f", "parameters": {"type": "object", "properties": {}}},
+                "prompt_cache_breakpoint": {"mode": "explicit", "ttl": "12h"}
+            }]
+        }),
+    )
+    .unwrap();
+    assert!(chat_tool.tools[0].cache_control.is_some());
+    let responses = upstream::build_request(OPENAI_RESPONSES, &chat_tool, "up", false).unwrap();
+    assert_eq!(
+        responses["tools"][0]["prompt_cache_breakpoint"],
+        json!({"mode": "explicit", "ttl": "12h"})
+    );
+    let anthropic = upstream::build_request(ANTHROPIC_MESSAGES, &chat_tool, "up", false).unwrap();
+    assert_eq!(
+        anthropic["tools"][0]["cache_control"],
+        json!({"type": "ephemeral", "ttl": "1h"})
     );
 }
 
@@ -2417,9 +3397,9 @@ fn canonical_builders_reject_extra_fields_with_unsupported_capability() {
             json!({
                 "model": "m",
                 "input": "hi",
-                "store": true
+                "truncation": "auto"
             }),
-            "store",
+            "truncation",
         ),
         (
             ANTHROPIC_MESSAGES,

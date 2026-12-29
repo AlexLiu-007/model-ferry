@@ -1,14 +1,16 @@
 use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
 use crate::modules::common::{is_unique_violation, DomainError};
 use crate::modules::tenants::dto::{
-    CreateTenantRequest, DisabledUsersResponse, TenantListResponse, UpdateTenantRequest,
+    CreateTenantRequest, DisabledUsersResponse, TenantListResponse, TenantTreeItem,
+    TenantTreeResponse, UpdateTenantRequest,
 };
 use crate::modules::tenants::repository::{self, NewTenant, TenantSummary};
 use crate::modules::tenants::validation;
+use crate::modules::users::repository as users_repository;
 use crate::state::AppState;
 use serde_json::{json, Value};
 use sqlx::{PgConnection, PgPool};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use uuid::Uuid;
 
@@ -113,6 +115,68 @@ impl TenantsService {
         .map_err(DomainError::internal)?;
         transaction.commit().await.map_err(DomainError::internal)?;
         Ok(TenantListResponse {
+            items,
+            total,
+            page,
+            page_size,
+        })
+    }
+
+    pub async fn list_tree(
+        &self,
+        page: i64,
+        page_size: i64,
+        keyword: Option<String>,
+        status: Option<String>,
+    ) -> Result<TenantTreeResponse, DomainError> {
+        if page < 1 || !(1..=100).contains(&page_size) {
+            return Err(DomainError::InvalidRequest);
+        }
+        if let Some(value) = status.as_deref() {
+            if !validation::status_is_valid(value) {
+                return Err(DomainError::InvalidRequest);
+            }
+        }
+        let offset = (page - 1)
+            .checked_mul(page_size)
+            .ok_or(DomainError::InvalidRequest)?;
+        let keyword = keyword
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
+        let total =
+            repository::count_tenants(&mut transaction, keyword.as_deref(), status.as_deref())
+                .await
+                .map_err(DomainError::internal)?;
+        let tenants = repository::list_tenants(
+            &mut transaction,
+            keyword.as_deref(),
+            status.as_deref(),
+            page_size,
+            offset,
+        )
+        .await
+        .map_err(DomainError::internal)?;
+        let tenant_ids: Vec<Uuid> = tenants.iter().map(|tenant| tenant.id).collect();
+        let users = users_repository::list_users_for_tenants(&mut transaction, &tenant_ids)
+            .await
+            .map_err(DomainError::internal)?;
+        let mut users_by_tenant: HashMap<Uuid, Vec<_>> = HashMap::with_capacity(tenants.len());
+        for user in users {
+            users_by_tenant
+                .entry(user.tenant_id)
+                .or_default()
+                .push(user);
+        }
+        let items = tenants
+            .into_iter()
+            .map(|tenant| {
+                let users = users_by_tenant.remove(&tenant.id).unwrap_or_default();
+                TenantTreeItem { tenant, users }
+            })
+            .collect();
+        transaction.commit().await.map_err(DomainError::internal)?;
+        Ok(TenantTreeResponse {
             items,
             total,
             page,

@@ -1524,6 +1524,132 @@ input {
   margin-bottom: 16px;
 }
 
+.tenant-tree-table .ant-table-row-expand-icon {
+  border-radius: 6px;
+}
+
+.tenant-tree__identity {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.tenant-tree__identity-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tenant-tree__identity-main .ant-tag {
+  margin-inline-end: 0;
+}
+
+.tenant-tree__identity-meta {
+  overflow: hidden;
+  color: var(--mf-text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tenant-tree__tenant-name {
+  overflow: hidden;
+  color: var(--mf-navy);
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tenant-tree__avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #eaf3fe;
+  color: var(--mf-primary-strong);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.tenant-tree__user-name {
+  overflow: hidden;
+  color: var(--mf-text);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tenant-tree__role-tag {
+  flex: none;
+  margin-inline-end: 0;
+  padding-inline: 6px;
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.tenant-tree__contact {
+  display: block;
+  overflow: hidden;
+  color: var(--mf-text-secondary);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tenant-tree__time {
+  color: var(--mf-text-secondary);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tenant-tree__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.tenant-tree__actions .ant-btn {
+  height: 24px;
+  padding-inline: 4px;
+  font-size: 12.5px;
+}
+
+.tenant-tree__actions .tenant-tree__warn-action.ant-btn {
+  color: #d97706;
+}
+
+.tenant-tree__actions .tenant-tree__warn-action.ant-btn:hover,
+.tenant-tree__actions .tenant-tree__warn-action.ant-btn:focus-visible {
+  color: #b45309 !important;
+}
+
+.tenant-tree-table .ant-table-tbody > tr.tenant-tree__row--tenant > td {
+  background: #ffffff;
+}
+
+.tenant-tree-table .ant-table-tbody > tr.tenant-tree__row--user > td {
+  background: var(--mf-row-alt);
+}
+
+.tenant-tree-table .ant-table-tbody > tr.tenant-tree__row--user > td:first-child {
+  box-shadow: inset 3px 0 0 #dcebff;
+}
+
+.tenant-tree-table .ant-table-tbody > tr.tenant-tree__row--tenant:hover > td,
+.tenant-tree-table .ant-table-tbody > tr.tenant-tree__row--user:hover > td {
+  background: var(--mf-row-hover) !important;
+}
+
 .full-page-loader {
   display: flex;
   flex-direction: column;

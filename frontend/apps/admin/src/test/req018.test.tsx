@@ -94,9 +94,12 @@ const baseHandler = (
   if (url === '/api/admin/v1/auth/me') {
     return jsonResponse(adminUser);
   }
-  if (url === '/api/admin/v1/tenants?page=1&page_size=20') {
+  if (url === '/api/admin/v1/tenants/tree?page=1&page_size=20') {
     return jsonResponse({
-      items: [activeTenant, disabledTenant],
+      items: [
+        { ...activeTenant, users: [] },
+        { ...disabledTenant, users: [] }
+      ],
       total: 2,
       page: 1,
       page_size: 20
@@ -185,7 +188,7 @@ it('启用租户时默认只勾选连带禁用成员并按所选提交', async (
   );
 });
 
-it('用户页用标签展示手动禁用与租户禁用连带原因', async () => {
+it('租户树用标签展示用户手动禁用与租户禁用连带原因', async () => {
   const users = [
     {
       id: 'u-1',
@@ -219,9 +222,9 @@ it('用户页用标签展示手动禁用与租户禁用连带原因', async () =
     },
     {
       id: 'u-3',
-      tenant_id: 'tenant-b',
-      tenant_name: 'Beta',
-      email: 'cascade@beta.test',
+      tenant_id: 'tenant-a',
+      tenant_name: 'Acme',
+      email: 'cascade@acme.test',
       display_name: 'Cascade',
       role: 'member',
       registered_via: 'portal_signup',
@@ -238,8 +241,16 @@ it('用户页用标签展示手动禁用与租户禁用连带原因', async () =
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? 'GET';
-      if (url === '/api/admin/v1/users?page=1&page_size=20') {
-        return jsonResponse({ items: users, total: 3, page: 1, page_size: 20 });
+      if (url === '/api/admin/v1/auth/me') {
+        return jsonResponse(adminUser);
+      }
+      if (url === '/api/admin/v1/tenants/tree?page=1&page_size=20') {
+        return jsonResponse({
+          items: [{ ...activeTenant, users }],
+          total: 1,
+          page: 1,
+          page_size: 20
+        });
       }
       const response = baseHandler(url, method);
       if (!response) {
@@ -250,8 +261,8 @@ it('用户页用标签展示手动禁用与租户禁用连带原因', async () =
   );
   window.localStorage.setItem('mf_admin_token', 'admin-token');
 
-  renderAdmin('/users');
+  renderAdmin('/tenants');
+  expect(await screen.findByText('Active')).toBeInTheDocument();
   expect(await screen.findByText('手动禁用')).toBeInTheDocument();
   expect(screen.getByText('租户禁用连带')).toBeInTheDocument();
-  expect(screen.getByText('禁用原因')).toBeInTheDocument();
 });

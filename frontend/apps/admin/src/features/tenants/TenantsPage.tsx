@@ -7,29 +7,57 @@ import {
   Popconfirm,
   Select,
   Space,
+  Switch,
   Table,
   Tag,
   type TableProps
 } from 'antd';
 import dayjs from 'dayjs';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { PageContainer } from '@model-ferry/shared-ui';
 import {
   deleteTenantRequest,
-  listTenantsRequest,
+  listTenantTreeRequest,
   updateTenantRequest,
   type TenantRecord,
   type TenantStatus,
+  type TenantTreeItem,
   type UpdateTenantInput
 } from '../../api/tenants';
+import {
+  updateUserRequest,
+  type UserRecord,
+  type UserStatus
+} from '../../api/users';
 import { describeApiError, showApiError } from '../../app/feedback';
 import { formatMicroCny } from '../../utils/money';
+import { tenantDisplayName } from '../../utils/tenant';
+import {
+  USER_ROLE_LABELS,
+  USER_STATUS_LABELS
+} from '../users/constants';
 import { EnableTenantModal } from './EnableTenantModal';
 import { TenantFormModal, type TenantFormValues } from './TenantFormModal';
 import { TenantKeysDrawer } from './TenantKeysDrawer';
-import { TenantMembersDrawer } from './TenantMembersDrawer';
-import { tenantDisplayName } from '../../utils/tenant';
 import { PAGE_SIZE_OPTIONS, TENANT_STATUS_LABELS } from './constants';
+
+interface TenantNode {
+  key: string;
+  rowType: 'tenant';
+  tenant: TenantTreeItem;
+  children: UserNode[];
+}
+
+interface UserNode {
+  key: string;
+  rowType: 'user';
+  user: UserRecord;
+}
+
+type TenantTreeRow = TenantNode | UserNode;
+
+const formatTime = (value: string | null | undefined): string =>
+  value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--';
 
 export function TenantsPage() {
   const { modal, notification } = App.useApp();
@@ -40,18 +68,26 @@ export function TenantsPage() {
   const [keyword, setKeyword] = useState('');
   const [status, setStatus] = useState<TenantStatus | undefined>(undefined);
   const [editing, setEditing] = useState<TenantRecord | null>(null);
-  const [viewingMembers, setViewingMembers] = useState<TenantRecord | null>(
-    null
-  );
   const [viewingKeys, setViewingKeys] = useState<TenantRecord | null>(null);
   const [enablingTenant, setEnablingTenant] = useState<TenantRecord | null>(
     null
   );
+  const [expandedRowKeys, setExpandedRowKeys] = useState<string[]>([]);
 
   const listQuery = useQuery({
-    queryKey: ['tenants', page, pageSize, keyword, status],
-    queryFn: () => listTenantsRequest({ page, pageSize, keyword, status })
+    queryKey: ['tenants', 'tree', page, pageSize, keyword, status],
+    queryFn: () =>
+      listTenantTreeRequest({ page, pageSize, keyword, status })
   });
+
+  useEffect(() => {
+    if (!listQuery.data) {
+      return;
+    }
+    setExpandedRowKeys(
+      listQuery.data.items.map((tenant) => `tenant-${tenant.id}`)
+    );
+  }, [listQuery.data]);
 
   const editMutation = useMutation({
     mutationFn: ({ id, input }: { id: string; input: UpdateTenantInput }) =>
@@ -76,6 +112,10 @@ export function TenantsPage() {
   });
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteTenantRequest(id)
+  });
+  const userStatusMutation = useMutation({
+    mutationFn: ({ id, next }: { id: string; next: UserStatus }) =>
+      updateUserRequest(id, { status: next })
   });
 
   const invalidateList = () =>
@@ -102,10 +142,16 @@ export function TenantsPage() {
     if (values.slug.trim() !== editing.slug) {
       input.slug = values.slug.trim();
     }
-    if (normalizeOptional(values.contact_email) !== (editing.contact_email ?? undefined)) {
+    if (
+      normalizeOptional(values.contact_email) !==
+      (editing.contact_email ?? undefined)
+    ) {
       input.contact_email = normalizeOptional(values.contact_email);
     }
-    if (normalizeOptional(values.contact_phone) !== (editing.contact_phone ?? undefined)) {
+    if (
+      normalizeOptional(values.contact_phone) !==
+      (editing.contact_phone ?? undefined)
+    ) {
       input.contact_phone = normalizeOptional(values.contact_phone);
     }
     if ((values.remark ?? '').trim() !== editing.remark) {
@@ -163,123 +209,249 @@ export function TenantsPage() {
     }
   };
 
-  const columns: TableProps<TenantRecord>['columns'] = [
+  const handleToggleUserStatus = async (
+    record: UserRecord,
+    active: boolean
+  ) => {
+    const next: UserStatus = active ? 'active' : 'disabled';
+    try {
+      await userStatusMutation.mutateAsync({ id: record.id, next });
+      notification.success({
+        message: next === 'disabled' ? '用户已停用' : '用户已启用'
+      });
+      await invalidateList();
+    } catch (error) {
+      showApiError(notification, error, '更新用户状态失败');
+    }
+  };
+
+  const columns: TableProps<TenantTreeRow>['columns'] = [
     {
-      title: '租户名称',
-      dataIndex: 'name',
-      key: 'name',
-      render: (value: string, record) =>
-        tenantDisplayName(value, record.slug)
+      title: '名称',
+      key: 'identity',
+      width: 240,
+      render: (_, record) => {
+        if (record.rowType === 'tenant') {
+          return (
+            <div className="tenant-tree__identity">
+              <span className="tenant-tree__identity-main">
+                <strong className="tenant-tree__tenant-name">
+                  {tenantDisplayName(
+                    record.tenant.name,
+                    record.tenant.slug
+                  )}
+                </strong>
+              </span>
+              <span className="tenant-tree__identity-meta">
+                {record.tenant.slug} · {record.tenant.users.length} 位用户
+              </span>
+            </div>
+          );
+        }
+        const initial = record.user.display_name.trim().slice(0, 1) || '?';
+        return (
+          <div className="tenant-tree__identity tenant-tree__identity--user">
+            <span className="tenant-tree__identity-main">
+              <span className="tenant-tree__avatar" aria-hidden="true">
+                {initial.toUpperCase()}
+              </span>
+              <span className="tenant-tree__user-name">
+                {record.user.display_name}
+              </span>
+              <Tag
+                color={record.user.role === 'owner' ? 'blue' : 'cyan'}
+                bordered={false}
+                className="tenant-tree__role-tag"
+              >
+                {USER_ROLE_LABELS[record.user.role] ?? record.user.role}
+              </Tag>
+            </span>
+          </div>
+        );
+      }
     },
-    { title: 'Slug', dataIndex: 'slug', key: 'slug' },
     {
       title: '状态',
-      dataIndex: 'status',
       key: 'status',
-      render: (value: TenantStatus) => (
-        <Tag color={value === 'active' ? 'green' : 'default'}>
-          {TENANT_STATUS_LABELS[value] ?? value}
-        </Tag>
-      )
+      width: 160,
+      render: (_, record) => {
+        if (record.rowType === 'tenant') {
+          const value = record.tenant.status;
+          return (
+            <Tag color={value === 'active' ? 'green' : 'default'}>
+              {TENANT_STATUS_LABELS[value] ?? value}
+            </Tag>
+          );
+        }
+        const { user } = record;
+        return (
+          <Space size={[4, 4]} wrap>
+            <Tag color={user.status === 'active' ? 'green' : 'default'}>
+              {USER_STATUS_LABELS[user.status] ?? user.status}
+            </Tag>
+            {user.disabled_reason === 'manual' && <Tag>手动禁用</Tag>}
+            {user.disabled_reason === 'tenant_disabled' && (
+              <Tag color="orange">租户禁用连带</Tag>
+            )}
+          </Space>
+        );
+      }
     },
     {
       title: '联系人',
       key: 'contact',
-      render: (_, record) =>
-        record.contact_email ??
-        record.contact_phone ??
-        record.owner_email ??
-        record.owner_display_name ??
-        '--'
+      width: 210,
+      render: (_, record) => {
+        const value =
+          record.rowType === 'tenant'
+            ? record.tenant.contact_email ?? record.tenant.contact_phone ?? '—'
+            : record.user.email;
+        return (
+          <span className="tenant-tree__contact" title={value}>
+            {value}
+          </span>
+        );
+      }
     },
     {
       title: '余额（元）',
-      dataIndex: 'balance',
       key: 'balance',
-      render: (value: number) => formatMicroCny(value)
+      width: 95,
+      render: (_, record) =>
+        record.rowType === 'tenant'
+          ? formatMicroCny(record.tenant.balance)
+          : '—'
     },
     {
       title: '创建时间',
-      dataIndex: 'created_at',
-      key: 'created_at',
-      render: (value: string) =>
-        value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--'
+      key: 'time',
+      width: 160,
+      render: (_, record) => (
+        <span className="tenant-tree__time">
+          {formatTime(
+            record.rowType === 'tenant'
+              ? record.tenant.created_at
+              : record.user.registered_at
+          )}
+        </span>
+      )
+    },
+    {
+      title: '最近登录',
+      key: 'last_login_at',
+      width: 145,
+      render: (_, record) => (
+        <span className="tenant-tree__time">
+          {record.rowType === 'user'
+            ? formatTime(record.user.last_login_at)
+            : '—'}
+        </span>
+      )
     },
     {
       title: '操作',
       key: 'actions',
-      render: (_, record) => (
-        <Space size="small">
-          <Button
-            type="link"
-            size="small"
-            onClick={() => setViewingMembers(record)}
-          >
-            成员
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            onClick={() => setViewingKeys(record)}
-          >
-            API Key
-          </Button>
-          <Button type="link" size="small" onClick={() => setEditing(record)}>
-            编辑
-          </Button>
-          {record.status === 'active' ? (
-            <Button
-              type="link"
-              size="small"
-              danger
-              onClick={() =>
-                modal.confirm({
-                  title: '停用租户',
-                  content:
-                    '停用后将连带禁用该租户下所有启用中的成员；手动禁用的成员保持不变。',
-                  okText: '确认停用',
-                  cancelText: '取消',
-                  okButtonProps: { danger: true },
-                  onOk: () => handleDisable(record)
-                })
+      width: 215,
+      render: (_, record) => {
+        if (record.rowType === 'user') {
+          return (
+            <Switch
+              checked={record.user.status === 'active'}
+              loading={
+                userStatusMutation.isPending &&
+                userStatusMutation.variables?.id === record.user.id
               }
-            >
-              停用
-            </Button>
-          ) : (
+              aria-label={`切换 ${record.user.email} 状态`}
+              onChange={(checked) =>
+                void handleToggleUserStatus(record.user, checked)
+              }
+            />
+          );
+        }
+        const { tenant } = record;
+        return (
+          <div className="tenant-tree__actions">
             <Button
               type="link"
               size="small"
-              onClick={() => setEnablingTenant(record)}
+              onClick={() => setViewingKeys(tenant)}
             >
-              启用
+              API Key
             </Button>
-          )}
-          <Popconfirm
-            title="确认删除该租户？"
-            description="删除后不可恢复，存在用户、账本或非零余额时无法删除"
-            okText="删除"
-            cancelText="取消"
-            okButtonProps={{ danger: true }}
-            onConfirm={() => handleDelete(record)}
-          >
-            <Button type="link" size="small" danger>
-              删除
+            <Button
+              type="link"
+              size="small"
+              onClick={() => setEditing(tenant)}
+            >
+              编辑
             </Button>
-          </Popconfirm>
-        </Space>
-      )
+            {tenant.status === 'active' ? (
+              <Button
+                type="link"
+                size="small"
+                className="tenant-tree__warn-action"
+                onClick={() =>
+                  modal.confirm({
+                    title: '停用租户',
+                    content:
+                      '停用后将连带禁用该租户下所有启用中的成员；手动禁用的成员保持不变。',
+                    okText: '确认停用',
+                    cancelText: '取消',
+                    okButtonProps: { danger: true },
+                    onOk: () => handleDisable(tenant)
+                  })
+                }
+              >
+                停用
+              </Button>
+            ) : (
+              <Button
+                type="link"
+                size="small"
+                onClick={() => setEnablingTenant(tenant)}
+              >
+                启用
+              </Button>
+            )}
+            <Popconfirm
+              title="确认删除该租户？"
+              description="删除后不可恢复，存在用户、账本或非零余额时无法删除"
+              okText="删除"
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              onConfirm={() => handleDelete(tenant)}
+            >
+              <Button type="link" size="small" danger>
+                删除
+              </Button>
+            </Popconfirm>
+          </div>
+        );
+      }
     }
   ];
 
+  const treeData: TenantTreeRow[] = (listQuery.data?.items ?? []).map(
+    (tenant) => ({
+      key: `tenant-${tenant.id}`,
+      rowType: 'tenant',
+      tenant,
+      children: tenant.users.map((user) => ({
+        key: `user-${user.id}`,
+        rowType: 'user',
+        user
+      }))
+    })
+  );
+
   const listError = listQuery.isError
-    ? describeApiError(listQuery.error, '加载租户列表失败')
+    ? describeApiError(listQuery.error, '加载租户与用户列表失败')
     : null;
 
   return (
     <PageContainer
       title="租户管理"
-      subtitle="查看计费主体，支持编辑、启停与删除；租户注册由门户开放完成"
+      subtitle="查看租户及其用户，支持编辑、启停与删除租户及启停用户；租户注册由门户开放完成"
     >
       <div className="admin-users-toolbar">
         <Input.Search
@@ -287,14 +459,14 @@ export function TenantsPage() {
           value={searchText}
           onChange={(event) => setSearchText(event.target.value)}
           onSearch={handleSearch}
-          placeholder="搜索名称或 Slug"
-          aria-label="搜索租户"
+          placeholder="搜索租户名称、Slug、用户邮箱或姓名"
+          aria-label="搜索租户或用户"
           enterButton="搜索"
         />
         <Select
           allowClear
           value={status}
-          placeholder="状态"
+          placeholder="租户状态"
           aria-label="筛选租户状态"
           options={[
             { label: '启用', value: 'active' },
@@ -315,19 +487,32 @@ export function TenantsPage() {
           description={listError.description}
         />
       )}
-      <Table<TenantRecord>
-        rowKey="id"
+      <Table<TenantTreeRow>
+        rowKey="key"
+        className="tenant-tree-table"
         columns={columns}
-        dataSource={listQuery.data?.items ?? []}
+        tableLayout="fixed"
+        dataSource={treeData}
         loading={listQuery.isFetching}
         locale={{ emptyText: '暂无租户' }}
+        scroll={{ x: 1225 }}
+        rowClassName={(record) =>
+          record.rowType === 'tenant'
+            ? 'tenant-tree__row--tenant'
+            : 'tenant-tree__row--user'
+        }
+        expandable={{
+          expandedRowKeys,
+          onExpandedRowsChange: (keys) =>
+            setExpandedRowKeys(keys.map((key) => String(key)))
+        }}
         pagination={{
           current: page,
           pageSize,
           total: listQuery.data?.total ?? 0,
           showSizeChanger: true,
           pageSizeOptions: PAGE_SIZE_OPTIONS,
-          showTotal: (total) => `共 ${total} 条`,
+          showTotal: (total) => `共 ${total} 个租户`,
           onChange: (nextPage, nextPageSize) => {
             if (nextPageSize !== pageSize) {
               setPageSize(nextPageSize);
@@ -344,10 +529,6 @@ export function TenantsPage() {
         submitting={editMutation.isPending}
         onCancel={() => setEditing(null)}
         onSubmit={handleEditSubmit}
-      />
-      <TenantMembersDrawer
-        tenant={viewingMembers}
-        onClose={() => setViewingMembers(null)}
       />
       <TenantKeysDrawer
         tenant={viewingKeys}

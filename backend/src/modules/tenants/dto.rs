@@ -1,4 +1,5 @@
 use crate::modules::tenants::repository::TenantSummary;
+use crate::modules::users::repository::UserSummary;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
@@ -59,6 +60,21 @@ pub struct ListTenantsQuery {
 #[derive(Serialize)]
 pub struct TenantListResponse {
     pub items: Vec<TenantSummary>,
+    pub total: i64,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+#[derive(Serialize)]
+pub struct TenantTreeItem {
+    #[serde(flatten)]
+    pub tenant: TenantSummary,
+    pub users: Vec<UserSummary>,
+}
+
+#[derive(Serialize)]
+pub struct TenantTreeResponse {
+    pub items: Vec<TenantTreeItem>,
     pub total: i64,
     pub page: i64,
     pub page_size: i64,

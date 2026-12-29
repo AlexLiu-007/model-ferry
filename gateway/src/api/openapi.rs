@@ -221,7 +221,7 @@ pub fn openapi_document() -> Value {
                             "thinking_enabled": true,
                             "reasoning_effort": "high",
                             "supported_entry_protocols": ["openai_chat", "openai_responses", "anthropic_messages"],
-                            "limit": {"input": 1000000, "output": 128000},
+                            "limit": {"context": 1000000, "output": 128000},
                             "modalities": {"input": ["text"], "output": ["text"]}
                         }]
                                     }
@@ -540,11 +540,11 @@ pub fn openapi_document() -> Value {
                         },
                         "limit": {
                             "type": "object",
-                            "required": ["input", "output"],
+                            "required": ["context", "output"],
                             "properties": {
-                                "input": {
+                                "context": {
                                     "type": ["integer", "null"],
-                                    "description": "最大输入/上下文 tokens（model_aliases.max_context_tokens）"
+                                    "description": "最大上下文 tokens（model_aliases.max_context_tokens）"
                                 },
                                 "output": {
                                     "type": ["integer", "null"],

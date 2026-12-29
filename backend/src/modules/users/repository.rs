@@ -102,6 +102,26 @@ pub async fn list_users(
         .await
 }
 
+pub async fn list_users_for_tenants(
+    connection: &mut PgConnection,
+    tenant_ids: &[Uuid],
+) -> Result<Vec<UserSummary>, sqlx::Error> {
+    if tenant_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let query = format!(
+        "{SUMMARY_SELECT} \
+         WHERE u.tenant_id = ANY($1) \
+         ORDER BY u.tenant_id ASC, \
+                  CASE WHEN u.role = 'owner' THEN 0 ELSE 1 END ASC, \
+                  u.created_at ASC, u.id ASC"
+    );
+    sqlx::query_as::<_, UserSummary>(&query)
+        .bind(tenant_ids)
+        .fetch_all(connection)
+        .await
+}
+
 pub async fn count_tenant_members(
     connection: &mut PgConnection,
     tenant_id: Uuid,

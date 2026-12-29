@@ -205,20 +205,15 @@ pub async fn list_active_portal_models(
     provider_id: Option<Uuid>,
 ) -> Result<Vec<PortalModelSummary>, sqlx::Error> {
     // REQ-042 上架派生：status=active 且 active 版本存在路由目标；无 active 版本或 active 版本无路由则不可见。
-    // REQ-049：关联供应商输出 provider_id/provider_name；protocols 取 active 版本全部路由目标协议并集（白名单顺序在 Rust 排序）。
+    // REQ-049：关联供应商输出 provider_id/provider_name；portal 对外支持协议取模型 entry_protocols（默认三协议），
+    // 与上游路由目标 protocols 解耦，白名单顺序在 Rust 排序。
     let mut items = sqlx::query_as::<_, PortalModelSummary>(
         "SELECT a.id, a.name, COALESCE(p.name, a.owned_by) AS owned_by, \
                 a.provider_id, p.name AS provider_name, a.description, \
                 a.input_modalities, a.output_modalities, a.supports_structured_output, \
                 a.supports_tools, a.max_context_tokens, a.max_output_tokens, \
                 a.thinking_enabled, a.reasoning_efforts, a.entry_protocols, \
-                ARRAY( \
-                    SELECT DISTINCT protocol_entry.protocol \
-                    FROM route_targets rt \
-                    JOIN model_versions mv ON mv.id = rt.version_id \
-                    CROSS JOIN LATERAL unnest(rt.protocols) AS protocol_entry(protocol) \
-                    WHERE mv.alias_id = a.id AND mv.status = 'active' \
-                ) AS protocols \
+                a.entry_protocols AS protocols \
          FROM model_aliases a \
          JOIN providers p ON p.id = a.provider_id \
          WHERE a.status = 'active' \

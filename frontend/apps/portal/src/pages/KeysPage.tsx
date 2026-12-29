@@ -855,21 +855,12 @@ export function KeysPage() {
       width: 170,
       render: (_, record) => {
         const manageable = isOwner || record.created_by === user.id;
-        if (!manageable) {
-          return (
-            <span
-              className="keys-table__ellipsis"
-              title="只读（分配给您的 Key）"
-            >
-              <Text type="secondary">只读（分配给您的 Key）</Text>
-            </span>
-          );
-        }
-        return (
+        const actions = (
           <div className="keys-table__actions">
             <Button
               type="link"
               size="small"
+              disabled={!manageable}
               onClick={() => void handleToggleStatus(record)}
             >
               {record.status === 'active' ? '停用' : '启用'}
@@ -877,6 +868,7 @@ export function KeysPage() {
             <Button
               type="link"
               size="small"
+              disabled={!manageable}
               onClick={() => setEditing(record)}
             >
               编辑
@@ -899,19 +891,33 @@ export function KeysPage() {
                   </span>
                 </Tooltip>
               ))}
-            <Popconfirm
-              title="确认删除该 Key？"
-              description="删除后使用该密钥的调用将立即失效，且不可恢复"
-              okText="删除"
-              cancelText="取消"
-              okButtonProps={{ danger: true }}
-              onConfirm={() => handleDelete(record)}
-            >
-              <Button type="link" size="small" danger>
+            {manageable ? (
+              <Popconfirm
+                title="确认删除该 Key？"
+                description="删除后使用该密钥的调用将立即失效，且不可恢复"
+                okText="删除"
+                cancelText="取消"
+                okButtonProps={{ danger: true }}
+                onConfirm={() => handleDelete(record)}
+              >
+                <Button type="link" size="small" danger>
+                  删除
+                </Button>
+              </Popconfirm>
+            ) : (
+              <Button type="link" size="small" danger disabled>
                 删除
               </Button>
-            </Popconfirm>
+            )}
           </div>
+        );
+        if (manageable) {
+          return actions;
+        }
+        return (
+          <Tooltip title="管理员分配的 Key 仅可查看，不能停用、编辑或删除">
+            {actions}
+          </Tooltip>
         );
       }
     }

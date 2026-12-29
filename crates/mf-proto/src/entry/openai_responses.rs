@@ -8,9 +8,11 @@ use super::{
 };
 use crate::error::{ProtoError, ProtocolError};
 use crate::ir::{
-    arguments_to_string, map_usage_for, merge_usage_docs, normalize_effort, parse_tool_arguments,
-    raw_usage_is_empty, ChatRequest, ChatResponse, ContentBlock, FinishReason, Message, Role,
-    StreamEvent, SystemBlock, ThinkingConfig, Tool, ToolChoice, OPENAI_RESPONSES,
+    arguments_to_string, map_usage_for, merge_usage_docs, normalize_effort,
+    parse_encrypted_reasoning, parse_tool_arguments, raw_usage_is_empty, redacted_thinking_carrier,
+    thinking_signature_carrier, ChatRequest, ChatResponse, ContentBlock, EncryptedReasoning,
+    FinishReason, Message, Role, StreamEvent, SystemBlock, ThinkingConfig, Tool, ToolChoice,
+    ToolMedia, OPENAI_RESPONSES,
 };
 use serde_json::{json, Map, Value};
 
@@ -99,6 +101,19 @@ fn parse_content(content: Option<&Value>) -> Result<Vec<ContentBlock>, ProtoErro
     }
 }
 
+fn push_assistant_blocks(messages: &mut Vec<Message>, blocks: Vec<ContentBlock>) {
+    if blocks.is_empty() {
+        return;
+    }
+    if let Some(last) = messages.last_mut() {
+        if last.role == Role::Assistant {
+            last.content.extend(blocks);
+            return;
+        }
+    }
+    messages.push(Message::new(Role::Assistant, blocks));
+}
+
 fn parse_input_item(
     item: &Value,
     messages: &mut Vec<Message>,
@@ -155,6 +170,8 @@ fn parse_input_item(
                         messages.push(Message::new(role, blocks));
                     }
                 }
+            } else if role == Role::Assistant {
+                push_assistant_blocks(messages, blocks);
             } else {
                 messages.push(Message::new(role, blocks));
             }
@@ -176,14 +193,14 @@ fn parse_input_item(
                 Some(other) => other.to_string(),
                 None => String::new(),
             };
-            messages.push(Message::new(
-                Role::Assistant,
+            push_assistant_blocks(
+                messages,
                 vec![ContentBlock::ToolUse {
                     id: call_id.to_owned(),
                     name: name.to_owned(),
                     input: parse_tool_arguments(&arguments),
                 }],
-            ));
+            );
         }
         "function_call_output" => {
             let call_id = object
@@ -192,24 +209,121 @@ fn parse_input_item(
                 .and_then(Value::as_str)
                 .filter(|id| !id.is_empty())
                 .ok_or_else(|| ProtoError::missing_field("input[].call_id"))?;
-            let output = match object.get("output") {
-                Some(Value::String(text)) => text.clone(),
-                Some(Value::Array(parts)) => parts
-                    .iter()
-                    .filter_map(|part| {
-                        part.as_str()
-                            .or_else(|| part.get("text").and_then(Value::as_str))
-                    })
-                    .collect::<Vec<_>>()
-                    .join(""),
-                Some(other) => other.to_string(),
-                None => String::new(),
-            };
+            let mut output = String::new();
+            let mut media = Vec::new();
+            match object.get("output") {
+                Some(Value::String(text)) => output.push_str(text),
+                Some(Value::Array(parts)) => {
+                    for part in parts {
+                        match part {
+                            Value::String(part) => output.push_str(part),
+                            Value::Object(part_object) => {
+                                let kind = part_object
+                                    .get("type")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("");
+                                match kind {
+                                    "" | "text" | "input_text" | "output_text" => {
+                                        if let Some(part_text) =
+                                            part_object.get("text").and_then(Value::as_str)
+                                        {
+                                            output.push_str(part_text);
+                                        }
+                                    }
+                                    "refusal" => {
+                                        if let Some(refusal) =
+                                            part_object.get("refusal").and_then(Value::as_str)
+                                        {
+                                            output.push_str(refusal);
+                                        }
+                                    }
+                                    "input_image" | "image_url" => {
+                                        let image = part_object.get("image_url");
+                                        let url = image
+                                            .and_then(|value| {
+                                                value.as_str().or_else(|| {
+                                                    value.get("url").and_then(Value::as_str)
+                                                })
+                                            })
+                                            .ok_or_else(|| {
+                                                ProtoError::invalid_request(
+                                                    "input_image is missing image_url.",
+                                                )
+                                            })?;
+                                        let detail = part_object
+                                            .get("detail")
+                                            .and_then(Value::as_str)
+                                            .or_else(|| {
+                                                image
+                                                    .and_then(|value| value.get("detail"))
+                                                    .and_then(Value::as_str)
+                                            })
+                                            .map(str::to_owned);
+                                        media.push(ToolMedia::Image {
+                                            url: url.to_owned(),
+                                            detail,
+                                        });
+                                    }
+                                    "input_file" => {
+                                        let file_data = part_object
+                                            .get("file_data")
+                                            .and_then(Value::as_str)
+                                            .or_else(|| {
+                                                part_object.get("file").and_then(|file| {
+                                                    file.get("file_data").and_then(Value::as_str)
+                                                })
+                                            })
+                                            .ok_or_else(|| {
+                                                if part_object.get("file_id").is_some() {
+                                                    ProtoError::unsupported_capability(
+                                                        "input[].output[].file_id",
+                                                        OPENAI_RESPONSES,
+                                                    )
+                                                } else {
+                                                    ProtoError::missing_field(
+                                                        "input[].output[].file_data",
+                                                    )
+                                                }
+                                            })?;
+                                        let filename = part_object
+                                            .get("filename")
+                                            .and_then(Value::as_str)
+                                            .or_else(|| {
+                                                part_object.get("file").and_then(|file| {
+                                                    file.get("filename").and_then(Value::as_str)
+                                                })
+                                            })
+                                            .map(str::to_owned);
+                                        media.push(ToolMedia::File {
+                                            filename,
+                                            file_data: file_data.to_owned(),
+                                        });
+                                    }
+                                    other => {
+                                        return Err(ProtoError::unsupported_capability(
+                                            format!("input[].output[].type={other}"),
+                                            OPENAI_RESPONSES,
+                                        ));
+                                    }
+                                }
+                            }
+                            _ => {
+                                return Err(ProtoError::invalid_request(
+                                    "function_call_output output parts must be strings or objects.",
+                                ))
+                            }
+                        }
+                    }
+                }
+                Some(other) => output.push_str(&other.to_string()),
+                None => {}
+            }
             messages.push(Message::new(
                 Role::Tool,
                 vec![ContentBlock::ToolResult {
                     tool_use_id: call_id.to_owned(),
                     content: output,
+                    media,
                     is_error: false,
                 }],
             ));
@@ -225,14 +339,37 @@ fn parse_input_item(
                     }
                 }
             }
-            if !thinking.is_empty() {
-                messages.push(Message::new(
-                    Role::Assistant,
-                    vec![ContentBlock::Thinking {
-                        thinking,
-                        signature: None,
-                    }],
-                ));
+            let encrypted = object
+                .get("encrypted_content")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty());
+            match encrypted.and_then(parse_encrypted_reasoning) {
+                Some(EncryptedReasoning::Redacted(data)) => {
+                    push_assistant_blocks(messages, vec![ContentBlock::RedactedThinking { data }]);
+                }
+                Some(EncryptedReasoning::Signature(signature)) => {
+                    if !thinking.is_empty() || !signature.is_empty() {
+                        push_assistant_blocks(
+                            messages,
+                            vec![ContentBlock::Thinking {
+                                thinking,
+                                signature: Some(signature),
+                            }],
+                        );
+                    }
+                }
+                None => {
+                    if !thinking.is_empty() {
+                        push_assistant_blocks(
+                            messages,
+                            vec![ContentBlock::Thinking {
+                                thinking,
+                                signature: None,
+                            }],
+                        );
+                    }
+                }
             }
         }
         other => {
@@ -454,9 +591,20 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
         None | Some(Value::Null) => None,
         Some(Value::Object(text)) => {
             for key in text.keys() {
-                if key != "format" {
+                if key != "format" && key != "verbosity" {
                     return Err(ProtoError::unsupported_capability(
                         format!("text.{key}"),
+                        OPENAI_RESPONSES,
+                    ));
+                }
+            }
+            if let Some(verbosity) = text.get("verbosity").filter(|value| !value.is_null()) {
+                let value = verbosity.as_str().ok_or_else(|| {
+                    ProtoError::invalid_request("text.verbosity must be a string.")
+                })?;
+                if !matches!(value, "low" | "medium" | "high") {
+                    return Err(ProtoError::unsupported_capability(
+                        format!("text.verbosity={value}"),
                         OPENAI_RESPONSES,
                     ));
                 }
@@ -466,6 +614,21 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
         Some(_) => return Err(ProtoError::invalid_request("text must be an object.")),
     };
     let service_tier = parse_service_tier(object.get("service_tier"), OPENAI_RESPONSES)?;
+    if let Some(store) = object.get("store").filter(|value| !value.is_null()) {
+        if !store.is_boolean() {
+            return Err(ProtoError::invalid_request("store must be a boolean."));
+        }
+    }
+    if let Some(include) = object.get("include").filter(|value| !value.is_null()) {
+        let items = include
+            .as_array()
+            .ok_or_else(|| ProtoError::invalid_request("include must be an array of strings."))?;
+        if items.iter().any(|item| !item.is_string()) {
+            return Err(ProtoError::invalid_request(
+                "include must be an array of strings.",
+            ));
+        }
+    }
     let mut extra = Map::new();
     for (key, value) in object {
         if !matches!(
@@ -482,6 +645,8 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
                 | "reasoning"
                 | "prompt_cache_options"
                 | "prompt_cache_key"
+                | "store"
+                | "include"
                 | "metadata"
                 | "text"
                 | "parallel_tool_calls"
@@ -508,6 +673,7 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
         service_tier,
         prompt_cache_options,
         prompt_cache_key,
+        stream_options: None,
         metadata,
         extra,
     })
@@ -516,8 +682,23 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
 pub fn render_response(response: &ChatResponse) -> Value {
     let mut message_content = Vec::new();
     let mut output_text = String::new();
-    let mut thinking_text = String::new();
+    let mut reasoning_items = Vec::new();
     let mut function_calls = Vec::new();
+    let incomplete_reason = match response.finish_reason {
+        FinishReason::Length => Some("max_output_tokens"),
+        FinishReason::ContentFilter => Some("content_filter"),
+        _ => None,
+    };
+    let status = if incomplete_reason.is_some() {
+        "incomplete"
+    } else {
+        "completed"
+    };
+    let base_id = if response.id.is_empty() {
+        "resp-mf"
+    } else {
+        response.id.as_str()
+    };
     for block in &response.content {
         match block {
             ContentBlock::Text { text, .. } => {
@@ -528,47 +709,54 @@ pub fn render_response(response: &ChatResponse) -> Value {
                     "annotations": []
                 }));
             }
-            ContentBlock::Thinking { thinking, .. } => thinking_text.push_str(thinking),
+            ContentBlock::Thinking {
+                thinking,
+                signature,
+            } => {
+                let encrypted = signature
+                    .as_deref()
+                    .filter(|signature| !signature.is_empty())
+                    .map(thinking_signature_carrier)
+                    .unwrap_or_default();
+                reasoning_items.push(json!({
+                    "type": "reasoning",
+                    "id": format!("rs_{base_id}_{}", reasoning_items.len()),
+                    "status": status,
+                    "encrypted_content": encrypted,
+                    "summary": [{"type": "summary_text", "text": thinking}]
+                }));
+            }
+            ContentBlock::RedactedThinking { data } => {
+                reasoning_items.push(json!({
+                    "type": "reasoning",
+                    "id": format!("rs_{base_id}_{}", reasoning_items.len()),
+                    "status": status,
+                    "encrypted_content": redacted_thinking_carrier(data),
+                    "summary": []
+                }));
+            }
             ContentBlock::ToolUse { id, name, input } => function_calls.push(json!({
                 "type": "function_call",
                 "id": format!("fc_{id}"),
                 "call_id": id,
                 "name": name,
                 "arguments": arguments_to_string(input),
-                "status": "completed"
+                "status": status
             })),
             _ => {}
         }
     }
-    let base_id = if response.id.is_empty() {
-        "resp-mf"
-    } else {
-        response.id.as_str()
-    };
-    let mut output = Vec::new();
-    if !thinking_text.is_empty() {
-        output.push(json!({
-            "type": "reasoning",
-            "id": format!("rs_{base_id}"),
-            "summary": [{"type": "summary_text", "text": thinking_text}]
-        }));
-    }
+    let mut output = reasoning_items;
     if !message_content.is_empty() || function_calls.is_empty() {
         output.push(json!({
             "type": "message",
             "id": format!("msg_{base_id}"),
-            "status": "completed",
+            "status": status,
             "role": "assistant",
             "content": message_content
         }));
     }
     output.extend(function_calls);
-    let incomplete = response.finish_reason == FinishReason::Length;
-    let status = if incomplete {
-        "incomplete"
-    } else {
-        "completed"
-    };
     let mut body = json!({
         "id": base_id,
         "object": "response",
@@ -578,8 +766,8 @@ pub fn render_response(response: &ChatResponse) -> Value {
         "output": output,
         "output_text": output_text
     });
-    if incomplete {
-        body["incomplete_details"] = json!({"reason": "max_output_tokens"});
+    if let Some(reason) = incomplete_reason {
+        body["incomplete_details"] = json!({"reason": reason});
     }
     let usage = map_usage_for(OPENAI_RESPONSES, &response.usage_raw);
     if !usage.is_null() {
@@ -603,6 +791,8 @@ struct ReasoningItem {
     item_id: String,
     output_index: u64,
     buffer: String,
+    signature: String,
+    redacted: Option<String>,
     done: bool,
 }
 
@@ -626,7 +816,8 @@ pub struct StreamEncoder {
     seq: u64,
     next_output_index: u64,
     text_item: Option<TextItem>,
-    reasoning_item: Option<ReasoningItem>,
+    reasoning_items: Vec<ReasoningItem>,
+    active_reasoning: Option<usize>,
     tool_items: Vec<ToolItem>,
     last_usage: Value,
     finish_reason: Option<FinishReason>,
@@ -642,7 +833,8 @@ impl StreamEncoder {
             seq: 0,
             next_output_index: 0,
             text_item: None,
-            reasoning_item: None,
+            reasoning_items: Vec::new(),
+            active_reasoning: None,
             tool_items: Vec::new(),
             last_usage: Value::Null,
             finish_reason: None,
@@ -682,12 +874,245 @@ impl StreamEncoder {
         });
         let frame = self.emit("response.created", json!({"response": response}));
         out.push_str(&frame);
+        let response = json!({
+            "id": self.id,
+            "object": "response",
+            "created_at": 0,
+            "status": "in_progress",
+            "model": self.model,
+            "output": []
+        });
+        let frame = self.emit("response.in_progress", json!({"response": response}));
+        out.push_str(&frame);
     }
 
     fn take_output_index(&mut self) -> u64 {
         let index = self.next_output_index;
         self.next_output_index += 1;
         index
+    }
+
+    fn start_reasoning_item(&mut self, out: &mut String, redacted: Option<String>) -> usize {
+        let output_index = self.take_output_index();
+        let index = self.reasoning_items.len();
+        let item_id = format!("rs_{}_{}", self.id, index);
+        let encrypted = redacted
+            .as_deref()
+            .map(redacted_thinking_carrier)
+            .unwrap_or_default();
+        let frame = self.emit(
+            "response.output_item.added",
+            json!({
+                "output_index": output_index,
+                "item": {
+                    "id": item_id,
+                    "type": "reasoning",
+                    "status": "in_progress",
+                    "encrypted_content": encrypted,
+                    "summary": []
+                }
+            }),
+        );
+        out.push_str(&frame);
+        if redacted.is_none() {
+            let frame = self.emit(
+                "response.reasoning_summary_part.added",
+                json!({
+                    "item_id": item_id,
+                    "output_index": output_index,
+                    "summary_index": 0,
+                    "part": {"type": "summary_text", "text": ""}
+                }),
+            );
+            out.push_str(&frame);
+        }
+        self.reasoning_items.push(ReasoningItem {
+            item_id,
+            output_index,
+            buffer: String::new(),
+            signature: String::new(),
+            redacted,
+            done: false,
+        });
+        index
+    }
+
+    fn ensure_active_reasoning(&mut self, out: &mut String) -> usize {
+        if let Some(index) = self.active_reasoning {
+            if self
+                .reasoning_items
+                .get(index)
+                .is_some_and(|item| !item.done)
+            {
+                return index;
+            }
+        }
+        let index = self.start_reasoning_item(out, None);
+        self.active_reasoning = Some(index);
+        index
+    }
+}
+
+impl StreamEncoder {
+    fn finalize_open_items(&mut self, out: &mut String, item_status: &str) -> Vec<Value> {
+        let mut completed_items: Vec<(u64, Value)> = Vec::new();
+        if let Some(item) = self.text_item.as_mut() {
+            if !item.done {
+                item.done = true;
+                let frame = Self::make_event(
+                    &mut self.seq,
+                    "response.output_text.done",
+                    json!({
+                        "item_id": item.item_id,
+                        "output_index": item.output_index,
+                        "content_index": 0,
+                        "text": item.buffer
+                    }),
+                );
+                out.push_str(&frame);
+                let frame = Self::make_event(
+                    &mut self.seq,
+                    "response.content_part.done",
+                    json!({
+                        "item_id": item.item_id,
+                        "output_index": item.output_index,
+                        "content_index": 0,
+                        "part": {
+                            "type": "output_text",
+                            "text": item.buffer,
+                            "annotations": []
+                        }
+                    }),
+                );
+                out.push_str(&frame);
+                let output_item = json!({
+                    "id": item.item_id,
+                    "type": "message",
+                    "status": item_status,
+                    "role": "assistant",
+                    "content": [{
+                        "type": "output_text",
+                        "text": item.buffer,
+                        "annotations": []
+                    }]
+                });
+                let frame = Self::make_event(
+                    &mut self.seq,
+                    "response.output_item.done",
+                    json!({
+                        "output_index": item.output_index,
+                        "item": output_item
+                    }),
+                );
+                out.push_str(&frame);
+                completed_items.push((item.output_index, output_item));
+            }
+        }
+        for index in 0..self.reasoning_items.len() {
+            if self.reasoning_items[index].done {
+                continue;
+            }
+            let (item_id, output_index, buffer, encrypted, redacted) = {
+                let item = &mut self.reasoning_items[index];
+                item.done = true;
+                let encrypted = if let Some(redacted) = &item.redacted {
+                    redacted_thinking_carrier(redacted)
+                } else if !item.signature.is_empty() {
+                    thinking_signature_carrier(&item.signature)
+                } else {
+                    String::new()
+                };
+                (
+                    item.item_id.clone(),
+                    item.output_index,
+                    item.buffer.clone(),
+                    encrypted,
+                    item.redacted.is_some(),
+                )
+            };
+            if !redacted {
+                let frame = Self::make_event(
+                    &mut self.seq,
+                    "response.reasoning_summary_text.done",
+                    json!({
+                        "item_id": item_id,
+                        "output_index": output_index,
+                        "summary_index": 0,
+                        "text": buffer
+                    }),
+                );
+                out.push_str(&frame);
+                let frame = Self::make_event(
+                    &mut self.seq,
+                    "response.reasoning_summary_part.done",
+                    json!({
+                        "item_id": item_id,
+                        "output_index": output_index,
+                        "summary_index": 0,
+                        "part": {"type": "summary_text", "text": buffer}
+                    }),
+                );
+                out.push_str(&frame);
+            }
+            let summary = if redacted {
+                json!([])
+            } else {
+                json!([{"type": "summary_text", "text": buffer}])
+            };
+            let output_item = json!({
+                "id": item_id,
+                "type": "reasoning",
+                "status": item_status,
+                "encrypted_content": encrypted,
+                "summary": summary
+            });
+            let frame = Self::make_event(
+                &mut self.seq,
+                "response.output_item.done",
+                json!({
+                    "output_index": output_index,
+                    "item": output_item
+                }),
+            );
+            out.push_str(&frame);
+            completed_items.push((output_index, output_item));
+        }
+        for item in self.tool_items.iter_mut() {
+            if item.done {
+                continue;
+            }
+            item.done = true;
+            let frame = Self::make_event(
+                &mut self.seq,
+                "response.function_call_arguments.done",
+                json!({
+                    "item_id": item.item_id,
+                    "output_index": item.output_index,
+                    "arguments": item.arguments
+                }),
+            );
+            out.push_str(&frame);
+            let output_item = json!({
+                "id": item.item_id,
+                "type": "function_call",
+                "status": item_status,
+                "call_id": item.call_id,
+                "name": item.name,
+                "arguments": item.arguments
+            });
+            let frame = Self::make_event(
+                &mut self.seq,
+                "response.output_item.done",
+                json!({
+                    "output_index": item.output_index,
+                    "item": output_item
+                }),
+            );
+            out.push_str(&frame);
+            completed_items.push((item.output_index, output_item));
+        }
+        completed_items.sort_by_key(|(index, _)| *index);
+        completed_items.into_iter().map(|(_, item)| item).collect()
     }
 }
 
@@ -713,6 +1138,7 @@ impl SseEncoder for StreamEncoder {
             }
             StreamEvent::ContentDelta { text } => {
                 self.ensure_started(&mut out);
+                self.active_reasoning = None;
                 if self.text_item.is_none() {
                     let output_index = self.take_output_index();
                     let item_id = format!("msg_{}", self.id);
@@ -766,31 +1192,8 @@ impl SseEncoder for StreamEncoder {
             }
             StreamEvent::ThinkingDelta { thinking } => {
                 self.ensure_started(&mut out);
-                if self.reasoning_item.is_none() {
-                    let output_index = self.take_output_index();
-                    let item_id = format!("rs_{}", self.id);
-                    let frame = self.emit(
-                        "response.output_item.added",
-                        json!({
-                            "output_index": output_index,
-                            "item": {
-                                "id": item_id,
-                                "type": "reasoning",
-                                "summary": []
-                            }
-                        }),
-                    );
-                    out.push_str(&frame);
-                    self.reasoning_item = Some(ReasoningItem {
-                        item_id,
-                        output_index,
-                        buffer: String::new(),
-                        done: false,
-                    });
-                }
-                let Some(item) = self.reasoning_item.as_mut() else {
-                    return out;
-                };
+                let index = self.ensure_active_reasoning(&mut out);
+                let item = &mut self.reasoning_items[index];
                 item.buffer.push_str(thinking);
                 let item_id = item.item_id.clone();
                 let output_index = item.output_index;
@@ -805,6 +1208,16 @@ impl SseEncoder for StreamEncoder {
                 );
                 out.push_str(&frame);
             }
+            StreamEvent::ThinkingSignatureDelta { signature } => {
+                self.ensure_started(&mut out);
+                let index = self.ensure_active_reasoning(&mut out);
+                self.reasoning_items[index].signature.push_str(signature);
+            }
+            StreamEvent::RedactedThinking { data } => {
+                self.ensure_started(&mut out);
+                self.start_reasoning_item(&mut out, Some(data.clone()));
+                self.active_reasoning = None;
+            }
             StreamEvent::ToolCallDelta {
                 index,
                 id,
@@ -812,6 +1225,7 @@ impl SseEncoder for StreamEncoder {
                 arguments_delta,
             } => {
                 self.ensure_started(&mut out);
+                self.active_reasoning = None;
                 let existing = self
                     .tool_items
                     .iter()
@@ -895,6 +1309,8 @@ impl SseEncoder for StreamEncoder {
                 }
             }
             StreamEvent::Error(error) => {
+                self.ensure_started(&mut out);
+                let output = self.finalize_open_items(&mut out, "incomplete");
                 let frame = self.emit(
                     "error",
                     json!({
@@ -903,6 +1319,25 @@ impl SseEncoder for StreamEncoder {
                         "param": error.param
                     }),
                 );
+                out.push_str(&frame);
+                let mut response = json!({
+                    "id": self.id,
+                    "object": "response",
+                    "created_at": 0,
+                    "status": "failed",
+                    "model": self.model,
+                    "output": output,
+                    "error": {
+                        "code": error.code,
+                        "type": error.error_type,
+                        "message": error.message,
+                        "param": error.param
+                    }
+                });
+                if !raw_usage_is_empty(&self.last_usage) {
+                    response["usage"] = map_usage_for(OPENAI_RESPONSES, &self.last_usage);
+                }
+                let frame = self.emit("response.failed", json!({"response": response}));
                 out.push_str(&frame);
                 self.finished = true;
             }
@@ -918,128 +1353,18 @@ impl SseEncoder for StreamEncoder {
         let mut out = String::new();
         self.ensure_started(&mut out);
 
-        let mut completed_items: Vec<(u64, Value)> = Vec::new();
-        if let Some(item) = self.text_item.as_mut() {
-            if !item.done {
-                item.done = true;
-                let frame = Self::make_event(
-                    &mut self.seq,
-                    "response.output_text.done",
-                    json!({
-                        "item_id": item.item_id,
-                        "output_index": item.output_index,
-                        "content_index": 0,
-                        "text": item.buffer
-                    }),
-                );
-                out.push_str(&frame);
-                let frame = Self::make_event(
-                    &mut self.seq,
-                    "response.content_part.done",
-                    json!({
-                        "item_id": item.item_id,
-                        "output_index": item.output_index,
-                        "content_index": 0,
-                        "part": {
-                            "type": "output_text",
-                            "text": item.buffer,
-                            "annotations": []
-                        }
-                    }),
-                );
-                out.push_str(&frame);
-                let output_item = json!({
-                    "id": item.item_id,
-                    "type": "message",
-                    "status": "completed",
-                    "role": "assistant",
-                    "content": [{
-                        "type": "output_text",
-                        "text": item.buffer,
-                        "annotations": []
-                    }]
-                });
-                let frame = Self::make_event(
-                    &mut self.seq,
-                    "response.output_item.done",
-                    json!({
-                        "output_index": item.output_index,
-                        "item": output_item
-                    }),
-                );
-                out.push_str(&frame);
-                completed_items.push((item.output_index, output_item));
-            }
-        }
-        if let Some(item) = self.reasoning_item.as_mut() {
-            if !item.done {
-                item.done = true;
-                let frame = Self::make_event(
-                    &mut self.seq,
-                    "response.reasoning_summary_text.done",
-                    json!({
-                        "item_id": item.item_id,
-                        "output_index": item.output_index,
-                        "summary_index": 0,
-                        "text": item.buffer
-                    }),
-                );
-                out.push_str(&frame);
-                let output_item = json!({
-                    "id": item.item_id,
-                    "type": "reasoning",
-                    "summary": [{"type": "summary_text", "text": item.buffer}]
-                });
-                let frame = Self::make_event(
-                    &mut self.seq,
-                    "response.output_item.done",
-                    json!({
-                        "output_index": item.output_index,
-                        "item": output_item
-                    }),
-                );
-                out.push_str(&frame);
-                completed_items.push((item.output_index, output_item));
-            }
-        }
-        for item in self.tool_items.iter_mut() {
-            if item.done {
-                continue;
-            }
-            item.done = true;
-            let frame = Self::make_event(
-                &mut self.seq,
-                "response.function_call_arguments.done",
-                json!({
-                    "item_id": item.item_id,
-                    "output_index": item.output_index,
-                    "arguments": item.arguments
-                }),
-            );
-            out.push_str(&frame);
-            let output_item = json!({
-                "id": item.item_id,
-                "type": "function_call",
-                "status": "completed",
-                "call_id": item.call_id,
-                "name": item.name,
-                "arguments": item.arguments
-            });
-            let frame = Self::make_event(
-                &mut self.seq,
-                "response.output_item.done",
-                json!({
-                    "output_index": item.output_index,
-                    "item": output_item
-                }),
-            );
-            out.push_str(&frame);
-            completed_items.push((item.output_index, output_item));
-        }
-        completed_items.sort_by_key(|(index, _)| *index);
-        let output: Vec<Value> = completed_items.into_iter().map(|(_, item)| item).collect();
-        let incomplete = self.finish_reason == Some(FinishReason::Length);
-        let status = if incomplete {
+        let incomplete_reason = match self.finish_reason {
+            Some(FinishReason::Length) => Some("max_output_tokens"),
+            Some(FinishReason::ContentFilter) => Some("content_filter"),
+            _ => None,
+        };
+        let item_status = if incomplete_reason.is_some() {
+            "incomplete"
+        } else {
+            "completed"
+        };
+        let output = self.finalize_open_items(&mut out, item_status);
+        let status = if incomplete_reason.is_some() {
             "incomplete"
         } else {
             "completed"
@@ -1052,13 +1377,18 @@ impl SseEncoder for StreamEncoder {
             "model": self.model,
             "output": output
         });
-        if incomplete {
-            response["incomplete_details"] = json!({"reason": "max_output_tokens"});
+        if let Some(reason) = incomplete_reason {
+            response["incomplete_details"] = json!({"reason": reason});
         }
         if !raw_usage_is_empty(&self.last_usage) {
             response["usage"] = map_usage_for(OPENAI_RESPONSES, &self.last_usage);
         }
-        let frame = self.emit("response.completed", json!({"response": response}));
+        let event_type = if incomplete_reason.is_some() {
+            "response.incomplete"
+        } else {
+            "response.completed"
+        };
+        let frame = self.emit(event_type, json!({"response": response}));
         out.push_str(&frame);
         out
     }

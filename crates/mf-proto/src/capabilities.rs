@@ -1,7 +1,7 @@
 //! 能力声明与入口 × 上游能力矩阵校验（不支持特性返回 `unsupported_capability`，不静默丢字段）。
 
 use crate::error::ProtoError;
-use crate::ir::{ChatRequest, ANTHROPIC_MESSAGES, OPENAI_CHAT, OPENAI_RESPONSES};
+use crate::ir::{ChatRequest, ToolChoice, ANTHROPIC_MESSAGES, OPENAI_CHAT, OPENAI_RESPONSES};
 
 /// 请求特性。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,6 +160,23 @@ pub fn check_request(
         }
         if !upstream.supports(feature) {
             return Err(ProtoError::unsupported_capability(field, upstream_protocol));
+        }
+    }
+    if upstream_protocol == ANTHROPIC_MESSAGES {
+        let thinking_active = request
+            .thinking
+            .as_ref()
+            .is_some_and(|thinking| thinking.enabled)
+            && request.max_tokens.is_none_or(|limit| limit > 1024);
+        let forced_tool_choice = matches!(
+            request.tool_choice,
+            Some(ToolChoice::Required | ToolChoice::Tool { .. })
+        );
+        if thinking_active && forced_tool_choice {
+            return Err(ProtoError::unsupported_capability(
+                "tool_choice",
+                upstream_protocol,
+            ));
         }
     }
     Ok(())

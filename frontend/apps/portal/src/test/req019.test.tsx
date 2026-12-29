@@ -338,20 +338,36 @@ it('owner 拥有全部操作，member 仅自己创建的 Key 可操作且创建�
   const ownRow = screen.getByText('member-key').closest('tr');
   const readOnlyActions = within(readOnlyRow as HTMLElement);
   expect(
-    readOnlyActions.getByText('只读（分配给您的 Key）')
+    readOnlyActions.getByRole('button', { name: /停\s*用/ })
+  ).toBeDisabled();
+  expect(
+    readOnlyActions.getByRole('button', { name: /编\s*辑/ })
+  ).toBeDisabled();
+  expect(
+    readOnlyActions.getByRole('button', { name: /删\s*除/ })
+  ).toBeDisabled();
+  expect(
+    readOnlyActions.queryByRole('button', { name: /分\s*配/ })
+  ).not.toBeInTheDocument();
+  const readOnlyActionGroup = readOnlyRow?.querySelector('.keys-table__actions');
+  if (!readOnlyActionGroup) {
+    throw new Error('read-only action group missing');
+  }
+  fireEvent.mouseEnter(readOnlyActionGroup);
+  expect(
+    await screen.findByText('管理员分配的 Key 仅可查看，不能停用、编辑或删除')
   ).toBeInTheDocument();
-  expect(readOnlyActions.queryByRole('button')).not.toBeInTheDocument();
 
   const ownActions = within(ownRow as HTMLElement);
   expect(
     ownActions.getByRole('button', { name: /启\s*用/ })
-  ).toBeInTheDocument();
+  ).toBeEnabled();
   expect(
     ownActions.getByRole('button', { name: /编\s*辑/ })
-  ).toBeInTheDocument();
+  ).toBeEnabled();
   expect(
     ownActions.getByRole('button', { name: /删\s*除/ })
-  ).toBeInTheDocument();
+  ).toBeEnabled();
   expect(
     ownActions.queryByRole('button', { name: /分\s*配/ })
   ).not.toBeInTheDocument();

@@ -781,6 +781,16 @@ it('超级管理员侧栏分组、面包屑、页面搜索与通知空态', asyn
   expect(within(sidebar).getByText('工作台')).toBeInTheDocument();
   expect(within(sidebar).getByText('租户与财务')).toBeInTheDocument();
   expect(within(sidebar).queryByText('租户与计费')).not.toBeInTheDocument();
+  expect(within(sidebar).getByText('财务与账单')).toBeInTheDocument();
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /充值审核/ })
+  ).toBeInTheDocument();
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /账单报表/ })
+  ).toBeInTheDocument();
+  expect(
+    within(sidebar).queryByRole('menuitem', { name: /用户管理/ })
+  ).not.toBeInTheDocument();
   expect(within(sidebar).getByText('渠道与模型')).toBeInTheDocument();
   expect(within(sidebar).getByText('用量计费')).toBeInTheDocument();
   expect(within(sidebar).queryByText('用量分析')).not.toBeInTheDocument();

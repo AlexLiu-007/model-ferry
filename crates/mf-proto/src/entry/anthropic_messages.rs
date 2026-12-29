@@ -8,9 +8,46 @@ use crate::error::{ProtoError, ProtocolError};
 use crate::ir::{
     map_usage_for, merge_usage_docs, raw_usage_is_empty, ChatRequest, ChatResponse, ContentBlock,
     FinishReason, Message, ResponseFormat, Role, StreamEvent, SystemBlock, ThinkingConfig, Tool,
-    ToolChoice, ANTHROPIC_MESSAGES,
+    ToolChoice, ToolMedia, ANTHROPIC_MESSAGES,
 };
 use serde_json::{json, Map, Value};
+
+fn image_source_url(source: &Map<String, Value>) -> Result<String, ProtoError> {
+    let source_type = source
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("base64");
+    match source_type {
+        "base64" => {
+            let media_type = source
+                .get("media_type")
+                .and_then(Value::as_str)
+                .unwrap_or("image/png");
+            let data = source.get("data").and_then(Value::as_str).ok_or_else(|| {
+                ProtoError::invalid_request("base64 image source is missing `data`.")
+            })?;
+            Ok(format!("data:{media_type};base64,{data}"))
+        }
+        "url" => source
+            .get("url")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| ProtoError::invalid_request("url image source is missing `url`.")),
+        other => Err(ProtoError::unsupported_capability(
+            format!("image.source.type={other}"),
+            ANTHROPIC_MESSAGES,
+        )),
+    }
+}
+
+fn append_text_part(text: &mut String, part: &str) {
+    if text.is_empty() {
+        text.push_str(part);
+    } else {
+        text.push('\n');
+        text.push_str(part);
+    }
+}
 
 fn parse_system(
     value: Option<&Value>,
@@ -51,31 +88,91 @@ fn parse_system(
     }
 }
 
-fn parse_tool_result_content(value: Option<&Value>) -> Result<String, ProtoError> {
+fn parse_tool_result_content(
+    value: Option<&Value>,
+) -> Result<(String, Vec<ToolMedia>), ProtoError> {
+    let parse_image = |object: &Map<String, Value>| -> Result<ToolMedia, ProtoError> {
+        let source = object
+            .get("source")
+            .and_then(Value::as_object)
+            .ok_or_else(|| ProtoError::invalid_request("image block is missing `source`."))?;
+        Ok(ToolMedia::Image {
+            url: image_source_url(source)?,
+            detail: None,
+        })
+    };
+    let parse_document = |object: &Map<String, Value>,
+                          text: &mut String|
+     -> Result<Option<ToolMedia>, ProtoError> {
+        let source = object
+            .get("source")
+            .and_then(Value::as_object)
+            .ok_or_else(|| ProtoError::invalid_request("document block is missing `source`."))?;
+        let source_type = source
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("base64");
+        match source_type {
+            "text" => {
+                if let Some(data) = source.get("data").and_then(Value::as_str) {
+                    append_text_part(text, data);
+                }
+                Ok(None)
+            }
+            "base64" => {
+                let media_type = source
+                    .get("media_type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("application/pdf");
+                let data = source.get("data").and_then(Value::as_str).ok_or_else(|| {
+                    ProtoError::invalid_request("base64 document source is missing `data`.")
+                })?;
+                Ok(Some(ToolMedia::File {
+                    filename: object
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    file_data: format!("data:{media_type};base64,{data}"),
+                }))
+            }
+            other => Err(ProtoError::unsupported_capability(
+                format!("tool_result.document.source.type={other}"),
+                ANTHROPIC_MESSAGES,
+            )),
+        }
+    };
     match value {
-        None | Some(Value::Null) => Ok(String::new()),
-        Some(Value::String(text)) => Ok(text.clone()),
+        None | Some(Value::Null) => Ok((String::new(), Vec::new())),
+        Some(Value::String(text)) => Ok((text.clone(), Vec::new())),
         Some(Value::Array(parts)) => {
             let mut text = String::new();
+            let mut media = Vec::new();
             for part in parts {
                 let object = part.as_object().ok_or_else(|| {
                     ProtoError::invalid_request("tool_result content parts must be objects.")
                 })?;
                 let kind = object.get("type").and_then(Value::as_str).unwrap_or("text");
-                if kind != "text" {
-                    return Err(ProtoError::unsupported_capability(
-                        format!("tool_result.content[].type={kind}"),
-                        ANTHROPIC_MESSAGES,
-                    ));
-                }
-                if !text.is_empty() {
-                    text.push('\n');
-                }
-                if let Some(part_text) = object.get("text").and_then(Value::as_str) {
-                    text.push_str(part_text);
+                match kind {
+                    "text" => {
+                        if let Some(part_text) = object.get("text").and_then(Value::as_str) {
+                            append_text_part(&mut text, part_text);
+                        }
+                    }
+                    "image" => media.push(parse_image(object)?),
+                    "document" => {
+                        if let Some(item) = parse_document(object, &mut text)? {
+                            media.push(item);
+                        }
+                    }
+                    other => {
+                        return Err(ProtoError::unsupported_capability(
+                            format!("tool_result.content[].type={other}"),
+                            ANTHROPIC_MESSAGES,
+                        ));
+                    }
                 }
             }
-            Ok(text)
+            Ok((text, media))
         }
         Some(_) => Err(ProtoError::invalid_request(
             "tool_result content must be a string or an array.",
@@ -123,41 +220,7 @@ fn parse_content(content: Option<&Value>) -> Result<Vec<ContentBlock>, ProtoErro
                                 .ok_or_else(|| {
                                     ProtoError::invalid_request("image block is missing `source`.")
                                 })?;
-                        let source_type = source
-                            .get("type")
-                            .and_then(Value::as_str)
-                            .unwrap_or("base64");
-                        let url = match source_type {
-                            "base64" => {
-                                let media_type = source
-                                    .get("media_type")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("image/png");
-                                let data = source.get("data").and_then(Value::as_str).ok_or_else(
-                                    || {
-                                        ProtoError::invalid_request(
-                                            "base64 image source is missing `data`.",
-                                        )
-                                    },
-                                )?;
-                                format!("data:{media_type};base64,{data}")
-                            }
-                            "url" => source
-                                .get("url")
-                                .and_then(Value::as_str)
-                                .ok_or_else(|| {
-                                    ProtoError::invalid_request(
-                                        "url image source is missing `url`.",
-                                    )
-                                })?
-                                .to_owned(),
-                            other => {
-                                return Err(ProtoError::unsupported_capability(
-                                    format!("image.source.type={other}"),
-                                    ANTHROPIC_MESSAGES,
-                                ));
-                            }
-                        };
+                        let url = image_source_url(source)?;
                         let cache_control =
                             parse_cache_control(object.get("cache_control"), ANTHROPIC_MESSAGES)?;
                         blocks.push(ContentBlock::Image {
@@ -187,7 +250,7 @@ fn parse_content(content: Option<&Value>) -> Result<Vec<ContentBlock>, ProtoErro
                             .get("tool_use_id")
                             .and_then(Value::as_str)
                             .ok_or_else(|| ProtoError::missing_field("tool_result.tool_use_id"))?;
-                        let content = parse_tool_result_content(object.get("content"))?;
+                        let (content, media) = parse_tool_result_content(object.get("content"))?;
                         let is_error = object
                             .get("is_error")
                             .and_then(Value::as_bool)
@@ -195,6 +258,7 @@ fn parse_content(content: Option<&Value>) -> Result<Vec<ContentBlock>, ProtoErro
                         blocks.push(ContentBlock::ToolResult {
                             tool_use_id: tool_use_id.to_owned(),
                             content,
+                            media,
                             is_error,
                         });
                     }
@@ -212,6 +276,15 @@ fn parse_content(content: Option<&Value>) -> Result<Vec<ContentBlock>, ProtoErro
                         blocks.push(ContentBlock::Thinking {
                             thinking,
                             signature,
+                        });
+                    }
+                    "redacted_thinking" => {
+                        let data = object
+                            .get("data")
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| ProtoError::missing_field("redacted_thinking.data"))?;
+                        blocks.push(ContentBlock::RedactedThinking {
+                            data: data.to_owned(),
                         });
                     }
                     other => {
@@ -245,6 +318,17 @@ fn parse_tools(object: &Map<String, Value>) -> Result<Vec<Tool>, ProtoError> {
         let tool = item
             .as_object()
             .ok_or_else(|| ProtoError::invalid_request("tools[] must be objects."))?;
+        if let Some(kind_value) = tool.get("type").filter(|value| !value.is_null()) {
+            let kind = kind_value
+                .as_str()
+                .ok_or_else(|| ProtoError::invalid_request("tools[].type must be a string."))?;
+            if kind != "custom" {
+                return Err(ProtoError::unsupported_capability(
+                    format!("tools[].type={kind}"),
+                    ANTHROPIC_MESSAGES,
+                ));
+            }
+        }
         let name = tool
             .get("name")
             .and_then(Value::as_str)
@@ -622,6 +706,7 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
         service_tier,
         prompt_cache_options: has_cache_markers.then(|| json!({"mode": "explicit"})),
         prompt_cache_key: None,
+        stream_options: None,
         metadata,
         extra,
     })
@@ -641,6 +726,9 @@ pub fn render_response(response: &ChatResponse) -> Value {
                 "thinking": thinking,
                 "signature": signature.clone().unwrap_or_default()
             })),
+            ContentBlock::RedactedThinking { data } => {
+                Some(json!({"type": "redacted_thinking", "data": data}))
+            }
             ContentBlock::ToolUse { id, name, input } => {
                 Some(json!({"type": "tool_use", "id": id, "name": name, "input": input}))
             }
@@ -681,6 +769,7 @@ pub fn render_error(error: &ProtocolError) -> (u16, Value) {
 enum BlockKind {
     Text,
     Thinking,
+    Redacted,
     Tool(usize),
 }
 
@@ -822,6 +911,36 @@ impl SseEncoder for StreamEncoder {
                     "delta": {"type": "thinking_delta", "thinking": thinking}
                 });
                 out.push_str(&Self::frame("content_block_delta", data));
+            }
+            StreamEvent::ThinkingSignatureDelta { signature } => {
+                self.ensure_started(&mut out);
+                let index = self.ensure_block(
+                    &mut out,
+                    BlockKind::Thinking,
+                    json!({"type": "thinking", "thinking": "", "signature": ""}),
+                );
+                let data = json!({
+                    "type": "content_block_delta",
+                    "index": index,
+                    "delta": {"type": "signature_delta", "signature": signature}
+                });
+                out.push_str(&Self::frame("content_block_delta", data));
+            }
+            StreamEvent::RedactedThinking { data } => {
+                self.ensure_started(&mut out);
+                self.close_open_block(&mut out);
+                let index = self.next_block_index;
+                self.next_block_index += 1;
+                let frame = json!({
+                    "type": "content_block_start",
+                    "index": index,
+                    "content_block": {"type": "redacted_thinking", "data": data}
+                });
+                out.push_str(&Self::frame("content_block_start", frame));
+                self.open_block = Some(OpenBlock {
+                    kind: BlockKind::Redacted,
+                    index,
+                });
             }
             StreamEvent::ToolCallDelta {
                 index: tool_index,

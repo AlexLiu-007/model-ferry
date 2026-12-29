@@ -8,7 +8,7 @@ import { tenantDisplayName } from '../../utils/tenant';
 const { Text } = Typography;
 
 const ROLE_LABELS: Record<string, string> = {
-  owner: '租户管理员',
+  owner: '管理员',
   member: '成员'
 };
 

@@ -266,6 +266,15 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
     within(sidebar).queryByText('租户与计费')
   ).not.toBeInTheDocument();
   expect(
+    within(sidebar).getByText('财务与账单')
+  ).toBeInTheDocument();
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /充值审核/ })
+  ).toBeInTheDocument();
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /账单报表/ })
+  ).toBeInTheDocument();
+  expect(
     within(sidebar).getByText('用量计费')
   ).toBeInTheDocument();
   expect(

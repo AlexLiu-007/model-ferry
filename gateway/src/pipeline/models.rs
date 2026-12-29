@@ -29,7 +29,7 @@ pub fn models_response(
                 "reasoning_effort": alias.reasoning_effort,
                 "supported_entry_protocols": alias.entry_protocols,
                 "limit": {
-                    "input": alias.max_context_tokens,
+                    "context": alias.max_context_tokens,
                     "output": alias.max_output_tokens
                 },
                 "modalities": {

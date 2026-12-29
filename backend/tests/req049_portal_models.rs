@@ -497,13 +497,17 @@ async fn req049_portal_models_provider_protocols_and_filter() {
     let beta_item = find_portal_item(&portal, "beta-model");
     assert_eq!(beta_item["provider_id"], anthropic_id.as_str());
     assert_eq!(beta_item["provider_name"], "Anthropic");
+    // 对外支持协议取模型 entry_protocols（默认三协议），不随上游路由协议变化。
     assert_eq!(
         beta_item["protocols"],
-        json!(["gemini_generate_content", "deepseek_chat"])
+        json!(["openai_chat", "openai_responses", "anthropic_messages"])
     );
     let eps_item = find_portal_item(&portal, "epsilon-model");
     assert_eq!(eps_item["provider_id"], openai_id.as_str());
-    assert_eq!(eps_item["protocols"], json!(["openai_chat"]));
+    assert_eq!(
+        eps_item["protocols"],
+        json!(["openai_chat", "openai_responses", "anthropic_messages"])
+    );
 
     // provider_id 过滤：命中仅返回该供应商已上架模型。
     let (status, openai_portal) = send_json(
@@ -584,7 +588,7 @@ async fn req049_portal_models_provider_protocols_and_filter() {
     assert_eq!(beta_item["provider_name"], "Anthropic Renamed");
     assert_eq!(beta_item["owned_by"], "Anthropic Renamed");
 
-    // 激活 v2 后 protocols 切换到新 active 版本路由并集（白名单顺序）。
+    // 激活 v2 后路由协议变化不影响对外支持协议（仍为模型 entry_protocols 默认三协议）。
     let (status, activated) = send_json(
         &app,
         Method::POST,
@@ -606,7 +610,36 @@ async fn req049_portal_models_provider_protocols_and_filter() {
     let eps_item = find_portal_item(&openai_portal, "epsilon-model");
     assert_eq!(
         eps_item["protocols"],
-        json!(["openai_realtime", "anthropic_messages"])
+        json!(["openai_chat", "openai_responses", "anthropic_messages"])
+    );
+
+    // 收窄模型对外协议后，门户 protocols 按白名单顺序返回收窄后的子集。
+    let (status, narrowed) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/admin/v1/models/{epsilon_id}"),
+        &token,
+        Some(json!({"entry_protocols": ["anthropic_messages", "openai_chat"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{narrowed}");
+    let (status, openai_portal) = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/portal/v1/models?provider_id={openai_id}"),
+        &owner_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{openai_portal}");
+    let eps_item = find_portal_item(&openai_portal, "epsilon-model");
+    assert_eq!(
+        eps_item["entry_protocols"],
+        json!(["anthropic_messages", "openai_chat"])
+    );
+    assert_eq!(
+        eps_item["protocols"],
+        json!(["openai_chat", "anthropic_messages"])
     );
 
     drop_isolated_database(&maintenance, pool, &db_name).await;

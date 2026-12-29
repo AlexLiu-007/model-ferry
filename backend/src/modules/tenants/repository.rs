@@ -40,21 +40,25 @@ fn like_pattern(keyword: &str) -> String {
     format!("%{escaped}%")
 }
 
+const KEYWORD_FILTER: &str = "($1::text IS NULL OR t.name ILIKE $1 OR t.slug ILIKE $1 \
+     OR EXISTS (SELECT 1 FROM users su WHERE su.tenant_id = t.id \
+       AND (su.email ILIKE $1 OR su.display_name ILIKE $1)))";
+
 pub async fn count_tenants(
     connection: &mut PgConnection,
     keyword: Option<&str>,
     status: Option<&str>,
 ) -> Result<i64, sqlx::Error> {
     let pattern = keyword.map(like_pattern);
-    sqlx::query_scalar(
+    let query = format!(
         "SELECT count(*) FROM tenants t \
-         WHERE ($1::text IS NULL OR t.name ILIKE $1 OR t.slug ILIKE $1) \
-           AND ($2::text IS NULL OR t.status = $2)",
-    )
-    .bind(pattern)
-    .bind(status)
-    .fetch_one(connection)
-    .await
+         WHERE {KEYWORD_FILTER} AND ($2::text IS NULL OR t.status = $2)"
+    );
+    sqlx::query_scalar(&query)
+        .bind(pattern)
+        .bind(status)
+        .fetch_one(connection)
+        .await
 }
 
 pub async fn list_tenants(
@@ -69,8 +73,7 @@ pub async fn list_tenants(
         "SELECT {SUMMARY_COLUMNS} FROM tenants t \
          LEFT JOIN wallets w ON w.tenant_id = t.id \
          LEFT JOIN users owner ON owner.tenant_id = t.id AND owner.role = 'owner' \
-         WHERE ($1::text IS NULL OR t.name ILIKE $1 OR t.slug ILIKE $1) \
-           AND ($2::text IS NULL OR t.status = $2) \
+         WHERE {KEYWORD_FILTER} AND ($2::text IS NULL OR t.status = $2) \
          ORDER BY t.created_at DESC, t.id DESC \
          LIMIT $3 OFFSET $4"
     );

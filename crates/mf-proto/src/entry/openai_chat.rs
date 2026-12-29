@@ -10,7 +10,7 @@ use crate::error::{ProtoError, ProtocolError};
 use crate::ir::{
     arguments_to_string, map_usage_for, merge_usage_docs, normalize_effort, parse_tool_arguments,
     raw_usage_is_empty, ChatRequest, ChatResponse, ContentBlock, FinishReason, Message, Role,
-    StreamEvent, SystemBlock, ThinkingConfig, Tool, ToolChoice, OPENAI_CHAT,
+    StreamEvent, SystemBlock, ThinkingConfig, Tool, ToolChoice, ToolMedia, OPENAI_CHAT,
 };
 use serde_json::{json, Map, Value};
 
@@ -153,11 +153,16 @@ fn parse_tools(object: &Map<String, Value>) -> Result<Vec<Tool>, ProtoError> {
             function.get("strict").or_else(|| tool.get("strict")),
             "tools[].function.strict",
         )?;
+        let cache_control = parse_prompt_cache_breakpoint(
+            tool.get("prompt_cache_breakpoint")
+                .or_else(|| function.get("prompt_cache_breakpoint")),
+            OPENAI_CHAT,
+        )?;
         tools.push(Tool {
             name: name.to_owned(),
             description,
             parameters,
-            cache_control: None,
+            cache_control,
             strict,
         });
     }
@@ -268,6 +273,15 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
         seen_non_system = true;
         match role {
             Role::Assistant => {
+                if message
+                    .get("function_call")
+                    .is_some_and(|value| !value.is_null())
+                {
+                    return Err(ProtoError::unsupported_capability(
+                        "messages[].function_call",
+                        OPENAI_CHAT,
+                    ));
+                }
                 if let Some(reasoning) = message
                     .get("reasoning_content")
                     .and_then(Value::as_str)
@@ -326,19 +340,28 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_owned();
-                let content = blocks
-                    .iter()
-                    .filter_map(|block| match block {
-                        ContentBlock::Text { text, .. } => Some(text.as_str()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("");
+                let mut content = String::new();
+                let mut media = Vec::new();
+                for block in blocks {
+                    match block {
+                        ContentBlock::Text { text, .. } => content.push_str(&text),
+                        ContentBlock::Image { url, detail, .. } => {
+                            media.push(ToolMedia::Image { url, detail });
+                        }
+                        _ => {
+                            return Err(ProtoError::unsupported_capability(
+                                "messages[].role=tool.content",
+                                OPENAI_CHAT,
+                            ));
+                        }
+                    }
+                }
                 messages.push(Message::new(
                     role,
                     vec![ContentBlock::ToolResult {
                         tool_use_id,
                         content,
+                        media,
                         is_error: false,
                     }],
                 ));
@@ -368,6 +391,15 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
         .unwrap_or(false);
     let prompt_cache_options = parse_prompt_cache_options(object)?;
     let prompt_cache_key = parse_prompt_cache_key(object)?;
+    let stream_options = match object.get("stream_options") {
+        None | Some(Value::Null) => None,
+        Some(value @ Value::Object(_)) => Some(value.clone()),
+        Some(_) => {
+            return Err(ProtoError::invalid_request(
+                "stream_options must be an object.",
+            ))
+        }
+    };
     let metadata = parse_metadata(object)?;
     let parallel_tool_calls =
         parse_optional_bool(object.get("parallel_tool_calls"), "parallel_tool_calls")?;
@@ -394,6 +426,7 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
                 | "reasoning_effort"
                 | "prompt_cache_options"
                 | "prompt_cache_key"
+                | "stream_options"
                 | "metadata"
                 | "parallel_tool_calls"
                 | "response_format"
@@ -420,6 +453,7 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
         service_tier,
         prompt_cache_options,
         prompt_cache_key,
+        stream_options,
         metadata,
         extra,
     })
@@ -564,6 +598,7 @@ impl SseEncoder for StreamEncoder {
                 self.start_if_needed(&mut out);
                 out.push_str(&self.delta_frame(json!({"reasoning_content": thinking})));
             }
+            StreamEvent::ThinkingSignatureDelta { .. } | StreamEvent::RedactedThinking { .. } => {}
             StreamEvent::ToolCallDelta {
                 index,
                 id,

@@ -1,6 +1,7 @@
 import {
   ApartmentOutlined,
   AuditOutlined,
+  BarChartOutlined,
   ClusterOutlined,
   DashboardOutlined,
   FileSearchOutlined,
@@ -10,7 +11,6 @@ import {
   SettingOutlined,
   TagsOutlined,
   TeamOutlined,
-  UserOutlined,
   WalletOutlined
 } from '@ant-design/icons';
 import type { ReactNode } from 'react';
@@ -27,6 +27,7 @@ export interface NavigationItem {
 export type NavigationGroupKey =
   | 'workspace'
   | 'tenant_billing'
+  | 'finance'
   | 'gateway'
   | 'analytics'
   | 'system';
@@ -40,6 +41,7 @@ export interface NavigationGroup {
 const GROUP_LABELS: Record<NavigationGroupKey, string> = {
   workspace: '工作台',
   tenant_billing: '租户与财务',
+  finance: '财务与账单',
   gateway: '渠道与模型',
   analytics: '用量计费',
   system: '系统'
@@ -71,25 +73,31 @@ export const NAV_GROUPS: NavigationGroup[] = [
         icon: <TeamOutlined aria-hidden="true" />
       },
       {
-        key: '/users',
-        label: '用户管理',
-        path: '/users',
-        group: 'tenant_billing',
-        icon: <UserOutlined aria-hidden="true" />
-      },
-      {
         key: '/wallets',
         label: '钱包',
         path: '/wallets',
         group: 'tenant_billing',
         icon: <WalletOutlined aria-hidden="true" />
-      },
+      }
+    ]
+  },
+  {
+    key: 'finance',
+    label: GROUP_LABELS.finance,
+    items: [
       {
         key: '/recharges',
         label: '充值审核',
         path: '/recharges',
-        group: 'tenant_billing',
+        group: 'finance',
         icon: <AuditOutlined aria-hidden="true" />
+      },
+      {
+        key: '/billing-reports',
+        label: '账单报表',
+        path: '/billing-reports',
+        group: 'finance',
+        icon: <BarChartOutlined aria-hidden="true" />
       }
     ]
   },
@@ -194,9 +202,9 @@ export const PLACEHOLDER_NAV_ITEMS = NAV_ITEMS.filter(
     item.path !== '/' &&
     item.path !== '/admin-users' &&
     item.path !== '/tenants' &&
-    item.path !== '/users' &&
     item.path !== '/wallets' &&
     item.path !== '/recharges' &&
+    item.path !== '/billing-reports' &&
     item.path !== '/channels' &&
     item.path !== '/models' &&
     item.path !== '/route-targets' &&

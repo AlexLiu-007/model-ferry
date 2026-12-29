@@ -1038,8 +1038,15 @@ it('菜单分组调整为租户与财务与用量计费，计费项独立页可�
   const sidebar = screen.getByRole('menu');
   expect(within(sidebar).getByText('租户与财务')).toBeInTheDocument();
   expect(within(sidebar).queryByText('租户与计费')).not.toBeInTheDocument();
+  expect(within(sidebar).getByText('财务与账单')).toBeInTheDocument();
   expect(within(sidebar).getByText('用量计费')).toBeInTheDocument();
   expect(within(sidebar).queryByText('用量分析')).not.toBeInTheDocument();
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /充值审核/ })
+  ).toBeInTheDocument();
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /账单报表/ })
+  ).toBeInTheDocument();
   expect(
     within(sidebar).getByRole('menuitem', { name: /用量日志/ })
   ).toBeInTheDocument();

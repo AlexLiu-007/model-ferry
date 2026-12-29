@@ -3,7 +3,8 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor
+  waitFor,
+  within
 } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -339,7 +340,7 @@ it('仪表盘展示利润与渠道图表，切换周期后重新查询', async (
   });
 });
 
-it('用量日志页渲染 Tabs，筛选发送查询参数并展示空态', async () => {
+it('用量日志页仅展示请求日志，筛选发送查询参数并展示空态', async () => {
   const requestsUrls: string[] = [];
   const reportUrls: string[] = [];
   vi.stubGlobal(
@@ -365,9 +366,6 @@ it('用量日志页渲染 Tabs，筛选发送查询参数并展示空态', async
           page_size: 100
         });
       }
-      if (url.startsWith('/api/admin/v1/tenants?')) {
-        return jsonResponse(tenantsResponse);
-      }
       throw new Error(`unexpected fetch ${url}`);
     })
   );
@@ -377,8 +375,7 @@ it('用量日志页渲染 Tabs，筛选发送查询参数并展示空态', async
   expect(
     await screen.findByRole('heading', { name: '用量日志' })
   ).toBeInTheDocument();
-  expect(screen.getByRole('tab', { name: '请求日志' })).toBeInTheDocument();
-  expect(screen.getByRole('tab', { name: '账单报表' })).toBeInTheDocument();
+  expect(screen.queryByRole('tab')).not.toBeInTheDocument();
   expect(await screen.findByText('暂无用量记录')).toBeInTheDocument();
   expect(requestsUrls[0]).toBe(
     '/api/admin/v1/usage/requests?page=1&page_size=20'
@@ -406,12 +403,51 @@ it('用量日志页渲染 Tabs，筛选发送查询参数并展示空态', async
       '/api/admin/v1/usage/requests?page=1&page_size=20&keyword=req-1&model=gpt-4o'
     )
   );
+  expect(reportUrls).toHaveLength(0);
+}, 40000);
 
-  fireEvent.click(screen.getByRole('tab', { name: '账单报表' }));
+it('账单报表独立页按维度筛选发送查询参数并展示空态', async () => {
+  const reportUrls: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/admin/v1/auth/me') {
+        return jsonResponse(adminUser);
+      }
+      if (url.startsWith('/api/admin/v1/usage/report?')) {
+        reportUrls.push(url);
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+      }
+      if (url.startsWith('/api/admin/v1/models')) {
+        return jsonResponse({
+          items: [{ name: 'gpt-4o' }],
+          total: 1,
+          page: 1,
+          page_size: 100
+        });
+      }
+      if (url.startsWith('/api/admin/v1/tenants?')) {
+        return jsonResponse(tenantsResponse);
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    })
+  );
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  renderAdmin('/billing-reports');
+  expect(
+    await screen.findByRole('heading', { name: '账单报表' })
+  ).toBeInTheDocument();
+  expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+  const breadcrumb = screen.getByLabelText('面包屑');
+  expect(within(breadcrumb).getByText('财务与账单')).toBeInTheDocument();
+  expect(within(breadcrumb).getByText('账单报表')).toBeInTheDocument();
   expect(await screen.findByText('暂无账单数据')).toBeInTheDocument();
   expect(reportUrls[0]).toBe(
     '/api/admin/v1/usage/report?page=1&page_size=20&group_by=tenant'
   );
+
   const reportModelInput = screen.getByLabelText('筛选报表模型');
   fireEvent.mouseDown(
     reportModelInput.closest('.ant-select-selector') as HTMLElement
@@ -467,7 +503,7 @@ it('请求详情抽屉展示请求字段与上游尝试', async () => {
   );
   window.localStorage.setItem('mf_admin_token', 'admin-token');
 
-  renderAdmin('/usage-logs');
+  const usageView = renderAdmin('/usage-logs');
   expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: '详情' }));
@@ -493,8 +529,9 @@ it('请求详情抽屉展示请求字段与上游尝试', async () => {
     expect(screen.queryByText('上游尝试')).not.toBeInTheDocument()
   );
 
+  usageView.unmount();
   const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  fireEvent.click(screen.getByRole('tab', { name: '账单报表' }));
+  renderAdmin('/billing-reports');
   expect(await screen.findByText('Acme')).toBeInTheDocument();
   expect(screen.queryByText(/sk-mf-Abcd · prod-key/)).not.toBeInTheDocument();
   expect(errorSpy.mock.calls.flat().join(' ')).not.toContain(

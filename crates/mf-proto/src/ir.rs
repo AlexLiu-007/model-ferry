@@ -35,7 +35,7 @@ impl Role {
             "developer" => Some(Role::Developer),
             "user" => Some(Role::User),
             "assistant" => Some(Role::Assistant),
-            "tool" | "function" => Some(Role::Tool),
+            "tool" => Some(Role::Tool),
             _ => None,
         }
     }
@@ -123,6 +123,52 @@ impl SystemBlock {
     }
 }
 
+/// 工具结果中可单独转发的媒体（Chat tool message 不支持内联媒体，需中继到后续 user 消息）。
+#[derive(Clone, Debug, PartialEq)]
+pub enum ToolMedia {
+    Image {
+        url: String,
+        detail: Option<String>,
+    },
+    File {
+        filename: Option<String>,
+        file_data: String,
+    },
+}
+
+pub const REDACTED_THINKING_CARRIER_PREFIX: &str = "claude-redacted-thinking:";
+pub const THINKING_SIGNATURE_CARRIER_PREFIX: &str = "claude-thinking-signature:";
+
+/// Responses 推理项 `encrypted_content` 中携带的 Anthropic 思考载体。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EncryptedReasoning {
+    Signature(String),
+    Redacted(String),
+}
+
+pub fn thinking_signature_carrier(signature: &str) -> String {
+    format!("{THINKING_SIGNATURE_CARRIER_PREFIX}{signature}")
+}
+
+pub fn redacted_thinking_carrier(data: &str) -> String {
+    format!("{REDACTED_THINKING_CARRIER_PREFIX}{data}")
+}
+
+pub fn parse_encrypted_reasoning(raw: &str) -> Option<EncryptedReasoning> {
+    let trimmed = raw.trim();
+    if let Some(signature) = trimmed.strip_prefix(THINKING_SIGNATURE_CARRIER_PREFIX) {
+        if !signature.is_empty() {
+            return Some(EncryptedReasoning::Signature(signature.to_owned()));
+        }
+    }
+    if let Some(data) = trimmed.strip_prefix(REDACTED_THINKING_CARRIER_PREFIX) {
+        if !data.is_empty() {
+            return Some(EncryptedReasoning::Redacted(data.to_owned()));
+        }
+    }
+    None
+}
+
 /// 统一内容块。
 #[derive(Clone, Debug, PartialEq)]
 pub enum ContentBlock {
@@ -143,11 +189,15 @@ pub enum ContentBlock {
     ToolResult {
         tool_use_id: String,
         content: String,
+        media: Vec<ToolMedia>,
         is_error: bool,
     },
     Thinking {
         thinking: String,
         signature: Option<String>,
+    },
+    RedactedThinking {
+        data: String,
     },
 }
 
@@ -175,6 +225,7 @@ impl ContentBlock {
         ContentBlock::ToolResult {
             tool_use_id: tool_use_id.into(),
             content: content.into(),
+            media: Vec::new(),
             is_error,
         }
     }
@@ -410,6 +461,7 @@ pub struct ChatRequest {
     pub service_tier: Option<ServiceTier>,
     pub prompt_cache_options: Option<Value>,
     pub prompt_cache_key: Option<String>,
+    pub stream_options: Option<Value>,
     pub metadata: Option<Map<String, Value>>,
     pub extra: Map<String, Value>,
 }
@@ -430,7 +482,7 @@ impl ChatRequest {
                     }
                     ContentBlock::ToolResult { content, .. } => text.push_str(content),
                     ContentBlock::Thinking { thinking, .. } => text.push_str(thinking),
-                    ContentBlock::Image { .. } => {}
+                    ContentBlock::Image { .. } | ContentBlock::RedactedThinking { .. } => {}
                 }
             }
         }
@@ -439,10 +491,13 @@ impl ChatRequest {
 
     pub fn has_image(&self) -> bool {
         self.messages.iter().any(|message| {
-            message
-                .content
-                .iter()
-                .any(|block| matches!(block, ContentBlock::Image { .. }))
+            message.content.iter().any(|block| match block {
+                ContentBlock::Image { .. } => true,
+                ContentBlock::ToolResult { media, .. } => media
+                    .iter()
+                    .any(|item| matches!(item, ToolMedia::Image { .. })),
+                _ => false,
+            })
         })
     }
 
@@ -559,6 +614,12 @@ pub enum StreamEvent {
     },
     ThinkingDelta {
         thinking: String,
+    },
+    ThinkingSignatureDelta {
+        signature: String,
+    },
+    RedactedThinking {
+        data: String,
     },
     ToolCallDelta {
         index: usize,
@@ -865,7 +926,7 @@ fn anthropic_cache_creation_from_raw(raw: &Value) -> Option<Value> {
     if let Some(value) = details.get("ttl_12h_tokens") {
         out.insert("ephemeral_1h_input_tokens".to_owned(), value.clone());
     }
-    (!out.is_empty()).then(|| Value::Object(out))
+    (!out.is_empty()).then_some(Value::Object(out))
 }
 
 /// 把上游原始 usage 映射为入口协议展示用 usage 形状（计费仍使用原始 usage）。

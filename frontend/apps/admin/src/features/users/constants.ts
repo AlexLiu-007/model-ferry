@@ -5,13 +5,8 @@ export const USER_STATUS_LABELS: Record<UserStatus, string> = {
   disabled: '停用'
 };
 
-export const USER_STATUS_OPTIONS = [
-  { label: USER_STATUS_LABELS.active, value: 'active' },
-  { label: USER_STATUS_LABELS.disabled, value: 'disabled' }
-];
-
 export const USER_ROLE_LABELS: Record<UserRole, string> = {
-  owner: '租户管理员',
+  owner: '管理员',
   member: '成员'
 };
 
