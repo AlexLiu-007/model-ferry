@@ -59,7 +59,7 @@ frontend/
 │           └── test/                Vitest setup 与组件测试
 └── packages/
     ├── shared-http/                 通用 fetch 封装与 ApiError
-    ├── shared-ui/                   AppLogo、PageContainer、品牌主题与 QueryClient、ApiError 提示、ErrorBoundary/SkipLink/useDocumentTitle
+    ├── shared-ui/                   AppLogo、PageContainer、品牌主题与 QueryClient、ApiError 提示、ErrorBoundary/SkipLink/useDocumentTitle、UsageErrorPanel
     └── shared-utils/                展示名与数值格式化
 ```
 
@@ -247,7 +247,7 @@ portal 视觉（REQ-034）：主题完全取自 LOGO 色板（主蓝 `#1677E8`�
 
 ## 前端架构与体验优化（2026-12-28）
 
-- 共享层：`@model-ferry/shared-ui` 统一品牌主题（`brandTokens`/`createBrandTheme`，portal 同步获得 Menu/Breadcrumb/Popover 等完整组件令牌）、React Query 客户端默认配置、API 错误描述/通知（`describeApiError`/`showApiError`）、`ErrorBoundary`、`SkipLink` 与 `useDocumentTitle`；admin/portal 的 `app/providers.tsx` 与 `app/feedback.ts` 收敛为复用薄封装，避免两端主题与错误提示漂移。
+- 共享层：`@model-ferry/shared-ui` 统一品牌主题（`brandTokens`/`createBrandTheme`，portal 同步获得 Menu/Breadcrumb/Popover 等完整组件令牌）、React Query 客户端默认配置、API 错误描述/通知（`describeApiError`/`showApiError`）、`ErrorBoundary`、`SkipLink`、`useDocumentTitle` 与用量详情 `UsageErrorPanel`（解析结构化错误、展示错误码/请求 ID、折叠原始 JSON 与上游响应）；admin/portal 的 `app/providers.tsx` 与 `app/feedback.ts` 收敛为复用薄封装，避免两端主题与错误提示漂移。
 - 路由与构建：admin 全部业务页与 portal 全部登录后页面使用 `React.lazy` + 布局内 `Suspense`（`FullPageLoader` 回退），登录/注册/404 保持同步直出；Vite `manualChunks` 将 `react`/`react-dom`/`react-router`、`antd`/`@ant-design`/`rc-*`/`dayjs`、`@tanstack` 拆分为独立 vendor chunk，首屏只加载当前路由页面块。
 - 管理端 Dashboard：移除过时的「运营管理端建设中」与「操作审计暂未接入」占位；「最近活动」调用 `GET /api/admin/v1/audit-logs?page=1&page_size=6` 展示最近 6 条审计（动作与对象类型中文映射、加载骨架、失败重试、空态、「查看全部」跳转审计页）；「快捷入口」按角色提供租户/渠道/模型/用量日志/充值审核/系统设置/管理员账号（仅超管）与修改密码。
 - 门户仪表盘：当日无调用且概览加载完成后显示可关闭的「快速开始」三步引导（创建 API Key → 准备余额（owner 可前往充值，member 提示联系管理员）→ 浏览模型广场），关闭状态存入 `localStorage`（`mf_portal_onboarding_dismissed`）。

@@ -660,6 +660,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "mf-billing",
+ "mf-config",
  "mf-obs",
  "mf-proto",
  "mf-store",

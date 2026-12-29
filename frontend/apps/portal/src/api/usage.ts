@@ -61,9 +61,43 @@ export interface UsageAttemptItem {
   created_at: string;
 }
 
+export interface UsageRequestPricingItem {
+  item_code: string;
+  quantity_micro?: number;
+  unit_price_micro: number;
+  per_units: number;
+  unit: string;
+  pricing_currency?: string;
+  fx_market_rate?: number;
+  fx_effective_rate?: number;
+  fx_markup_bp?: number;
+  fx_source?: string;
+  time_rule_key?: string | null;
+  time_multiplier_bp?: number;
+  group_multiplier_bp?: number;
+  sale_discount_source?: string;
+  stream?: boolean;
+  output_tps?: number | null;
+}
+
 export interface UsageRequestDetail extends UsageRequestItem {
   price_snapshot: unknown;
   raw_usage: unknown;
+  client_ip: string;
+  user_agent: string;
+  queue_ms?: number;
+  entry_protocol?: string;
+  protocol?: string;
+  dropped_fields: string[];
+  trace_id?: string;
+  model_version?: string;
+  config_revision?: number | null;
+  pricing_currency?: string | null;
+  fx_market_rate?: number | null;
+  fx_effective_rate?: number | null;
+  fx_markup_bp?: number | null;
+  has_time_schedule?: boolean;
+  items?: UsageRequestPricingItem[];
   attempts: UsageAttemptItem[];
 }
 

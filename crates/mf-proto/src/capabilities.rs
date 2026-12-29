@@ -154,6 +154,12 @@ pub fn check_request(
         .ok_or_else(|| ProtoError::UnknownProtocol(entry_protocol.to_owned()))?;
     let upstream = upstream_capabilities(upstream_protocol)
         .ok_or_else(|| ProtoError::UnknownProtocol(upstream_protocol.to_owned()))?;
+    if let Some(field) = request.unsupported_tools.first() {
+        return Err(ProtoError::unsupported_capability(
+            field.clone(),
+            upstream_protocol,
+        ));
+    }
     for (feature, field) in required_features(request) {
         if !entry.supports(feature) {
             return Err(ProtoError::unsupported_capability(field, entry_protocol));

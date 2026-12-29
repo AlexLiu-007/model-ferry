@@ -346,6 +346,9 @@ fn parse_tools(object: &Map<String, Value>) -> Result<Vec<Tool>, ProtoError> {
         let strict = parse_optional_bool(tool.get("strict"), "tools[].strict")?;
         tools.push(Tool {
             name: name.to_owned(),
+            original_name: None,
+            namespace: None,
+            kind: crate::ir::ToolKind::Function,
             description,
             parameters,
             cache_control,
@@ -707,8 +710,10 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
         prompt_cache_options: has_cache_markers.then(|| json!({"mode": "explicit"})),
         prompt_cache_key: None,
         stream_options: None,
+        store: None,
         metadata,
         extra,
+        unsupported_tools: Vec::new(),
     })
 }
 

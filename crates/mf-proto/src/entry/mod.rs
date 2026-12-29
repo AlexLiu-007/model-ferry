@@ -9,7 +9,7 @@ pub mod openai_responses;
 
 use crate::error::{ProtoError, ProtocolError};
 use crate::ir::{
-    CacheControl, ChatRequest, ChatResponse, ResponseFormat, ServiceTier, StreamEvent,
+    CacheControl, ChatRequest, ChatResponse, ResponseFormat, ServiceTier, StreamEvent, Tool,
     ANTHROPIC_MESSAGES, OPENAI_CHAT, OPENAI_RESPONSES,
 };
 
@@ -35,9 +35,20 @@ pub fn render_response(
     protocol: &str,
     response: &ChatResponse,
 ) -> Result<serde_json::Value, ProtoError> {
+    render_response_with_tools(protocol, response, &[])
+}
+
+/// 按入口协议渲染非流式响应，并携带请求工具声明以恢复 Responses namespace/custom 工具调用身份。
+pub fn render_response_with_tools(
+    protocol: &str,
+    response: &ChatResponse,
+    tools: &[Tool],
+) -> Result<serde_json::Value, ProtoError> {
     match protocol {
         crate::ir::OPENAI_CHAT => Ok(openai_chat::render_response(response)),
-        crate::ir::OPENAI_RESPONSES => Ok(openai_responses::render_response(response)),
+        crate::ir::OPENAI_RESPONSES => Ok(openai_responses::render_response_with_tools(
+            response, tools,
+        )),
         crate::ir::ANTHROPIC_MESSAGES => Ok(anthropic_messages::render_response(response)),
         other => Err(ProtoError::UnknownProtocol(other.to_owned())),
     }
@@ -54,9 +65,20 @@ pub fn render_error(protocol: &str, error: &ProtocolError) -> (u16, serde_json::
 
 /// 构造入口流式编码器。
 pub fn build_encoder(protocol: &str, model: &str) -> Result<Box<dyn SseEncoder>, ProtoError> {
+    build_encoder_with_tools(protocol, model, &[])
+}
+
+/// 构造入口流式编码器，并携带请求工具声明以恢复 Responses namespace/custom 工具调用身份。
+pub fn build_encoder_with_tools(
+    protocol: &str,
+    model: &str,
+    tools: &[Tool],
+) -> Result<Box<dyn SseEncoder>, ProtoError> {
     match protocol {
         crate::ir::OPENAI_CHAT => Ok(Box::new(openai_chat::StreamEncoder::new(model))),
-        crate::ir::OPENAI_RESPONSES => Ok(Box::new(openai_responses::StreamEncoder::new(model))),
+        crate::ir::OPENAI_RESPONSES => Ok(Box::new(
+            openai_responses::StreamEncoder::new_with_tools(model, tools.to_vec()),
+        )),
         crate::ir::ANTHROPIC_MESSAGES => {
             Ok(Box::new(anthropic_messages::StreamEncoder::new(model)))
         }

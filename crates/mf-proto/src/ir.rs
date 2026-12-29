@@ -261,14 +261,30 @@ impl Message {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ToolKind {
+    #[default]
+    Function,
+    Custom,
+}
+
 /// 工具定义（参数为 JSON Schema）。
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tool {
     pub name: String,
+    pub original_name: Option<String>,
+    pub namespace: Option<String>,
+    pub kind: ToolKind,
     pub description: Option<String>,
     pub parameters: Value,
     pub cache_control: Option<CacheControl>,
     pub strict: Option<bool>,
+}
+
+impl Tool {
+    pub fn wire_name(&self) -> &str {
+        self.original_name.as_deref().unwrap_or(&self.name)
+    }
 }
 
 /// 结构化输出格式（OpenAI response_format / Responses text.format / Anthropic output_config.format）。
@@ -462,8 +478,12 @@ pub struct ChatRequest {
     pub prompt_cache_options: Option<Value>,
     pub prompt_cache_key: Option<String>,
     pub stream_options: Option<Value>,
+    /// OpenAI `store`（Responses 缺省 true、Chat 缺省 false）；Anthropic 入口为 None。
+    /// 与 `metadata` 配合决定 upstream 是否可携带 metadata（OpenAI 要求 store=true）。
+    pub store: Option<bool>,
     pub metadata: Option<Map<String, Value>>,
     pub extra: Map<String, Value>,
+    pub unsupported_tools: Vec<String>,
 }
 
 impl ChatRequest {

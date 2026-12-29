@@ -1,6 +1,9 @@
 //! OpenAI Chat 上游适配器。
 
-use super::{default_error_code, default_error_type, fallback_error_message, StreamDecoder};
+use super::{
+    default_error_code, default_error_type, fallback_error_message, record_dropped_field,
+    BuiltRequest, StreamDecoder,
+};
 use crate::error::{ProtoError, ProtocolError};
 use crate::ir::{
     arguments_to_string, extract_text_fragments, non_empty_usage, parse_tool_arguments,
@@ -211,12 +214,16 @@ pub fn build_request(
     request: &ChatRequest,
     upstream_model: &str,
     stream: bool,
-) -> Result<Value, ProtoError> {
+) -> Result<BuiltRequest, ProtoError> {
+    let mut dropped_fields = Vec::new();
     if request.top_k.is_some() {
-        return Err(ProtoError::unsupported_capability("top_k", OPENAI_CHAT));
+        record_dropped_field(&mut dropped_fields, "top_k");
     }
-    if let Some((key, _)) = request.extra.iter().next() {
-        return Err(ProtoError::unsupported_capability(key, OPENAI_CHAT));
+    for key in request.extra.keys() {
+        record_dropped_field(&mut dropped_fields, key.clone());
+    }
+    for field in &request.unsupported_tools {
+        record_dropped_field(&mut dropped_fields, field.clone());
     }
     let mut object = Map::new();
     object.insert("model".to_owned(), json!(upstream_model));
@@ -362,8 +369,10 @@ pub fn build_request(
     }
     // GPT-5/GPT-6 与 o1/o3/o4 Chat Completions 上游不支持 stop 参数；
     // 协议转换仍接受 Anthropic stop_sequences，但此类模型无法无损透传 stop。
-    if !request.stop.is_empty() && !uses_max_completion_tokens(upstream_model) {
-        if request.stop.len() == 1 {
+    if !request.stop.is_empty() {
+        if uses_max_completion_tokens(upstream_model) {
+            record_dropped_field(&mut dropped_fields, "stop");
+        } else if request.stop.len() == 1 {
             object.insert("stop".to_owned(), json!(request.stop[0]));
         } else {
             object.insert("stop".to_owned(), json!(request.stop));
@@ -440,8 +449,18 @@ pub fn build_request(
     if let Some(key) = &request.prompt_cache_key {
         object.insert("prompt_cache_key".to_owned(), json!(key));
     }
-    if let Some(metadata) = &request.metadata {
-        object.insert("metadata".to_owned(), Value::Object(metadata.clone()));
+    if let Some(store) = request.store {
+        object.insert("store".to_owned(), json!(store));
+    }
+    // OpenAI Chat：metadata 仅允许 store=true 时携带；未显式开启存储时丢弃 metadata，
+    // 避免上游 400（The 'metadata' parameter is only allowed when 'store' is enabled）
+    // 且不静默改变上游存储策略。
+    if request.store == Some(true) {
+        if let Some(metadata) = &request.metadata {
+            object.insert("metadata".to_owned(), Value::Object(metadata.clone()));
+        }
+    } else if request.metadata.is_some() {
+        record_dropped_field(&mut dropped_fields, "metadata");
     }
     if let Some(tier) = request.service_tier {
         object.insert("service_tier".to_owned(), json!(tier.openai_str()));
@@ -455,7 +474,10 @@ pub fn build_request(
         options.insert("include_usage".to_owned(), json!(true));
         object.insert("stream_options".to_owned(), Value::Object(options));
     }
-    Ok(Value::Object(object))
+    Ok(BuiltRequest {
+        body: Value::Object(object),
+        dropped_fields,
+    })
 }
 
 pub fn parse_response(body: &Value) -> Result<ChatResponse, ProtoError> {

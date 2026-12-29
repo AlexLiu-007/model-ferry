@@ -100,7 +100,8 @@ pub async fn persist_event(
             error_message, created_at, pricing_currency, fx_market_rate, fx_effective_rate, \
             fx_markup_bp, fx_source, fx_fetched_at, config_revision, trace_id, upstream_model, \
             provider_id, provider_code, upstream_request_id, upstream_ttft_ms, queue_ms, \
-            gateway_node, inflight_at_start, perf, model_version, version_id, entry_protocol, protocol\
+            gateway_node, inflight_at_start, perf, model_version, version_id, entry_protocol, protocol, \
+            client_ip, user_agent\
          ) VALUES (\
             $1, $2, $3, $4, $5, $6, $7, \
             $8, $9, $10, $11, $12, \
@@ -110,7 +111,7 @@ pub async fn persist_event(
             $27, $28, $29, $30::text::numeric(20,10), $31::text::numeric(20,10), \
             $32, $33, $34, $35, $36, $37, \
             $38, $39, $40, $41, $42, \
-            $43, $44, $45, $46, $47, $48, $49\
+            $43, $44, $45, $46, $47, $48, $49, $50, $51\
          ) ON CONFLICT (request_id) DO NOTHING RETURNING id",
     )
     .bind(&event.request_id)
@@ -162,6 +163,8 @@ pub async fn persist_event(
     .bind(event.version_id)
     .bind(&event.entry_protocol)
     .bind(&event.protocol)
+    .bind(&event.client_ip)
+    .bind(&event.user_agent)
     .fetch_optional(&mut *tx)
     .await?;
 

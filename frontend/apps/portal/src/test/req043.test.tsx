@@ -153,6 +153,91 @@ const detail: UsageRequestDetail = {
   ...requestItem,
   price_snapshot: {},
   raw_usage: {},
+  client_ip: '203.0.113.9',
+  user_agent: 'portal-test-agent/1.0',
+  pricing_currency: 'USD',
+  fx_market_rate: 7.1,
+  fx_effective_rate: 7.242,
+  fx_markup_bp: 200,
+  queue_ms: 10,
+  entry_protocol: 'openai_chat',
+  protocol: 'openai_chat',
+  dropped_fields: ['stop', 'top_k'],
+  trace_id: 'trace-portal-043',
+  model_version: 'v1',
+  config_revision: 42,
+  items: [
+    {
+      item_code: 'text_output',
+      quantity_micro: 50_000_000,
+      unit_price_micro: 10_000_000,
+      per_units: 1_000_000,
+      unit: 'token',
+      pricing_currency: 'USD',
+      time_rule_key: null,
+      time_multiplier_bp: 10000,
+      group_multiplier_bp: 10000,
+      sale_discount_source: 'none',
+      stream: true,
+      output_tps: 62.5
+    },
+    {
+      item_code: 'text_input',
+      quantity_micro: 100_000_000,
+      unit_price_micro: 2_000_000,
+      per_units: 1_000_000,
+      unit: 'token',
+      pricing_currency: 'USD',
+      time_rule_key: null,
+      time_multiplier_bp: 10000,
+      group_multiplier_bp: 10000,
+      sale_discount_source: 'none',
+      stream: true,
+      output_tps: 62.5
+    },
+    {
+      item_code: 'cache_read',
+      quantity_micro: 10_000_000,
+      unit_price_micro: 100_000,
+      per_units: 1_000_000,
+      unit: 'token',
+      pricing_currency: 'USD',
+      time_rule_key: null,
+      time_multiplier_bp: 10000,
+      group_multiplier_bp: 10000,
+      sale_discount_source: 'none',
+      stream: true,
+      output_tps: 62.5
+    },
+    {
+      item_code: 'cache_write_h',
+      quantity_micro: 5_000_000,
+      unit_price_micro: 5_000_000,
+      per_units: 1_000_000,
+      unit: 'token',
+      pricing_currency: 'USD',
+      time_rule_key: null,
+      time_multiplier_bp: 10000,
+      group_multiplier_bp: 10000,
+      sale_discount_source: 'none',
+      stream: true,
+      output_tps: 62.5
+    },
+    {
+      item_code: 'cache_write_m',
+      quantity_micro: 0,
+      unit_price_micro: 2_500_000,
+      per_units: 1_000_000,
+      unit: 'token',
+      pricing_currency: 'USD',
+      time_rule_key: null,
+      time_multiplier_bp: 10000,
+      group_multiplier_bp: 10000,
+      sale_discount_source: 'none',
+      stream: true,
+      output_tps: 62.5
+    }
+  ],
   attempts: [
     {
       attempt_index: 0,
@@ -193,7 +278,11 @@ const mockUsageFetch = (
     requests: string[];
     report: string[];
   },
-  options: { includeOwnerRequest?: boolean; overviewData?: UsageOverview } = {}
+  options: {
+    includeOwnerRequest?: boolean;
+    overviewData?: UsageOverview;
+    detailData?: UsageRequestDetail;
+  } = {}
 ) =>
   vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -236,7 +325,7 @@ const mockUsageFetch = (
       return jsonResponse(options.overviewData ?? overview);
     }
     if (url.startsWith('/api/portal/v1/usage/requests/')) {
-      return jsonResponse(detail);
+      return jsonResponse(options.detailData ?? detail);
     }
     if (url.startsWith('/api/portal/v1/usage/requests?')) {
       urls.requests.push(url);
@@ -463,7 +552,7 @@ it('用量账单与请求详情展示消费金额、默认今天且不渲染上�
     fireEvent.click(
       await within(page as HTMLElement).findByRole('button', { name: '详情' })
     );
-    await screen.findByText('请求详情 · req-portal-043');
+    await screen.findByText('调用详情');
     const drawer = document.querySelector<HTMLElement>('.ant-drawer-content');
     expect(drawer).not.toBeNull();
     await waitFor(() =>
@@ -471,18 +560,226 @@ it('用量账单与请求详情展示消费金额、默认今天且不渲染上�
         within(drawer as HTMLElement).getAllByText('消费金额').length
       ).toBeGreaterThanOrEqual(1)
     );
-    expect(within(drawer as HTMLElement).getByText('member-key')).toBeInTheDocument();
-    expect(within(drawer as HTMLElement).queryByText(/sk-mf-Memb/)).not.toBeInTheDocument();
-    expect(within(drawer as HTMLElement).queryByText('成本')).not.toBeInTheDocument();
     expect(
-      within(drawer as HTMLElement).getAllByText('2.5').length
+      within(drawer as HTMLElement).getAllByText('req-portal-043').length
     ).toBeGreaterThanOrEqual(1);
+    expect(
+      within(drawer as HTMLElement).getByText('调用方')
+    ).toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).getByText('模型与路由')
+    ).toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).getByText('计费')
+    ).toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).getByText('member-key')
+    ).toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).getByText('203.0.113.9')
+    ).toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).getByText('portal-test-agent/1.0')
+    ).toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).getByText('已忽略字段')
+    ).toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).getByText('stop')
+    ).toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).getByText('top_k')
+    ).toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).queryByText(/sk-mf-Memb/)
+    ).not.toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).queryByText(/成本/)
+    ).not.toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).getAllByText('¥2.5').length
+    ).toBeGreaterThanOrEqual(1);
+    expect(
+      within(drawer as HTMLElement).getAllByText('缓存命中').length
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      within(drawer as HTMLElement).getAllByText('缓存写入(min)').length
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      within(drawer as HTMLElement).getAllByText('缓存写入(hour)').length
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      within(drawer as HTMLElement).queryByText('cache_read')
+    ).not.toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).queryByText('cache_write_h')
+    ).not.toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).queryByText('cache_write_m')
+    ).not.toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).queryByText('text_input')
+    ).not.toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).queryByText('text_output')
+    ).not.toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).getByText('USD 0.1 / 1,000,000 token')
+    ).toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).getByText('USD 2 / 1,000,000 token')
+    ).toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).getByText('USD 5 / 1,000,000 token')
+    ).toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).getByText('USD 2.5 / 1,000,000 token')
+    ).toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).getByText('USD 10 / 1,000,000 token')
+    ).toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).queryByText(/推理/)
+    ).not.toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).queryByText(/技术详情/)
+    ).not.toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).queryByText('时间规则')
+    ).not.toBeInTheDocument();
+    // 门户不展示渠道、上游模型与上游内部信息。
+    expect(
+      within(drawer as HTMLElement).queryByText('渠道')
+    ).not.toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).queryByText('openai-main')
+    ).not.toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).queryByText('gpt-4o-upstream')
+    ).not.toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).queryByText('尝试记录')
+    ).not.toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).getByText('/v1/chat/completions')
+    ).toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).getByText('渠道返回')
+    ).toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).getByText('汇率')
+    ).toBeInTheDocument();
+    expect(
+      within(drawer as HTMLElement).getByText(
+        'USD→CNY 生效 7.242（市场 7.1，加价 200 bp）'
+      )
+    ).toBeInTheDocument();
     expect(within(drawer as HTMLElement).queryByText('7.7')).not.toBeInTheDocument();
     expect(within(drawer as HTMLElement).queryByText('8.8')).not.toBeInTheDocument();
     expect(errorSpy).not.toHaveBeenCalled();
   } finally {
     errorSpy.mockRestore();
   }
+}, 30000);
+
+it('人民币定价请求详情不展示汇率', async () => {
+  const urls = { overview: [] as string[], requests: [] as string[], report: [] as string[] };
+  const cnyDetail: UsageRequestDetail = {
+    ...detail,
+    pricing_currency: 'CNY',
+    fx_market_rate: 1,
+    fx_effective_rate: 1,
+    fx_markup_bp: 0,
+    items: (detail.items ?? []).map((item) => ({
+      ...item,
+      pricing_currency: 'CNY',
+      fx_market_rate: 1,
+      fx_effective_rate: 1,
+      fx_markup_bp: 0
+    }))
+  };
+  vi.stubGlobal('fetch', mockUsageFetch(urls, { detailData: cnyDetail }));
+  window.localStorage.setItem('mf_portal_token', 'member-token');
+
+  renderPortal('/requests');
+  expect(
+    await screen.findByRole('heading', { name: '请求日志' })
+  ).toBeInTheDocument();
+  const page = document.querySelector<HTMLElement>('.request-log-card');
+  expect(page).not.toBeNull();
+  fireEvent.click(
+    await within(page as HTMLElement).findByRole('button', { name: '详情' })
+  );
+  await screen.findByText('调用详情');
+  const drawer = document.querySelector<HTMLElement>('.ant-drawer-content');
+  expect(drawer).not.toBeNull();
+  await waitFor(() =>
+    expect(
+      within(drawer as HTMLElement).getAllByText('消费金额').length
+    ).toBeGreaterThanOrEqual(1)
+  );
+  expect(
+    within(drawer as HTMLElement).queryByText('汇率')
+  ).not.toBeInTheDocument();
+}, 30000);
+
+it('请求详情结构化展示 JSON 错误信息并折叠原始内容', async () => {
+  const urls = { overview: [] as string[], requests: [] as string[], report: [] as string[] };
+  const errorDetail: UsageRequestDetail = {
+    ...detail,
+    status: 'error',
+    error_class: 'invalid_request',
+    http_status: 400,
+    error_message:
+      '{"code":"GW_REQUEST_INVALID","detail":"Unsupported parameter: \'max_tokens\' is not supported with this model. Use \'max_completion_tokens\' instead.","request_id":"err-req-portal"}'
+  };
+  vi.stubGlobal('fetch', mockUsageFetch(urls, { detailData: errorDetail }));
+  window.localStorage.setItem('mf_portal_token', 'member-token');
+
+  renderPortal('/requests');
+  expect(
+    await screen.findByRole('heading', { name: '请求日志' })
+  ).toBeInTheDocument();
+  const page = document.querySelector<HTMLElement>('.request-log-card');
+  expect(page).not.toBeNull();
+  fireEvent.click(
+    await within(page as HTMLElement).findByRole('button', { name: '详情' })
+  );
+  await screen.findByText('调用详情');
+  const drawer = document.querySelector<HTMLElement>('.ant-drawer-content');
+  expect(drawer).not.toBeNull();
+  const drawerElement = drawer as HTMLElement;
+  await waitFor(() =>
+    expect(within(drawerElement).getByText('错误信息')).toBeInTheDocument()
+  );
+  expect(
+    within(drawerElement).getByText(
+      "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead."
+    )
+  ).toBeInTheDocument();
+  expect(
+    within(drawerElement).getByText('GW_REQUEST_INVALID')
+  ).toBeInTheDocument();
+  expect(within(drawerElement).getByText('err-req-portal')).toBeInTheDocument();
+  expect(within(drawerElement).getByText('查看原始错误')).toBeInTheDocument();
+  expect(
+    within(drawerElement).queryByText('查看上游响应')
+  ).not.toBeInTheDocument();
+  expect(
+    drawerElement.querySelector('.usage-detail-error__message')?.textContent
+  ).toBe(
+    "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead."
+  );
+  expect(
+    drawerElement.querySelector('.usage-detail-error__raw-json')?.textContent
+  ).toContain('"code": "GW_REQUEST_INVALID"');
+  // 门户详情不展示内部渠道/上游信息。
+  expect(
+    within(drawerElement).queryByText('openai-main')
+  ).not.toBeInTheDocument();
+  expect(
+    within(drawerElement).queryByText('gpt-4o-upstream')
+  ).not.toBeInTheDocument();
 }, 30000);
 
 it('请求日志搜索按钮应用全部筛选并在条件不变时也刷新数据', async () => {

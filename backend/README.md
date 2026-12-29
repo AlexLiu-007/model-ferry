@@ -227,11 +227,11 @@ backend/src/modules/<feature>/
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/api/admin/v1/usage/requests` | 分页列表 `{items,total,page,page_size}`；`?keyword&tenant_id&model&status&key_prefix&from&to&page&page_size`；items 含 `tenant_name`/key 快照/模型/状态/tokens/成本/耗时/`attempt_count`/`created_at`，按 `created_at DESC, request_id DESC` |
-| GET | `/api/admin/v1/usage/requests/{request_id}` | 详情（列表全部字段 + `price_snapshot`/`raw_usage`）+ `attempts[]`（按 `attempt_index` 升序）；不存在 `404` |
+| GET | `/api/admin/v1/usage/requests/{request_id}` | 详情（列表全部字段 + `price_snapshot`/`raw_usage`/`client_ip`/`user_agent`/`has_time_schedule`〔按 `usage_requests.version_id` 对应 `model_prices.schedule_id IS NOT NULL` 派生，用于前端判断是否展示时段规则行〕）+ `attempts[]`（按 `attempt_index` 升序）；不存在 `404` |
 | GET | `/api/admin/v1/usage/overview` | KPI totals + `days[]`（UTC 日界，含 `cost_micro`/`upstream_cost_micro`/`profit_micro`，仅含有数据日期升序）+ `channels[]`（按渠道聚合 Top 20：请求/成功/失败、`avg_ttft_ms`/`avg_duration_ms`、tokens、成本/上游成本/毛利）；`?from&to`，默认今天（Asia/Shanghai 00:00~24:00） |
 | GET | `/api/admin/v1/usage/report` | 维度聚合 `{items,total,page,page_size}`；`?from&to&tenant_id&model&group_by=key|tenant|model|channel&page&page_size`，默认 `group_by=key`、近 30 天；`model` 精确过滤模型 |
 | GET | `/api/portal/v1/usage/requests` | 同 admin 列表（无 `tenant_id` 参数），固定本租户并按成员可见性收敛 |
-| GET | `/api/portal/v1/usage/requests/{request_id}` | 详情 + attempts；跨租户或成员不可见均 `404` |
+| GET | `/api/portal/v1/usage/requests/{request_id}` | 详情 + attempts（含 `client_ip`/`user_agent`，管理端/门户请求详情均展示来源 IP 与 User-Agent）；跨租户或成员不可见均 `404` |
 | GET | `/api/portal/v1/usage/overview` | KPI + days（本租户 + 可见性），默认今天（Asia/Shanghai 00:00~24:00） |
 | GET | `/api/portal/v1/usage/report` | 聚合；`?from&to&model&group_by=key|model&page&page_size`（默认 key），默认近 30 天；`model` 精确过滤模型 |
 

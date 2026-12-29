@@ -58,6 +58,8 @@ struct RequestRow {
     fx_fetched_at: Option<DateTime<Utc>>,
     entry_protocol: String,
     protocol: String,
+    client_ip: String,
+    user_agent: String,
     model_version: String,
     version_id: Option<Uuid>,
 }
@@ -337,6 +339,8 @@ fn build_event(
         "config_revision": 5,
         "fx_revision": 3,
         "snapshot_hash": "hash-v1",
+        "client_ip": "203.0.113.9",
+        "user_agent": "codex_cli_rs/0.1",
         "entry_protocol": "openai_chat",
         "protocol": "openai_chat",
         "model_version": "v1",
@@ -354,7 +358,7 @@ async fn request_row(pool: &PgPool, request_id: &str) -> RequestRow {
                 upstream_request_id, upstream_ttft_ms, queue_ms, gateway_node, inflight_at_start, \
                 config_revision, pricing_currency, fx_market_rate::text AS fx_market_rate, \
                 fx_effective_rate::text AS fx_effective_rate, fx_markup_bp, fx_source, \
-                fx_fetched_at, entry_protocol, protocol, model_version, version_id \
+                fx_fetched_at, entry_protocol, protocol, client_ip, user_agent, model_version, version_id \
          FROM usage_requests WHERE request_id = $1",
     )
     .bind(request_id)
@@ -557,6 +561,8 @@ async fn strict_success_persists_all_rows_and_replay_is_idempotent() {
     assert!(request.fx_fetched_at.is_some());
     assert_eq!(request.entry_protocol, "openai_chat");
     assert_eq!(request.protocol, "openai_chat");
+    assert_eq!(request.client_ip, "203.0.113.9");
+    assert_eq!(request.user_agent, "codex_cli_rs/0.1");
     assert_eq!(request.model_version, "v1");
     assert!(request.version_id.is_some());
     assert_eq!(request.user_id, Some(seed.user_id));

@@ -50,7 +50,9 @@ const DETAIL_EXTRA_COLUMNS: &str = "r.price_snapshot, r.raw_usage, r.trace_id, r
      r.gateway_node, r.inflight_at_start, r.perf, r.config_revision, r.pricing_currency, \
      r.fx_market_rate::float8 AS fx_market_rate, r.fx_effective_rate::float8 AS fx_effective_rate, \
      r.fx_markup_bp, r.fx_source, r.fx_fetched_at, r.entry_protocol, r.protocol, \
-     r.model_version, r.version_id";
+     r.client_ip, r.user_agent, r.model_version, r.version_id, \
+     EXISTS (SELECT 1 FROM model_prices mp WHERE mp.version_id = r.version_id \
+         AND mp.schedule_id IS NOT NULL) AS has_time_schedule";
 
 const REPORT_AGGREGATES: &str = "count(*) AS requests, \
      coalesce(sum(r.prompt_tokens), 0)::bigint AS prompt_tokens, \

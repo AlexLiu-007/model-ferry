@@ -1,7 +1,8 @@
 //! Anthropic Messages 上游适配器。
 
 use super::{
-    default_error_code, default_error_type, fallback_error_message, normalize_index, StreamDecoder,
+    default_error_code, default_error_type, fallback_error_message, normalize_index,
+    record_dropped_field, BuiltRequest, StreamDecoder,
 };
 use crate::error::{ProtoError, ProtocolError};
 use crate::ir::{
@@ -237,9 +238,16 @@ pub fn build_request(
     request: &ChatRequest,
     upstream_model: &str,
     stream: bool,
-) -> Result<Value, ProtoError> {
-    if let Some((key, _)) = request.extra.iter().next() {
-        return Err(ProtoError::unsupported_capability(key, ANTHROPIC_MESSAGES));
+) -> Result<BuiltRequest, ProtoError> {
+    let mut dropped_fields = Vec::new();
+    for key in request.extra.keys() {
+        record_dropped_field(&mut dropped_fields, key.clone());
+    }
+    for field in &request.unsupported_tools {
+        record_dropped_field(&mut dropped_fields, field.clone());
+    }
+    if request.store.is_some() {
+        record_dropped_field(&mut dropped_fields, "store");
     }
     let mut object = Map::new();
     object.insert("model".to_owned(), json!(upstream_model));
@@ -400,11 +408,15 @@ pub fn build_request(
     if let Some(temperature) = request.temperature {
         if !thinking_active {
             object.insert("temperature".to_owned(), json!(temperature));
+        } else {
+            record_dropped_field(&mut dropped_fields, "temperature");
         }
     }
     if let Some(top_p) = request.top_p {
         if !thinking_active || (0.95..=1.0).contains(&top_p) {
             object.insert("top_p".to_owned(), json!(top_p));
+        } else {
+            record_dropped_field(&mut dropped_fields, "top_p");
         }
     }
     if !request.tools.is_empty() {
@@ -432,18 +444,17 @@ pub fn build_request(
             .collect();
         object.insert("tools".to_owned(), Value::Array(tools));
     }
-    if thinking_active
+    let tool_choice = if thinking_active
         && matches!(
-            request.tool_choice,
+            request.tool_choice.as_ref(),
             Some(ToolChoice::Required | ToolChoice::Tool { .. })
-        )
-    {
-        return Err(ProtoError::unsupported_capability(
-            "tool_choice",
-            ANTHROPIC_MESSAGES,
-        ));
-    }
-    if let Some(tool_choice) = &request.tool_choice {
+        ) {
+        record_dropped_field(&mut dropped_fields, "tool_choice");
+        None
+    } else {
+        request.tool_choice.as_ref()
+    };
+    if let Some(tool_choice) = tool_choice {
         let mut value = match tool_choice {
             ToolChoice::Auto => json!({"type": "auto"}),
             ToolChoice::None => json!({"type": "none"}),
@@ -469,10 +480,7 @@ pub fn build_request(
         match format {
             ResponseFormat::Text => {}
             ResponseFormat::JsonObject => {
-                return Err(ProtoError::unsupported_capability(
-                    "response_format=json_object",
-                    ANTHROPIC_MESSAGES,
-                ))
+                record_dropped_field(&mut dropped_fields, "response_format");
             }
             ResponseFormat::JsonSchema { schema, .. } => {
                 object.insert(
@@ -485,22 +493,25 @@ pub fn build_request(
     if let Some(top_k) = request.top_k {
         if !thinking_active {
             object.insert("top_k".to_owned(), json!(top_k));
+        } else {
+            record_dropped_field(&mut dropped_fields, "top_k");
         }
     }
     if let Some(tier) = request.service_tier {
-        let Some(value) = tier.anthropic_str() else {
-            return Err(ProtoError::unsupported_capability(
-                "service_tier",
-                ANTHROPIC_MESSAGES,
-            ));
-        };
-        object.insert("service_tier".to_owned(), json!(value));
+        if let Some(value) = tier.anthropic_str() {
+            object.insert("service_tier".to_owned(), json!(value));
+        } else {
+            record_dropped_field(&mut dropped_fields, "service_tier");
+        }
     }
     if let Some(metadata) = &request.metadata {
         object.insert("metadata".to_owned(), Value::Object(metadata.clone()));
     }
     object.insert("stream".to_owned(), json!(stream));
-    Ok(Value::Object(object))
+    Ok(BuiltRequest {
+        body: Value::Object(object),
+        dropped_fields,
+    })
 }
 
 pub fn parse_response(body: &Value) -> Result<ChatResponse, ProtoError> {

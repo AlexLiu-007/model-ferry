@@ -3,8 +3,8 @@
 use super::chat::{compute_and_commit_success, elapsed_ms, since_ms};
 use super::guards::{InFlightGuard, ReservationGuard};
 use super::telemetry::{
-    build_perf_json, build_response_facts, compute_output_tps, usage_token_counts, AttemptRecord,
-    EventFields,
+    attach_dropped_fields, build_perf_json, build_response_facts, compute_output_tps,
+    usage_token_counts, AttemptRecord, EventFields,
 };
 use crate::api::error::ApiError;
 use crate::billing;
@@ -33,6 +33,8 @@ pub(crate) struct StreamTask {
     pub(crate) entry_protocol: String,
     pub(crate) upstream_protocol: String,
     pub(crate) passthrough: bool,
+    pub(crate) tools: Vec<mf_proto::ir::Tool>,
+    pub(crate) dropped_fields: Vec<String>,
     pub(crate) sale_discount_bp: i32,
     pub(crate) sale_discount_source: String,
     pub(crate) channel_discount_bp: i32,
@@ -41,6 +43,8 @@ pub(crate) struct StreamTask {
     pub(crate) key_id: String,
     pub(crate) key_prefix: String,
     pub(crate) key_name: String,
+    pub(crate) client_ip: String,
+    pub(crate) user_agent: String,
     pub(crate) user_id: Option<String>,
     pub(crate) request_facts: Value,
     pub(crate) prompt_estimate: i64,
@@ -112,8 +116,12 @@ impl StreamTask {
             None
         } else {
             Some(
-                mf_proto::entry::build_encoder(&self.entry_protocol, &self.alias_name)
-                    .expect("validated entry protocol"),
+                mf_proto::entry::build_encoder_with_tools(
+                    &self.entry_protocol,
+                    &self.alias_name,
+                    &self.tools,
+                )
+                .expect("validated entry protocol"),
             )
         };
         let mut first_chunk_at: Option<Instant> = None;
@@ -454,7 +462,7 @@ impl StreamTask {
             queue_ms: self.queue_ms,
             perf: json!({}),
         });
-        let perf = build_perf_json(
+        let mut perf = build_perf_json(
             chunk_count,
             max_chunk_gap_ms,
             first_forward_at.map(|at| since_ms(self.t0, at)),
@@ -465,6 +473,7 @@ impl StreamTask {
             estimated,
             self.load_test,
         );
+        attach_dropped_fields(&mut perf, &self.dropped_fields);
 
         let event = EventFields {
             request_id: self.request_id.clone(),
@@ -473,6 +482,8 @@ impl StreamTask {
             key_id: self.key_id.clone(),
             key_prefix: self.key_prefix.clone(),
             key_name: self.key_name.clone(),
+            client_ip: self.client_ip.clone(),
+            user_agent: self.user_agent.clone(),
             user_id: self.user_id.clone(),
             alias: self.alias_name.clone(),
             model: self.alias_name.clone(),

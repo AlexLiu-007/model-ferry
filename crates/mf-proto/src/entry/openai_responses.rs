@@ -12,7 +12,7 @@ use crate::ir::{
     parse_encrypted_reasoning, parse_tool_arguments, raw_usage_is_empty, redacted_thinking_carrier,
     thinking_signature_carrier, ChatRequest, ChatResponse, ContentBlock, EncryptedReasoning,
     FinishReason, Message, Role, StreamEvent, SystemBlock, ThinkingConfig, Tool, ToolChoice,
-    ToolMedia, OPENAI_RESPONSES,
+    ToolKind, ToolMedia, OPENAI_RESPONSES,
 };
 use serde_json::{json, Map, Value};
 
@@ -118,6 +118,8 @@ fn parse_input_item(
     item: &Value,
     messages: &mut Vec<Message>,
     system_blocks: &mut Vec<SystemBlock>,
+    tools: &mut Vec<Tool>,
+    unsupported_tools: &mut Vec<String>,
 ) -> Result<(), ProtoError> {
     let object = item
         .as_object()
@@ -127,6 +129,12 @@ fn parse_input_item(
         .and_then(Value::as_str)
         .unwrap_or("message");
     match kind {
+        "additional_tools" => {
+            let declared = object
+                .get("tools")
+                .ok_or_else(|| ProtoError::missing_field("input[].tools"))?;
+            parse_tool_declarations(declared, None, None, tools, unsupported_tools)?;
+        }
         "message" => {
             let role_text = object
                 .get("role")
@@ -188,6 +196,12 @@ fn parse_input_item(
                 .and_then(Value::as_str)
                 .filter(|name| !name.is_empty())
                 .ok_or_else(|| ProtoError::missing_field("input[].name"))?;
+            let namespace = object
+                .get("namespace")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty());
+            let name = resolve_called_tool_name(tools, name, namespace);
             let arguments = match object.get("arguments") {
                 Some(Value::String(raw)) => raw.clone(),
                 Some(other) => other.to_string(),
@@ -197,12 +211,44 @@ fn parse_input_item(
                 messages,
                 vec![ContentBlock::ToolUse {
                     id: call_id.to_owned(),
-                    name: name.to_owned(),
+                    name,
                     input: parse_tool_arguments(&arguments),
                 }],
             );
         }
-        "function_call_output" => {
+        "custom_tool_call" => {
+            let call_id = object
+                .get("call_id")
+                .or_else(|| object.get("id"))
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| ProtoError::missing_field("input[].call_id"))?;
+            let raw_name = object
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty())
+                .ok_or_else(|| ProtoError::missing_field("input[].name"))?;
+            let namespace = object
+                .get("namespace")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty());
+            let name = resolve_called_tool_name(tools, raw_name, namespace);
+            let input = match object.get("input") {
+                Some(Value::String(input)) => input.clone(),
+                Some(other) => other.to_string(),
+                None => String::new(),
+            };
+            push_assistant_blocks(
+                messages,
+                vec![ContentBlock::ToolUse {
+                    id: call_id.to_owned(),
+                    name,
+                    input: json!({"input": input}),
+                }],
+            );
+        }
+        "function_call_output" | "custom_tool_call_output" => {
             let call_id = object
                 .get("call_id")
                 .or_else(|| object.get("id"))
@@ -382,17 +428,65 @@ fn parse_input_item(
     Ok(())
 }
 
-fn parse_tools(object: &Map<String, Value>) -> Result<Vec<Tool>, ProtoError> {
-    let Some(value) = object.get("tools") else {
-        return Ok(Vec::new());
-    };
-    if value.is_null() {
-        return Ok(Vec::new());
+pub(crate) fn qualify_namespace_tool_name(namespace: &str, child: &str) -> String {
+    let namespace = namespace.trim();
+    let child = child.trim();
+    if child.is_empty() || namespace.is_empty() || child.starts_with("mcp__") {
+        return child.to_owned();
     }
+    if child == namespace || child.starts_with(&format!("{namespace}__")) {
+        return child.to_owned();
+    }
+    if namespace.ends_with("__") {
+        format!("{namespace}{child}")
+    } else {
+        format!("{namespace}__{child}")
+    }
+}
+
+fn combine_tool_description(
+    namespace_description: Option<&str>,
+    description: Option<&str>,
+) -> Option<String> {
+    let namespace_description = namespace_description
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let description = description.map(str::trim).filter(|value| !value.is_empty());
+    match (namespace_description, description) {
+        (Some(namespace), Some(description)) => Some(format!("{namespace}\n\n{description}")),
+        (Some(namespace), None) => Some(namespace.to_owned()),
+        (None, Some(description)) => Some(description.to_owned()),
+        (None, None) => None,
+    }
+}
+
+fn push_tool(tools: &mut Vec<Tool>, tool: Tool) {
+    if let Some(index) = tools.iter().position(|existing| existing.name == tool.name) {
+        tools[index] = tool;
+    } else {
+        tools.push(tool);
+    }
+}
+
+fn custom_tool_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {"input": {"type": "string"}},
+        "required": ["input"],
+        "additionalProperties": false
+    })
+}
+
+fn parse_tool_declarations(
+    value: &Value,
+    namespace: Option<&str>,
+    namespace_description: Option<&str>,
+    tools: &mut Vec<Tool>,
+    unsupported_tools: &mut Vec<String>,
+) -> Result<(), ProtoError> {
     let items = value
         .as_array()
         .ok_or_else(|| ProtoError::invalid_request("tools must be an array."))?;
-    let mut tools = Vec::with_capacity(items.len());
     for item in items {
         let tool = item
             .as_object()
@@ -401,51 +495,158 @@ fn parse_tools(object: &Map<String, Value>) -> Result<Vec<Tool>, ProtoError> {
             .get("type")
             .and_then(Value::as_str)
             .unwrap_or("function");
-        if kind != "function" {
-            return Err(ProtoError::unsupported_capability(
-                format!("tools[].type={kind}"),
-                OPENAI_RESPONSES,
-            ));
+        match kind {
+            "namespace" => {
+                if namespace.is_some() {
+                    return Err(ProtoError::unsupported_capability(
+                        "tools[].type=namespace",
+                        OPENAI_RESPONSES,
+                    ));
+                }
+                let namespace_name = tool
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .ok_or_else(|| ProtoError::missing_field("tools[].name"))?;
+                let description = match tool.get("description") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(description)) => Some(description.as_str()),
+                    Some(_) => {
+                        return Err(ProtoError::invalid_request(
+                            "tools[].description must be a string.",
+                        ))
+                    }
+                };
+                let children = tool
+                    .get("tools")
+                    .ok_or_else(|| ProtoError::missing_field("tools[].tools"))?;
+                parse_tool_declarations(
+                    children,
+                    Some(namespace_name),
+                    description,
+                    tools,
+                    unsupported_tools,
+                )?;
+            }
+            "function" | "custom" => {
+                let function = tool.get("function").and_then(Value::as_object);
+                let name = tool
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .or_else(|| {
+                        function
+                            .and_then(|function| function.get("name"))
+                            .and_then(Value::as_str)
+                    })
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .ok_or_else(|| ProtoError::missing_field("tools[].name"))?;
+                let description = tool.get("description").and_then(Value::as_str).or_else(|| {
+                    function
+                        .and_then(|function| function.get("description"))
+                        .and_then(Value::as_str)
+                });
+                let qualified = namespace
+                    .map(|namespace| qualify_namespace_tool_name(namespace, name))
+                    .unwrap_or_else(|| name.to_owned());
+                let parameters = if kind == "custom" {
+                    custom_tool_parameters()
+                } else {
+                    tool.get("parameters")
+                        .or_else(|| function.and_then(|function| function.get("parameters")))
+                        .cloned()
+                        .unwrap_or_else(|| json!({"type": "object", "properties": {}}))
+                };
+                let cache_control = parse_prompt_cache_breakpoint(
+                    tool.get("prompt_cache_breakpoint").or_else(|| {
+                        function.and_then(|function| function.get("prompt_cache_breakpoint"))
+                    }),
+                    OPENAI_RESPONSES,
+                )?;
+                let strict = if kind == "custom" {
+                    None
+                } else {
+                    parse_optional_bool(
+                        tool.get("strict")
+                            .or_else(|| function.and_then(|function| function.get("strict"))),
+                        "tools[].strict",
+                    )?
+                };
+                push_tool(
+                    tools,
+                    Tool {
+                        name: qualified,
+                        original_name: Some(name.to_owned()),
+                        namespace: namespace.map(str::to_owned),
+                        kind: if kind == "custom" {
+                            ToolKind::Custom
+                        } else {
+                            ToolKind::Function
+                        },
+                        description: combine_tool_description(namespace_description, description),
+                        parameters,
+                        cache_control,
+                        strict,
+                    },
+                );
+            }
+            other => unsupported_tools.push(format!("tools[].type={other}")),
         }
-        let (name, description, parameters) =
-            if let Some(function) = tool.get("function").and_then(Value::as_object) {
-                (
-                    function.get("name").and_then(Value::as_str),
-                    function.get("description").and_then(Value::as_str),
-                    function.get("parameters").cloned(),
-                )
-            } else {
-                (
-                    tool.get("name").and_then(Value::as_str),
-                    tool.get("description").and_then(Value::as_str),
-                    tool.get("parameters").cloned(),
-                )
-            };
-        let name = name
-            .filter(|name| !name.is_empty())
-            .ok_or_else(|| ProtoError::missing_field("tools[].name"))?;
-        let cache_control =
-            parse_prompt_cache_breakpoint(tool.get("prompt_cache_breakpoint"), OPENAI_RESPONSES)?;
-        let strict = parse_optional_bool(
-            tool.get("strict").or_else(|| {
-                tool.get("function")
-                    .and_then(Value::as_object)
-                    .and_then(|function| function.get("strict"))
-            }),
-            "tools[].strict",
-        )?;
-        tools.push(Tool {
-            name: name.to_owned(),
-            description: description.map(str::to_owned),
-            parameters: parameters.unwrap_or_else(|| json!({"type": "object", "properties": {}})),
-            cache_control,
-            strict,
-        });
     }
-    Ok(tools)
+    Ok(())
 }
 
-fn parse_tool_choice(object: &Map<String, Value>) -> Result<Option<ToolChoice>, ProtoError> {
+fn parse_tools(object: &Map<String, Value>) -> Result<(Vec<Tool>, Vec<String>), ProtoError> {
+    let mut tools = Vec::new();
+    let mut unsupported_tools = Vec::new();
+    if let Some(value) = object.get("tools").filter(|value| !value.is_null()) {
+        parse_tool_declarations(value, None, None, &mut tools, &mut unsupported_tools)?;
+    }
+    Ok((tools, unsupported_tools))
+}
+
+pub(crate) fn resolve_called_tool_name(
+    tools: &[Tool],
+    raw_name: &str,
+    namespace: Option<&str>,
+) -> String {
+    let raw_name = raw_name.trim();
+    if let Some(namespace) = namespace.map(str::trim).filter(|value| !value.is_empty()) {
+        return qualify_namespace_tool_name(namespace, raw_name);
+    }
+    if tools.iter().any(|tool| tool.name == raw_name) {
+        return raw_name.to_owned();
+    }
+    let matches: Vec<&Tool> = tools
+        .iter()
+        .filter(|tool| tool.original_name.as_deref() == Some(raw_name))
+        .collect();
+    if matches.len() == 1 {
+        return matches[0].name.clone();
+    }
+    raw_name.to_owned()
+}
+
+pub(crate) fn lookup_tool<'a>(tools: &'a [Tool], called_name: &str) -> Option<&'a Tool> {
+    if let Some(tool) = tools.iter().find(|tool| tool.name == called_name) {
+        return Some(tool);
+    }
+    let mut matches = tools
+        .iter()
+        .filter(|tool| tool.original_name.as_deref() == Some(called_name));
+    let first = matches.next()?;
+    if matches.next().is_none() {
+        Some(first)
+    } else {
+        None
+    }
+}
+
+fn parse_tool_choice(
+    object: &Map<String, Value>,
+    tools: &[Tool],
+) -> Result<Option<ToolChoice>, ProtoError> {
     match object.get("tool_choice") {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(choice)) => match choice.as_str() {
@@ -459,26 +660,24 @@ fn parse_tool_choice(object: &Map<String, Value>) -> Result<Option<ToolChoice>, 
         },
         Some(Value::Object(choice)) => {
             let kind = choice.get("type").and_then(Value::as_str).unwrap_or("");
-            if kind != "function" {
+            if !matches!(kind, "function" | "custom") {
                 return Err(ProtoError::unsupported_capability(
                     format!("tool_choice.type={kind}"),
                     OPENAI_RESPONSES,
                 ));
             }
+            let nested = choice.get(kind).and_then(Value::as_object);
             let name = choice
                 .get("name")
                 .and_then(Value::as_str)
-                .or_else(|| {
-                    choice
-                        .get("function")
-                        .and_then(Value::as_object)
-                        .and_then(|function| function.get("name"))
-                        .and_then(Value::as_str)
-                })
+                .or_else(|| nested.and_then(|nested| nested.get("name").and_then(Value::as_str)))
                 .filter(|name| !name.is_empty())
                 .ok_or_else(|| ProtoError::missing_field("tool_choice.name"))?;
+            let namespace = choice.get("namespace").and_then(Value::as_str).or_else(|| {
+                nested.and_then(|nested| nested.get("namespace").and_then(Value::as_str))
+            });
             Ok(Some(ToolChoice::Tool {
-                name: name.to_owned(),
+                name: resolve_called_tool_name(tools, name, namespace),
             }))
         }
         Some(_) => Err(ProtoError::invalid_request(
@@ -535,6 +734,7 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
             }
         }
     }
+    let (mut tools, mut unsupported_tools) = parse_tools(object)?;
     let mut messages = Vec::new();
     match object.get("input") {
         Some(Value::String(text)) => {
@@ -542,7 +742,13 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
         }
         Some(Value::Array(items)) => {
             for item in items {
-                parse_input_item(item, &mut messages, &mut system_blocks)?;
+                parse_input_item(
+                    item,
+                    &mut messages,
+                    &mut system_blocks,
+                    &mut tools,
+                    &mut unsupported_tools,
+                )?;
             }
         }
         Some(Value::Null) | None => {
@@ -554,8 +760,7 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
             ));
         }
     }
-    let tools = parse_tools(object)?;
-    let tool_choice = parse_tool_choice(object)?;
+    let tool_choice = parse_tool_choice(object, &tools)?;
     let max_tokens =
         parse_optional_i64(object.get("max_output_tokens")).filter(|tokens| *tokens > 0);
     let stop = parse_stop_list(None, "stop")?;
@@ -584,6 +789,7 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
         .unwrap_or(false);
     let prompt_cache_options = parse_prompt_cache_options(object)?;
     let prompt_cache_key = parse_prompt_cache_key(object)?;
+    let store = parse_optional_bool(object.get("store"), "store")?;
     let metadata = parse_metadata(object)?;
     let parallel_tool_calls =
         parse_optional_bool(object.get("parallel_tool_calls"), "parallel_tool_calls")?;
@@ -614,11 +820,6 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
         Some(_) => return Err(ProtoError::invalid_request("text must be an object.")),
     };
     let service_tier = parse_service_tier(object.get("service_tier"), OPENAI_RESPONSES)?;
-    if let Some(store) = object.get("store").filter(|value| !value.is_null()) {
-        if !store.is_boolean() {
-            return Err(ProtoError::invalid_request("store must be a boolean."));
-        }
-    }
     if let Some(include) = object.get("include").filter(|value| !value.is_null()) {
         let items = include
             .as_array()
@@ -674,12 +875,46 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
         prompt_cache_options,
         prompt_cache_key,
         stream_options: None,
+        store,
         metadata,
         extra,
+        unsupported_tools,
     })
 }
 
+fn custom_input_from_value(input: &Value) -> String {
+    match input {
+        Value::Object(object) => match object.get("input") {
+            Some(Value::String(input)) => input.clone(),
+            Some(other) => arguments_to_string(other),
+            None => input.to_string(),
+        },
+        Value::String(input) => input.clone(),
+        other => other.to_string(),
+    }
+}
+
+fn custom_input_from_arguments(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    match serde_json::from_str::<Value>(trimmed) {
+        Ok(Value::Object(object)) => match object.get("input") {
+            Some(Value::String(input)) => input.clone(),
+            Some(other) => arguments_to_string(other),
+            None => trimmed.to_owned(),
+        },
+        Ok(Value::String(input)) => input,
+        _ => trimmed.to_owned(),
+    }
+}
+
 pub fn render_response(response: &ChatResponse) -> Value {
+    render_response_with_tools(response, &[])
+}
+
+pub fn render_response_with_tools(response: &ChatResponse, tools: &[Tool]) -> Value {
     let mut message_content = Vec::new();
     let mut output_text = String::new();
     let mut reasoning_items = Vec::new();
@@ -735,14 +970,35 @@ pub fn render_response(response: &ChatResponse) -> Value {
                     "summary": []
                 }));
             }
-            ContentBlock::ToolUse { id, name, input } => function_calls.push(json!({
-                "type": "function_call",
-                "id": format!("fc_{id}"),
-                "call_id": id,
-                "name": name,
-                "arguments": arguments_to_string(input),
-                "status": status
-            })),
+            ContentBlock::ToolUse { id, name, input } => {
+                let tool = lookup_tool(tools, name);
+                let wire_name = tool
+                    .and_then(|tool| tool.original_name.as_deref())
+                    .unwrap_or(name.as_str());
+                let mut item = if tool.is_some_and(|tool| tool.kind == ToolKind::Custom) {
+                    json!({
+                        "type": "custom_tool_call",
+                        "id": format!("ctc_{id}"),
+                        "call_id": id,
+                        "name": wire_name,
+                        "input": custom_input_from_value(input),
+                        "status": status
+                    })
+                } else {
+                    json!({
+                        "type": "function_call",
+                        "id": format!("fc_{id}"),
+                        "call_id": id,
+                        "name": wire_name,
+                        "arguments": arguments_to_string(input),
+                        "status": status
+                    })
+                };
+                if let Some(namespace) = tool.and_then(|tool| tool.namespace.as_deref()) {
+                    item["namespace"] = json!(namespace);
+                }
+                function_calls.push(item);
+            }
             _ => {}
         }
     }
@@ -801,6 +1057,8 @@ struct ToolItem {
     item_id: String,
     call_id: String,
     name: String,
+    namespace: Option<String>,
+    custom: bool,
     output_index: u64,
     arguments: String,
     added: bool,
@@ -819,12 +1077,17 @@ pub struct StreamEncoder {
     reasoning_items: Vec<ReasoningItem>,
     active_reasoning: Option<usize>,
     tool_items: Vec<ToolItem>,
+    tools: Vec<Tool>,
     last_usage: Value,
     finish_reason: Option<FinishReason>,
 }
 
 impl StreamEncoder {
     pub fn new(model: impl Into<String>) -> Self {
+        Self::new_with_tools(model, Vec::new())
+    }
+
+    pub fn new_with_tools(model: impl Into<String>, tools: Vec<Tool>) -> Self {
         Self {
             model: model.into(),
             id: "resp-mf".to_owned(),
@@ -836,6 +1099,7 @@ impl StreamEncoder {
             reasoning_items: Vec::new(),
             active_reasoning: None,
             tool_items: Vec::new(),
+            tools,
             last_usage: Value::Null,
             finish_reason: None,
         }
@@ -1077,39 +1341,101 @@ impl StreamEncoder {
             out.push_str(&frame);
             completed_items.push((output_index, output_item));
         }
-        for item in self.tool_items.iter_mut() {
-            if item.done {
+        for index in 0..self.tool_items.len() {
+            if self.tool_items[index].done {
                 continue;
             }
-            item.done = true;
-            let frame = Self::make_event(
-                &mut self.seq,
-                "response.function_call_arguments.done",
-                json!({
-                    "item_id": item.item_id,
-                    "output_index": item.output_index,
-                    "arguments": item.arguments
-                }),
-            );
-            out.push_str(&frame);
-            let output_item = json!({
-                "id": item.item_id,
-                "type": "function_call",
-                "status": item_status,
-                "call_id": item.call_id,
-                "name": item.name,
-                "arguments": item.arguments
-            });
-            let frame = Self::make_event(
-                &mut self.seq,
-                "response.output_item.done",
-                json!({
-                    "output_index": item.output_index,
-                    "item": output_item
-                }),
-            );
-            out.push_str(&frame);
-            completed_items.push((item.output_index, output_item));
+            self.tool_items[index].done = true;
+            let (item_id, output_index, call_id, name, namespace, custom, arguments) = {
+                let item = &self.tool_items[index];
+                (
+                    item.item_id.clone(),
+                    item.output_index,
+                    item.call_id.clone(),
+                    item.name.clone(),
+                    item.namespace.clone(),
+                    item.custom,
+                    item.arguments.clone(),
+                )
+            };
+            if custom {
+                let input = custom_input_from_arguments(&arguments);
+                if !input.is_empty() {
+                    let frame = Self::make_event(
+                        &mut self.seq,
+                        "response.custom_tool_call_input.delta",
+                        json!({
+                            "item_id": item_id,
+                            "output_index": output_index,
+                            "delta": input
+                        }),
+                    );
+                    out.push_str(&frame);
+                }
+                let frame = Self::make_event(
+                    &mut self.seq,
+                    "response.custom_tool_call_input.done",
+                    json!({
+                        "item_id": item_id,
+                        "output_index": output_index,
+                        "input": input
+                    }),
+                );
+                out.push_str(&frame);
+                let mut output_item = json!({
+                    "id": item_id,
+                    "type": "custom_tool_call",
+                    "status": item_status,
+                    "call_id": call_id,
+                    "name": name,
+                    "input": input
+                });
+                if let Some(namespace) = namespace {
+                    output_item["namespace"] = json!(namespace);
+                }
+                let frame = Self::make_event(
+                    &mut self.seq,
+                    "response.output_item.done",
+                    json!({
+                        "output_index": output_index,
+                        "item": output_item
+                    }),
+                );
+                out.push_str(&frame);
+                completed_items.push((output_index, output_item));
+            } else {
+                let frame = Self::make_event(
+                    &mut self.seq,
+                    "response.function_call_arguments.done",
+                    json!({
+                        "item_id": item_id,
+                        "output_index": output_index,
+                        "arguments": arguments
+                    }),
+                );
+                out.push_str(&frame);
+                let mut output_item = json!({
+                    "id": item_id,
+                    "type": "function_call",
+                    "status": item_status,
+                    "call_id": call_id,
+                    "name": name,
+                    "arguments": arguments
+                });
+                if let Some(namespace) = namespace {
+                    output_item["namespace"] = json!(namespace);
+                }
+                let frame = Self::make_event(
+                    &mut self.seq,
+                    "response.output_item.done",
+                    json!({
+                        "output_index": output_index,
+                        "item": output_item
+                    }),
+                );
+                out.push_str(&frame);
+                completed_items.push((output_index, output_item));
+            }
         }
         completed_items.sort_by_key(|(index, _)| *index);
         completed_items.into_iter().map(|(_, item)| item).collect()
@@ -1235,12 +1561,27 @@ impl SseEncoder for StreamEncoder {
                     None => {
                         let output_index = self.take_output_index();
                         let call_id = id.clone().unwrap_or_else(|| format!("call_{index}"));
-                        let item_id = format!("fc_{call_id}");
+                        let tool = name
+                            .as_deref()
+                            .and_then(|name| lookup_tool(&self.tools, name));
+                        let custom = tool.is_some_and(|tool| tool.kind == ToolKind::Custom);
+                        let wire_name = tool
+                            .and_then(|tool| tool.original_name.clone())
+                            .or_else(|| name.clone())
+                            .unwrap_or_default();
+                        let namespace = tool.and_then(|tool| tool.namespace.clone());
+                        let item_id = if custom {
+                            format!("ctc_{call_id}")
+                        } else {
+                            format!("fc_{call_id}")
+                        };
                         self.tool_items.push(ToolItem {
                             ir_index: *index,
                             item_id,
                             call_id,
-                            name: name.clone().unwrap_or_default(),
+                            name: wire_name,
+                            namespace,
+                            custom,
                             output_index,
                             arguments: String::new(),
                             added: false,
@@ -1258,22 +1599,44 @@ impl SseEncoder for StreamEncoder {
                             self.tool_items[position].call_id = id.clone();
                         }
                     }
-                    if let Some(name) = name {
-                        self.tool_items[position].name = name.clone();
+                    if let Some(raw_name) = name {
+                        if let Some(tool) = lookup_tool(&self.tools, raw_name) {
+                            self.tool_items[position].name = tool.wire_name().to_owned();
+                            self.tool_items[position].namespace = tool.namespace.clone();
+                            self.tool_items[position].custom = tool.kind == ToolKind::Custom;
+                        } else if self.tool_items[position].name.is_empty() {
+                            self.tool_items[position].name = raw_name.clone();
+                        }
                     }
-                    let item = &self.tool_items[position];
+                    let (output_index, item_json) = {
+                        let item = &mut self.tool_items[position];
+                        item.item_id = if item.custom {
+                            format!("ctc_{}", item.call_id)
+                        } else {
+                            format!("fc_{}", item.call_id)
+                        };
+                        let mut item_json = json!({
+                            "id": item.item_id,
+                            "type": if item.custom { "custom_tool_call" } else { "function_call" },
+                            "status": "in_progress",
+                            "call_id": item.call_id,
+                            "name": item.name
+                        });
+                        if item.custom {
+                            item_json["input"] = json!("");
+                        } else {
+                            item_json["arguments"] = json!("");
+                        }
+                        if let Some(namespace) = &item.namespace {
+                            item_json["namespace"] = json!(namespace);
+                        }
+                        (item.output_index, item_json)
+                    };
                     Some(self.emit(
                         "response.output_item.added",
                         json!({
-                            "output_index": item.output_index,
-                            "item": {
-                                "id": item.item_id,
-                                "type": "function_call",
-                                "status": "in_progress",
-                                "call_id": item.call_id,
-                                "name": item.name,
-                                "arguments": ""
-                            }
+                            "output_index": output_index,
+                            "item": item_json
                         }),
                     ))
                 };
@@ -1283,7 +1646,7 @@ impl SseEncoder for StreamEncoder {
                 self.tool_items[position]
                     .arguments
                     .push_str(arguments_delta);
-                if !arguments_delta.is_empty() {
+                if !arguments_delta.is_empty() && !self.tool_items[position].custom {
                     let item = &self.tool_items[position];
                     let item_id = item.item_id.clone();
                     let output_index = item.output_index;

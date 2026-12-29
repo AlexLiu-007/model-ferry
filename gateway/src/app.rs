@@ -3,6 +3,7 @@
 //! 入口链：`main.rs` 启动 → `app::build_app` 装配路由 → `api::routes::*` 处理器
 //! → `pipeline`（鉴权/限流/路由/转发/结算）与 `observability` 等业务模块。
 
+use crate::api::meta::request_meta_middleware;
 use crate::api::routes::{chat_completions, docs, health, messages, metrics, models, responses};
 use crate::state::AppState;
 use axum::extract::Request;
@@ -44,6 +45,7 @@ async fn security_headers_middleware(request: Request, next: Next) -> Response {
 }
 
 pub fn build_app(state: Arc<AppState>) -> Router {
+    let meta_state = Arc::clone(&state);
     Router::new()
         .route("/", get(docs::redirect_root))
         .route("/docs", get(docs::docs_page))
@@ -60,6 +62,10 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/v1/responses", post(responses::responses))
         .route("/v1/messages", post(messages::messages))
         .layer(middleware::from_fn(security_headers_middleware))
+        .layer(middleware::from_fn_with_state(
+            meta_state,
+            request_meta_middleware,
+        ))
         .with_state(state)
 }
 

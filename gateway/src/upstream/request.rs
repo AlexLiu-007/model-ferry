@@ -44,7 +44,7 @@ pub fn is_stream_request(body: &Value) -> bool {
 }
 
 pub fn requested_max_tokens(body: &Value) -> i64 {
-    for field in ["max_completion_tokens", "max_tokens"] {
+    for field in ["max_completion_tokens", "max_output_tokens", "max_tokens"] {
         if let Some(value) = body.get(field).and_then(Value::as_i64) {
             if value > 0 {
                 return value;
@@ -103,6 +103,24 @@ pub fn request_prompt_text(body: &Value) -> String {
     }
     if let Some(system) = body.get("system") {
         content_text(system, &mut text);
+    }
+    if let Some(instructions) = body.get("instructions") {
+        content_text(instructions, &mut text);
+    }
+    if let Some(input) = body.get("input") {
+        if let Some(items) = input.as_array() {
+            for item in items {
+                if let Some(content) = item.get("content") {
+                    content_text(content, &mut text);
+                } else if let Some(input_item) = item.get("input") {
+                    content_text(input_item, &mut text);
+                } else {
+                    content_text(item, &mut text);
+                }
+            }
+        } else {
+            content_text(input, &mut text);
+        }
     }
     text
 }

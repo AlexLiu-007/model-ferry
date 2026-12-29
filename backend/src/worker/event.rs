@@ -122,6 +122,8 @@ pub struct UsageEvent {
     pub key_id: Option<Uuid>,
     pub key_prefix: String,
     pub key_name: String,
+    pub client_ip: String,
+    pub user_agent: String,
     pub user_id: Option<Uuid>,
     /// 对外模型别名快照（usage_requests.model）。
     pub model: String,
@@ -270,6 +272,11 @@ impl UsageEvent {
             key_id: parse_uuid_value(root.get("key_id")),
             key_prefix: top_str("key_prefix").unwrap_or_default(),
             key_name: top_str("key_name").unwrap_or_default(),
+            client_ip: bounded_meta_text(top_str("client_ip").or_else(|| ctx_str("client_ip")), 64),
+            user_agent: bounded_meta_text(
+                top_str("user_agent").or_else(|| ctx_str("user_agent")),
+                512,
+            ),
             user_id: parse_uuid_value(root.get("user_id")),
             model: model_alias,
             upstream_model,
@@ -848,6 +855,19 @@ fn rate_string(value: Option<&Value>) -> Option<String> {
     Some(rate.format_decimal())
 }
 
+fn bounded_meta_text(value: Option<String>, max_chars: usize) -> String {
+    let Some(value) = value else {
+        return String::new();
+    };
+    value
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(max_chars)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
 fn parse_uuid_value(value: Option<&Value>) -> Option<Uuid> {
     let raw = value?.as_str()?.trim();
     if raw.is_empty() {
@@ -1005,7 +1025,12 @@ mod tests {
 
     #[test]
     fn parses_tokens_fx_charge_and_estimated() {
-        let event = UsageEvent::parse(&base_event().to_string()).expect("parse");
+        let mut raw = base_event();
+        raw["client_ip"] = json!(" 203.0.113.9 ");
+        raw["user_agent"] = json!("codex_cli_rs/0.1\n");
+        let event = UsageEvent::parse(&raw.to_string()).expect("parse");
+        assert_eq!(event.client_ip, "203.0.113.9");
+        assert_eq!(event.user_agent, "codex_cli_rs/0.1");
         assert_eq!(event.tenant_id.to_string().len(), 36);
         assert_eq!(event.model, "test-model");
         assert_eq!(event.tokens.prompt, 10);

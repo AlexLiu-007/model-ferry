@@ -160,6 +160,9 @@ fn parse_tools(object: &Map<String, Value>) -> Result<Vec<Tool>, ProtoError> {
         )?;
         tools.push(Tool {
             name: name.to_owned(),
+            original_name: None,
+            namespace: None,
+            kind: crate::ir::ToolKind::Function,
             description,
             parameters,
             cache_control,
@@ -400,6 +403,7 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
             ))
         }
     };
+    let store = parse_optional_bool(object.get("store"), "store")?;
     let metadata = parse_metadata(object)?;
     let parallel_tool_calls =
         parse_optional_bool(object.get("parallel_tool_calls"), "parallel_tool_calls")?;
@@ -427,6 +431,7 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
                 | "prompt_cache_options"
                 | "prompt_cache_key"
                 | "stream_options"
+                | "store"
                 | "metadata"
                 | "parallel_tool_calls"
                 | "response_format"
@@ -454,8 +459,10 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
         prompt_cache_options,
         prompt_cache_key,
         stream_options,
+        store,
         metadata,
         extra,
+        unsupported_tools: Vec::new(),
     })
 }
 

@@ -77,7 +77,8 @@ const requestItem: UsageRequestItem = {
   ttft_ms: 110,
   duration_ms: 900,
   attempt_count: 1,
-  error_message: 'upstream failed',
+  error_message:
+    '{"code":"GW_REQUEST_INVALID","detail":"Unsupported parameter: \'max_tokens\' is not supported with this model. Use \'max_completion_tokens\' instead.","request_id":"err-req-038"}',
   created_at: '2026-12-27T01:00:00Z'
 };
 
@@ -210,7 +211,8 @@ const detail: UsageRequestDetail = {
   queue_ms: 15,
   gateway_node: 'gw-node-1',
   inflight_at_start: 3,
-  perf: { attempts: 1, retries: 0 },
+  perf: { attempts: 1, retries: 0, dropped_fields: ['stop', 'top_k'] },
+  dropped_fields: ['stop', 'top_k', 'stop'],
   config_revision: 42,
   pricing_currency: 'USD',
   fx_market_rate: 7.1,
@@ -220,6 +222,8 @@ const detail: UsageRequestDetail = {
   fx_fetched_at: '2026-12-27T00:59:00Z',
   entry_protocol: 'openai_chat',
   protocol: 'openai_responses',
+  client_ip: '203.0.113.9',
+  user_agent: 'codex_cli_rs/0.1',
   model_version: 'v2',
   version_id: 'version-038',
   attempts: [attempt],
@@ -284,23 +288,78 @@ it('请求详情抽屉展示扣费明细、链路与错误、性能及上游尝�
 
   fireEvent.click(screen.getByRole('button', { name: '详情' }));
   expect(await screen.findByText('扣费明细')).toBeInTheDocument();
-  expect(screen.getByText('链路与错误')).toBeInTheDocument();
-  expect(screen.getByText('性能')).toBeInTheDocument();
+  // 新版调用详情布局：标题/状态摘要卡/耗时条/两列分组信息。
+  expect(screen.getByText('调用详情')).toBeInTheDocument();
+  expect(screen.getByText('调用方')).toBeInTheDocument();
+  expect(screen.getByText('Token 与费用')).toBeInTheDocument();
+  expect(screen.getByText('链路追踪')).toBeInTheDocument();
+  expect(screen.getByText('模型与路由')).toBeInTheDocument();
+  expect(screen.getByText('计费参数')).toBeInTheDocument();
+  expect(screen.getAllByText('耗时').length).toBeGreaterThanOrEqual(1);
+  expect(screen.getAllByText('错误信息').length).toBeGreaterThanOrEqual(1);
+  expect(screen.getAllByText('HTTP 502').length).toBeGreaterThanOrEqual(1);
+  // 结构化错误面板：正文提取 detail，元数据展示错误码/请求 ID，原始 JSON 收进折叠区。
+  expect(
+    screen.getByText(
+      "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead."
+    )
+  ).toBeInTheDocument();
+  expect(screen.getByText('GW_REQUEST_INVALID')).toBeInTheDocument();
+  expect(screen.getByText('err-req-038')).toBeInTheDocument();
+  expect(screen.getByText('查看原始错误')).toBeInTheDocument();
+  expect(screen.getByText('查看上游响应')).toBeInTheDocument();
+  expect(
+    document.querySelector('.usage-detail-error__message')?.textContent
+  ).toBe(
+    "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead."
+  );
+  expect(screen.getByText('203.0.113.9')).toBeInTheDocument();
+  expect(screen.getByText('codex_cli_rs/0.1')).toBeInTheDocument();
+  expect(screen.getAllByText('¥7.242').length).toBeGreaterThanOrEqual(1);
+  expect(screen.getAllByText('¥3.55').length).toBeGreaterThanOrEqual(1);
+  expect(screen.getAllByText('900ms').length).toBeGreaterThanOrEqual(1);
+  expect(screen.getAllByText('110ms').length).toBeGreaterThanOrEqual(1);
+  expect(screen.getByText('排队 15ms')).toBeInTheDocument();
+  expect(screen.getByText('等待首字 95ms')).toBeInTheDocument();
+  expect(screen.getByText('首字后耗时 790ms')).toBeInTheDocument();
+  expect(screen.getByText('/v1/chat/completions')).toBeInTheDocument();
+  // 协议转换忽略字段以 chips 展示在「模型与路由」中并去重。
+  expect(screen.getByText('已忽略字段')).toBeInTheDocument();
+  expect(screen.getAllByText('stop')).toHaveLength(1);
+  expect(screen.getByText('top_k')).toBeInTheDocument();
+  expect(screen.getByText('渠道返回')).toBeInTheDocument();
+  expect(screen.getAllByText('时间规则').length).toBeGreaterThanOrEqual(1);
+  expect(screen.getAllByText('汇率').length).toBeGreaterThanOrEqual(2);
 
   // 扣费明细表：计量项、数量、单位、档位、单价与金额/汇率/倍率/mapping_miss/错误。
-  expect(screen.getByText('text_input')).toBeInTheDocument();
+  expect(screen.getAllByText('text_input').length).toBeGreaterThanOrEqual(1);
   expect(screen.getByText('400')).toBeInTheDocument();
   expect(screen.getByText('token')).toBeInTheDocument();
   expect(screen.getByText('default')).toBeInTheDocument();
+  expect(screen.getAllByText('2.5 / 1,000,000 token').length).toBeGreaterThanOrEqual(1);
+  // 计费参数展示全部计费项单价，而不是只取第一条。
   expect(
-    screen.getByText('2.5 / 1,000,000 token')
-  ).toBeInTheDocument();
+    screen.getAllByText('USD 2.5 / 1,000,000 token').length
+  ).toBeGreaterThanOrEqual(1);
+  expect(
+    screen.getAllByText('CNY 0.05 / 1 request').length
+  ).toBeGreaterThanOrEqual(1);
   expect(screen.getByText('USD 1')).toBeInTheDocument();
   expect(screen.getAllByText('7.1').length).toBeGreaterThanOrEqual(2);
   expect(screen.getAllByText('7.242').length).toBeGreaterThanOrEqual(1);
-  expect(screen.getAllByText('3.55').length).toBeGreaterThanOrEqual(2);
-  expect(screen.getByText('night · 0.8×')).toBeInTheDocument();
-  expect(screen.getByText('1.2×')).toBeInTheDocument();
+  expect(screen.getAllByText('3.55').length).toBeGreaterThanOrEqual(1);
+  expect(screen.getAllByText('night · 0.8×').length).toBeGreaterThanOrEqual(1);
+  expect(screen.getAllByText('1.2×').length).toBeGreaterThanOrEqual(1);
+  // 夹具未配置缓存计费项：缓存命中/缓存写入行与摘要提示都不展示。
+  expect(
+    document.querySelector('.ant-drawer-content')?.textContent
+  ).not.toContain('缓存命中');
+  expect(
+    document.querySelector('.ant-drawer-content')?.textContent
+  ).not.toContain('缓存写入');
+  expect(
+    document.querySelector('.ant-drawer-content')?.textContent
+  ).not.toContain('推理');
   expect(
     screen.getByText(
       'USD→CNY 市场 7.1 / 生效 7.242 / 加价 200 bp (provider)'
@@ -315,7 +374,10 @@ it('请求详情抽屉展示扣费明细、链路与错误、性能及上游尝�
   // BUG-084：成功行（2xx、无 error_class、空 upstream_error）错误列为 —，不显示 HTTP 200。
   expect(screen.queryByText(/HTTP 200/)).not.toBeInTheDocument();
   expect(document.body.textContent).not.toContain('HTTP 200');
-  const successRow = screen.getAllByText('request')[0].closest('tr');
+  const successRow = screen
+    .getAllByText('request')
+    .map((node) => node.closest('tr'))
+    .find((row): row is HTMLTableRowElement => row !== null);
   if (!successRow) {
     throw new Error('success item row missing');
   }
@@ -332,8 +394,8 @@ it('请求详情抽屉展示扣费明细、链路与错误、性能及上游尝�
 
   // 性能与尝试扩展。
   expect(screen.getByText('gw-node-1')).toBeInTheDocument();
-  expect(screen.getByText('850 ms')).toBeInTheDocument();
-  expect(screen.getByText('88.5')).toBeInTheDocument();
+  expect(screen.getByText('850ms')).toBeInTheDocument();
+  expect(screen.getAllByText('88.5 tok/s').length).toBeGreaterThanOrEqual(1);
   expect(screen.getAllByText('尝试性能').length).toBeGreaterThan(0);
   expect(screen.getByText('upstream timeout')).toBeInTheDocument();
   expect(

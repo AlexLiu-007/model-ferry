@@ -179,15 +179,16 @@ async fn seed_detail_data(pool: &PgPool, tenant_id: Uuid) {
               upstream_ttft_ms, queue_ms, gateway_node, inflight_at_start, perf, \
               config_revision, pricing_currency, fx_market_rate, fx_effective_rate, \
               fx_markup_bp, fx_source, fx_fetched_at, entry_protocol, protocol, \
-              model_version, version_id, created_at) \
+              client_ip, user_agent, model_version, version_id, created_at) \
          VALUES ('req-038-detail', '{tenant}', NULL, 'sk-mf-Deta', 'detail-key', 'gpt-4o', \
               '{CHANNEL_ID}', 'openai-main', 'error', 'upstream_unavailable', 502, 450, 0, 0, \
               0, 0, 450, 7242000, 3550000, 'CNY', '{{\"revision\":42}}'::jsonb, \
               '{{\"prompt_tokens\":450}}'::jsonb, false, 110, 900, 1, 'upstream failed', \
               'trace-038', 'gpt-4o-upstream-main', '{PROVIDER_ID}', 'openai', 'up-req-038', \
-              90, 15, 'gw-node-1', 3, '{{\"attempts\":1,\"retries\":0}}'::jsonb, 42, 'USD', \
+              90, 15, 'gw-node-1', 3, '{{\"attempts\":1,\"retries\":0,\"dropped_fields\":[\"stop\",\"top_k\",\"stop\"]}}'::jsonb, 42, 'USD', \
               7.1, 7.242, 200, 'provider', '2026-12-27T00:59:00Z', 'openai_chat', \
-              'openai_responses', 'v2', '{VERSION_ID}', '2026-12-27T01:00:00Z')"
+              'openai_responses', '203.0.113.9', 'req038-agent/1.0', 'v2', \
+              '{VERSION_ID}', '2026-12-27T01:00:00Z')"
     ))
     .execute(pool)
     .await
@@ -339,6 +340,7 @@ async fn req038_admin_usage_detail_returns_items_and_extended_fields() {
     assert_i64(&body, "inflight_at_start", 3);
     assert_eq!(body["perf"]["attempts"], 1);
     assert_eq!(body["perf"]["retries"], 0);
+    assert_eq!(body["dropped_fields"], serde_json::json!(["stop", "top_k"]));
     assert_i64(&body, "config_revision", 42);
     assert_eq!(body["pricing_currency"], "USD");
     assert_close(&body, "fx_market_rate", 7.1);
@@ -348,6 +350,8 @@ async fn req038_admin_usage_detail_returns_items_and_extended_fields() {
     assert!(body["fx_fetched_at"].is_string());
     assert_eq!(body["entry_protocol"], "openai_chat");
     assert_eq!(body["protocol"], "openai_responses");
+    assert_eq!(body["client_ip"], "203.0.113.9");
+    assert_eq!(body["user_agent"], "req038-agent/1.0");
     assert_eq!(body["model_version"], "v2");
     assert_eq!(body["version_id"], VERSION_ID);
     assert_eq!(body["price_snapshot"]["revision"], 42);
@@ -459,6 +463,12 @@ async fn req038_admin_usage_detail_returns_items_and_extended_fields() {
     assert_eq!(status, StatusCode::OK, "{portal_body}");
     assert_eq!(portal_body["request_id"], "req-038-detail");
     assert_eq!(portal_body["trace_id"], "trace-038");
+    assert_eq!(portal_body["client_ip"], "203.0.113.9");
+    assert_eq!(portal_body["user_agent"], "req038-agent/1.0");
+    assert_eq!(
+        portal_body["dropped_fields"],
+        serde_json::json!(["stop", "top_k"])
+    );
     assert_eq!(portal_body["attempts"].as_array().map(Vec::len), Some(1));
     assert_eq!(portal_body["items"].as_array().map(Vec::len), Some(2));
 

@@ -37,13 +37,38 @@ pub fn endpoint_suffix(protocol: &str) -> Option<&'static str> {
     }
 }
 
-/// 构造上游请求体（`upstream_model` 为重写后的上游模型名）。
+/// canonical 转换结果：上游请求体 + 因目标协议不支持而被丢弃的字段列表。
+#[derive(Clone, Debug, PartialEq)]
+pub struct BuiltRequest {
+    pub body: Value,
+    pub dropped_fields: Vec<String>,
+}
+
+pub(crate) fn record_dropped_field(dropped: &mut Vec<String>, field: impl Into<String>) {
+    let field = field.into();
+    if !field.is_empty() && !dropped.iter().any(|existing| existing == &field) {
+        dropped.push(field);
+    }
+}
+
+/// 构造上游请求体（`upstream_model` 为重写后的上游模型名）；unsupported 字段直接丢弃，
+/// 调用方需使用 [`build_request_with_report`] 获取丢弃列表用于日志/可观测。
 pub fn build_request(
     protocol: &str,
     request: &ChatRequest,
     upstream_model: &str,
     stream: bool,
 ) -> Result<Value, ProtoError> {
+    build_request_with_report(protocol, request, upstream_model, stream).map(|built| built.body)
+}
+
+/// 构造上游请求体并返回被丢弃的不支持字段列表（仅 canonical 协议转换使用）。
+pub fn build_request_with_report(
+    protocol: &str,
+    request: &ChatRequest,
+    upstream_model: &str,
+    stream: bool,
+) -> Result<BuiltRequest, ProtoError> {
     match protocol {
         OPENAI_CHAT => openai_chat::build_request(request, upstream_model, stream),
         OPENAI_RESPONSES => openai_responses::build_request(request, upstream_model, stream),

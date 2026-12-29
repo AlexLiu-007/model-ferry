@@ -155,6 +155,23 @@ fn shrink_perf(mut perf: Value) -> Value {
     perf
 }
 
+pub(crate) fn merge_dropped_fields(target: &mut Vec<String>, fields: &[String]) {
+    for field in fields {
+        if !field.is_empty() && !target.iter().any(|existing| existing == field) {
+            target.push(field.clone());
+        }
+    }
+}
+
+pub(crate) fn attach_dropped_fields(perf: &mut Value, fields: &[String]) {
+    if fields.is_empty() {
+        return;
+    }
+    if let Some(object) = perf.as_object_mut() {
+        object.insert("dropped_fields".to_owned(), json!(fields));
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_perf_json(
     chunk_count: u64,
@@ -190,6 +207,8 @@ pub(crate) struct EventFields {
     pub(crate) key_id: String,
     pub(crate) key_prefix: String,
     pub(crate) key_name: String,
+    pub(crate) client_ip: String,
+    pub(crate) user_agent: String,
     pub(crate) user_id: Option<String>,
     pub(crate) alias: String,
     pub(crate) model: String,
@@ -271,6 +290,8 @@ impl EventFields {
             "key_id": self.key_id,
             "key_prefix": self.key_prefix,
             "key_name": self.key_name,
+            "client_ip": self.client_ip,
+            "user_agent": self.user_agent,
             "user_id": self.user_id,
             "alias": self.alias,
             "model": self.model,

@@ -4,6 +4,8 @@ export * from './chrome';
 export * from './feedback';
 export * from './query';
 export * from './theme';
+export * from './usageDroppedFields';
+export * from './usageError';
 
 export interface AppLogoProps {
   src: string;

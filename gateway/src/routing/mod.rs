@@ -76,11 +76,12 @@ pub fn resolve_route_transform(
 }
 
 /// 能力感知协议选择（ADR-008 §2.1 / REQ-059）：入口在 `protocols` 中走 passthrough；否则
-/// 若 `normalize_targets[entry_protocol]` 配置的目标协议在 `protocols` 中、已实现且通过
-/// `check_request` 则优先选它；再按 `route.protocols` 顺序遍历已实现上游协议，选首个通过
-/// `check_request` 的协议做 canonical 翻译。全部已实现协议都不满足能力时仍返回首个已实现协议
-/// 作为回退（由管线记录 `unsupported_capability` 并以 400 返回）；路由不含任何已实现协议时
-/// 返回 `None`（跳过该路由）。
+/// 若 `normalize_targets[entry_protocol]` 显式配置了目标协议（须在 `protocols` 中且已实现），
+/// 始终使用该目标协议（不再因 `check_request` 失败静默回退到其他协议；不支持的字段由管线
+/// 按 `unsupported_capability` 返回 400 并记录配置的目标协议）。未配置目标时按
+/// `route.protocols` 顺序选首个通过 `check_request` 的已实现协议做 canonical 翻译；全部不满足
+/// 时保留首个已实现协议作为回退（由管线返回 `unsupported_capability`）；路由不含任何已实现
+/// 协议时返回 `None`（跳过该路由）。
 pub fn resolve_route_transform_for_request(
     route: &RouteTarget,
     entry_protocol: &str,
@@ -92,10 +93,7 @@ pub fn resolve_route_transform_for_request(
     }
     if let Some(upstream_protocol) = configured_normalize_target(route, &protocols, entry_protocol)
     {
-        if mf_proto::capabilities::check_request(request, entry_protocol, upstream_protocol).is_ok()
-        {
-            return Some(RouteTransform::Canonical { upstream_protocol });
-        }
+        return Some(RouteTransform::Canonical { upstream_protocol });
     }
     let mut fallback: Option<&'static str> = None;
     for protocol in &protocols {
@@ -686,7 +684,8 @@ mod tests {
                 upstream_protocol: "openai_chat"
             })
         );
-        // 配置目标能力不满足（stop × openai_responses）→ 回退可用协议 openai_chat。
+        // 显式配置目标能力不满足（stop × openai_responses）时仍保持配置目标，
+        // 由管线返回 unsupported_capability，而不是静默切换其他协议。
         let stop_request = ChatRequest {
             model: "m".to_owned(),
             messages: vec![Message::text(Role::User, "hi")],
@@ -696,7 +695,7 @@ mod tests {
         assert_eq!(
             resolve_route_transform_for_request(&configured, "anthropic_messages", &stop_request),
             Some(RouteTransform::Canonical {
-                upstream_protocol: "openai_chat"
+                upstream_protocol: "openai_responses"
             })
         );
         // 透传入口即使配置了 normalize_targets 仍走 passthrough。

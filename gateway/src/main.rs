@@ -3,6 +3,7 @@
 use gateway::build_app;
 use gateway::config::GatewayConfig;
 use gateway::state::AppState;
+use std::net::SocketAddr;
 
 async fn shutdown_signal() {
     let ctrl_c = async {
@@ -68,9 +69,12 @@ async fn main() {
         "mf-gateway listening"
     );
     let app = build_app(state);
-    if let Err(err) = axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
+    if let Err(err) = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
     {
         tracing::error!(error = %err, "gateway server exited with error");
     }

@@ -88,7 +88,7 @@ pub fn openapi_document() -> Value {
                 "post": {
                     "tags": ["responses"],
                     "summary": "OpenAI Responses",
-                    "description": "OpenAI Responses 兼容入口。请求体使用 `input`/`instructions`/`max_output_tokens`/`tools`/`reasoning`；`stream=true` 时返回 Responses SSE 事件流（`response.created`/`response.output_text.delta`/`response.completed` 等）。若路由上游协议不含 `openai_responses`，网关按路由 `protocols` 顺序选择首个已实现上游协议经 IR 翻译；支持 `stop` 的路由/上游不满足时返回 400 `unsupported_capability`。鉴权：`Authorization: Bearer sk-mf-...`。错误体：OpenAI `{error:{message,type,param,code}}`。",
+                    "description": "OpenAI Responses 兼容入口。请求体使用 `input`/`instructions`/`max_output_tokens`/`tools`/`reasoning`；`stream=true` 时返回 Responses SSE 事件流（`response.created`/`response.output_text.delta`/`response.completed` 等）。若路由上游协议不含 `openai_responses`，网关按路由 `protocols`/`normalize_targets` 选择首个已实现上游协议经 IR 翻译；canonical 转换时目标协议不支持的字段（如 `stop`、`top_k`、未知顶层字段等）丢弃并记录 `dropped_fields`（网关日志与事件 `perf.dropped_fields`），同协议透传原样转发。鉴权：`Authorization: Bearer sk-mf-...`。错误体：OpenAI `{error:{message,type,param,code}}`。",
                     "security": [{"bearerAuth": []}],
                     "requestBody": {
                         "required": true,
@@ -148,7 +148,7 @@ pub fn openapi_document() -> Value {
                 "post": {
                     "tags": ["messages"],
                     "summary": "Anthropic Messages",
-                    "description": "Anthropic Messages 兼容入口。鉴权：`x-api-key: sk-mf-...`（推荐，兼容 `anthropic-version` 头）或 `Authorization: Bearer sk-mf-...`。请求体使用 `system`/`messages`/`max_tokens`/`stop_sequences`/`tools`/`thinking`；`stream=true` 返回 Anthropic SSE（`message_start`/`content_block_delta`/`message_delta`/`message_stop`）。错误体：`{type:\"error\",error:{type,message}}`。能力不支持返回 400（`unsupported_capability`）。",
+                    "description": "Anthropic Messages 兼容入口。鉴权：`x-api-key: sk-mf-...`（推荐，兼容 `anthropic-version` 头）或 `Authorization: Bearer sk-mf-...`。请求体使用 `system`/`messages`/`max_tokens`/`stop_sequences`/`tools`/`thinking`；`stream=true` 返回 Anthropic SSE（`message_start`/`content_block_delta`/`message_delta`/`message_stop`）。canonical 转换时目标协议不支持的字段丢弃并记录 `dropped_fields`（网关日志与事件 `perf.dropped_fields`），同协议透传原样转发；入口结构/参数解析错误返回 400。错误体：`{type:\"error\",error:{type,message}}`。",
                     "security": [{"xApiKey": []}, {"bearerAuth": []}],
                     "requestBody": {
                         "required": true,
@@ -187,7 +187,7 @@ pub fn openapi_document() -> Value {
                                 }
                             }
                         },
-                        "400": {"description": "参数错误或 unsupported_capability（Anthropic 错误体）"},
+                        "400": {"description": "参数错误或无法解析/无法降级的结构错误（Anthropic 错误体）"},
                         "401": {"description": "无效或缺失 API Key（401 authentication_error）"},
                         "403": {"description": "Key/模型白名单/入口协议禁用（403）"},
                         "429": {"description": "限流或余额不足（429 rate_limit_error）"},

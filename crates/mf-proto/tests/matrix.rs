@@ -6,8 +6,8 @@ use mf_proto::entry;
 use mf_proto::error::{ProtoError, ProtocolError};
 use mf_proto::ir::{
     ChatRequest, ChatResponse, ContentBlock, FinishReason, Message, ResponseFormat, Role,
-    ServiceTier, StreamEvent, SystemBlock, ThinkingConfig, Tool, ToolChoice, ANTHROPIC_MESSAGES,
-    OPENAI_CHAT, OPENAI_RESPONSES,
+    ServiceTier, StreamEvent, SystemBlock, ThinkingConfig, Tool, ToolChoice, ToolKind,
+    ANTHROPIC_MESSAGES, OPENAI_CHAT, OPENAI_RESPONSES,
 };
 use mf_proto::upstream;
 use serde_json::{json, Value};
@@ -35,6 +35,9 @@ fn sample_request_ir(include_stop: bool) -> ChatRequest {
         ],
         tools: vec![Tool {
             name: "get_weather".to_owned(),
+            original_name: None,
+            namespace: None,
+            kind: ToolKind::Function,
             description: Some("Get weather".to_owned()),
             parameters: json!({"type": "object", "properties": {"city": {"type": "string"}}}),
             cache_control: None,
@@ -364,11 +367,10 @@ fn upstream_builders_map_system_tools_limits_stop_and_thinking() {
             protocol: OPENAI_RESPONSES.to_owned()
         }
     );
-    let build_err = upstream::build_request(OPENAI_RESPONSES, &ir, "up-model", true).unwrap_err();
-    assert!(matches!(
-        build_err,
-        ProtoError::UnsupportedCapability { ref field, .. } if field == "stop"
-    ));
+    let built = upstream::build_request_with_report(OPENAI_RESPONSES, &ir, "up-model", true)
+        .expect("responses upstream drops unsupported stop");
+    assert!(built.body.get("stop").is_none());
+    assert_eq!(built.dropped_fields, vec!["stop".to_owned()]);
     let protocol_error = err.to_protocol_error();
     assert_eq!(protocol_error.http_status, 400);
     assert_eq!(protocol_error.code, "unsupported_capability");
@@ -995,7 +997,21 @@ fn metadata_round_trips_across_protocols() {
     );
     for upstream_protocol in PROTOCOLS {
         let built = upstream::build_request(upstream_protocol, &anthropic, "up", false).unwrap();
-        assert_eq!(built["metadata"], metadata, "{upstream_protocol}");
+        match upstream_protocol {
+            OPENAI_CHAT => {
+                // OpenAI Chat 默认 store=false，metadata 非法时不静默开启存储。
+                assert!(
+                    built.get("metadata").is_none(),
+                    "chat must omit metadata when store is not enabled: {built}"
+                );
+                assert!(built.get("store").is_none(), "{built}");
+            }
+            OPENAI_RESPONSES => {
+                assert_eq!(built["metadata"], metadata, "{upstream_protocol}");
+                assert_eq!(built["store"], json!(true), "{upstream_protocol}");
+            }
+            _ => assert_eq!(built["metadata"], metadata, "{upstream_protocol}"),
+        }
     }
 
     let chat = entry::parse_request(
@@ -1020,7 +1036,79 @@ fn metadata_round_trips_across_protocols() {
         assert!(!ir.extra.contains_key("metadata"), "{protocol}");
         let anthropic_built = upstream::build_request(ANTHROPIC_MESSAGES, ir, "up", false).unwrap();
         assert_eq!(anthropic_built["metadata"], metadata, "{protocol}");
+        // 未显式设置 store 时 Responses 上游按默认值显式补 store=true 并保留 metadata。
+        let responses_built = upstream::build_request(OPENAI_RESPONSES, ir, "up", false).unwrap();
+        assert_eq!(responses_built["store"], json!(true), "{protocol}");
+        assert_eq!(responses_built["metadata"], metadata, "{protocol}");
+        // Chat 上游默认 store=false：不携带 metadata，避免上游 400。
+        let chat_built = upstream::build_request(OPENAI_CHAT, ir, "up", false).unwrap();
+        assert!(chat_built.get("metadata").is_none(), "{protocol}");
+        assert!(chat_built.get("store").is_none(), "{protocol}");
     }
+
+    // Chat 显式 store=true 时 metadata 与 store 一并下发；store=false/缺省不发送 metadata。
+    let chat_stored = entry::parse_request(
+        OPENAI_CHAT,
+        &json!({
+            "model": "m",
+            "messages": [{"role": "user", "content": "hi"}],
+            "metadata": metadata,
+            "store": true
+        }),
+    )
+    .unwrap();
+    assert_eq!(chat_stored.store, Some(true));
+    let chat_stored_built =
+        upstream::build_request(OPENAI_CHAT, &chat_stored, "up", false).unwrap();
+    assert_eq!(chat_stored_built["store"], json!(true));
+    assert_eq!(chat_stored_built["metadata"], metadata);
+    let chat_stored_responses =
+        upstream::build_request(OPENAI_RESPONSES, &chat_stored, "up", false).unwrap();
+    assert_eq!(chat_stored_responses["store"], json!(true));
+    assert_eq!(chat_stored_responses["metadata"], metadata);
+    let chat_unstored = entry::parse_request(
+        OPENAI_CHAT,
+        &json!({
+            "model": "m",
+            "messages": [{"role": "user", "content": "hi"}],
+            "metadata": metadata,
+            "store": false
+        }),
+    )
+    .unwrap();
+    assert_eq!(chat_unstored.store, Some(false));
+    let chat_unstored_built =
+        upstream::build_request(OPENAI_CHAT, &chat_unstored, "up", false).unwrap();
+    assert_eq!(chat_unstored_built["store"], json!(false));
+    assert!(chat_unstored_built.get("metadata").is_none());
+    let chat_default_built = upstream::build_request(OPENAI_CHAT, &chat, "up", false).unwrap();
+    assert!(chat_default_built.get("store").is_none());
+    assert!(chat_default_built.get("metadata").is_none());
+
+    // Responses store=false 时保持不落库，metadata 丢弃；Anthropic 上游无 store 语义仍保留 metadata。
+    let responses_unstored = entry::parse_request(
+        OPENAI_RESPONSES,
+        &json!({
+            "model": "m",
+            "input": "hi",
+            "metadata": metadata,
+            "store": false
+        }),
+    )
+    .unwrap();
+    assert_eq!(responses_unstored.store, Some(false));
+    let responses_unstored_built =
+        upstream::build_request(OPENAI_RESPONSES, &responses_unstored, "up", false).unwrap();
+    assert_eq!(responses_unstored_built["store"], json!(false));
+    assert!(responses_unstored_built.get("metadata").is_none());
+    let responses_unstored_chat =
+        upstream::build_request(OPENAI_CHAT, &responses_unstored, "up", false).unwrap();
+    assert_eq!(responses_unstored_chat["store"], json!(false));
+    assert!(responses_unstored_chat.get("metadata").is_none());
+    let responses_unstored_anth =
+        upstream::build_request(ANTHROPIC_MESSAGES, &responses_unstored, "up", false).unwrap();
+    assert_eq!(responses_unstored_anth["metadata"], metadata);
+    assert!(responses_unstored_anth.get("store").is_none());
 
     let null_metadata = entry::parse_request(
         ANTHROPIC_MESSAGES,
@@ -1035,6 +1123,7 @@ fn metadata_round_trips_across_protocols() {
     assert!(null_metadata.metadata.is_none());
     let built = upstream::build_request(OPENAI_RESPONSES, &null_metadata, "up", false).unwrap();
     assert!(built.get("metadata").is_none());
+    assert!(built.get("store").is_none());
 
     let invalid = entry::parse_request(
         ANTHROPIC_MESSAGES,
@@ -1050,6 +1139,25 @@ fn metadata_round_trips_across_protocols() {
         &invalid,
         ProtoError::InvalidRequest(message) if message.contains("metadata")
     ));
+    for protocol in [OPENAI_CHAT, OPENAI_RESPONSES] {
+        let body = if protocol == OPENAI_CHAT {
+            json!({
+                "model": "m",
+                "messages": [{"role": "user", "content": "hi"}],
+                "store": "yes"
+            })
+        } else {
+            json!({"model": "m", "input": "hi", "store": "yes"})
+        };
+        let invalid_store = entry::parse_request(protocol, &body).unwrap_err();
+        assert!(
+            matches!(
+                &invalid_store,
+                ProtoError::InvalidRequest(message) if message.contains("store")
+            ),
+            "{protocol}: {invalid_store:?}"
+        );
+    }
 }
 
 #[test]
@@ -1114,6 +1222,8 @@ fn claude_code_request_fields_parse_and_map() {
     let responses = upstream::build_request(OPENAI_RESPONSES, &ir, "gpt-6.2-sol", true).unwrap();
     assert_eq!(responses["max_output_tokens"], 128000);
     assert_eq!(responses["metadata"]["user_id"], "{\"session_id\":\"s1\"}");
+    // Anthropic -> Responses：带 metadata 时显式 store=true，避免严格上游校验失败。
+    assert_eq!(responses["store"], json!(true));
     assert_eq!(responses["reasoning"]["effort"], "low");
     assert_eq!(responses["parallel_tool_calls"], false);
     assert_eq!(responses["tools"][0]["strict"], true);
@@ -1133,6 +1243,9 @@ fn claude_code_request_fields_parse_and_map() {
     assert_eq!(chat["reasoning_effort"], "low");
     assert_eq!(chat["parallel_tool_calls"], false);
     assert_eq!(chat["tools"][0]["function"]["strict"], true);
+    // Anthropic -> Chat：未开启 store 时不发送 metadata（否则上游 400）。
+    assert!(chat.get("metadata").is_none());
+    assert!(chat.get("store").is_none());
     assert_eq!(chat["messages"][0]["role"], "system");
     assert!(chat["messages"].as_array().unwrap().iter().any(|message| {
         message["role"] == "system"
@@ -1156,7 +1269,7 @@ fn claude_code_request_fields_parse_and_map() {
 }
 
 #[test]
-fn anthropic_thinking_sanitizes_sampling_and_rejects_forced_tool_choice() {
+fn anthropic_thinking_sanitizes_sampling_and_drops_forced_tool_choice() {
     let base = ChatRequest {
         model: "alias".to_owned(),
         messages: vec![Message::text(Role::User, "hi")],
@@ -1167,6 +1280,9 @@ fn anthropic_thinking_sanitizes_sampling_and_rejects_forced_tool_choice() {
         top_k: Some(20),
         tools: vec![Tool {
             name: "lookup".to_owned(),
+            original_name: None,
+            namespace: None,
+            kind: ToolKind::Function,
             description: None,
             parameters: json!({"type": "object", "properties": {}}),
             cache_control: None,
@@ -1175,19 +1291,34 @@ fn anthropic_thinking_sanitizes_sampling_and_rejects_forced_tool_choice() {
         tool_choice: Some(ToolChoice::Auto),
         ..ChatRequest::default()
     };
-    let built = upstream::build_request(ANTHROPIC_MESSAGES, &base, "claude", false).unwrap();
-    assert!(built.get("temperature").is_none());
-    assert!(built.get("top_p").is_none());
-    assert!(built.get("top_k").is_none());
-    assert_eq!(built["thinking"]["type"], "enabled");
-    assert_eq!(built["thinking"]["budget_tokens"], 4096);
+    let built =
+        upstream::build_request_with_report(ANTHROPIC_MESSAGES, &base, "claude", false).unwrap();
+    assert!(built.body.get("temperature").is_none());
+    assert!(built.body.get("top_p").is_none());
+    assert!(built.body.get("top_k").is_none());
+    assert_eq!(built.body["thinking"]["type"], "enabled");
+    assert_eq!(built.body["thinking"]["budget_tokens"], 4096);
+    assert_eq!(
+        built.dropped_fields,
+        vec![
+            "temperature".to_owned(),
+            "top_p".to_owned(),
+            "top_k".to_owned()
+        ]
+    );
 
     let mut high_top_p = base.clone();
     high_top_p.top_p = Some(0.97);
-    let built = upstream::build_request(ANTHROPIC_MESSAGES, &high_top_p, "claude", false).unwrap();
-    assert_eq!(built["top_p"], 0.97);
-    assert!(built.get("temperature").is_none());
-    assert!(built.get("top_k").is_none());
+    let built =
+        upstream::build_request_with_report(ANTHROPIC_MESSAGES, &high_top_p, "claude", false)
+            .unwrap();
+    assert_eq!(built.body["top_p"], 0.97);
+    assert!(built.body.get("temperature").is_none());
+    assert!(built.body.get("top_k").is_none());
+    assert_eq!(
+        built.dropped_fields,
+        vec!["temperature".to_owned(), "top_k".to_owned()]
+    );
 
     let mut disabled = base.clone();
     disabled.thinking = Some(ThinkingConfig::disabled());
@@ -1213,11 +1344,11 @@ fn anthropic_thinking_sanitizes_sampling_and_rejects_forced_tool_choice() {
                 protocol: ANTHROPIC_MESSAGES.to_owned(),
             })
         );
-        let err =
-            upstream::build_request(ANTHROPIC_MESSAGES, &forced, "claude", false).unwrap_err();
-        assert!(
-            matches!(err, ProtoError::UnsupportedCapability { ref field, .. } if field == "tool_choice")
-        );
+        let built =
+            upstream::build_request_with_report(ANTHROPIC_MESSAGES, &forced, "claude", false)
+                .unwrap();
+        assert!(built.body.get("tool_choice").is_none());
+        assert!(built.dropped_fields.contains(&"tool_choice".to_owned()));
         forced.max_tokens = Some(1024);
         assert!(check_request(&forced, OPENAI_CHAT, ANTHROPIC_MESSAGES).is_ok());
         let built = upstream::build_request(ANTHROPIC_MESSAGES, &forced, "claude", false).unwrap();
@@ -1347,11 +1478,13 @@ fn structured_outputs_translate_across_protocols() {
         to_responses["text"]["format"],
         json!({"type": "json_object"})
     );
-    assert!(matches!(
-        &upstream::build_request(ANTHROPIC_MESSAGES, &json_object, "up", false),
-        Err(ProtoError::UnsupportedCapability { field, .. })
-            if field.as_str() == "response_format=json_object"
-    ));
+    let to_anthropic =
+        upstream::build_request_with_report(ANTHROPIC_MESSAGES, &json_object, "up", false).unwrap();
+    assert!(to_anthropic.body.get("output_config").is_none());
+    assert_eq!(
+        to_anthropic.dropped_fields,
+        vec!["response_format".to_owned()]
+    );
 
     // Responses text.verbosity 作为兼容提示接受合法档位，非法档位显式报错。
     let verbosity = entry::parse_request(
@@ -1518,14 +1651,16 @@ fn tool_and_service_fields_translate_across_protocols() {
     .unwrap();
     assert_eq!(anthropic.top_k, Some(20));
     assert_eq!(anthropic.parallel_tool_calls, Some(false));
-    assert!(matches!(
-        &upstream::build_request(OPENAI_CHAT, &anthropic, "up", false),
-        Err(ProtoError::UnsupportedCapability { field, .. }) if field.as_str() == "top_k"
-    ));
-    assert!(matches!(
-        &upstream::build_request(OPENAI_RESPONSES, &anthropic, "up", false),
-        Err(ProtoError::UnsupportedCapability { field, .. }) if field.as_str() == "top_k"
-    ));
+    for upstream_protocol in [OPENAI_CHAT, OPENAI_RESPONSES] {
+        let built = upstream::build_request_with_report(upstream_protocol, &anthropic, "up", false)
+            .unwrap();
+        assert!(built.body.get("top_k").is_none(), "{upstream_protocol}");
+        assert_eq!(
+            built.dropped_fields,
+            vec!["top_k".to_owned()],
+            "{upstream_protocol}"
+        );
+    }
     assert_eq!(
         check_request(&anthropic, ANTHROPIC_MESSAGES, OPENAI_RESPONSES),
         Err(ProtoError::UnsupportedCapability {
@@ -1561,11 +1696,10 @@ fn tool_and_service_fields_translate_across_protocols() {
     assert_eq!(responses.service_tier, Some(ServiceTier::Flex));
     assert_eq!(responses.parallel_tool_calls, Some(false));
     assert_eq!(responses.tools[0].strict, Some(true));
-    assert!(matches!(
-        &upstream::build_request(ANTHROPIC_MESSAGES, &responses, "up", false),
-        Err(ProtoError::UnsupportedCapability { field, .. })
-            if field.as_str() == "service_tier"
-    ));
+    let built =
+        upstream::build_request_with_report(ANTHROPIC_MESSAGES, &responses, "up", false).unwrap();
+    assert!(built.body.get("service_tier").is_none());
+    assert_eq!(built.dropped_fields, vec!["service_tier".to_owned()]);
 }
 
 #[test]
@@ -2246,23 +2380,19 @@ fn three_by_three_request_matrix_from_entry_parse_to_upstream_build() {
             .all(|message| !message.content.is_empty()));
 
         for upstream_protocol in PROTOCOLS {
+            let report =
+                upstream::build_request_with_report(upstream_protocol, &ir, "up-model", true)
+                    .unwrap_or_else(|err| {
+                        panic!("{entry_protocol} -> {upstream_protocol} build failed: {err}")
+                    });
+            let dropped_fields = report.dropped_fields;
+            let built = report.body;
             if upstream_protocol == OPENAI_RESPONSES && !ir.stop.is_empty() {
-                let err = upstream::build_request(upstream_protocol, &ir, "up-model", true)
-                    .expect_err("responses upstream must reject stop");
-                assert_eq!(
-                    err,
-                    ProtoError::UnsupportedCapability {
-                        field: "stop".to_owned(),
-                        protocol: OPENAI_RESPONSES.to_owned()
-                    },
-                    "{entry_protocol} -> {upstream_protocol}"
+                assert!(
+                    dropped_fields.contains(&"stop".to_owned()),
+                    "{entry_protocol} -> {upstream_protocol} must report dropped stop"
                 );
-                continue;
             }
-            let built = upstream::build_request(upstream_protocol, &ir, "up-model", true)
-                .unwrap_or_else(|err| {
-                    panic!("{entry_protocol} -> {upstream_protocol} build failed: {err}")
-                });
             assert_eq!(built["model"], "up-model");
             assert_eq!(built["stream"], true);
             match upstream_protocol {
@@ -3330,9 +3460,13 @@ fn responses_compat_hints_are_accepted_for_canonical_translation() {
     let chat = upstream::build_request(OPENAI_CHAT, &ir, "up", true).unwrap();
     assert_eq!(chat["stream"], true);
     assert_eq!(chat["stream_options"]["include_usage"], true);
+    assert_eq!(chat["store"], json!(false));
+    let responses = upstream::build_request(OPENAI_RESPONSES, &ir, "up", true).unwrap();
+    assert_eq!(responses["store"], json!(false));
     let anthropic = upstream::build_request(ANTHROPIC_MESSAGES, &ir, "up", true).unwrap();
     assert_eq!(anthropic["stream"], true);
     assert_eq!(anthropic["max_tokens"], 32_000);
+    assert!(anthropic.get("store").is_none());
 
     for (field, value) in [("store", json!("yes")), ("include", json!("reasoning"))] {
         let mut invalid = body.clone();
@@ -3347,11 +3481,9 @@ fn responses_compat_hints_are_accepted_for_canonical_translation() {
     )
     .unwrap();
     assert!(with_extra.extra.contains_key("truncation"));
-    let err = upstream::build_request(OPENAI_CHAT, &with_extra, "up", false).unwrap_err();
-    assert!(matches!(
-        err,
-        ProtoError::UnsupportedCapability { field, .. } if field == "truncation"
-    ));
+    let built = upstream::build_request_with_report(OPENAI_CHAT, &with_extra, "up", false).unwrap();
+    assert!(built.body.get("truncation").is_none());
+    assert_eq!(built.dropped_fields, vec!["truncation".to_owned()]);
 
     // Chat 工具定义缓存断点与 Anthropic/Responses 互转。
     let chat_tool = entry::parse_request(
@@ -3381,7 +3513,338 @@ fn responses_compat_hints_are_accepted_for_canonical_translation() {
 }
 
 #[test]
-fn canonical_builders_reject_extra_fields_with_unsupported_capability() {
+fn responses_namespace_and_custom_tools_project_and_restore() {
+    let body = json!({
+        "model": "gpt-6-2-sol",
+        "input": [
+            {"role": "user", "content": "hello"},
+            {
+                "type": "additional_tools",
+                "id": "at_1",
+                "role": "developer",
+                "tools": [
+                    {
+                        "type": "namespace",
+                        "name": "functions",
+                        "description": "",
+                        "tools": [
+                            {
+                                "type": "custom",
+                                "name": "exec",
+                                "description": "Run JS code",
+                                "format": {"type": "grammar", "syntax": "lark", "definition": "start: SOURCE"}
+                            },
+                            {
+                                "type": "function",
+                                "name": "wait",
+                                "description": "Wait",
+                                "strict": false,
+                                "parameters": {
+                                    "type": "object",
+                                    "properties": {"ms": {"type": "number"}},
+                                    "required": ["ms"]
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "type": "namespace",
+                        "name": "clock",
+                        "description": "Tools for reading time.",
+                        "tools": [{
+                            "type": "function",
+                            "name": "sleep",
+                            "description": "Pause",
+                            "strict": false,
+                            "parameters": {
+                                "type": "object",
+                                "properties": {"duration_ms": {"type": "number"}}
+                            }
+                        }]
+                    }
+                ]
+            },
+            {
+                "type": "function_call",
+                "call_id": "call_wait",
+                "namespace": "functions",
+                "name": "wait",
+                "arguments": "{\"ms\":10}"
+            },
+            {"type": "function_call_output", "call_id": "call_wait", "output": "ok"},
+            {
+                "type": "custom_tool_call",
+                "call_id": "call_exec",
+                "namespace": "functions",
+                "name": "exec",
+                "input": "console.log(1);"
+            },
+            {"type": "custom_tool_call_output", "call_id": "call_exec", "output": "done"}
+        ],
+        "tools": [
+            {
+                "type": "namespace",
+                "name": "clock",
+                "description": "Tools for reading time.",
+                "tools": [{
+                    "type": "function",
+                    "name": "sleep",
+                    "description": "Pause",
+                    "strict": false,
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"duration_ms": {"type": "number"}}
+                    }
+                }]
+            },
+            {
+                "type": "namespace",
+                "name": "mcp__node_repl",
+                "description": "Node REPL",
+                "tools": [{
+                    "type": "function",
+                    "name": "js",
+                    "description": "Run JS",
+                    "parameters": {"type": "object", "properties": {}}
+                }]
+            }
+        ],
+        "tool_choice": {"type": "function", "name": "sleep", "namespace": "clock"}
+    });
+    let ir = entry::parse_request(OPENAI_RESPONSES, &body).unwrap();
+    assert!(ir.unsupported_tools.is_empty());
+    let names: Vec<&str> = ir.tools.iter().map(|tool| tool.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "clock__sleep",
+            "mcp__node_repl__js",
+            "functions__exec",
+            "functions__wait"
+        ]
+    );
+    let exec = ir
+        .tools
+        .iter()
+        .find(|tool| tool.name == "functions__exec")
+        .unwrap();
+    assert_eq!(exec.kind, ToolKind::Custom);
+    assert_eq!(exec.original_name.as_deref(), Some("exec"));
+    assert_eq!(exec.namespace.as_deref(), Some("functions"));
+    assert_eq!(exec.parameters["required"], json!(["input"]));
+    assert_eq!(exec.description.as_deref(), Some("Run JS code"));
+    let sleep = ir
+        .tools
+        .iter()
+        .find(|tool| tool.name == "clock__sleep")
+        .unwrap();
+    assert_eq!(sleep.kind, ToolKind::Function);
+    assert_eq!(sleep.original_name.as_deref(), Some("sleep"));
+    assert_eq!(sleep.namespace.as_deref(), Some("clock"));
+    assert_eq!(
+        sleep.description.as_deref(),
+        Some("Tools for reading time.\n\nPause")
+    );
+    assert_eq!(
+        ir.tool_choice,
+        Some(ToolChoice::Tool {
+            name: "clock__sleep".to_owned()
+        })
+    );
+
+    let roles: Vec<Role> = ir.messages.iter().map(|message| message.role).collect();
+    assert_eq!(
+        roles,
+        vec![
+            Role::User,
+            Role::Assistant,
+            Role::Tool,
+            Role::Assistant,
+            Role::Tool
+        ]
+    );
+    assert!(matches!(
+        &ir.messages[1].content[0],
+        ContentBlock::ToolUse { id, name, .. }
+            if id == "call_wait" && name == "functions__wait"
+    ));
+    assert!(matches!(
+        &ir.messages[3].content[0],
+        ContentBlock::ToolUse { id, name, input }
+            if id == "call_exec"
+                && name == "functions__exec"
+                && input["input"] == "console.log(1);"
+    ));
+
+    let chat = upstream::build_request(OPENAI_CHAT, &ir, "up", false).unwrap();
+    let chat_tools = chat["tools"].as_array().unwrap();
+    let exec_tool = chat_tools
+        .iter()
+        .find(|tool| tool["function"]["name"] == "functions__exec")
+        .expect("projected custom tool");
+    assert_eq!(
+        exec_tool["function"]["parameters"]["required"],
+        json!(["input"])
+    );
+    assert_eq!(
+        chat["tool_choice"],
+        json!({"type": "function", "function": {"name": "clock__sleep"}})
+    );
+    assert!(chat["messages"].as_array().unwrap().iter().any(|message| {
+        message["role"] == "assistant"
+            && message["tool_calls"].as_array().is_some_and(|calls| {
+                calls
+                    .iter()
+                    .any(|call| call["function"]["name"] == "functions__wait")
+            })
+    }));
+    let anthropic = upstream::build_request(ANTHROPIC_MESSAGES, &ir, "up", false).unwrap();
+    assert!(anthropic["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|tool| tool["name"] == "functions__exec"));
+    assert_eq!(
+        anthropic["tool_choice"],
+        json!({"type": "tool", "name": "clock__sleep"})
+    );
+
+    let response = ChatResponse {
+        id: "resp_1".to_owned(),
+        model: "up".to_owned(),
+        content: vec![
+            ContentBlock::tool_use("call_wait", "functions__wait", json!({"ms": 10})),
+            ContentBlock::tool_use(
+                "call_exec",
+                "functions__exec",
+                json!({"input": "console.log(1);"}),
+            ),
+            ContentBlock::tool_use("call_js", "mcp__node_repl__js", json!({})),
+        ],
+        finish_reason: FinishReason::ToolCalls,
+        usage_raw: json!({}),
+    };
+    let rendered =
+        entry::render_response_with_tools(OPENAI_RESPONSES, &response, &ir.tools).unwrap();
+    let output = rendered["output"].as_array().unwrap();
+    assert_eq!(output[0]["type"], "function_call");
+    assert_eq!(output[0]["name"], "wait");
+    assert_eq!(output[0]["namespace"], "functions");
+    assert_eq!(output[0]["arguments"], "{\"ms\":10}");
+    assert_eq!(output[1]["type"], "custom_tool_call");
+    assert_eq!(output[1]["name"], "exec");
+    assert_eq!(output[1]["namespace"], "functions");
+    assert_eq!(output[1]["input"], "console.log(1);");
+    assert!(output[1].get("arguments").is_none());
+    assert_eq!(output[2]["type"], "function_call");
+    assert_eq!(output[2]["name"], "js");
+    assert_eq!(output[2]["namespace"], "mcp__node_repl");
+
+    let mut encoder =
+        entry::build_encoder_with_tools(OPENAI_RESPONSES, "alias", &ir.tools).unwrap();
+    let mut raw = String::new();
+    raw.push_str(&encoder.encode(&StreamEvent::MessageStart {
+        id: "resp_s".to_owned(),
+        model: "up".to_owned(),
+    }));
+    raw.push_str(&encoder.encode(&StreamEvent::ToolCallDelta {
+        index: 0,
+        id: Some("call_wait".to_owned()),
+        name: Some("functions__wait".to_owned()),
+        arguments_delta: "{\"ms\":".to_owned(),
+    }));
+    raw.push_str(&encoder.encode(&StreamEvent::ToolCallDelta {
+        index: 0,
+        id: None,
+        name: None,
+        arguments_delta: "10}".to_owned(),
+    }));
+    raw.push_str(&encoder.encode(&StreamEvent::ToolCallDelta {
+        index: 1,
+        id: Some("call_exec".to_owned()),
+        name: Some("functions__exec".to_owned()),
+        arguments_delta: "{\"input\":\"console.log(1);\"}".to_owned(),
+    }));
+    raw.push_str(&encoder.finish());
+    let frames = parse_frames(&raw);
+    let added: Vec<&Value> = frames
+        .iter()
+        .filter(|(event, _)| event.as_deref() == Some("response.output_item.added"))
+        .map(|(_, data)| data)
+        .collect();
+    assert_eq!(added.len(), 2);
+    assert_eq!(added[0]["item"]["type"], "function_call");
+    assert_eq!(added[0]["item"]["name"], "wait");
+    assert_eq!(added[0]["item"]["namespace"], "functions");
+    assert_eq!(added[1]["item"]["type"], "custom_tool_call");
+    assert_eq!(added[1]["item"]["name"], "exec");
+    assert_eq!(added[1]["item"]["namespace"], "functions");
+    let done: Vec<&Value> = frames
+        .iter()
+        .filter(|(event, _)| event.as_deref() == Some("response.output_item.done"))
+        .map(|(_, data)| data)
+        .collect();
+    assert_eq!(done[0]["item"]["type"], "function_call");
+    assert_eq!(done[0]["item"]["arguments"], "{\"ms\":10}");
+    assert_eq!(done[1]["item"]["type"], "custom_tool_call");
+    assert_eq!(done[1]["item"]["input"], "console.log(1);");
+    assert!(frames.iter().any(|(event, data)| {
+        event.as_deref() == Some("response.custom_tool_call_input.done")
+            && data["input"] == "console.log(1);"
+    }));
+    assert!(!frames.iter().any(|(event, data)| {
+        event.as_deref() == Some("response.function_call_arguments.delta")
+            && data["item_id"] == "ctc_call_exec"
+    }));
+}
+
+#[test]
+fn responses_hosted_tools_are_dropped_on_canonical_conversion() {
+    let ir = entry::parse_request(
+        OPENAI_RESPONSES,
+        &json!({
+            "model": "m",
+            "input": "hi",
+            "tools": [
+                {"type": "function", "name": "f", "parameters": {"type": "object", "properties": {}}},
+                {"type": "web_search"},
+                {"type": "tool_search", "execution": "client", "description": "search", "parameters": {"type": "object"}}
+            ]
+        }),
+    )
+    .unwrap();
+    assert_eq!(ir.tools.len(), 1);
+    assert_eq!(ir.tools[0].name, "f");
+    assert_eq!(
+        ir.unsupported_tools,
+        vec![
+            "tools[].type=web_search".to_owned(),
+            "tools[].type=tool_search".to_owned()
+        ]
+    );
+    assert!(matches!(
+        check_request(&ir, OPENAI_RESPONSES, OPENAI_CHAT),
+        Err(ProtoError::UnsupportedCapability { field, .. }) if field == "tools[].type=web_search"
+    ));
+    let built = upstream::build_request_with_report(OPENAI_CHAT, &ir, "up", false).unwrap();
+    let tool_names: Vec<&str> = built.body["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .collect();
+    assert_eq!(tool_names, vec!["f"]);
+    assert_eq!(
+        built.dropped_fields,
+        vec![
+            "tools[].type=web_search".to_owned(),
+            "tools[].type=tool_search".to_owned()
+        ]
+    );
+}
+
+#[test]
+fn canonical_builders_drop_extra_fields_and_report() {
     let cases = [
         (
             OPENAI_CHAT,
@@ -3419,14 +3882,15 @@ fn canonical_builders_reject_extra_fields_with_unsupported_capability() {
             "{entry_protocol}: {expected_field} should be collected into extra"
         );
         for upstream_protocol in PROTOCOLS {
-            let err = upstream::build_request(upstream_protocol, &ir, "up", false)
-                .expect_err("extra field must be rejected");
+            let built = upstream::build_request_with_report(upstream_protocol, &ir, "up", false)
+                .unwrap_or_else(|err| panic!("{entry_protocol} -> {upstream_protocol}: {err}"));
+            assert!(
+                built.body.get(expected_field).is_none(),
+                "{entry_protocol} -> {upstream_protocol}: {expected_field} should be dropped"
+            );
             assert_eq!(
-                err,
-                ProtoError::UnsupportedCapability {
-                    field: expected_field.to_owned(),
-                    protocol: upstream_protocol.to_owned()
-                },
+                built.dropped_fields,
+                vec![expected_field.to_owned()],
                 "{entry_protocol} -> {upstream_protocol}"
             );
         }

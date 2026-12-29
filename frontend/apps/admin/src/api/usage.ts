@@ -138,6 +138,7 @@ export interface UsageRequestDetail extends UsageRequestItem {
   gateway_node: string;
   inflight_at_start: number | null;
   perf: unknown;
+  dropped_fields: string[];
   config_revision: number | null;
   pricing_currency: string | null;
   fx_market_rate: number | null;
@@ -147,8 +148,11 @@ export interface UsageRequestDetail extends UsageRequestItem {
   fx_fetched_at: string | null;
   entry_protocol: string;
   protocol: string;
+  client_ip: string;
+  user_agent: string;
   model_version: string;
   version_id: string | null;
+  has_time_schedule?: boolean;
   attempts: UsageAttemptItem[];
   items: UsageRequestItemDetail[];
 }

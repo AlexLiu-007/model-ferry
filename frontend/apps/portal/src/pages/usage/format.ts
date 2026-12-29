@@ -54,6 +54,16 @@ export const formatCnyDisplay = (micro: number): string => {
   return `${sign}¥${grouped}.${fraction}`;
 };
 
+export const formatRate = (value: number | null | undefined): string => {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return '—';
+  }
+  return value
+    .toFixed(6)
+    .replace(/0+$/, '')
+    .replace(/\.$/, '');
+};
+
 export const formatInteger = (value: number): string => {
   if (!Number.isFinite(value)) {
     return '—';

@@ -138,6 +138,7 @@ const requestDetail = {
   gateway_node: 'gw-1',
   inflight_at_start: 2,
   perf: {},
+  dropped_fields: [],
   config_revision: 12,
   pricing_currency: 'USD',
   fx_market_rate: 7.1,
@@ -149,6 +150,7 @@ const requestDetail = {
   protocol: 'openai_chat',
   model_version: 'v1',
   version_id: 'version-1',
+  has_time_schedule: true,
   attempts: [attempt],
   items: []
 };
@@ -403,6 +405,34 @@ it('用量日志页仅展示请求日志，筛选发送查询参数并展示空�
       '/api/admin/v1/usage/requests?page=1&page_size=20&keyword=req-1&model=gpt-4o'
     )
   );
+  // 条件不变时再次点击搜索/重置也必须刷新列表。
+  await waitFor(() =>
+    expect(
+      screen.getByRole('button', { name: /搜\s*索/ })
+    ).not.toHaveClass('ant-btn-loading')
+  );
+  const beforeRepeatSearch = requestsUrls.length;
+  fireEvent.click(screen.getByRole('button', { name: /搜\s*索/ }));
+  await waitFor(() =>
+    expect(requestsUrls.length).toBeGreaterThan(beforeRepeatSearch)
+  );
+  expect(requestsUrls.at(-1)).toBe(
+    '/api/admin/v1/usage/requests?page=1&page_size=20&keyword=req-1&model=gpt-4o'
+  );
+  const beforeReset = requestsUrls.length;
+  fireEvent.click(screen.getByRole('button', { name: /重\s*置/ }));
+  await waitFor(() => expect(requestsUrls.length).toBeGreaterThan(beforeReset));
+  expect(requestsUrls.at(-1)).toBe(
+    '/api/admin/v1/usage/requests?page=1&page_size=20'
+  );
+  const beforeRepeatReset = requestsUrls.length;
+  fireEvent.click(screen.getByRole('button', { name: /重\s*置/ }));
+  await waitFor(() =>
+    expect(requestsUrls.length).toBeGreaterThan(beforeRepeatReset)
+  );
+  expect(requestsUrls.at(-1)).toBe(
+    '/api/admin/v1/usage/requests?page=1&page_size=20'
+  );
   expect(reportUrls).toHaveLength(0);
 }, 40000);
 
@@ -509,12 +539,23 @@ it('请求详情抽屉展示请求字段与上游尝试', async () => {
   fireEvent.click(screen.getByRole('button', { name: '详情' }));
   expect(await screen.findByText('上游尝试')).toBeInTheDocument();
   expect(await screen.findByText('openai-backup')).toBeInTheDocument();
-  expect(screen.getByText('gpt-4o-upstream')).toBeInTheDocument();
+  expect(screen.getAllByText('gpt-4o-upstream').length).toBeGreaterThanOrEqual(1);
   expect(screen.getByText('扣费明细')).toBeInTheDocument();
   expect(screen.getByText('暂无扣费明细')).toBeInTheDocument();
-  expect(screen.getByText('链路与错误')).toBeInTheDocument();
-  expect(screen.getByText('性能')).toBeInTheDocument();
+  expect(screen.getByText('调用方')).toBeInTheDocument();
+  expect(screen.getByText('链路追踪')).toBeInTheDocument();
+  expect(screen.getByText('模型与路由')).toBeInTheDocument();
+  expect(screen.getAllByText('耗时').length).toBeGreaterThanOrEqual(1);
   expect(screen.getByText('trace-req-1')).toBeInTheDocument();
+  // 开启时段规则的模型即使请求落在其他时段，也展示时间规则行（表头之外还有详情行）。
+  expect(screen.getAllByText('时间规则').length).toBeGreaterThanOrEqual(2);
+  expect(screen.getByText('其他时段 · 1×')).toBeInTheDocument();
+  expect(
+    document.querySelector('.usage-detail-pair')?.textContent
+  ).not.toContain('汇率');
+  expect(
+    screen.queryByRole('columnheader', { name: '汇率' })
+  ).not.toBeInTheDocument();
   expect(detailUrls).toEqual(['/api/admin/v1/usage/requests/req-1']);
   expect(screen.queryByText('暂无上游尝试')).not.toBeInTheDocument();
 

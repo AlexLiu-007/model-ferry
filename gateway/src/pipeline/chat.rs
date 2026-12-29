@@ -4,10 +4,12 @@ use super::guards::{InFlightGuard, ReservationGuard};
 use super::set_header;
 use super::stream::StreamTask;
 use super::telemetry::{
-    build_perf_json, build_request_facts, build_response_facts, compute_output_tps,
-    usage_token_counts, AttemptContext, AttemptRecord, EventFields,
+    attach_dropped_fields, build_perf_json, build_request_facts, build_response_facts,
+    compute_output_tps, merge_dropped_fields, usage_token_counts, AttemptContext, AttemptRecord,
+    EventFields,
 };
 use crate::api::error::ApiError;
+use crate::api::meta::RequestMeta;
 use crate::auth::{authenticate_key_for_protocol, check_model_allowed};
 use crate::billing;
 use crate::ledger::{self, LedgerContext};
@@ -20,8 +22,9 @@ use crate::routing::{
 use crate::snapshot::{ChannelCfg, CompiledAlias, CompiledSnapshot};
 use crate::state::AppState;
 use crate::upstream::{
-    build_upstream_error, estimate_tokens_for_text, extract_non_stream_response, redact_text,
-    resolve_usage_for_protocol, rewrite_passthrough_request, DEFAULT_MAX_TOKENS,
+    build_upstream_error, estimate_prompt_tokens, estimate_tokens_for_text,
+    extract_non_stream_response, is_stream_request, redact_text, resolve_usage_for_protocol,
+    rewrite_passthrough_request, DEFAULT_MAX_TOKENS,
 };
 use axum::body::Body;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -230,12 +233,13 @@ fn api_error_from_proto_error(error: mf_proto::ProtoError) -> ApiError {
 
 async fn entry_response(
     state: Arc<AppState>,
+    meta: RequestMeta,
     headers: HeaderMap,
     body_bytes: Bytes,
     entry_protocol: &str,
 ) -> Response {
     let model_label = extract_model_label(&body_bytes);
-    match handle_entry(state.clone(), headers, &body_bytes, entry_protocol).await {
+    match handle_entry(state.clone(), meta, headers, &body_bytes, entry_protocol).await {
         Ok(response) => response,
         Err(error) => {
             state.metrics.record_request(
@@ -251,20 +255,31 @@ async fn entry_response(
 /// `POST /v1/chat/completions`（OpenAI Chat 入口）。
 pub async fn chat_completions(
     state: Arc<AppState>,
+    meta: RequestMeta,
     headers: HeaderMap,
     body_bytes: Bytes,
 ) -> Response {
-    entry_response(state, headers, body_bytes, OPENAI_CHAT).await
+    entry_response(state, meta, headers, body_bytes, OPENAI_CHAT).await
 }
 
 /// `POST /v1/responses`（OpenAI Responses 入口）。
-pub async fn responses(state: Arc<AppState>, headers: HeaderMap, body_bytes: Bytes) -> Response {
-    entry_response(state, headers, body_bytes, OPENAI_RESPONSES).await
+pub async fn responses(
+    state: Arc<AppState>,
+    meta: RequestMeta,
+    headers: HeaderMap,
+    body_bytes: Bytes,
+) -> Response {
+    entry_response(state, meta, headers, body_bytes, OPENAI_RESPONSES).await
 }
 
 /// `POST /v1/messages`（Anthropic Messages 入口）。
-pub async fn messages(state: Arc<AppState>, headers: HeaderMap, body_bytes: Bytes) -> Response {
-    entry_response(state, headers, body_bytes, ANTHROPIC_MESSAGES).await
+pub async fn messages(
+    state: Arc<AppState>,
+    meta: RequestMeta,
+    headers: HeaderMap,
+    body_bytes: Bytes,
+) -> Response {
+    entry_response(state, meta, headers, body_bytes, ANTHROPIC_MESSAGES).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -418,6 +433,46 @@ fn resolve_model_thinking(
     })
 }
 
+fn raw_requested_max_tokens(body: &Value) -> Option<i64> {
+    for field in ["max_completion_tokens", "max_output_tokens", "max_tokens"] {
+        if let Some(value) = body.get(field).and_then(Value::as_i64) {
+            if value > 0 {
+                return Some(value);
+            }
+        }
+    }
+    None
+}
+
+/// 严格 IR 解析失败时的最小占位请求：仅用于识别同协议 passthrough 路由；
+/// canonical 候选会被过滤，因此不会用占位 IR 做协议翻译。
+fn minimal_passthrough_request(model: String, stream: bool) -> ChatRequest {
+    ChatRequest {
+        model,
+        system: Vec::new(),
+        messages: Vec::new(),
+        tools: Vec::new(),
+        tool_choice: None,
+        temperature: None,
+        top_p: None,
+        top_k: None,
+        max_tokens: None,
+        stop: Vec::new(),
+        stream,
+        thinking: None,
+        parallel_tool_calls: None,
+        response_format: None,
+        service_tier: None,
+        prompt_cache_options: None,
+        prompt_cache_key: None,
+        stream_options: None,
+        store: None,
+        metadata: None,
+        extra: Map::new(),
+        unsupported_tools: Vec::new(),
+    }
+}
+
 /// 对 canonical IR 应用模型级思考配置；透传路径仍按原始请求体转发。
 fn apply_model_thinking_policy(alias: &CompiledAlias, ir: &mut ChatRequest) {
     ir.thinking = resolve_model_thinking(
@@ -430,28 +485,14 @@ fn apply_model_thinking_policy(alias: &CompiledAlias, ir: &mut ChatRequest) {
 fn reserve_protocol_for(
     candidates: &[crate::routing::RouteCandidate<'_>],
     entry_protocol: &str,
-    ir: &mf_proto::ir::ChatRequest,
 ) -> String {
     candidates
-        .iter()
-        .find_map(|candidate| {
-            let upstream = candidate.transform.upstream_protocol(entry_protocol);
-            match candidate.transform {
-                RouteTransform::Passthrough => Some(upstream.to_owned()),
-                RouteTransform::Canonical { .. } => {
-                    mf_proto::capabilities::check_request(ir, entry_protocol, upstream)
-                        .ok()
-                        .map(|()| upstream.to_owned())
-                }
-            }
-        })
-        .or_else(|| {
-            candidates.first().map(|candidate| {
-                candidate
-                    .transform
-                    .upstream_protocol(entry_protocol)
-                    .to_owned()
-            })
+        .first()
+        .map(|candidate| {
+            candidate
+                .transform
+                .upstream_protocol(entry_protocol)
+                .to_owned()
         })
         .unwrap_or_else(|| entry_protocol.to_owned())
 }
@@ -459,11 +500,14 @@ fn reserve_protocol_for(
 #[allow(clippy::too_many_arguments)]
 async fn handle_entry(
     state: Arc<AppState>,
+    meta: RequestMeta,
     headers: HeaderMap,
     body_bytes: &[u8],
     entry_protocol: &str,
 ) -> Result<Response, ApiError> {
     let t0 = Instant::now();
+    let client_ip = meta.client_ip.map(|ip| ip.to_string()).unwrap_or_default();
+    let user_agent = meta.user_agent;
     let requested_at = Utc::now().fixed_offset();
     let snapshot = state.snapshot().ok_or_else(|| {
         ApiError::unavailable("gateway_unavailable", "Gateway snapshot is not loaded.")
@@ -489,11 +533,26 @@ async fn handle_entry(
     check_model_allowed(&key, &model)?;
 
     // 入口协议 → IR（字段校验/能力声明；估算 prompt/max_tokens/stream）。
-    let ir = mf_proto::entry::parse_request(entry_protocol, &body)
-        .map_err(api_error_from_proto_error)?;
+    // 严格解析失败不应阻断同协议透传：先保留解析错误，路由阶段若存在 passthrough 候选则继续，
+    // 仅 canonical-only 路由才返回严格解析错误。
+    let (mut ir, parse_error) = match mf_proto::entry::parse_request(entry_protocol, &body) {
+        Ok(ir) => (ir, None),
+        Err(error) => (
+            minimal_passthrough_request(model.clone(), is_stream_request(&body)),
+            Some(api_error_from_proto_error(error)),
+        ),
+    };
+    let raw_max_tokens = raw_requested_max_tokens(&body);
     let stream = ir.stream;
-    let prompt_estimate = estimate_tokens_for_text(&ir.prompt_text());
-    let max_tokens = ir.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
+    let prompt_estimate = if parse_error.is_some() {
+        estimate_prompt_tokens(&body)
+    } else {
+        estimate_tokens_for_text(&ir.prompt_text())
+    };
+    let max_tokens = ir
+        .max_tokens
+        .or(raw_max_tokens)
+        .unwrap_or(DEFAULT_MAX_TOKENS);
     let tpm_tokens = prompt_estimate.saturating_add(max_tokens).max(0);
     let request_id = uuid::Uuid::new_v4().to_string();
     let trace_id = extract_trace_id(&headers);
@@ -527,8 +586,9 @@ async fn handle_entry(
         ));
     }
     // 模型级思考配置（ADR-008 §2.2.2）：仅影响 canonical 翻译路径（透传仍按原始请求体）。
-    let mut ir = ir;
-    apply_model_thinking_policy(alias, &mut ir);
+    if parse_error.is_none() {
+        apply_model_thinking_policy(alias, &mut ir);
+    }
     let tenant_binding = tenant_route_binding(&snapshot, &key.tenant_id, &alias.alias_id);
     let candidates = {
         let mut rng = rand::thread_rng();
@@ -542,13 +602,26 @@ async fn handle_entry(
             &tenant_binding,
         )?
     };
+    let candidates = if let Some(error) = parse_error {
+        let passthrough: Vec<_> = candidates
+            .into_iter()
+            .filter(|candidate| matches!(candidate.transform, RouteTransform::Passthrough))
+            .collect();
+        if passthrough.is_empty() {
+            return Err(error);
+        }
+        passthrough
+    } else {
+        candidates
+    };
     let reserve_sale_discount_bp =
         billing::reserve_sale_discount_bp(&snapshot, &key.tenant_id, alias);
 
     // 定价预留估算 R（按首条可用路由的上游协议价格表）
-    let reserve_protocol = reserve_protocol_for(&candidates, entry_protocol, &ir);
+    let reserve_protocol = reserve_protocol_for(&candidates, entry_protocol);
     let reserve_max_tokens = ir
         .max_tokens
+        .or(raw_max_tokens)
         .unwrap_or_else(|| mf_proto::upstream::default_max_tokens_for_protocol(&reserve_protocol));
     let meta_base = billing::base_meta(&request_id, alias, &trace_id, requested_at);
     let reserve_micro = billing::compute_reserve_micro(
@@ -606,6 +679,7 @@ async fn handle_entry(
     let mut last_upstream_protocol = entry_protocol.to_owned();
     let mut last_api_error: Option<ApiError> = None;
     let mut capability_error: Option<mf_proto::ProtocolError> = None;
+    let mut dropped_fields: Vec<String> = Vec::new();
 
     for candidate in &candidates {
         if attempt_count >= state.config.max_attempts {
@@ -616,22 +690,6 @@ async fn handle_entry(
         let upstream_protocol = transform.upstream_protocol(entry_protocol).to_owned();
         let passthrough = matches!(transform, RouteTransform::Passthrough);
         last_upstream_protocol = upstream_protocol.clone();
-        if !passthrough {
-            // canonical 翻译不支持 IR 未映射的顶层字段（不静默丢字段）；透传仍保留未知字段。
-            if let Some(field) = ir.extra.keys().next() {
-                capability_error = Some(mf_proto::ProtocolError::unsupported_capability(
-                    field,
-                    entry_protocol,
-                ));
-                continue;
-            }
-            if let Err(error) =
-                mf_proto::capabilities::check_request(&ir, entry_protocol, &upstream_protocol)
-            {
-                capability_error = Some(error.to_protocol_error());
-                continue;
-            }
-        }
         let allowed_key_ids = tenant_binding.channel_key_ids(&channel.id);
         let Some(channel_key) = ({
             let mut rng = rand::thread_rng();
@@ -728,13 +786,29 @@ async fn handle_entry(
         let rewritten = if passthrough {
             rewrite_passthrough_request(&upstream_protocol, &body, &context.upstream_model)?
         } else {
-            mf_proto::upstream::build_request(
+            let built = match mf_proto::upstream::build_request_with_report(
                 &upstream_protocol,
                 &ir,
                 &context.upstream_model,
                 stream,
-            )
-            .map_err(api_error_from_proto_error)?
+            ) {
+                Ok(built) => built,
+                Err(error) => {
+                    capability_error = Some(error.to_protocol_error());
+                    break;
+                }
+            };
+            if !built.dropped_fields.is_empty() {
+                tracing::warn!(
+                    request_id = %request_id,
+                    entry_protocol = %entry_protocol,
+                    upstream_protocol = %upstream_protocol,
+                    dropped_fields = ?built.dropped_fields,
+                    "protocol conversion dropped unsupported fields"
+                );
+                merge_dropped_fields(&mut dropped_fields, &built.dropped_fields);
+            }
+            built.body
         };
         let rewritten_bytes = serde_json::to_vec(&rewritten)
             .map_err(|_| ApiError::bad_request("Request body must be valid JSON."))?;
@@ -895,6 +969,10 @@ async fn handle_entry(
                 entry_protocol: entry_protocol.to_owned(),
                 upstream_protocol: upstream_protocol.clone(),
                 passthrough,
+                tools: ir.tools.clone(),
+                dropped_fields: dropped_fields.clone(),
+                client_ip: client_ip.clone(),
+                user_agent: user_agent.clone(),
                 sale_discount_bp: sale_discount.bp,
                 sale_discount_source: sale_discount.source.to_owned(),
                 channel_discount_bp: channel_cost_discount_bp,
@@ -1126,7 +1204,7 @@ async fn handle_entry(
         } else {
             None
         };
-        let perf = build_perf_json(
+        let mut perf = build_perf_json(
             1,
             0,
             Some(upstream_ttft_ms),
@@ -1137,6 +1215,7 @@ async fn handle_entry(
             estimated,
             load_test,
         );
+        attach_dropped_fields(&mut perf, &dropped_fields);
         let mut overdraft = false;
         match ledger::commit(
             &state.redis,
@@ -1184,6 +1263,8 @@ async fn handle_entry(
                         key_id: key.id.clone(),
                         key_prefix: key.key_prefix.clone(),
                         key_name: key.name.clone(),
+                        client_ip: client_ip.clone(),
+                        user_agent: user_agent.clone(),
                         user_id: user_id.clone(),
                         alias: alias.name.clone(),
                         model: alias.name.clone(),
@@ -1252,6 +1333,8 @@ async fn handle_entry(
             key_id: key.id.clone(),
             key_prefix: key.key_prefix.clone(),
             key_name: key.name.clone(),
+            client_ip: client_ip.clone(),
+            user_agent: user_agent.clone(),
             user_id: user_id.clone(),
             alias: alias.name.clone(),
             model: alias.name.clone(),
@@ -1338,8 +1421,12 @@ async fn handle_entry(
             } else {
                 raw_usage.clone()
             };
-            let rendered = mf_proto::entry::render_response(entry_protocol, &chat_response)
-                .map_err(api_error_from_proto_error)?;
+            let rendered = mf_proto::entry::render_response_with_tools(
+                entry_protocol,
+                &chat_response,
+                &ir.tools,
+            )
+            .map_err(api_error_from_proto_error)?;
             let bytes = serde_json::to_vec(&rendered)
                 .map_err(|_| ApiError::internal("Failed to serialize response."))?;
             (Bytes::from(bytes), "application/json".to_owned())
@@ -1370,6 +1457,26 @@ async fn handle_entry(
         }
     }
     reservation_guard.disarm();
+
+    // 能力校验失败（未产生上游 attempt）也必须把返回给客户端的错误写入事件，
+    // 否则用量日志只能看到默认的 upstream_unavailable 且没有错误详情/HTTP 状态。
+    if attempts.is_empty() {
+        if let Some(protocol_error) = &capability_error {
+            let error = api_error_from_protocol_error(protocol_error.clone());
+            last_error = json!({
+                "code": error.code,
+                "message": error.message,
+                "type": error.error_type,
+                "param": error.param
+            });
+            last_status = Some(error.status.as_u16());
+            last_error_class = if error.status.is_client_error() {
+                "invalid_request".to_owned()
+            } else {
+                "internal".to_owned()
+            };
+        }
+    }
 
     let completed_at = Utc::now().fixed_offset();
     let duration_ms = elapsed_ms(t0).max(0);
@@ -1403,7 +1510,8 @@ async fn handle_entry(
         "total_tokens": 0
     });
     let charge = billing::zero_charge_json(alias, &snapshot, false);
-    let perf = build_perf_json(0, 0, None, &attempts, 0, 0, false, false, load_test);
+    let mut perf = build_perf_json(0, 0, None, &attempts, 0, 0, false, false, load_test);
+    attach_dropped_fields(&mut perf, &dropped_fields);
     let event = EventFields {
         request_id: request_id.clone(),
         trace_id: trace_id.clone(),
@@ -1411,6 +1519,8 @@ async fn handle_entry(
         key_id: key.id.clone(),
         key_prefix: key.key_prefix.clone(),
         key_name: key.name.clone(),
+        client_ip: client_ip.clone(),
+        user_agent: user_agent.clone(),
         user_id: user_id.clone(),
         alias: alias.name.clone(),
         model: alias.name.clone(),

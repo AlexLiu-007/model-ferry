@@ -146,8 +146,31 @@ pub struct UsageRequestDetailRow {
     pub fx_fetched_at: Option<DateTime<Utc>>,
     pub entry_protocol: String,
     pub protocol: String,
+    pub client_ip: String,
+    pub user_agent: String,
     pub model_version: String,
     pub version_id: Option<Uuid>,
+    pub has_time_schedule: bool,
+}
+
+fn dropped_fields_from_perf(perf: &serde_json::Value) -> Vec<String> {
+    let mut fields = Vec::new();
+    let Some(items) = perf
+        .get("dropped_fields")
+        .and_then(serde_json::Value::as_array)
+    else {
+        return fields;
+    };
+    for item in items {
+        let Some(field) = item.as_str().map(str::trim) else {
+            continue;
+        };
+        if field.is_empty() || fields.iter().any(|existing| existing == field) {
+            continue;
+        }
+        fields.push(field.to_owned());
+    }
+    fields
 }
 
 impl UsageRequestDetailRow {
@@ -156,7 +179,9 @@ impl UsageRequestDetailRow {
         attempts: Vec<UsageAttemptItem>,
         items: Vec<UsageRequestItemDetail>,
     ) -> UsageRequestDetail {
+        let dropped_fields = dropped_fields_from_perf(&self.perf);
         UsageRequestDetail {
+            dropped_fields,
             request_id: self.request_id,
             tenant_id: self.tenant_id,
             tenant_name: self.tenant_name,
@@ -210,8 +235,11 @@ impl UsageRequestDetailRow {
             fx_fetched_at: self.fx_fetched_at,
             entry_protocol: self.entry_protocol,
             protocol: self.protocol,
+            client_ip: self.client_ip,
+            user_agent: self.user_agent,
             model_version: self.model_version,
             version_id: self.version_id,
+            has_time_schedule: self.has_time_schedule,
             attempts,
             items,
         }
@@ -273,8 +301,12 @@ pub struct UsageRequestDetail {
     pub fx_fetched_at: Option<DateTime<Utc>>,
     pub entry_protocol: String,
     pub protocol: String,
+    pub client_ip: String,
+    pub user_agent: String,
     pub model_version: String,
     pub version_id: Option<Uuid>,
+    pub has_time_schedule: bool,
+    pub dropped_fields: Vec<String>,
     pub attempts: Vec<UsageAttemptItem>,
     pub items: Vec<UsageRequestItemDetail>,
 }

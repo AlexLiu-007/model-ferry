@@ -2,6 +2,7 @@
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use mf_config::TrustedProxies;
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -47,6 +48,7 @@ pub struct GatewayConfig {
     pub hot_key_ttl_secs: u64,
     pub upstream_timeout: Duration,
     pub upstream_connect_timeout: Duration,
+    pub trusted_proxies: TrustedProxies,
 }
 
 fn env_opt(name: &str) -> Option<String> {
@@ -178,6 +180,12 @@ impl GatewayConfig {
             "GATEWAY_UPSTREAM_CONNECT_TIMEOUT_SECONDS",
             DEFAULT_UPSTREAM_CONNECT_TIMEOUT_SECS,
         )?);
+        let trusted_raw = env_opt("GATEWAY_TRUSTED_PROXIES").or_else(|| env_opt("TRUSTED_PROXIES"));
+        let trusted_proxies =
+            TrustedProxies::parse(trusted_raw.as_deref()).map_err(|_| ConfigError::Invalid {
+                name: "TRUSTED_PROXIES",
+                reason: "expected comma-separated IP addresses or CIDR ranges",
+            })?;
         Ok(Self {
             bind_addr,
             database_url,
@@ -195,6 +203,7 @@ impl GatewayConfig {
             hot_key_ttl_secs,
             upstream_timeout,
             upstream_connect_timeout,
+            trusted_proxies,
         })
     }
 
@@ -218,6 +227,7 @@ impl GatewayConfig {
             hot_key_ttl_secs: DEFAULT_HOT_KEY_TTL_SECS,
             upstream_timeout: Duration::from_secs(DEFAULT_UPSTREAM_TIMEOUT_SECS),
             upstream_connect_timeout: Duration::from_millis(500),
+            trusted_proxies: TrustedProxies::default(),
         }
     }
 }

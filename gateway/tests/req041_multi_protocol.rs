@@ -25,6 +25,7 @@ use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::PgPool;
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -85,7 +86,11 @@ async fn spawn_router(app: Router) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
     tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
+        let _ = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await;
     });
     format!("http://{addr}")
 }
@@ -1845,7 +1850,8 @@ async fn entry_protocol_disabled_and_no_route_and_capability_skip() {
     assert_eq!(body["error"]["type"], "api_error");
     assert!(!body["error"]["message"].as_str().unwrap().is_empty());
 
-    // 能力不满足跳过该路由：route0 responses 不支持 stop；route1 anthropic 支持 → 成功
+    // responses 路由不支持 stop：canonical 转换丢弃 stop 并记录 dropped_fields，
+    // 仍使用高优先级 responses 路由（不再因能力校验跳过整条路由）。
     let mut snapshot = ctx.with_routes(json!([
         {
             "route_target_id": "rt-0",
@@ -1878,20 +1884,22 @@ async fn entry_protocol_disabled_and_no_route_and_capability_skip() {
         )
         .await;
     assert_eq!(response.status(), 200);
-    assert_eq!(
-        ctx.mock.calls("resp"),
-        0,
-        "capability-incompatible route must be skipped"
-    );
-    assert_eq!(ctx.mock.calls("anth"), 1);
+    let body: Value = response.json().await.unwrap();
+    assert_entry_response_text(OPENAI_CHAT, &body, "hello from responses");
+    assert_eq!(ctx.mock.calls("resp"), 1);
+    assert_eq!(ctx.mock.calls("anth"), 0);
+    let upstream = ctx.mock.requests("resp").last().unwrap().clone();
+    assert!(upstream.get("stop").is_none());
     let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
-    assert_eq!(event["protocol"], ANTHROPIC_MESSAGES);
+    assert_eq!(event["outcome"], "success");
+    assert_eq!(event["protocol"], OPENAI_RESPONSES);
+    assert_eq!(event["perf"]["dropped_fields"], json!(["stop"]));
     assert_eq!(
         event["charge"]["charge_cny_micro"],
-        expected_charge(ANTHROPIC_MESSAGES)
+        expected_charge(OPENAI_RESPONSES)
     );
 
-    // 仅剩不兼容路由（responses）→ 400 unsupported_capability（按入口协议格式，不调用上游）
+    // 仅剩 responses 路由：canonical 转换丢弃不支持的 stop 并记录 dropped_fields，不阻断请求。
     let snapshot = ctx.with_routes(json!([{
         "route_target_id": "rt-0",
         "version_id": "ver-1",
@@ -1910,10 +1918,17 @@ async fn entry_protocol_disabled_and_no_route_and_capability_skip() {
             &trace,
         )
         .await;
-    assert_eq!(response.status(), 400);
+    assert_eq!(response.status(), 200);
     let body: Value = response.json().await.unwrap();
-    assert_eq!(body["error"]["code"], "unsupported_capability");
-    assert_eq!(body["error"]["param"], "stop");
+    assert_entry_response_text(OPENAI_CHAT, &body, "hello from responses");
+    let upstream = ctx.mock.requests("resp").last().unwrap().clone();
+    assert!(upstream.get("stop").is_none());
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["outcome"], "success");
+    assert_eq!(event["protocol"], OPENAI_RESPONSES);
+    assert_eq!(event["perf"]["dropped_fields"], json!(["stop"]));
+    assert_eq!(ctx.mock.calls("resp"), before + 1);
+
     let trace = format!("trace-cap-msg-{}", Uuid::new_v4().simple());
     let response = ctx
         .post_messages(
@@ -1925,19 +1940,17 @@ async fn entry_protocol_disabled_and_no_route_and_capability_skip() {
             &trace,
         )
         .await;
-    assert_eq!(response.status(), 400);
+    assert_eq!(response.status(), 200);
     let body: Value = response.json().await.unwrap();
-    assert_eq!(body["type"], "error");
-    assert_eq!(body["error"]["type"], "invalid_request_error");
-    assert!(body["error"]["message"]
-        .as_str()
-        .unwrap()
-        .contains("unsupported_capability"));
-    assert_eq!(
-        ctx.mock.calls("resp"),
-        before,
-        "capability failure must not call upstream"
-    );
+    assert_entry_response_text(ANTHROPIC_MESSAGES, &body, "hello from responses");
+    let upstream = ctx.mock.requests("resp").last().unwrap().clone();
+    assert!(upstream.get("stop").is_none());
+    assert!(upstream.get("stop_sequences").is_none());
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["outcome"], "success");
+    assert_eq!(event["protocol"], OPENAI_RESPONSES);
+    assert_eq!(event["perf"]["dropped_fields"], json!(["stop"]));
+    assert_eq!(ctx.mock.calls("resp"), before + 2);
     ctx.finish().await;
 }
 
@@ -2120,7 +2133,11 @@ async fn bugh072_canonical_chat_stream_include_usage_and_raw_usage_billing() {
         let response = ctx
             .post_entry(
                 entry_protocol,
-                entry_body(entry_protocol, true, json!({})),
+                entry_body(
+                    entry_protocol,
+                    true,
+                    json!({"metadata": {"user_id": "u-test"}}),
+                ),
                 &trace,
             )
             .await;
@@ -2134,9 +2151,18 @@ async fn bugh072_canonical_chat_stream_include_usage_and_raw_usage_billing() {
             json!(true),
             "{entry_protocol}: canonical chat stream must request usage"
         );
+        assert!(
+            last_request.get("metadata").is_none(),
+            "{entry_protocol}: chat upstream must drop unsupported metadata"
+        );
         let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
         assert_eq!(event["outcome"], "success", "{entry_protocol}");
         assert_eq!(event["protocol"], OPENAI_CHAT);
+        assert_eq!(
+            event["perf"]["dropped_fields"],
+            json!(["metadata"]),
+            "{entry_protocol}"
+        );
         assert_eq!(event["raw_usage"]["prompt_tokens"], 100);
         assert_eq!(event["raw_usage"]["completion_tokens"], 50);
         assert_eq!(event["raw_usage"]["custom"]["source"], "chat");
@@ -2581,14 +2607,13 @@ async fn bugh080_anthropic_thinking_respects_max_tokens() {
 }
 
 #[tokio::test]
-async fn bugh075_canonical_extra_fields_rejected_and_passthrough_kept() {
+async fn bugh075_canonical_unsupported_fields_dropped_and_passthrough_kept() {
     let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
         return;
     };
     let _ = &ctx.state;
 
-    // Chat json_object → Anthropic canonical：400 unsupported_capability，不调用上游。
-    // （json_schema 已在 mf-proto 支持 output_config.format 互转，不再作为拒绝用例。）
+    // Chat json_object → Anthropic canonical：丢弃 response_format，记录 dropped_fields，不阻断请求。
     let snapshot = ctx.with_routes(json!([{
         "route_target_id": "rt-0", "version_id": "ver-1",
         "channel_id": "ch-anth", "upstream_model": "up-anth",
@@ -2607,13 +2632,19 @@ async fn bugh075_canonical_extra_fields_rejected_and_passthrough_kept() {
             &trace,
         )
         .await;
-    assert_eq!(response.status(), 400);
+    assert_eq!(response.status(), 200);
     let body: Value = response.json().await.unwrap();
-    assert_eq!(body["error"]["code"], "unsupported_capability");
-    assert_eq!(body["error"]["param"], "response_format=json_object");
-    assert_eq!(ctx.mock.calls("anth"), before, "must not call upstream");
+    assert_entry_response_text(OPENAI_CHAT, &body, "hello from anthropic");
+    let upstream = ctx.mock.requests("anth").last().unwrap().clone();
+    assert!(upstream.get("output_config").is_none());
+    assert!(upstream.get("response_format").is_none());
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["outcome"], "success");
+    assert_eq!(event["protocol"], ANTHROPIC_MESSAGES);
+    assert_eq!(event["perf"]["dropped_fields"], json!(["response_format"]));
+    assert_eq!(ctx.mock.calls("anth"), before + 1);
 
-    // Anthropic top_k → Chat canonical：400 按入口协议格式（含字段名），不调用上游。
+    // Anthropic top_k → Chat canonical：丢弃 top_k，记录 dropped_fields，不阻断请求。
     let snapshot = ctx.with_routes(json!([{
         "route_target_id": "rt-0", "version_id": "ver-1",
         "channel_id": "ch-chat", "upstream_model": "up-chat",
@@ -2628,14 +2659,18 @@ async fn bugh075_canonical_extra_fields_rejected_and_passthrough_kept() {
             &trace,
         )
         .await;
-    assert_eq!(response.status(), 400);
+    assert_eq!(response.status(), 200);
     let body: Value = response.json().await.unwrap();
-    assert_eq!(body["type"], "error");
-    assert_eq!(body["error"]["type"], "invalid_request_error");
-    assert!(body["error"]["message"].as_str().unwrap().contains("top_k"));
-    assert_eq!(ctx.mock.calls("chat"), before, "must not call upstream");
+    assert_entry_response_text(ANTHROPIC_MESSAGES, &body, "hello from chat");
+    let upstream = ctx.mock.requests("chat").last().unwrap().clone();
+    assert!(upstream.get("top_k").is_none());
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["outcome"], "success");
+    assert_eq!(event["protocol"], OPENAI_CHAT);
+    assert_eq!(event["perf"]["dropped_fields"], json!(["top_k"]));
+    assert_eq!(ctx.mock.calls("chat"), before + 1);
 
-    // Responses text.format json_object → Anthropic canonical：400 unsupported_capability，不调用上游。
+    // Responses text.format json_object → Anthropic canonical：丢弃 response_format 并记录。
     let snapshot = ctx.with_routes(json!([{
         "route_target_id": "rt-0", "version_id": "ver-1",
         "channel_id": "ch-anth", "upstream_model": "up-anth",
@@ -2654,19 +2689,25 @@ async fn bugh075_canonical_extra_fields_rejected_and_passthrough_kept() {
             &trace,
         )
         .await;
-    assert_eq!(response.status(), 400);
+    assert_eq!(response.status(), 200);
     let body: Value = response.json().await.unwrap();
-    assert_eq!(body["error"]["code"], "unsupported_capability");
-    assert_eq!(body["error"]["param"], "response_format=json_object");
-    assert_eq!(ctx.mock.calls("anth"), before, "must not call upstream");
+    assert_entry_response_text(OPENAI_RESPONSES, &body, "hello from anthropic");
+    let upstream = ctx.mock.requests("anth").last().unwrap().clone();
+    assert!(upstream.get("output_config").is_none());
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["outcome"], "success");
+    assert_eq!(event["protocol"], ANTHROPIC_MESSAGES);
+    assert_eq!(event["perf"]["dropped_fields"], json!(["response_format"]));
+    assert_eq!(ctx.mock.calls("anth"), before + 1);
 
-    // passthrough 保留未知字段并返回 200。
+    // passthrough 保留未知字段并返回 200，不走转换丢弃逻辑。
     let snapshot = ctx.with_routes(json!([{
         "route_target_id": "rt-0", "version_id": "ver-1",
         "channel_id": "ch-chat", "upstream_model": "up-chat",
         "protocols": [OPENAI_CHAT], "priority": 10, "weight": 1
     }]));
     ctx.apply_snapshot(snapshot);
+    let before = ctx.mock.calls("chat");
     let trace = format!("trace-bug075-pass-{}", Uuid::new_v4().simple());
     let response = ctx
         .post_chat(
@@ -2683,8 +2724,13 @@ async fn bugh075_canonical_extra_fields_rejected_and_passthrough_kept() {
         ctx.mock.requests("chat").last().unwrap()["response_format"]["type"],
         json!("json_object")
     );
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["outcome"], "success");
+    assert!(event["perf"].get("dropped_fields").is_none());
+    assert_eq!(ctx.mock.calls("chat"), before + 1);
 
-    // Responses 兼容提示 store/include/text.verbosity 走 canonical 翻译不再被 extra 拒绝。
+    // Responses 兼容提示 store/include/text.verbosity 走 canonical 翻译：store=false 保留，
+    // include/text.verbosity 忽略且不阻断请求。
     let trace = format!("trace-bug075-compat-{}", Uuid::new_v4().simple());
     let response = ctx
         .post_responses(
@@ -2701,6 +2747,11 @@ async fn bugh075_canonical_extra_fields_rejected_and_passthrough_kept() {
         )
         .await;
     assert_eq!(response.status(), 200);
+    let upstream = ctx.mock.requests("chat").last().unwrap().clone();
+    assert_eq!(upstream["store"], json!(false));
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["outcome"], "success");
+    assert!(event["perf"].get("dropped_fields").is_none());
     ctx.finish().await;
 }
 
@@ -2801,7 +2852,11 @@ async fn route_normalize_targets_selects_configured_upstream_protocol() {
     let response = ctx
         .post_entry(
             ANTHROPIC_MESSAGES,
-            entry_body(ANTHROPIC_MESSAGES, false, json!({})),
+            entry_body(
+                ANTHROPIC_MESSAGES,
+                false,
+                json!({"metadata": {"user_id": "u-test"}}),
+            ),
             &trace,
         )
         .await;
@@ -2816,6 +2871,8 @@ async fn route_normalize_targets_selects_configured_upstream_protocol() {
         .cloned()
         .expect("upstream request");
     assert_eq!(last_request["model"], "up-multi");
+    assert_eq!(last_request["metadata"]["user_id"], "u-test");
+    assert_eq!(last_request["store"], json!(true));
     assert!(
         last_request.get("input").is_some() && last_request.get("messages").is_none(),
         "responses upstream body expected: {last_request}"
@@ -2824,6 +2881,7 @@ async fn route_normalize_targets_selects_configured_upstream_protocol() {
     assert_eq!(event["outcome"], "success");
     assert_eq!(event["entry_protocol"], ANTHROPIC_MESSAGES);
     assert_eq!(event["protocol"], OPENAI_RESPONSES);
+    assert!(event["perf"].get("dropped_fields").is_none());
     let charge = expected_charge(OPENAI_RESPONSES);
     assert_eq!(event["charge"]["charge_cny_micro"], charge);
     expected_balance -= charge;
@@ -2844,7 +2902,11 @@ async fn route_normalize_targets_selects_configured_upstream_protocol() {
     let response = ctx
         .post_entry(
             ANTHROPIC_MESSAGES,
-            entry_body(ANTHROPIC_MESSAGES, false, json!({})),
+            entry_body(
+                ANTHROPIC_MESSAGES,
+                false,
+                json!({"metadata": {"user_id": "u-test"}}),
+            ),
             &trace,
         )
         .await;
@@ -2852,9 +2914,21 @@ async fn route_normalize_targets_selects_configured_upstream_protocol() {
     let body: Value = response.json().await.unwrap();
     assert_entry_response_text(ANTHROPIC_MESSAGES, &body, "hello from chat");
     assert_last_protocol("chat", OPENAI_CHAT);
+    let chat_request = ctx
+        .mock
+        .requests("chat")
+        .last()
+        .cloned()
+        .expect("upstream request");
+    assert!(
+        chat_request.get("metadata").is_none(),
+        "chat upstream must omit metadata when store is not enabled: {chat_request}"
+    );
+    assert!(chat_request.get("store").is_none(), "{chat_request}");
     let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
     assert_eq!(event["entry_protocol"], ANTHROPIC_MESSAGES);
     assert_eq!(event["protocol"], OPENAI_CHAT);
+    assert_eq!(event["perf"]["dropped_fields"], json!(["metadata"]));
     let charge = expected_charge(OPENAI_CHAT);
     assert_eq!(event["charge"]["charge_cny_micro"], charge);
     expected_balance -= charge;
@@ -2888,8 +2962,10 @@ async fn route_normalize_targets_selects_configured_upstream_protocol() {
     assert_eq!(event["protocol"], OPENAI_CHAT);
     expected_balance -= expected_charge(OPENAI_CHAT);
 
-    // 4) 配置目标 openai_responses 能力不满足（stop × responses）→ 回退可用协议 openai_chat。
+    // 4) 显式配置 openai_responses：即使请求含 Responses 不支持的 stop，也不静默回退；
+    //    canonical 转换丢弃 stop 并记录 dropped_fields，metadata 按 store 规则保留。
     ctx.apply_snapshot(configured_snapshot.clone());
+    let chat_calls_before = ctx.mock.calls("chat");
     let trace = format!("trace-norm-capability-{}", Uuid::new_v4().simple());
     let response = ctx
         .post_entry(
@@ -2897,25 +2973,31 @@ async fn route_normalize_targets_selects_configured_upstream_protocol() {
             entry_body(
                 ANTHROPIC_MESSAGES,
                 false,
-                json!({"stop_sequences": ["END"]}),
+                json!({
+                    "stop_sequences": ["END"],
+                    "metadata": {"user_id": "u-test"}
+                }),
             ),
             &trace,
         )
         .await;
     assert_eq!(response.status(), 200);
     let body: Value = response.json().await.unwrap();
-    assert_entry_response_text(ANTHROPIC_MESSAGES, &body, "hello from chat");
-    assert_last_protocol("chat", OPENAI_CHAT);
-    let last_request = ctx
-        .mock
-        .requests("chat")
-        .last()
-        .cloned()
-        .expect("upstream request");
-    assert_eq!(last_request["stop"], json!("END"));
+    assert_entry_response_text(ANTHROPIC_MESSAGES, &body, "hello from responses");
+    assert_eq!(ctx.mock.calls("chat"), chat_calls_before + 1);
+    assert_last_protocol("chat", OPENAI_RESPONSES);
+    let last_request = ctx.mock.requests("chat").last().unwrap().clone();
+    assert!(last_request.get("stop").is_none());
+    assert!(last_request.get("stop_sequences").is_none());
+    assert_eq!(last_request["metadata"]["user_id"], "u-test");
+    assert_eq!(last_request["store"], json!(true));
+    assert!(last_request.get("input").is_some());
     let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
-    assert_eq!(event["protocol"], OPENAI_CHAT);
-    expected_balance -= expected_charge(OPENAI_CHAT);
+    assert_eq!(event["outcome"], "success");
+    assert_eq!(event["entry_protocol"], ANTHROPIC_MESSAGES);
+    assert_eq!(event["protocol"], OPENAI_RESPONSES);
+    assert_eq!(event["perf"]["dropped_fields"], json!(["stop"]));
+    expected_balance -= expected_charge(OPENAI_RESPONSES);
 
     // 5) 入口协议在 protocols 中仍透传（即使配置了 normalize_targets），未知字段保留。
     let passthrough_snapshot = ctx.with_routes(json!([{
@@ -3030,5 +3112,186 @@ async fn anthropic_cache_control_translates_to_responses_breakpoint_and_cache_us
         61
     );
 
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn responses_namespace_tools_passthrough_and_canonical_chat() {
+    let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
+        return;
+    };
+    let _ = &ctx.state;
+    let extra = json!({
+        "input": [
+            {"role": "user", "content": "hello"},
+            {
+                "type": "additional_tools",
+                "id": "at_1",
+                "role": "developer",
+                "tools": [{
+                    "type": "namespace",
+                    "name": "functions",
+                    "description": "",
+                    "tools": [
+                        {
+                            "type": "custom",
+                            "name": "exec",
+                            "description": "Run JS code",
+                            "format": {"type": "text"}
+                        },
+                        {
+                            "type": "function",
+                            "name": "wait",
+                            "parameters": {"type": "object", "properties": {}}
+                        }
+                    ]
+                }]
+            }
+        ],
+        "tools": [{
+            "type": "namespace",
+            "name": "clock",
+            "description": "Tools for reading time.",
+            "tools": [{
+                "type": "function",
+                "name": "sleep",
+                "description": "Pause",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"duration_ms": {"type": "number"}}
+                }
+            }]
+        }]
+    });
+
+    let snapshot = ctx.with_routes(json!([{
+        "route_target_id": "rt-0",
+        "version_id": "ver-1",
+        "channel_id": "ch-resp",
+        "upstream_model": "up-resp",
+        "protocols": [OPENAI_RESPONSES],
+        "priority": 10,
+        "weight": 1
+    }]));
+    ctx.apply_snapshot(snapshot);
+    let trace = format!("trace-codex-ns-pass-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_responses(entry_body(OPENAI_RESPONSES, false, extra.clone()), &trace)
+        .await;
+    assert_eq!(response.status(), 200);
+    let upstream = ctx.mock.requests("resp").last().unwrap().clone();
+    assert_eq!(upstream["tools"][0]["type"], "namespace");
+    assert_eq!(upstream["input"][1]["type"], "additional_tools");
+
+    let snapshot = ctx.with_routes(json!([{
+        "route_target_id": "rt-0",
+        "version_id": "ver-1",
+        "channel_id": "ch-chat",
+        "upstream_model": "up-chat",
+        "protocols": [OPENAI_CHAT],
+        "priority": 10,
+        "weight": 1
+    }]));
+    ctx.apply_snapshot(snapshot);
+    let trace = format!("trace-codex-ns-chat-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_responses(entry_body(OPENAI_RESPONSES, false, extra), &trace)
+        .await;
+    assert_eq!(response.status(), 200);
+    let upstream = ctx.mock.requests("chat").last().unwrap().clone();
+    let tool_names: Vec<&str> = upstream["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .collect();
+    assert!(tool_names.contains(&"functions__exec"));
+    assert!(tool_names.contains(&"functions__wait"));
+    assert!(tool_names.contains(&"clock__sleep"));
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn responses_passthrough_forwards_unknown_future_shapes_without_ir_reject() {
+    let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
+        return;
+    };
+    let _ = &ctx.state;
+    let extra = json!({
+        "input": [
+            {"role": "user", "content": "hi"},
+            {"type": "future_compact_item", "payload": {"opaque": true}},
+            {"type": "some_future_item", "foo": [1, 2, 3]}
+        ],
+        "tools": [
+            {"type": "future_tool", "config": {"x": 1}},
+            {
+                "type": "namespace",
+                "name": "functions",
+                "description": "",
+                "tools": [{"type": "future_member", "name": "exec"}]
+            }
+        ],
+        "future_top_level": {"keep": "me", "nested": [true, null, 3]},
+        "max_output_tokens": 77
+    });
+    let snapshot = ctx.with_routes(json!([{
+        "route_target_id": "rt-0",
+        "version_id": "ver-1",
+        "channel_id": "ch-resp",
+        "upstream_model": "up-resp",
+        "protocols": [OPENAI_RESPONSES],
+        "priority": 10,
+        "weight": 1
+    }]));
+    ctx.apply_snapshot(snapshot);
+    let trace = format!("trace-future-pass-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .client
+        .post(format!("{}/v1/responses", ctx.gateway_url))
+        .bearer_auth(&ctx.key_token)
+        .header("X-Trace-Id", &trace)
+        .header("User-Agent", "codex_cli_rs/0.1")
+        .json(&entry_body(OPENAI_RESPONSES, false, extra.clone()))
+        .send()
+        .await
+        .expect("send responses");
+    assert_eq!(response.status(), 200);
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(3)).await;
+    assert_eq!(event["user_agent"], "codex_cli_rs/0.1");
+    assert_eq!(event["client_ip"], "127.0.0.1");
+    let upstream = ctx.mock.requests("resp").last().unwrap().clone();
+    assert_eq!(upstream["model"], "up-resp");
+    assert_eq!(upstream["input"][1]["type"], "future_compact_item");
+    assert_eq!(upstream["input"][1]["payload"]["opaque"], true);
+    assert_eq!(upstream["input"][2]["type"], "some_future_item");
+    assert_eq!(upstream["tools"][0]["type"], "future_tool");
+    assert_eq!(upstream["tools"][1]["tools"][0]["type"], "future_member");
+    assert_eq!(
+        upstream["future_top_level"],
+        json!({"keep": "me", "nested": [true, null, 3]})
+    );
+    assert_eq!(upstream["max_output_tokens"], 77);
+
+    // 仅 canonical 路由时仍保持 fail-closed，返回严格解析错误而不是静默翻译未知字段。
+    let snapshot = ctx.with_routes(json!([{
+        "route_target_id": "rt-0",
+        "version_id": "ver-1",
+        "channel_id": "ch-chat",
+        "upstream_model": "up-chat",
+        "protocols": [OPENAI_CHAT],
+        "priority": 10,
+        "weight": 1
+    }]));
+    ctx.apply_snapshot(snapshot);
+    let chat_requests_before = ctx.mock.requests("chat").len();
+    let trace = format!("trace-future-canonical-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_responses(entry_body(OPENAI_RESPONSES, false, extra), &trace)
+        .await;
+    assert_eq!(response.status(), 400);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "unsupported_capability");
+    assert_eq!(ctx.mock.requests("chat").len(), chat_requests_before);
     ctx.finish().await;
 }

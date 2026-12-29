@@ -1,7 +1,8 @@
 //! OpenAI Responses 上游适配器。
 
 use super::{
-    default_error_code, default_error_type, fallback_error_message, normalize_index, StreamDecoder,
+    default_error_code, default_error_type, fallback_error_message, normalize_index,
+    record_dropped_field, BuiltRequest, StreamDecoder,
 };
 use crate::error::{ProtoError, ProtocolError};
 use crate::ir::{
@@ -9,7 +10,6 @@ use crate::ir::{
     prompt_cache_options_ttl, raw_usage_or_empty, redacted_thinking_carrier,
     thinking_signature_carrier, ChatRequest, ChatResponse, ContentBlock, EncryptedReasoning,
     FinishReason, ResponseFormat, Role, StreamEvent, SystemBlock, ToolChoice, ToolMedia,
-    OPENAI_RESPONSES,
 };
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -60,18 +60,19 @@ pub fn build_request(
     request: &ChatRequest,
     upstream_model: &str,
     stream: bool,
-) -> Result<Value, ProtoError> {
+) -> Result<BuiltRequest, ProtoError> {
+    let mut dropped_fields = Vec::new();
     if !request.stop.is_empty() {
-        return Err(ProtoError::unsupported_capability("stop", OPENAI_RESPONSES));
+        record_dropped_field(&mut dropped_fields, "stop");
     }
     if request.top_k.is_some() {
-        return Err(ProtoError::unsupported_capability(
-            "top_k",
-            OPENAI_RESPONSES,
-        ));
+        record_dropped_field(&mut dropped_fields, "top_k");
     }
-    if let Some((key, _)) = request.extra.iter().next() {
-        return Err(ProtoError::unsupported_capability(key, OPENAI_RESPONSES));
+    for key in request.extra.keys() {
+        record_dropped_field(&mut dropped_fields, key.clone());
+    }
+    for field in &request.unsupported_tools {
+        record_dropped_field(&mut dropped_fields, field.clone());
     }
     let default_ttl = prompt_cache_options_ttl(request.prompt_cache_options.as_ref());
     let system_blocks: Vec<SystemBlock> = request
@@ -346,14 +347,29 @@ pub fn build_request(
             object.insert("reasoning".to_owned(), json!({"effort": effort}));
         }
     }
+    if let Some(store) = request.store {
+        object.insert("store".to_owned(), json!(store));
+    }
+    // OpenAI Responses：store 默认为 true；带 metadata 时显式下发 store=true 以满足严格上游，
+    // 显式 store=false 时保持不落库并丢弃 metadata（OpenAI 禁止二者同时出现）。
     if let Some(metadata) = &request.metadata {
-        object.insert("metadata".to_owned(), Value::Object(metadata.clone()));
+        if request.store != Some(false) {
+            if request.store.is_none() {
+                object.insert("store".to_owned(), json!(true));
+            }
+            object.insert("metadata".to_owned(), Value::Object(metadata.clone()));
+        } else {
+            record_dropped_field(&mut dropped_fields, "metadata");
+        }
     }
     if let Some(tier) = request.service_tier {
         object.insert("service_tier".to_owned(), json!(tier.openai_str()));
     }
     object.insert("stream".to_owned(), json!(stream));
-    Ok(Value::Object(object))
+    Ok(BuiltRequest {
+        body: Value::Object(object),
+        dropped_fields,
+    })
 }
 
 pub fn parse_response(body: &Value) -> Result<ChatResponse, ProtoError> {

@@ -49,6 +49,7 @@ export function RequestsTab() {
   const [status, setStatus] = useState<UsageStatus | undefined>(undefined);
   const [tenantId, setTenantId] = useState<string | undefined>(undefined);
   const [range, setRange] = useState<[Dayjs, Dayjs] | null>(null);
+  const [searchVersion, setSearchVersion] = useState(0);
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(
     null
   );
@@ -76,7 +77,8 @@ export function RequestsTab() {
       status,
       tenantId,
       from,
-      to
+      to,
+      searchVersion
     ],
     queryFn: () =>
       listUsageRequests({
@@ -119,6 +121,7 @@ export function RequestsTab() {
     setTenantId(draftTenantId);
     setRange(draftRange);
     setPage(1);
+    setSearchVersion((value) => value + 1);
   };
 
   const resetFilters = () => {
@@ -133,6 +136,7 @@ export function RequestsTab() {
     setTenantId(undefined);
     setRange(null);
     setPage(1);
+    setSearchVersion((value) => value + 1);
   };
 
   const columns: TableProps<UsageRequestItem>['columns'] = [
