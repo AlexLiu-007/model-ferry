@@ -47,7 +47,7 @@ export function ChannelsTab() {
   const canManageChannel = can('channel:manage');
   const canManageCost = can('channel:cost_manage');
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(10);
   const [searchText, setSearchText] = useState('');
   const [keyword, setKeyword] = useState('');
   const [status, setStatus] = useState<ChannelStatus | undefined>(undefined);

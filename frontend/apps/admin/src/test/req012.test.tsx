@@ -108,7 +108,7 @@ it('审计日志页展示空态并按动作与对象类型筛选', async () => {
     await screen.findByRole('heading', { name: '审计日志' })
   ).toBeInTheDocument();
   expect(await screen.findByText('暂无审计记录')).toBeInTheDocument();
-  expect(auditUrls[0]).toBe('/api/admin/v1/audit-logs?page=1&page_size=20');
+  expect(auditUrls[0]).toBe('/api/admin/v1/audit-logs?page=1&page_size=10');
 
   fireEvent.change(screen.getByLabelText('筛选动作'), {
     target: { value: 'settings.update' }
@@ -124,7 +124,7 @@ it('审计日志页展示空态并按动作与对象类型筛选', async () => {
   fireEvent.click(screen.getByRole('button', { name: /查\s*询/ }));
   await waitFor(() =>
     expect(auditUrls.at(-1)).toBe(
-      '/api/admin/v1/audit-logs?page=1&page_size=20&action=settings.update&target_type=settings'
+      '/api/admin/v1/audit-logs?page=1&page_size=10&action=settings.update&target_type=settings'
     )
   );
 }, 60000);
@@ -286,6 +286,6 @@ it('配置版本 Tab 展示最新版本、版本行与网关节点空态说明',
   expect(screen.getAllByText('42').length).toBeGreaterThan(0);
   expect(screen.getAllByText('channels').length).toBeGreaterThan(0);
   expect(revisionUrls[0]).toBe(
-    '/api/admin/v1/config/revisions?page=1&page_size=20'
+    '/api/admin/v1/config/revisions?page=1&page_size=10'
   );
 }, 60000);

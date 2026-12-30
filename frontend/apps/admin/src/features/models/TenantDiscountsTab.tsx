@@ -39,7 +39,7 @@ export function TenantDiscountsTab() {
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(10);
   const [searchText, setSearchText] = useState('');
   const [keyword, setKeyword] = useState('');
   const [status, setStatus] = useState<TenantDiscountStatus | undefined>(

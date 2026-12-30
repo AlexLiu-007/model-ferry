@@ -246,7 +246,7 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
   expect(
     await screen.findByRole('heading', { name: '模型管理' })
   ).toBeInTheDocument();
-  const sidebar = screen.getByRole('menu', { name: '' });
+  const sidebar = screen.getByRole('menu', { name: '管理端导航' });
   expect(
     within(sidebar).getByRole('menuitem', { name: '渠道管理' })
   ).toBeInTheDocument();

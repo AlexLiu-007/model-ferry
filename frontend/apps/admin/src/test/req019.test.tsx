@@ -79,7 +79,7 @@ it('admin 租户 Key 抽屉只读展示并仅通过 PATCH 启停', async () => {
       if (url === '/api/admin/v1/auth/me') {
         return jsonResponse(adminUser);
       }
-      if (url === '/api/admin/v1/tenants/tree?page=1&page_size=20') {
+      if (url === '/api/admin/v1/tenants/tree?page=1&page_size=10') {
         return jsonResponse({
           items: [{ ...tenant, users: [] }],
           total: 1,

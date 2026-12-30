@@ -70,7 +70,7 @@ export function TenantsPage() {
   const canManageUsers = can('user:manage');
   const canViewBalance = can('wallet:read');
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(10);
   const [searchText, setSearchText] = useState('');
   const [keyword, setKeyword] = useState('');
   const [status, setStatus] = useState<TenantStatus | undefined>(undefined);

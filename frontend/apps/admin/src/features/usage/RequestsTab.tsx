@@ -38,7 +38,7 @@ export function RequestsTab() {
   const { can } = usePermissions();
   const canFinancial = can('usage:financial');
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(10);
   const [draftKeyword, setDraftKeyword] = useState('');
   const [draftModel, setDraftModel] = useState('');
   const [draftStatus, setDraftStatus] = useState<UsageStatus | undefined>(

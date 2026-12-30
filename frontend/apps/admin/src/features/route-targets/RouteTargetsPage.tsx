@@ -167,7 +167,7 @@ export function RouteTargetsPage() {
   const [aliasId, setAliasId] = useState<string | undefined>(queryAliasId);
   const [versionId, setVersionId] = useState<string | undefined>(undefined);
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(10);
   const [searchText, setSearchText] = useState('');
   const [keyword, setKeyword] = useState('');
   const [formOpen, setFormOpen] = useState(false);

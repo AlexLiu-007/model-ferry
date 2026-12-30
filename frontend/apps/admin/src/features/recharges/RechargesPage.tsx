@@ -133,7 +133,7 @@ export function RechargesPage() {
   const { notification, modal } = App.useApp();
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(10);
   const [status, setStatus] = useState<RechargeStatus | undefined>(undefined);
   const [tenantId, setTenantId] = useState<string | undefined>(undefined);
   const [keywordText, setKeywordText] = useState('');

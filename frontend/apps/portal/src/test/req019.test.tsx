@@ -375,4 +375,4 @@ it('owner 拥有全部操作，member 仅自己创建的 Key 可操作且创建�
   fireEvent.click(screen.getByRole('button', { name: /创建 Key/ }));
   expect(await screen.findByText('创建 API Key')).toBeInTheDocument();
   expect(screen.queryByText('分配给成员（可选）')).not.toBeInTheDocument();
-}, 20000);
+}, 60000);

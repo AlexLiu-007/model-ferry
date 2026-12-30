@@ -505,11 +505,11 @@ it('用量账单与请求详情展示消费金额、默认今天且不渲染上�
     ).toBeInTheDocument();
     await waitFor(() =>
       expect(
-        urls.report.some((url) => queryParam(url, 'page_size') === '20')
+        urls.report.some((url) => queryParam(url, 'page_size') === '10')
       ).toBe(true)
     );
     const reportUrl = urls.report.find(
-      (url) => queryParam(url, 'page_size') === '20'
+      (url) => queryParam(url, 'page_size') === '10'
     ) as string;
     expect(queryParam(reportUrl, 'from')).toBe(TODAY_FROM);
     expect(queryParam(reportUrl, 'to')).toBe(TODAY_TO);

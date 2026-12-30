@@ -560,7 +560,7 @@ it('管理员账号菜单仅超级管理员可见，普通管理员直访显示 
   expect(
     superFetch.mock.calls.some(
       ([url]) =>
-        String(url) === '/api/admin/v1/admin-users?page=1&page_size=20'
+        String(url) === '/api/admin/v1/admin-users?page=1&page_size=10'
     )
   ).toBe(true);
 });
@@ -585,7 +585,7 @@ it('超级管理员可搜索分页并查看空态', async () => {
       listUrls.push(url);
       const parsed = new URL(url, 'http://localhost');
       const page = Number(parsed.searchParams.get('page') ?? '1');
-      const pageSize = Number(parsed.searchParams.get('page_size') ?? '20');
+      const pageSize = Number(parsed.searchParams.get('page_size') ?? '10');
       const keyword = (parsed.searchParams.get('keyword') ?? '').toLowerCase();
       const visible = records.filter((item) => item.username !== 'admin');
       const filtered = keyword
@@ -609,7 +609,7 @@ it('超级管理员可搜索分页并查看空态', async () => {
 
   renderApp('/admin-users');
   expect(await screen.findByText('alice@example.com')).toBeInTheDocument();
-  expect(listUrls[0]).toBe('/api/admin/v1/admin-users?page=1&page_size=20');
+  expect(listUrls[0]).toBe('/api/admin/v1/admin-users?page=1&page_size=10');
   expect(screen.getAllByText('管理员').length).toBeGreaterThan(0);
   expect(screen.getByText('超级管理员')).toBeInTheDocument();
   expect(
@@ -623,13 +623,13 @@ it('超级管理员可搜索分页并查看空态', async () => {
     )
   ).toBeInTheDocument();
   expect(screen.queryByText(/password_hash/)).not.toBeInTheDocument();
-  expect(screen.queryByText('member21')).not.toBeInTheDocument();
+  expect(screen.queryByText('member11')).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByTitle('2'));
   await waitFor(() =>
-    expect(listUrls.at(-1)).toBe('/api/admin/v1/admin-users?page=2&page_size=20')
+    expect(listUrls.at(-1)).toBe('/api/admin/v1/admin-users?page=2&page_size=10')
   );
-  expect(await screen.findByText('member21')).toBeInTheDocument();
+  expect(await screen.findByText('member11')).toBeInTheDocument();
   fireEvent.click(screen.getByTitle('1'));
   expect(await screen.findByText('alice')).toBeInTheDocument();
 
@@ -638,7 +638,7 @@ it('超级管理员可搜索分页并查看空态', async () => {
   fireEvent.click(screen.getByRole('button', { name: /搜\s*索/ }));
   await waitFor(() =>
     expect(listUrls.at(-1)).toBe(
-      '/api/admin/v1/admin-users?page=1&page_size=20&keyword=ali'
+      '/api/admin/v1/admin-users?page=1&page_size=10&keyword=ali'
     )
   );
   expect(screen.getByText('alice')).toBeInTheDocument();
@@ -709,7 +709,7 @@ it('管理员创建成功后清空关键字过滤并显示新账号', async () =
   fireEvent.click(screen.getByRole('button', { name: /搜\s*索/ }));
   await waitFor(() =>
     expect(listUrls.at(-1)).toBe(
-      '/api/admin/v1/admin-users?page=1&page_size=20&keyword=ali'
+      '/api/admin/v1/admin-users?page=1&page_size=10&keyword=ali'
     )
   );
   expect(screen.queryByText('carol@example.com')).not.toBeInTheDocument();
@@ -739,7 +739,7 @@ it('管理员创建成功后清空关键字过滤并显示新账号', async () =
 
   await waitFor(() => expect(createBodies).toHaveLength(1));
   await waitFor(() =>
-    expect(listUrls.at(-1)).toBe('/api/admin/v1/admin-users?page=1&page_size=20')
+    expect(listUrls.at(-1)).toBe('/api/admin/v1/admin-users?page=1&page_size=10')
   );
   expect(searchInput).toHaveValue('');
   expect(await screen.findByText('carol@example.com')).toBeInTheDocument();
@@ -864,7 +864,7 @@ it('超级管理员侧栏分组、面包屑、页面搜索与通知空态', asyn
     if (url === '/api/admin/v1/auth/me') {
       return jsonResponse(superAdminUser);
     }
-    if (url === '/api/admin/v1/admin-users?page=1&page_size=20') {
+    if (url === '/api/admin/v1/admin-users?page=1&page_size=10') {
       return jsonResponse({
         items: [aliceRecord],
         total: 1,
@@ -973,7 +973,7 @@ it('超级管理员侧栏分组、面包屑、页面搜索与通知空态', asyn
   expect(
     fetchMock.mock.calls.some(
       ([url]) =>
-        String(url) === '/api/admin/v1/admin-users?page=1&page_size=20'
+        String(url) === '/api/admin/v1/admin-users?page=1&page_size=10'
     )
   ).toBe(true);
 

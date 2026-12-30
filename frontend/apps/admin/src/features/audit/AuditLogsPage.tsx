@@ -28,7 +28,7 @@ const ACTOR_TYPE_OPTIONS = [
 
 export function AuditLogsPage() {
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(10);
   const [actionText, setActionText] = useState('');
   const [action, setAction] = useState('');
   const [targetTypeText, setTargetTypeText] = useState('');

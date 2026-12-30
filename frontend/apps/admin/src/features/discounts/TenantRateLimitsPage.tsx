@@ -40,7 +40,7 @@ export function TenantRateLimitsPage() {
   const { can } = usePermissions();
   const canManage = can('tenant_rate_limit:manage');
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(10);
   const [searchText, setSearchText] = useState('');
   const [keyword, setKeyword] = useState('');
   const [formOpen, setFormOpen] = useState(false);

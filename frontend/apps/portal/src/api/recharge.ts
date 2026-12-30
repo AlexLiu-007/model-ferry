@@ -79,7 +79,7 @@ const toQuery = (params: Record<string, string | undefined>): string => {
 export const listRechargeOrders = ({
   status,
   page = 1,
-  page_size = 20
+  page_size = 10
 }: RechargeOrderListParams = {}): Promise<RechargeOrderListResponse> =>
   httpClient.request<RechargeOrderListResponse>(
     `${RECHARGE_PATH}?${toQuery({

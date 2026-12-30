@@ -46,7 +46,7 @@ const dimensionColumn = (groupBy: UsageGroupBy): ReportColumn => {
 
 export function ReportTab() {
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(10);
   const [groupBy, setGroupBy] = useState<UsageGroupBy>('key');
   const [model, setModel] = useState<string | undefined>(undefined);
   const [range, setRange] = useState<[Dayjs, Dayjs] | null>(() =>

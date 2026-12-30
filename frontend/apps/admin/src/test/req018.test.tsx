@@ -94,7 +94,7 @@ const baseHandler = (
   if (url === '/api/admin/v1/auth/me') {
     return jsonResponse(adminUser);
   }
-  if (url === '/api/admin/v1/tenants/tree?page=1&page_size=20') {
+  if (url === '/api/admin/v1/tenants/tree?page=1&page_size=10') {
     return jsonResponse({
       items: [
         { ...activeTenant, users: [] },
@@ -244,7 +244,7 @@ it('租户树用标签展示用户手动禁用与租户禁用连带原因', asyn
       if (url === '/api/admin/v1/auth/me') {
         return jsonResponse(adminUser);
       }
-      if (url === '/api/admin/v1/tenants/tree?page=1&page_size=20') {
+      if (url === '/api/admin/v1/tenants/tree?page=1&page_size=10') {
         return jsonResponse({
           items: [{ ...activeTenant, users }],
           total: 1,

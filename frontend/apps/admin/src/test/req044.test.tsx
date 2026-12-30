@@ -709,7 +709,7 @@ it('配置版本筛选包含 billing_schedules 并按该表过滤', async () => 
     expect(
       revisionUrls.some(
         (url) => url ===
-          '/api/admin/v1/config/revisions?page=1&page_size=20&table_name=billing_schedules'
+          '/api/admin/v1/config/revisions?page=1&page_size=10&table_name=billing_schedules'
       )
     ).toBe(true)
   );

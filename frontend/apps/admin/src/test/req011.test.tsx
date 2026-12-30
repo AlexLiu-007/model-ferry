@@ -399,7 +399,7 @@ it('用量日志页仅展示请求日志，筛选发送查询参数并展示空�
   expect(screen.getByPlaceholderText('结束日期')).toHaveValue(todayText);
   const initialParams = expectTodayRange(requestsUrls[0]);
   expect(initialParams.get('page')).toBe('1');
-  expect(initialParams.get('page_size')).toBe('20');
+  expect(initialParams.get('page_size')).toBe('10');
   expect(initialParams.get('keyword')).toBeNull();
   expect(initialParams.get('model')).toBeNull();
 
@@ -501,7 +501,7 @@ it('账单报表独立页按维度筛选发送查询参数并展示空态', asyn
   expect(within(breadcrumb).getByText('账单报表')).toBeInTheDocument();
   expect(await screen.findByText('暂无账单数据')).toBeInTheDocument();
   expect(reportUrls[0]).toBe(
-    '/api/admin/v1/usage/report?page=1&page_size=20&group_by=tenant'
+    '/api/admin/v1/usage/report?page=1&page_size=10&group_by=tenant'
   );
 
   const reportModelInput = screen.getByLabelText('筛选报表模型');
@@ -514,7 +514,7 @@ it('账单报表独立页按维度筛选发送查询参数并展示空态', asyn
   fireEvent.click(reportModelOptions[reportModelOptions.length - 1]);
   await waitFor(() =>
     expect(reportUrls.at(-1)).toBe(
-      '/api/admin/v1/usage/report?page=1&page_size=20&group_by=tenant&model=gpt-4o'
+      '/api/admin/v1/usage/report?page=1&page_size=10&group_by=tenant&model=gpt-4o'
     )
   );
 }, 60000);

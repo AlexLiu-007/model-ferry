@@ -36,7 +36,7 @@ import { RequestDetailDrawer } from './RequestDetailDrawer';
 
 export function RequestsTab() {
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(10);
   const [initialRange] = useState(() => initialUsageRange());
   const [draftKeyword, setDraftKeyword] = useState('');
   const [draftModel, setDraftModel] = useState('');

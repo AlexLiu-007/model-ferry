@@ -29,7 +29,7 @@ const OP_META: Record<string, { label: string; color: string }> = {
 
 export function ConfigRevisionsTab() {
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(10);
   const [tableName, setTableName] = useState<string | undefined>(undefined);
 
   const latestQuery = useQuery({

@@ -260,7 +260,7 @@ it('租户管理页以树状列表合并展示租户与用户，支持搜索与�
   expect(tenantRow).toHaveClass('ant-table-row-level-0');
   expect(userRow).toHaveClass('ant-table-row-level-1');
   expect(treeUrls[0]).toBe(
-    '/api/admin/v1/tenants/tree?page=1&page_size=20'
+    '/api/admin/v1/tenants/tree?page=1&page_size=10'
   );
 
   fireEvent.change(screen.getByLabelText('搜索租户或用户'), {

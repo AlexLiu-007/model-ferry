@@ -97,7 +97,7 @@ const pricePath = (id: string): string =>
 
 export const listPrices = ({
   page = 1,
-  pageSize = 20,
+  pageSize = 10,
   keyword,
   aliasId,
   versionId

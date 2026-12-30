@@ -197,12 +197,12 @@ export function MembersPage() {
   const [inviteOpen, setInviteOpen] = useState(false);
 
   const [memberPage, setMemberPage] = useState(1);
-  const [memberPageSize, setMemberPageSize] = useState(20);
+  const [memberPageSize, setMemberPageSize] = useState(10);
   const [memberSearchText, setMemberSearchText] = useState('');
   const [memberKeyword, setMemberKeyword] = useState('');
 
   const [invitePage, setInvitePage] = useState(1);
-  const [invitePageSize, setInvitePageSize] = useState(20);
+  const [invitePageSize, setInvitePageSize] = useState(10);
   const [inviteStatus, setInviteStatus] = useState<InviteStatus | undefined>(
     undefined
   );

@@ -25,7 +25,7 @@ import { CURRENCY_OPTIONS, PAGE_SIZE_OPTIONS } from './constants';
 
 export function WalletsPage() {
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(10);
   const [tenantId, setTenantId] = useState<string | undefined>(undefined);
   const [currency, setCurrency] = useState<string | undefined>(undefined);
   const [ledgerTarget, setLedgerTarget] = useState<WalletRecord | null>(null);

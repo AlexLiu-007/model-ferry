@@ -108,7 +108,7 @@ function RechargeContent() {
   const [fileList, setFileList] = useState<UploadFile[]>([]);
 
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(10);
   const [status, setStatus] = useState<RechargeStatus | undefined>(undefined);
   const [detailId, setDetailId] = useState<string | null>(null);
 

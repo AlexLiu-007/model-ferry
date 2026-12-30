@@ -596,7 +596,7 @@ export function KeysPage() {
   const queryClient = useQueryClient();
 
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(10);
   const [status, setStatus] = useState<KeyStatus | undefined>(undefined);
   const [searchText, setSearchText] = useState('');
   const [keyword, setKeyword] = useState('');

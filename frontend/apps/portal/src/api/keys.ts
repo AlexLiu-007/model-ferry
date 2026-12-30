@@ -101,7 +101,7 @@ export const listKeys = ({
     `${KEYS_PATH}?${toQuery({
       status,
       page: String(page ?? 1),
-      page_size: String(page_size ?? 20),
+      page_size: String(page_size ?? 10),
       keyword
     })}`
   );

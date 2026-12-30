@@ -385,7 +385,7 @@ it('模型列表无路由目标入口且独立页仍可按模型预选', async (
   expect(
     within(gptRow).queryByRole('button', { name: '模型路由' })
   ).not.toBeInTheDocument();
-  const sidebar = screen.getByRole('menu', { name: '' });
+  const sidebar = screen.getByRole('menu', { name: '管理端导航' });
   expect(
     within(sidebar).getByRole('menuitem', { name: '模型路由' })
   ).toBeInTheDocument();
