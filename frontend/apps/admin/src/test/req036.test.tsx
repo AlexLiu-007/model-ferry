@@ -862,7 +862,7 @@ it('/settings 无计费项 Tab 且 /billing-items 为独立页面', async () => 
     '配置版本'
   ]);
   expect(screen.queryByRole('tab', { name: '计费项' })).not.toBeInTheDocument();
-  const sidebar = screen.getByRole('menu');
+  const sidebar = screen.getByRole('menu', { name: '管理端导航' });
   expect(
     within(sidebar).getByRole('menuitem', { name: /计费项/ })
   ).toBeInTheDocument();

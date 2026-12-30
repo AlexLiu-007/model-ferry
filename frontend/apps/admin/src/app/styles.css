@@ -371,6 +371,30 @@ input {
   display: none;
 }
 
+.admin-menu.ant-menu .ant-menu-submenu > .ant-menu-submenu-title {
+  color: var(--mf-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.admin-menu.ant-menu:not(.ant-menu-inline-collapsed) .ant-menu-submenu > .ant-menu-submenu-title {
+  height: 32px;
+  margin-block: 4px 0;
+  padding-inline: 20px 34px;
+  line-height: 32px;
+}
+
+.admin-menu.ant-menu .ant-menu-submenu > .ant-menu-submenu-title:hover {
+  color: var(--mf-primary);
+  background: var(--mf-bg);
+}
+
+.admin-menu.ant-menu .ant-menu-submenu-selected > .ant-menu-submenu-title {
+  color: var(--mf-primary);
+}
+
 .admin-menu .ant-menu-item {
   position: relative;
   font-weight: 500;

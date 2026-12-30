@@ -23,7 +23,7 @@ import {
   type MenuProps
 } from 'antd';
 import { useQuery } from '@tanstack/react-query';
-import { Suspense, useState, type KeyboardEvent } from 'react';
+import { Suspense, useEffect, useState, type KeyboardEvent } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   AppLogo,
@@ -38,9 +38,11 @@ import {
 } from '../api/settings';
 import { showApiError } from '../app/feedback';
 import {
+  COLLAPSIBLE_NAV_GROUP_KEYS,
   getNavigationGroupLabel,
   getVisibleNavGroups,
   getVisibleNavItems,
+  isCollapsibleNavGroup,
   NAV_ITEMS
 } from '../app/navigation';
 import { getPermissionsForUser } from '../app/permissions';
@@ -73,9 +75,29 @@ function AdminShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(false);
+  const [openKeys, setOpenKeys] = useState<string[]>(COLLAPSIBLE_NAV_GROUP_KEYS);
+  const [collapsedOpenKeys, setCollapsedOpenKeys] = useState<string[]>([]);
   const [loggingOut, setLoggingOut] = useState(false);
   const [searchValue, setSearchValue] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const activeNavItem = NAV_ITEMS.find(
+    (item) => item.path === location.pathname
+  );
+  const activeCollapsibleGroupKey =
+    activeNavItem && isCollapsibleNavGroup(activeNavItem.group)
+      ? activeNavItem.group
+      : undefined;
+
+  useEffect(() => {
+    if (!activeCollapsibleGroupKey) {
+      return;
+    }
+    setOpenKeys((current) =>
+      current.includes(activeCollapsibleGroupKey)
+        ? current
+        : [...current, activeCollapsibleGroupKey]
+    );
+  }, [activeCollapsibleGroupKey]);
 
   const settingsQuery = useQuery({
     queryKey: ['settings'],
@@ -135,17 +157,37 @@ function AdminShell() {
     ];
   })();
 
-  const menuItems: MenuProps['items'] = visibleGroups.map((group) => ({
-    key: group.key,
-    type: 'group',
-    label: group.label,
-    children: group.items.map((item) => ({
+  const menuItems: MenuProps['items'] = visibleGroups.map((group) => {
+    const children = group.items.map((item) => ({
       key: item.path,
       label: item.label,
       icon: item.icon,
       title: item.label
-    }))
-  }));
+    }));
+    if (!isCollapsibleNavGroup(group.key)) {
+      return {
+        key: group.key,
+        type: 'group',
+        label: group.label,
+        children
+      };
+    }
+    return {
+      key: group.key,
+      type: 'submenu',
+      label: group.label,
+      icon: collapsed ? group.icon : undefined,
+      children
+    };
+  });
+
+  const handleOpenChange = (keys: string[]) => {
+    if (collapsed) {
+      setCollapsedOpenKeys(keys);
+      return;
+    }
+    setOpenKeys(keys);
+  };
 
   const searchTerm = searchValue.trim().toLowerCase();
   const searchResults = searchTerm
@@ -235,8 +277,11 @@ function AdminShell() {
         </div>
         <Menu
           mode="inline"
+          aria-label="管理端导航"
           items={menuItems}
           selectedKeys={[location.pathname]}
+          openKeys={collapsed ? collapsedOpenKeys : openKeys}
+          onOpenChange={handleOpenChange}
           onClick={({ key }) => navigate(key)}
           className="admin-menu"
         />

@@ -882,7 +882,7 @@ it('超级管理员侧栏分组、面包屑、页面搜索与通知空态', asyn
   renderApp('/');
   expect(await screen.findByText('用量概览（近 7 天）')).toBeInTheDocument();
 
-  const sidebar = screen.getByRole('menu');
+  const sidebar = screen.getByRole('menu', { name: '管理端导航' });
   expect(within(sidebar).getByText('工作台')).toBeInTheDocument();
   expect(within(sidebar).getByText('租户')).toBeInTheDocument();
   expect(within(sidebar).queryByText('租户与计费')).not.toBeInTheDocument();
@@ -903,6 +903,23 @@ it('超级管理员侧栏分组、面包屑、页面搜索与通知空态', asyn
   expect(within(sidebar).getByText('用量计费')).toBeInTheDocument();
   expect(within(sidebar).queryByText('用量分析')).not.toBeInTheDocument();
   expect(within(sidebar).getByText('系统')).toBeInTheDocument();
+  expect(
+    within(sidebar).getByText('工作台').closest('.ant-menu-submenu-title')
+  ).toBeNull();
+  expect(
+    within(sidebar).getByText('租户').closest('.ant-menu-submenu-title')
+  ).toBeNull();
+  const financeTitle = within(sidebar)
+    .getByText('财务与账单')
+    .closest<HTMLElement>('.ant-menu-submenu-title');
+  expect(financeTitle).toHaveAttribute('aria-expanded', 'true');
+  if (!financeTitle) {
+    throw new Error('missing finance submenu title');
+  }
+  fireEvent.click(financeTitle);
+  expect(financeTitle).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(financeTitle);
+  expect(financeTitle).toHaveAttribute('aria-expanded', 'true');
   expect(
     within(sidebar).getByRole('menuitem', { name: /仪表盘/ })
   ).toBeInTheDocument();
@@ -926,6 +943,15 @@ it('超级管理员侧栏分组、面包屑、页面搜索与通知空态', asyn
   fireEvent.click(screen.getByRole('button', { name: '通知' }));
   expect(await screen.findByText('暂无通知')).toBeInTheDocument();
 
+  const systemTitle = within(sidebar)
+    .getByText('系统')
+    .closest<HTMLElement>('.ant-menu-submenu-title');
+  if (!systemTitle) {
+    throw new Error('missing system submenu title');
+  }
+  fireEvent.click(systemTitle);
+  expect(systemTitle).toHaveAttribute('aria-expanded', 'false');
+
   const searchInput = screen.getByLabelText('搜索页面');
   fireEvent.change(searchInput, { target: { value: '账号' } });
   expect(
@@ -936,6 +962,13 @@ it('超级管理员侧栏分组、面包屑、页面搜索与通知空态', asyn
     expect(within(breadcrumb).getByText('管理员账号')).toBeInTheDocument();
   });
   expect(within(breadcrumb).getByText('系统')).toBeInTheDocument();
+  await waitFor(() => {
+    expect(
+      within(sidebar)
+        .getByText('系统')
+        .closest('.ant-menu-submenu-title')
+    ).toHaveAttribute('aria-expanded', 'true');
+  });
   expect(await screen.findByText('alice@example.com')).toBeInTheDocument();
   expect(
     fetchMock.mock.calls.some(

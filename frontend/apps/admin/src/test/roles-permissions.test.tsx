@@ -363,7 +363,7 @@ it('运营角色仅展示运营菜单、隐藏财务数据与财务操作', asyn
   expect(
     await screen.findByText('用量概览（近 7 天）')
   ).toBeInTheDocument();
-  const sidebar = screen.getByRole('menu');
+  const sidebar = screen.getByRole('menu', { name: '管理端导航' });
   for (const label of ['仪表盘', '租户管理', '渠道管理', '模型管理', '模型路由', '用量日志', '租户限流']) {
     expect(within(sidebar).getByRole('menuitem', { name: new RegExp(label) })).toBeInTheDocument();
   }
@@ -575,7 +575,7 @@ it('财务角色可维护价格/成本/汇率/时段，但不能访问运维与�
     await screen.findByRole('heading', { name: '模型管理' })
   ).toBeInTheDocument();
   expect(await screen.findByText('gpt-6-2-sol')).toBeInTheDocument();
-  const sidebar = screen.getByRole('menu');
+  const sidebar = screen.getByRole('menu', { name: '管理端导航' });
   for (const label of ['租户管理', '充值审核', '钱包', '账单报表', '租户折扣', '汇率设置', '时段规则', '租户限流', '渠道管理', '模型管理', '用量日志', '计费项', '审计日志']) {
     expect(within(sidebar).getByRole('menuitem', { name: new RegExp(label) })).toBeInTheDocument();
   }

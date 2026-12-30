@@ -143,7 +143,7 @@ it('渠道与供应商表单拦截越界权重、非法 base_url 与非法 code'
   fireEvent.click(screen.getByRole('button', { name: /^取\s*消$/ }));
 
   fireEvent.click(
-    within(screen.getByRole('menu')).getByRole('menuitem', {
+    within(screen.getByRole('menu', { name: '管理端导航' })).getByRole('menuitem', {
       name: /系统设置/
     })
   );

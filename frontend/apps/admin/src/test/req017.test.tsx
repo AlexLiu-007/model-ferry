@@ -244,7 +244,7 @@ it('租户管理页以树状列表合并展示租户与用户，支持搜索与�
   expect(screen.queryByRole('button', { name: /新建用户/ })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '成员' })).not.toBeInTheDocument();
 
-  const sidebar = screen.getByRole('menu');
+  const sidebar = screen.getByRole('menu', { name: '管理端导航' });
   expect(
     within(sidebar).getByRole('menuitem', { name: /租户管理/ })
   ).toBeInTheDocument();

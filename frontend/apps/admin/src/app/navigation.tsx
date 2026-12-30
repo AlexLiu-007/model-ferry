@@ -41,6 +41,7 @@ export type NavigationGroupKey =
 export interface NavigationGroup {
   key: NavigationGroupKey;
   label: string;
+  icon?: ReactNode;
   items: NavigationItem[];
 }
 
@@ -86,6 +87,7 @@ export const NAV_GROUPS: NavigationGroup[] = [
   {
     key: 'finance',
     label: GROUP_LABELS.finance,
+    icon: <WalletOutlined aria-hidden="true" />,
     items: [
       {
         key: '/recharges',
@@ -116,6 +118,7 @@ export const NAV_GROUPS: NavigationGroup[] = [
   {
     key: 'gateway',
     label: GROUP_LABELS.gateway,
+    icon: <ClusterOutlined aria-hidden="true" />,
     items: [
       {
         key: '/channels',
@@ -146,6 +149,7 @@ export const NAV_GROUPS: NavigationGroup[] = [
   {
     key: 'discount_rules',
     label: GROUP_LABELS.discount_rules,
+    icon: <PercentageOutlined aria-hidden="true" />,
     items: [
       {
         key: '/tenant-discounts',
@@ -184,6 +188,7 @@ export const NAV_GROUPS: NavigationGroup[] = [
   {
     key: 'analytics',
     label: GROUP_LABELS.analytics,
+    icon: <BarChartOutlined aria-hidden="true" />,
     items: [
       {
         key: '/usage-logs',
@@ -206,6 +211,7 @@ export const NAV_GROUPS: NavigationGroup[] = [
   {
     key: 'system',
     label: GROUP_LABELS.system,
+    icon: <SettingOutlined aria-hidden="true" />,
     items: [
       {
         key: '/admin-users',
@@ -238,6 +244,13 @@ export const NAV_GROUPS: NavigationGroup[] = [
 export const NAV_ITEMS: NavigationItem[] = NAV_GROUPS.flatMap(
   (group) => group.items
 );
+
+export const isCollapsibleNavGroup = (key: NavigationGroupKey): boolean =>
+  key !== 'workspace' && key !== 'tenants';
+
+export const COLLAPSIBLE_NAV_GROUP_KEYS = NAV_GROUPS.filter((group) =>
+  isCollapsibleNavGroup(group.key)
+).map((group) => group.key);
 
 export const getVisibleNavGroups = (
   user?: { role?: string; permissions?: string[] } | null

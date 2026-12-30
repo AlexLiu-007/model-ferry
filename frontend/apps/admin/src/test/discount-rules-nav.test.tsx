@@ -69,7 +69,7 @@ it('定价与限流菜单包含租户折扣、汇率设置、时段规则与租�
   expect(
     await screen.findByRole('heading', { name: '租户折扣' })
   ).toBeInTheDocument();
-  const sidebar = screen.getByRole('menu');
+  const sidebar = screen.getByRole('menu', { name: '管理端导航' });
   expect(within(sidebar).getByText('定价与限流')).toBeInTheDocument();
   const discountItems = ['租户折扣', '汇率设置', '时段规则', '租户限流'];
   for (const label of discountItems) {

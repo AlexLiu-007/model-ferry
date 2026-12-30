@@ -832,7 +832,7 @@ it('系统设置 Tabs 无计费项且含供应商，渠道页无供应商 Tab', 
     '供应商',
     '配置版本'
   ]);
-  const settingsSidebar = screen.getByRole('menu');
+  const settingsSidebar = screen.getByRole('menu', { name: '管理端导航' });
   expect(
     within(settingsSidebar).getByText('租户')
   ).toBeInTheDocument();
@@ -849,7 +849,7 @@ it('系统设置 Tabs 无计费项且含供应商，渠道页无供应商 Tab', 
     await screen.findByRole('heading', { name: '渠道管理' })
   ).toBeInTheDocument();
   expect(screen.queryByRole('tab')).not.toBeInTheDocument();
-  const sidebar = screen.getByRole('menu');
+  const sidebar = screen.getByRole('menu', { name: '管理端导航' });
   expect(
     within(sidebar).getByRole('menuitem', { name: /计费项/ })
   ).toBeInTheDocument();

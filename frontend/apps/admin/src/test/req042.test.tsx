@@ -1035,7 +1035,7 @@ it('菜单分组调整为租户与财务与用量计费，计费项独立页可�
     await screen.findByRole('heading', { name: '计费项' })
   ).toBeInTheDocument();
   expect(await screen.findByText('text_input')).toBeInTheDocument();
-  const sidebar = screen.getByRole('menu');
+  const sidebar = screen.getByRole('menu', { name: '管理端导航' });
   expect(within(sidebar).getByText('租户')).toBeInTheDocument();
   expect(within(sidebar).queryByText('租户与计费')).not.toBeInTheDocument();
   expect(within(sidebar).getByText('财务与账单')).toBeInTheDocument();
