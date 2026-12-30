@@ -149,7 +149,7 @@ impl EmailVerificationService {
 
         if self.config.smtp.is_some() {
             let minutes = repository::CODE_TTL_SECS / 60;
-            let (subject, body) = match purpose {
+            let template = match purpose {
                 EmailCodePurpose::TenantRegister => {
                     templates::tenant_register_code(&email, &code, minutes)
                 }
@@ -161,8 +161,7 @@ impl EmailVerificationService {
                 ),
                 EmailCodePurpose::PortalLogin => templates::portal_login_code(&code, minutes),
             };
-            if let Err(error) =
-                mail::send_plain_text(&self.config, vec![email.clone()], subject, body).await
+            if let Err(error) = mail::send_email(&self.config, vec![email.clone()], template).await
             {
                 let _ = repository::delete_code(&self.pool, code_id).await;
                 tracing::error!(

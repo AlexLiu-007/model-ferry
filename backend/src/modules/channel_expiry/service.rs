@@ -1,5 +1,5 @@
 use crate::modules::channel_expiry::repository::{self, DueKey};
-use crate::modules::mail;
+use crate::modules::mail::{self, templates};
 use chrono::{DateTime, Utc};
 use mf_config::Config;
 use mf_store::DbPools;
@@ -42,10 +42,10 @@ pub async fn scan_and_notify(
             due_keys: due_keys.len(),
         });
     }
-    let (subject, body) = compose_email(&due_keys, now);
+    let template = compose_email(&due_keys, now);
     let due_count = due_keys.len();
     let recipient_count = recipients.len();
-    mail::send_plain_text(config, recipients, subject, body)
+    mail::send_email(config, recipients, template)
         .await
         .map_err(|error| {
             let redacted = mf_obs::redact_credentials(&error);
@@ -70,24 +70,18 @@ pub async fn scan_and_notify(
     })
 }
 
-pub fn compose_email(keys: &[DueKey], now: DateTime<Utc>) -> (String, String) {
-    let subject = format!("【Model Ferry】渠道密钥即将过期提醒（{} 个）", keys.len());
-    let mut body = String::from("您好：\n\n以下渠道密钥即将过期，请及时轮换或延长有效期：\n\n");
-    for (index, key) in keys.iter().enumerate() {
-        let expires_at = mail::templates::format_beijing_time(key.expires_at);
-        let days = remaining_days(key.expires_at, now);
-        body.push_str(&format!(
-            "{}. 渠道：{}\n   密钥：{}（末 4 位：{}）\n   到期时间：{}，剩余 {} 天\n\n",
-            index + 1,
-            key.channel_name,
-            key.label,
-            key.secret_last4,
-            expires_at,
-            days
-        ));
-    }
-    body.push_str("请登录 Model Ferry 模渡管理端处理。\n\nModel Ferry 模渡\n");
-    (subject, body)
+pub fn compose_email(keys: &[DueKey], now: DateTime<Utc>) -> templates::EmailTemplate {
+    let items: Vec<templates::ChannelKeyExpiryItem<'_>> = keys
+        .iter()
+        .map(|key| templates::ChannelKeyExpiryItem {
+            channel_name: &key.channel_name,
+            label: &key.label,
+            secret_last4: &key.secret_last4,
+            expires_at: key.expires_at,
+            remaining_days: remaining_days(key.expires_at, now),
+        })
+        .collect();
+    templates::channel_key_expiry(&items)
 }
 
 pub fn remaining_days(expires_at: DateTime<Utc>, now: DateTime<Utc>) -> i64 {
@@ -118,10 +112,17 @@ mod tests {
             secret_last4: "abcd".to_owned(),
             expires_at: now + Duration::days(3),
         }];
-        let (subject, body) = compose_email(&keys, now);
-        assert_eq!(subject, "【Model Ferry】渠道密钥即将过期提醒（1 个）");
-        assert!(body.contains("1. 渠道：主渠道"));
-        assert!(body.contains("密钥：default（末 4 位：abcd）"));
-        assert!(body.contains("2026-12-28 18:00（北京时间），剩余 3 天"));
+        let template = compose_email(&keys, now);
+        assert_eq!(
+            template.subject,
+            "【Model Ferry】渠道密钥即将过期提醒（1 个）"
+        );
+        assert!(template.plain.contains("1. 渠道：主渠道"));
+        assert!(template.plain.contains("密钥：default（末 4 位：abcd）"));
+        assert!(template
+            .plain
+            .contains("2026-12-28 18:00（北京时间），剩余 3 天"));
+        assert!(template.html.contains("主渠道"));
+        assert!(template.html.contains("cid:mf-logo"));
     }
 }

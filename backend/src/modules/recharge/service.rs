@@ -2,7 +2,7 @@ use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
 use crate::modules::auth::service::AuthenticatedAdmin;
 use crate::modules::channel_expiry::repository as channel_repository;
 use crate::modules::common::DomainError;
-use crate::modules::mail::{self, templates};
+use crate::modules::mail::{self, templates, templates::EmailTemplate};
 use crate::modules::portal_auth::dto::AuthenticatedPortalUser;
 use crate::modules::portal_auth::error::PortalError;
 use crate::modules::portal_auth::service::ROLE_OWNER;
@@ -447,7 +447,7 @@ impl RechargeService {
                 return;
             }
         };
-        let (subject, body) = templates::recharge_pending_admin(
+        let template = templates::recharge_pending_admin(
             &actor.tenant_name,
             &actor.display_name,
             &actor.email,
@@ -455,7 +455,7 @@ impl RechargeService {
             &order.transfer_ref,
             order.created_at,
         );
-        self.spawn_mail(recipients, subject, body, "recharge_pending_admin");
+        self.spawn_mail(recipients, template, "recharge_pending_admin");
     }
 
     fn notify_approved(&self, order: &AdminOrderSummary) {
@@ -463,7 +463,7 @@ impl RechargeService {
             return;
         }
         let reviewed_at = order.reviewed_at.unwrap_or_else(chrono::Utc::now);
-        let (subject, body) = templates::recharge_approved(
+        let template = templates::recharge_approved(
             &order.tenant_name,
             order.amount,
             &order.transfer_ref,
@@ -471,8 +471,7 @@ impl RechargeService {
         );
         self.spawn_mail(
             vec![order.submitted_by_email.clone()],
-            subject,
-            body,
+            template,
             "recharge_approved",
         );
     }
@@ -482,7 +481,7 @@ impl RechargeService {
             return;
         }
         let reviewed_at = order.reviewed_at.unwrap_or_else(chrono::Utc::now);
-        let (subject, body) = templates::recharge_rejected(
+        let template = templates::recharge_rejected(
             &order.tenant_name,
             order.amount,
             &order.transfer_ref,
@@ -491,22 +490,15 @@ impl RechargeService {
         );
         self.spawn_mail(
             vec![order.submitted_by_email.clone()],
-            subject,
-            body,
+            template,
             "recharge_rejected",
         );
     }
 
-    fn spawn_mail(
-        &self,
-        recipients: Vec<String>,
-        subject: String,
-        body: String,
-        kind: &'static str,
-    ) {
+    fn spawn_mail(&self, recipients: Vec<String>, template: EmailTemplate, kind: &'static str) {
         let config = Arc::clone(&self.config);
         tokio::spawn(async move {
-            if let Err(error) = mail::send_plain_text(&config, recipients, subject, body).await {
+            if let Err(error) = mail::send_email(&config, recipients, template).await {
                 tracing::warn!(
                     error = %mf_obs::redact_credentials(&error),
                     kind,
