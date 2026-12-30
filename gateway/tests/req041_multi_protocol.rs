@@ -294,6 +294,8 @@ enum Behavior {
     StreamPartialThenError,
     /// 非流式/流式返回含缓存 token 的 usage，用于验证跨协议 usage 映射。
     CacheUsage,
+    /// 流式发送完整终态事件后保持上游连接不关闭，模拟客户端先断开。
+    StreamCompletedHold,
 }
 
 #[derive(Default)]
@@ -617,6 +619,25 @@ fn sse_response(chunks: Vec<Bytes>, channel: &str) -> Response {
         .unwrap()
 }
 
+fn sse_response_hold(chunks: Vec<Bytes>, channel: &str) -> Response {
+    let (tx, rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(8);
+    let channel = channel.to_owned();
+    tokio::spawn(async move {
+        for chunk in chunks {
+            if tx.send(Ok(chunk)).await.is_err() {
+                return;
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    });
+    Response::builder()
+        .status(200)
+        .header(header::CONTENT_TYPE, "text/event-stream")
+        .header("x-request-id", format!("up-req-{channel}-stream"))
+        .body(Body::from_stream(ReceiverStream::new(rx)))
+        .unwrap()
+}
+
 fn stream_chunks(protocol: &str, model: &str) -> Vec<Bytes> {
     let first = "hello ";
     let second = match protocol {
@@ -794,6 +815,18 @@ async fn mock_handler(
             .body(Body::from(body_text))
             .unwrap(),
         Behavior::Ok if stream => sse_response(stream_chunks(protocol, &upstream_model), &channel),
+        Behavior::StreamCompletedHold if stream => {
+            sse_response_hold(stream_chunks(protocol, &upstream_model), &channel)
+        }
+        Behavior::StreamCompletedHold => {
+            let payload = non_stream_payload(protocol, &upstream_model);
+            Response::builder()
+                .status(200)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-request-id", format!("up-req-{channel}"))
+                .body(Body::from(payload.to_string()))
+                .unwrap()
+        }
         Behavior::StreamRequireIncludeUsage => {
             let include_usage = body
                 .get("stream_options")
@@ -3210,6 +3243,47 @@ async fn responses_namespace_tools_passthrough_and_canonical_chat() {
     assert!(tool_names.contains(&"functions__exec"));
     assert!(tool_names.contains(&"functions__wait"));
     assert!(tool_names.contains(&"clock__sleep"));
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn bugh081_client_close_after_terminal_event_is_success() {
+    let Some(ctx) = TestEnv::start(TestOptions {
+        routes: vec![(1, "up-resp", 10, 1, vec![OPENAI_RESPONSES])],
+        ..Default::default()
+    })
+    .await
+    else {
+        return;
+    };
+    ctx.mock.set_behavior("resp", Behavior::StreamCompletedHold);
+    let trace = format!("trace-close-terminal-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_responses(entry_body(OPENAI_RESPONSES, true, json!({})), &trace)
+        .await;
+    assert_eq!(response.status(), 200);
+    let mut stream = response.bytes_stream();
+    let mut received = String::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !received.contains("response.completed") {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "terminal event not received: {received}"
+        );
+        let chunk = tokio::time::timeout(remaining, stream.next())
+            .await
+            .expect("stream timeout")
+            .expect("stream ended before terminal event")
+            .expect("stream chunk");
+        received.push_str(&String::from_utf8_lossy(&chunk));
+    }
+    drop(stream);
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(5)).await;
+    assert_eq!(event["outcome"], "success");
+    assert_eq!(event["error_class"], Value::Null);
+    assert_eq!(event["perf"]["client_abort"], false);
+    assert_eq!(event["raw_usage"]["output_tokens"], 150);
     ctx.finish().await;
 }
 

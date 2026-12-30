@@ -240,15 +240,38 @@ async fn entry_response(
     body_bytes: Bytes,
     entry_protocol: &str,
 ) -> Response {
+    let t0 = Instant::now();
+    let trace_id = extract_trace_id(&headers);
     let model_label = extract_model_label(&body_bytes);
-    match handle_entry(state.clone(), meta, headers, &body_bytes, entry_protocol).await {
+    match handle_entry(
+        state.clone(),
+        meta,
+        headers,
+        &body_bytes,
+        entry_protocol,
+        trace_id.clone(),
+    )
+    .await
+    {
         Ok(response) => response,
         Err(error) => {
-            state.metrics.record_request(
-                error_status_label(&error),
-                &model_label,
-                Some(&error.code),
+            let error_class = error_status_label(&error);
+            let safe_message =
+                crate::upstream::truncate_utf8(&crate::upstream::redact_text(&error.message), 200);
+            tracing::warn!(
+                trace_id = %trace_id,
+                entry_protocol = %entry_protocol,
+                model = %model_label,
+                outcome = %error_class,
+                http_status = error.status.as_u16(),
+                error_code = %error.code,
+                error_message = %safe_message,
+                duration_ms = elapsed_ms(t0),
+                "gateway request failed"
             );
+            state
+                .metrics
+                .record_request(error_class, &model_label, Some(&error.code));
             error.into_protocol_response(entry_protocol)
         }
     }
@@ -506,6 +529,7 @@ async fn handle_entry(
     headers: HeaderMap,
     body_bytes: &[u8],
     entry_protocol: &str,
+    trace_id: String,
 ) -> Result<Response, ApiError> {
     let t0 = Instant::now();
     let client_ip = meta.client_ip.map(|ip| ip.to_string()).unwrap_or_default();
@@ -557,7 +581,6 @@ async fn handle_entry(
         .unwrap_or(DEFAULT_MAX_TOKENS);
     let tpm_tokens = prompt_estimate.saturating_add(max_tokens).max(0);
     let request_id = uuid::Uuid::new_v4().to_string();
-    let trace_id = extract_trace_id(&headers);
     let load_test = headers.contains_key("x-load-test");
     let ledger_ctx = LedgerContext::from_config(&state.config);
 
@@ -1322,6 +1345,7 @@ async fn handle_entry(
                         model_version: alias.active_version.clone(),
                         version_id: alias.active_version_id.clone(),
                     };
+                    failure_event.log_completion();
                     emit_usage_event(&state, &request_id, &failure_event.into_json()).await;
                     state.metrics.record_tokens("input", prompt_tokens);
                     state.metrics.record_tokens("output", completion_tokens);
@@ -1392,6 +1416,7 @@ async fn handle_entry(
             model_version: alias.active_version.clone(),
             version_id: alias.active_version_id.clone(),
         };
+        event.log_completion();
         emit_usage_event(&state, &request_id, &event.into_json()).await;
 
         state.metrics.record_request("success", &alias.name, None);
@@ -1586,6 +1611,7 @@ async fn handle_entry(
         model_version: alias.active_version.clone(),
         version_id: alias.active_version_id.clone(),
     };
+    event.log_completion();
     emit_usage_event(&state, &request_id, &event.into_json()).await;
     state.metrics.observe_timing(
         ttft_ms.map(|v| v as u64),

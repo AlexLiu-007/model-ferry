@@ -132,6 +132,7 @@ impl StreamTask {
         let mut bytes_in: u64 = 0;
         let mut bytes_out: u64 = 0;
         let mut client_abort = false;
+        let mut terminal_forwarded = false;
         let mut stream_error: Option<String> = None;
         let mut stream_event_error: Option<ProtocolError> = None;
         let tx_closed = self.tx.clone();
@@ -139,6 +140,11 @@ impl StreamTask {
         loop {
             tokio::select! {
                 _ = tx_closed.closed() => {
+                    // 终态事件已成功下发后客户端关闭属于正常结束（如 Codex 收到 response.completed 即断开），
+                    // 不能误记为客户端取消。
+                    if terminal_forwarded {
+                        break;
+                    }
                     // 客户端已断开：立即取消上游（即使上游尚未发送下一 chunk）
                     client_abort = true;
                     break;
@@ -205,6 +211,9 @@ impl StreamTask {
                                         aggregate.chunk_count += 1;
                                     }
                                     for ir_event in decoder.decode(&sse_event.data) {
+                                        if matches!(ir_event, StreamEvent::MessageStop { .. }) {
+                                            terminal_forwarded = true;
+                                        }
                                         aggregate.ingest_ir_event(&ir_event);
                                     }
                                 }
@@ -527,6 +536,7 @@ impl StreamTask {
             model_version: self.model_version.clone(),
             version_id: self.version_id.clone(),
         };
+        event.log_completion();
         emit_usage_event(&self.state, &self.request_id, &event.into_json()).await;
 
         self.state
