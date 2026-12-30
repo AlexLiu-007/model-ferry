@@ -86,6 +86,7 @@ const overview: UsageOverview = {
   completion_tokens: 500,
   cache_write_tokens: 60,
   cached_input_tokens: 40,
+  cache_hit_rate: 0.1,
   total_tokens: 1000,
   cost_micro: 9_990_000,
   upstream_cost_micro: 7_770_000,

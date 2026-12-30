@@ -165,6 +165,14 @@ pub fn success_rate(success_count: i64, requests: i64) -> f64 {
     }
 }
 
+pub fn cache_hit_rate(cached_input_tokens: i64, cache_input_tokens: i64) -> f64 {
+    if cache_input_tokens <= 0 {
+        0.0
+    } else {
+        cached_input_tokens.clamp(0, cache_input_tokens) as f64 / cache_input_tokens as f64
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,6 +215,14 @@ mod tests {
         .unwrap();
         assert_eq!(open_start.from, Some(utc("2026-11-30T16:00:00Z")));
         assert_eq!(open_start.to, Some(now));
+    }
+
+    #[test]
+    fn cache_hit_rate_uses_cache_input_denominator() {
+        assert_eq!(cache_hit_rate(0, 0), 0.0);
+        assert_eq!(cache_hit_rate(40, 100), 0.4);
+        assert_eq!(cache_hit_rate(120, 100), 1.0);
+        assert_eq!(cache_hit_rate(-5, 100), 0.0);
     }
 
     #[test]

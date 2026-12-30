@@ -153,7 +153,9 @@ export function UsagePage() {
   const cacheWriteTokens = overview?.cache_write_tokens ?? 0;
   const hasUsage = requests > 0;
   const cacheHitRate =
-    promptTokens > 0 ? (cachedTokens / promptTokens) * 100 : null;
+    hasUsage && overview?.cache_hit_rate != null
+      ? overview.cache_hit_rate * 100
+      : null;
   const periodLabel = PERIOD_LABELS[period];
   const elapsedMinutes = Math.max(
     1,

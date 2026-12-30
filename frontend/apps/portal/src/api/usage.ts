@@ -132,6 +132,7 @@ export interface UsageOverview {
   completion_tokens: number;
   cache_write_tokens: number;
   cached_input_tokens: number;
+  cache_hit_rate: number;
   total_tokens: number;
   cost_micro: number;
   upstream_cost_micro: number;

@@ -436,6 +436,22 @@ async fn req043_overview_cache_fields_default_today_and_explicit_range() {
     .await
     .expect("assign channel");
 
+    // 覆盖两类上游 usage 语义：
+    // - openai_responses: prompt_tokens 已包含 cache_write_tokens，命中率分母需扣除写入缓存；
+    // - anthropic_messages: prompt_tokens 不含缓存读/写，命中率分母只补回缓存命中。
+    sqlx::query(
+        "UPDATE usage_requests SET protocol = 'openai_responses' WHERE request_id = 'req-start'",
+    )
+    .execute(&pool)
+    .await
+    .expect("mark openai protocol");
+    sqlx::query(
+        "UPDATE usage_requests SET protocol = 'anthropic_messages' WHERE request_id = 'req-end'",
+    )
+    .execute(&pool)
+    .await
+    .expect("mark anthropic protocol");
+
     // 默认（未传 from/to）= Asia/Shanghai 今天：00:00:00 与 23:59:59 计入，次日 00:00:00 排除。
     let (status, body) = get(&app, "/api/portal/v1/usage/overview", Some(&owner_token)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -454,6 +470,10 @@ async fn req043_overview_cache_fields_default_today_and_explicit_range() {
     assert_field(&body, "avg_ttft_ms", 100);
     assert_field(&body, "avg_duration_ms", 250);
     assert!((body["success_rate"].as_f64().expect("success_rate") - 0.5).abs() < 1e-9);
+    assert!(
+        (body["cache_hit_rate"].as_f64().expect("cache_hit_rate") - 8.0 / 33.0).abs() < 1e-9,
+        "{body}"
+    );
     let today_hours = body["hours"].as_array().expect("hours");
     assert_eq!(today_hours.len(), 2, "{today_hours:?}");
     assert!(today_hours[0]["hour"]
@@ -492,6 +512,10 @@ async fn req043_overview_cache_fields_default_today_and_explicit_range() {
     assert_field(&body, "profit_micro", 725);
     assert_field(&body, "avg_ttft_ms", 300);
     assert_field(&body, "avg_duration_ms", 375);
+    assert!(
+        (body["cache_hit_rate"].as_f64().expect("cache_hit_rate") - 26.0 / 317.0).abs() < 1e-9,
+        "{body}"
+    );
     let explicit_hours = body["hours"].as_array().expect("hours");
     assert_eq!(explicit_hours.len(), 4, "{explicit_hours:?}");
     assert_eq!(explicit_hours[0]["requests"], 1);
@@ -541,6 +565,10 @@ async fn req043_overview_cache_fields_default_today_and_explicit_range() {
     assert_field(&body, "cost_micro", 150);
     assert_field(&body, "upstream_cost_micro", 50);
     assert_field(&body, "profit_micro", 100);
+    assert!(
+        (body["cache_hit_rate"].as_f64().expect("cache_hit_rate") - 8.0 / 33.0).abs() < 1e-9,
+        "{body}"
+    );
 
     let admin_explicit_uri = format!(
         "/api/admin/v1/usage/overview?from={}&to={}",

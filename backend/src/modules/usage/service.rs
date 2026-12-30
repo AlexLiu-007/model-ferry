@@ -257,6 +257,10 @@ impl UsageService {
             completion_tokens: totals.completion_tokens,
             cache_write_tokens: totals.cache_write_tokens,
             cached_input_tokens: totals.cached_input_tokens,
+            cache_hit_rate: validation::cache_hit_rate(
+                totals.cached_input_tokens,
+                totals.cache_input_tokens,
+            ),
             total_tokens: totals.total_tokens,
             cost_micro: totals.cost_micro,
             upstream_cost_micro: totals.upstream_cost_micro,
