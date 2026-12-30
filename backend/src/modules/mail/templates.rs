@@ -247,21 +247,14 @@ pub fn channel_key_expiry(items: &[ChannelKeyExpiryItem<'_>]) -> EmailTemplate {
     let subject = format!("【Model Ferry】渠道密钥即将过期提醒（{} 个）", items.len());
     let mut plain = String::from("您好：\n\n以下渠道密钥即将过期，请及时轮换或延长有效期：\n\n");
     let mut cards = String::new();
-    for (index, item) in items.iter().enumerate() {
+    for item in items {
         let expires_at = format_beijing_time(item.expires_at);
         plain.push_str(&format!(
-            "{}. 渠道：{}\n   密钥：{}（末 4 位：{}）\n   到期时间：{}，剩余 {} 天\n\n",
-            index + 1,
-            item.channel_name,
-            item.label,
-            item.secret_last4,
-            expires_at,
-            item.remaining_days
+            "- 渠道：{}\n  密钥：{}（末 4 位：{}）\n  到期时间：{}，剩余 {} 天\n\n",
+            item.channel_name, item.label, item.secret_last4, expires_at, item.remaining_days
         ));
         cards.push_str(&format!(
-            "<div style=\"margin:14px 0;padding:16px 18px;border:1px solid #dce8f7;border-radius:10px;background-color:#f8fbff;\">\
-<div style=\"font-size:13px;font-weight:700;color:#0f6de0;margin-bottom:10px;\">{}.</div>{}</div>",
-            index + 1,
+            "<div style=\"margin:14px 0;padding:2px 18px;border:1px solid #dce8f7;border-radius:12px;background-color:#f8fbff;\">{}</div>",
             details_table(&[
                 ("渠道", item.channel_name.to_owned()),
                 ("密钥", format!("{}（末 4 位：{}）", item.label, item.secret_last4)),
@@ -537,7 +530,7 @@ mod tests {
             template.subject,
             "【Model Ferry】渠道密钥即将过期提醒（1 个）"
         );
-        assert!(template.plain.contains("1. 渠道：主渠道"));
+        assert!(template.plain.contains("- 渠道：主渠道"));
         assert!(template.plain.contains("密钥：default（末 4 位：abcd）"));
         assert!(template
             .plain
