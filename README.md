@@ -2,20 +2,47 @@
 
 模型代理中转站：把每一次推理，渡给合适的模型。
 
+ModelFerry（模渡）是一个面向多租户的 LLM 模型代理网关与运营平台，提供管理端、租户门户、多协议网关与后台 Worker：支持 OpenAI / Anthropic / Gemini 等协议转发、多供应商渠道路由与 fallback、模型定价与用量计费、租户与 API Key 管理、充值审核与钱包账本、用量审计，以及邮件验证码登录和业务通知。
+
+## 界面预览
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/admin-dashboard.png" alt="管理端 · 仪表盘" /></td>
+    <td width="50%"><img src="docs/screenshots/admin-usage-logs.png" alt="管理端 · 用量日志" /></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/portal-login.png" alt="门户 · 登录（密码 / 验证码）" /></td>
+    <td width="50%"><img src="docs/screenshots/portal-models.png" alt="门户 · 模型广场" /></td>
+  </tr>
+</table>
+
+## 核心能力
+
+- **多协议网关**：对外提供 OpenAI 兼容、Anthropic Messages、OpenAI Responses 等入口，支持上游协议翻译与透传、SSE 流式响应、路由优先级/权重 fallback、RPM/TPM 限流与虚拟 Key 鉴权。
+- **计费与账本**：模型价格、分时规则、折扣、汇率换算与用量映射；Redis 热账本 + PostgreSQL 账本落库，支持充值审核、人工调账与完整审计。
+- **管理端**：仪表盘、租户与管理员、供应商/渠道/模型/路由目标、定价与限流、充值审核、钱包账本、用量日志/账单、审计日志与系统设置；侧栏分组可折叠，列表默认每页 10 条。
+- **租户门户**：租户注册与成员邀请、邮箱验证码登录（或邮箱 + 密码）、模型广场、API Key 申请/审批、充值申请、用量账单与请求日志、成员管理。
+- **邮件通知**：7 类 HTML 邮件模板（登录/租户注册/成员邀请验证码、渠道 Key 过期提醒、充值待审核/通过/驳回），采用平台品牌样式并内嵌 Logo，同时提供纯文本兜底。
+- **后台 Worker**：消费 usage 事件幂等落库、汇率刷新、账务对账、孤儿预留回收与 spool 重投。
+
 ## 仓库结构
 
 ```text
-backend/           mf-admin 控制面服务（bin mf-admin）与内嵌迁移
-backend/README.md  后端目录结构、三个接口面与业务模块约定
-crates/mf-config/  env 配置解析与凭据脱敏
-crates/mf-store/   PostgreSQL 读写分离连接池与迁移执行
-crates/mf-obs/     日志初始化与连接串脱敏
-gateway/           mf-gateway 数据面服务（bin mf-gateway）：OpenAI 兼容入口、鉴权/限流/路由转发、计费/热账本/事件与快照热加载
+backend/             mf-admin 控制面 API（bin mf-admin）与 mf-worker（bin mf-worker），内嵌 SQL 迁移
+backend/README.md    后端目录结构、接口面与业务模块约定
+crates/              公共库：mf-config / mf-store / mf-obs / mf-billing / mf-proto 等
+gateway/             mf-gateway 数据面服务：多协议入口、鉴权/限流/路由转发、计费/热账本、快照热加载
+gateway/README.md    网关配置与端点说明
+frontend/            React + TypeScript 前端 workspace（apps/admin 管理端、apps/portal 租户门户）
+frontend/README.md   前端开发、构建与测试说明
+docs/screenshots/    README 界面截图
+.github/workflows/   GitHub Actions CI
 ```
 
 ## 本地启动
 
-前置：Rust stable 工具链、PostgreSQL。
+前置：Rust stable 工具链、PostgreSQL；前端需要 Node.js 24+ 与 npm。
 
 ```bash
 cp .env.example .env
@@ -36,6 +63,55 @@ cargo run -p gateway --bin mf-gateway
 - `GATEWAY_INTERNAL_URL` 指向 `mf-admin` 地址，`GATEWAY_INTERNAL_TOKEN` 必须与 `mf-admin` 的 `GATEWAY_INTERNAL_TOKEN` 一致；`mf-admin` 的 `GET /internal/gateway/v1/snapshot` 与 `POST /internal/gateway/v1/nodes/heartbeat` 使用 `X-Gateway-Token` 鉴权（未配置 token 返回 503，缺失 401、错误 403）。快照支持 `since_revision`/`since_fx_revision` 条件请求（304），网关启动拉取后通过 Redis `mf-cfg:rev` 通知 + 10s 轮询热更新并定期上报节点心跳。
 - 对外提供 OpenAI 兼容 `POST /v1/chat/completions`（流式/非流式）、`GET /v1/models`、`/healthz` `/livez` `/readyz` `/metrics`；虚拟 Key 鉴权/审批/白名单、RPM/TPM 限流、路由 fallback、usage/性能采集、`mf-billing` 定价、Redis 热账本与 `mf-usage:stream` 事件（失败写 spool）。
 - 网关自身环境变量（`GATEWAY_BIND_ADDR`、`DATABASE_URL`、`REDIS_URL`、`CHANNEL_SECRET_KEY` 等）与端点细节见 `gateway/README.md`；内部快照字段与迁移 0037（配置版本触发器覆盖 `virtual_keys`/`tenants`/`users`/`holiday_calendar`）见 `backend/README.md`。
+
+### 前端开发
+
+管理端与门户在 `frontend/` workspace 下，Vite 默认把 `/api` 代理到 `http://127.0.0.1:8080`（可通过 `VITE_PROXY_TARGET` 覆盖）：
+
+```bash
+cd frontend
+npm ci
+
+# 管理端：http://127.0.0.1:5173
+npm run dev:admin
+
+# 租户门户：http://127.0.0.1:5174
+npm run dev:portal
+```
+
+常用校验命令：
+
+```bash
+npm run typecheck
+npm run lint
+npm run build:admin
+npm run build:portal
+npm run test:admin
+npm run test:portal
+```
+
+非 `localhost` / `http://127.0.0.1` 的 HTTP 页面没有 WebCrypto 安全上下文，密码登录/改密所需的凭证加密不可用；本地联调建议使用 HTTPS 或浏览器安全源配置，详见 `frontend/README.md`。
+
+### 构建镜像
+
+Docker 构建上下文为仓库根目录（`frontend` 构建上下文为 `frontend/`）：
+
+```bash
+# 控制面 API 与 Worker 共用同一个后端镜像
+docker build --build-arg CARGO_BUILD_JOBS=4 -f backend/Dockerfile -t mf-api:local .
+docker tag mf-api:local mf-worker:local
+
+# 数据面网关
+docker build -f gateway/Dockerfile -t mf-gateway:local .
+
+# 管理端 / 门户静态站点
+docker build --target admin -f frontend/Dockerfile -t mf-frontend:local frontend
+docker build --target portal -f frontend/Dockerfile \
+  --build-arg VITE_GATEWAY_PUBLIC_BASE_URL=https://gateway.example.com \
+  -t mf-portal-frontend:local frontend
+```
+
+Worker 容器使用同一后端镜像，并将启动命令覆盖为 `/usr/local/bin/mf-worker`。Kubernetes 部署时先运行 `mf-admin migrate`（独立 Job 或初始化容器），再滚动 API/Worker/Gateway；生产环境需通过 Secret 注入 `DB_PRIMARY_URL`、`JWT_SECRET`、`AUTH_LOGIN_PRIVATE_KEY`、`CHANNEL_SECRET_KEY`、`GATEWAY_INTERNAL_TOKEN`、SMTP 等变量，不要把真实密钥写入镜像或 Git。
 
 ## 初始超级管理员
 
@@ -98,13 +174,31 @@ openssl pkcs8 -topk8 -nocrypt -in login.pem -outform DER | openssl base64 -A
 
 `CHANNEL_SECRET_KEY` 仅接受标准 base64 解码后恰好 32 字节的值（可用 `openssl rand -base64 32` 生成）；`APP_ENV=prod` 缺失或非法时启动 fail-fast，不回退到 JWT 派生。dev/test 留空时按上述域分离公式从 `JWT_SECRET` 派生（启动输出 WARNING，生产仍建议显式配置）。该密钥只用于渠道密钥池的 AES-256-GCM 加密，不进入任何 API 响应或审计；轮换密钥（显式值或派生源 `JWT_SECRET`）后旧密文无法解密，当前版本不支持自动重加密，需按渠道密钥重录 secret。
 
+## 邮件通知
+
+SMTP 配置通过环境变量注入（`SMTP_HOST`、`SMTP_PORT`、`SMTP_USERNAME`、`SMTP_PASSWORD`、`SMTP_FROM`、`SMTP_TLS`）；以 163 邮箱为例使用 `smtp.163.com`、`SMTP_PORT=465`、`SMTP_TLS=tls`，`SMTP_PASSWORD` 使用邮箱授权码并通过 Secret 注入。未配置 SMTP 时，dev/test 仅写库并返回 `dev_code`，不实际发信；生产环境必须在 Secret 中配置。
+
+当前外发邮件共 7 类模板，均采用 HTML + 纯文本兜底（`multipart/alternative`），HTML 为带内嵌 Logo 的品牌卡片风格：
+
+| 场景 | 收件人 | 触发 |
+|------|--------|------|
+| 租户注册验证码 | 注册邮箱 | 开放注册发送验证码 |
+| 成员邀请注册验证码 | 被邀请邮箱 | 成员邀请注册发送验证码（含邀请注册链接） |
+| 门户登录验证码 | 登录邮箱 | 门户「验证码登录」发送验证码 |
+| 渠道密钥即将过期提醒 | 启用状态的管理员（排除内置 `admin`） | 后台定时扫描 / `notify-expiry` |
+| 待审核充值申请 | 启用状态的管理员 | 门户提交充值申请 |
+| 充值申请已通过 | 充值申请人 | 管理员审核通过 |
+| 充值申请未通过 | 充值申请人 | 管理员审核驳回（含驳回原因） |
+
+充值通知邮件发送失败只记录日志，不回滚充值申请或审核结果；SMTP 投递失败的错误信息会先脱敏再写入日志。
+
 ## 迁移
 
 ```bash
 cargo run -p mf-admin -- migrate
 ```
 
-`migrate` 子命令执行迁移后退出，不启动 HTTP。设置 `DB_AUTO_MIGRATE=false` 可关闭启动自动迁移。当前内嵌迁移版本为 `0001~0021`（`0021_channel_key_expiry_reminders.sql` 新增渠道密钥过期提醒去重表 `channel_key_expiry_reminders`（`key_id` 级联外键、`(key_id, expires_at)` 唯一索引、中文注释）；`0015_email_verification_codes.sql` 新增邮箱验证码记录表，`0016_email_verification_plaintext.sql` 将验证码改为明文 `code` 列，`0017_unnamed_tenant_name_to_slug.sql` 将历史未命名租户名称回填为 slug，`0018_channel_auth_config.sql` 为 `providers`/`channels` 增加认证类型、Header/Query 与额外参数配置字段及中文注释，`0019_drop_channel_key_priority_group.sql` 移除 `channel_keys.priority_group`，`0020_drop_auth_query_default_authorization.sql` 移除认证 Query 字段、将 `auth_type` 收敛为 none/bearer/api_key_header 并把默认值改为 bearer/Authorization/`Bearer `、回填既有 bearer 空 Header）：`0007_portal_registration.sql` 为 `users` 补充门户登录/注册字段与每租户唯一 owner 索引，新增 `tenant_member_invites`、`portal_sessions` 两表并扩展凭证 purpose；`0008_user_disabled_reason.sql` 为 `users` 增加可空的 `disabled_reason`（`manual`/`tenant_disabled`）及中文注释；`0009_recharge_orders.sql` 新增 `recharge_orders` 与 `recharge_attachments`（充值申请单与凭证附件，含 CHECK/外键/索引与中文注释）；`0010_virtual_keys.sql` 新增 `virtual_keys`（租户 API Key，`status CHECK(active,disabled)`、`key_hash` 唯一、三个索引与中文注释）；`0011_providers_channels.sql` 新增 `providers`、`channels`、`channel_keys`（供应商、渠道与加密密钥池，含 CHECK/外键/唯一索引/中文注释）；`0012_models_routes_prices.sql` 新增 `model_aliases`、`route_targets`、`model_prices`、`groups`（模型别名、路由目标、模型价格与分组倍率，含 CHECK/FK/唯一及二级索引与中文注释）；已应用的 `0001~0020` 不再修改。
+`migrate` 子命令执行迁移后退出，不启动 HTTP。设置 `DB_AUTO_MIGRATE=false` 可关闭启动自动迁移。当前内嵌迁移版本为 `0001~0053`（以 `backend/migrations/` 目录为准），覆盖管理员认证/会话、门户注册与邀请、门户登录验证码、API Key、渠道与密钥池、模型路由与价格、分时规则、用量与计费、充值/钱包账本、汇率、折扣、限流、审计与配置版本、渠道密钥过期提醒等表结构与种子数据。`0053_portal_login_email_code.sql` 将邮箱验证码用途扩展为 `tenant_register` / `member_register` / `portal_login`。已应用的迁移文件不再修改，新增能力通过追加版本迁移实现。
 
 `notify-expiry` 子命令执行一次渠道密钥过期扫描并发送提醒邮件后退出：SMTP 未配置时记日志并退出 0；SMTP 已配置但发送失败时以非 0 退出且不写去重记录。`serve` 在 SMTP 已配置时启动后台定时扫描（启动后立即扫描一次，之后按 `CHANNEL_KEY_EXPIRY_SCAN_INTERVAL_SECS` 周期执行），SMTP 未配置时不启动并记日志。
 
@@ -287,11 +381,12 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/api/portal/v1/auth/credential-challenge?purpose=tenant_register\|member_register\|portal_login` | 一次性凭证挑战（仅门户 3 个 purpose） |
-| POST | `/api/portal/v1/auth/email-verification/send` | 发送邮箱验证码：`{purpose:"tenant_register",email}` 或 `{purpose:"member_register",token}`；验证码 10 分钟有效、60 秒重发冷却、每邮箱每小时最多 5 次；dev/test 未配置 SMTP 时不发邮件，只写入 `email_verification_codes` 并在响应返回 `dev_code`（同时写日志），prod 通过 SMTP 发送且不返回验证码 |
+| POST | `/api/portal/v1/auth/email-verification/send` | 发送邮箱验证码：`{purpose:"tenant_register",email}`、`{purpose:"member_register",token}` 或 `{purpose:"portal_login",email}`；验证码 10 分钟有效、60 秒重发冷却、每邮箱每小时最多 5 次；dev/test 未配置 SMTP 时不发邮件，只写入 `email_verification_codes` 并在响应返回 `dev_code`（同时写日志），prod 通过 SMTP 发送 HTML 邮件且不返回验证码；`portal_login` 对不存在/停用的账号也返回统一成功响应，不泄露账号状态 |
 | POST | `/api/portal/v1/auth/register/tenant` | 开放注册租户：必须携带 `email_code`（先调用发码端点）；门户注册页只采集账号字段，公司名称/标识/联系人邮箱/联系电话通过 API 兼容可选传入，未提供公司名称时租户名称直接使用 slug（缺省 slug 为 `t-` + 8 位小写字母数字，冲突重试 3 次），登录后由 owner 在门户「个人中心」通过 `PUT /tenant/profile` 维护；单事务创建租户 + 零余额钱包 + `role=owner` 用户；`201 {tenant_id,user_id}`，不自动登录 |
 | GET | `/api/portal/v1/auth/registration-info?token=...` | 成员邀请信息 `{type:"member_invite",tenant_name,email,expires_at}`；未知/已用/撤销/过期统一 `400 invalid_request` |
 | POST | `/api/portal/v1/auth/register/member` | 原子消费邀请并创建 `role=member` 用户；必须携带绑定邀请邮箱的 `email_code`；邮箱必须与邀请绑定一致；`201 {tenant_id,user_id}` |
-| POST | `/api/portal/v1/auth/login` | 校验 Argon2id `password_hash`，签发门户 JWT、写 `portal_sessions` 并更新 `last_login_at` |
+| POST | `/api/portal/v1/auth/login` | 密码登录：校验 Argon2id `password_hash`，签发门户 JWT、写 `portal_sessions` 并更新 `last_login_at` |
+| POST | `/api/portal/v1/auth/login/email-code` | 邮箱验证码登录：`{email,email_code}`；消费 `portal_login` 用途验证码后签发门户 JWT，响应结构与密码登录一致；错误/过期/重放返回 `400 invalid_verification_code` |
 
 需要门户令牌（`Authorization: Bearer <token>`）：
 
@@ -308,7 +403,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 - 非 owner 调用成员/邀请接口返回 `403 forbidden`；邮箱已注册（任意租户）或同租户已有未过期 pending 邀请时创建邀请返回 `409 conflict`。
 - 邀请 token 为 32 字节随机数的 base64url，数据库只存 SHA-256；成员注册使用 `UPDATE ... WHERE status='pending' AND expires_at > now() AND lower(email)=lower($1)` 原子消费，重放/过期/撤销/邮箱不匹配统一 `400 invalid_request`。
 - 公开端点按来源 IP 做 60 秒内存滑窗限流：`credential-challenge`、`registration-info`、`register/tenant`、`register/member` 合计 30 次/分钟/IP，`email-verification/send` 10 次/分钟/IP，`login` 10 次/分钟/IP，超限返回 `429 too_many_requests`；窗口过后自动恢复。限流状态在进程内，多副本部署时为每副本独立计数，生产环境仍应由网关/Ingress 提供全局限流兜底。
-- 邮箱验证码按用途（`tenant_register`/`member_register`）与邮箱绑定，成员注册还绑定邀请 id；验证码明文保存在 `email_verification_codes.code`，便于本地调试直接查看；10 分钟过期、60 秒重发冷却、每小时最多 5 条、单码最多 5 次尝试，错误/过期/用途不符统一 `400 invalid_verification_code`。dev/test 未配置 SMTP 时不发邮件，只落库并通过发码响应返回 `dev_code`；prod 通过 SMTP 投递且不返回验证码。SMTP 投递失败返回 `502 email_delivery_failed` 并删除该条记录以便重试。
+- 邮箱验证码按用途（`tenant_register`/`member_register`/`portal_login`）与邮箱绑定，成员注册还绑定邀请 id；验证码明文保存在 `email_verification_codes.code`，便于本地调试直接查看；10 分钟过期、60 秒重发冷却、每小时最多 5 条、单码最多 5 次尝试，错误/过期/用途不符统一 `400 invalid_verification_code`。dev/test 未配置 SMTP 时不发邮件，只落库并通过发码响应返回 `dev_code`；prod 通过 SMTP 投递 HTML 模板（含纯文本兜底与内嵌 Logo）且不返回验证码。成员邀请验证码邮件包含 `{PORTAL_PUBLIC_URL}/register?token=...` 邀请链接。SMTP 投递失败返回 `502 email_delivery_failed` 并删除该条记录以便重试。
 - 门户写操作审计：`tenant_registered`、`tenant_profile_updated`、`portal_user_registered`、`member_invite_created`、`member_invite_revoked`、`member_invite_accepted`、`portal_login_success`、`portal_login_failed`、`portal_logout`，均带 `request_id` 与来源 `ip_address`，`detail` 不含 token 原文、密码、验证码或密文。
 
 ## 充值审核与调账（REQ-008）
@@ -341,6 +436,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 - 钱包写入只经 `modules/wallets/ledger.rs::append_entry`；审核与调账均在单个事务内完成订单/钱包/账本/审计，保持 `wallets.balance = SUM(quota_ledger.amount)`。
 - 审计动作：`recharge_submitted`（portal）、`recharge_approved`、`recharge_rejected`（`target_type='recharge_order'`）、`wallet_adjusted`（`target_type='wallet'`），均带 `request_id` 与来源 `ip_address`；`detail` 不含附件内容。
 - 附件下载需鉴权并流式返回 PG 中的字节；附件元数据可公开给有权限的调用方，但内容不进入列表、审计或日志。
+- 邮件通知：门户提交充值申请后向启用状态的管理员发送待审核提醒；审核通过/驳回后向申请人邮箱发送结果通知（驳回含原因），发送失败仅记录日志，不影响业务事务。
 - 请求体上限：充值提交路由局部放宽到 12 MiB（3 个附件 × 2 MiB 解码后经 base64 膨胀 ≈8 MiB 加 JSON 开销），单文件解码后仍受 2 MiB 校验；其它路由保持 axum 默认 2 MiB。
 
 ## 租户 API Key（REQ-019）
@@ -454,7 +550,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 
 - 设置白名单：`platform_name`（string，trim 后 1~64，默认 `模渡`）、`portal_registration_enabled`（bool，默认 `true`）、`portal_invite_enabled`（bool，默认 `true`）。
 - 行为开关：`portal_registration_enabled=false` 时 `POST /api/portal/v1/auth/register/tenant` 与 `/register/member` 返回 `403 registration_disabled`，且 `GET /api/portal/v1/auth/registration-info` 返回 `registration_enabled:false`；`portal_invite_enabled=false` 时 `POST /api/portal/v1/tenant/member-invites` 返回 `403 invites_disabled`。开关读取用 primary，修改后立即生效。
-- 参数校验：审计/版本列表的 `from`/`to` 为 RFC3339、`from>to` 或非法值 `400`；`page ≥1`、`page_size 1..=100`（默认 20）越界 `400`。
+- 参数校验：审计/版本列表的 `from`/`to` 为 RFC3339、`from>to` 或非法值 `400`；`page ≥1`、`page_size 1..=100` 越界 `400`。前端各列表默认每页 10 条（用户仍可通过分页器切换 10/20/50/100）。
 
 ## 优雅停机
 
