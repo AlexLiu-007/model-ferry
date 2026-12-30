@@ -382,8 +382,16 @@ input {
 .admin-menu.ant-menu:not(.ant-menu-inline-collapsed) .ant-menu-submenu > .ant-menu-submenu-title {
   height: 32px;
   margin-block: 4px 0;
-  padding-inline: 20px 34px;
+  padding-inline-end: 16px;
   line-height: 32px;
+}
+
+.admin-menu.ant-menu .ant-menu-submenu > .ant-menu-submenu-title .ant-menu-submenu-arrow {
+  display: none;
+}
+
+.admin-menu.ant-menu .ant-menu-sub .ant-menu-item {
+  padding-left: 24px !important;
 }
 
 .admin-menu.ant-menu .ant-menu-submenu > .ant-menu-submenu-title:hover {
