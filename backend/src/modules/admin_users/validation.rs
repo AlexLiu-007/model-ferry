@@ -101,6 +101,8 @@ mod tests {
     fn password_role_status_and_builtin_rules() {
         assert!(password_is_valid("12345678"));
         assert!(!password_is_valid("1234567"));
+        assert!(password_is_valid(&"a".repeat(MAX_PASSWORD_BYTES)));
+        assert!(!password_is_valid(&"a".repeat(MAX_PASSWORD_BYTES + 1)));
         assert!(password_change_is_valid("Old#2026", "New#2026"));
         assert!(!password_change_is_valid("Same#2026", "Same#2026"));
         assert!(!password_change_is_valid("Old#2026", "short"));

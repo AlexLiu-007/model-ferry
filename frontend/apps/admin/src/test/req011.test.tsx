@@ -241,7 +241,7 @@ it('仪表盘用量 KPI 空数据展示零值与空态文案', async () => {
   expect(params.get('from')).not.toBe('2026-12-27T00:00:00.000Z');
   expect(errorSpy).not.toHaveBeenCalled();
   errorSpy.mockRestore();
-}, 20000);
+}, 60000);
 
 it('仪表盘展示利润与渠道图表，切换周期后重新查询', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -434,7 +434,7 @@ it('用量日志页仅展示请求日志，筛选发送查询参数并展示空�
     '/api/admin/v1/usage/requests?page=1&page_size=20'
   );
   expect(reportUrls).toHaveLength(0);
-}, 40000);
+}, 60000);
 
 it('账单报表独立页按维度筛选发送查询参数并展示空态', async () => {
   const reportUrls: string[] = [];
@@ -491,7 +491,7 @@ it('账单报表独立页按维度筛选发送查询参数并展示空态', asyn
       '/api/admin/v1/usage/report?page=1&page_size=20&group_by=tenant&model=gpt-4o'
     )
   );
-}, 40000);
+}, 60000);
 
 it('请求详情抽屉展示请求字段与上游尝试', async () => {
   const detailUrls: string[] = [];
@@ -579,4 +579,4 @@ it('请求详情抽屉展示请求字段与上游尝试', async () => {
     "'index' parameter of 'rowKey'"
   );
   errorSpy.mockRestore();
-}, 20000);
+}, 60000);

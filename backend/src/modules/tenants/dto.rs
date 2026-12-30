@@ -5,6 +5,13 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
+fn deserialize_nullable_string<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    <Option<String> as Deserialize>::deserialize(deserializer).map(Some)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateTenantRequest {
@@ -25,10 +32,10 @@ pub struct UpdateTenantRequest {
     pub name: Option<String>,
     #[serde(default)]
     pub slug: Option<String>,
-    #[serde(default)]
-    pub contact_email: Option<String>,
-    #[serde(default)]
-    pub contact_phone: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_nullable_string")]
+    pub contact_email: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_nullable_string")]
+    pub contact_phone: Option<Option<String>>,
     #[serde(default)]
     pub remark: Option<String>,
     #[serde(default)]
@@ -105,5 +112,29 @@ mod tests {
         let request =
             serde_json::from_str::<UpdateTenantRequest>(r#"{"rpm_limit":60,"tpm_limit":100000}"#);
         assert!(request.is_err());
+    }
+
+    #[test]
+    fn tenant_contact_fields_distinguish_missing_null_and_value() {
+        let omitted =
+            serde_json::from_str::<UpdateTenantRequest>("{}").expect("omitted fields parse");
+        assert!(omitted.contact_email.is_none());
+        assert!(omitted.contact_phone.is_none());
+        assert!(!omitted.has_fields());
+
+        let cleared = serde_json::from_str::<UpdateTenantRequest>(
+            r#"{"contact_email":null,"contact_phone":null}"#,
+        )
+        .expect("explicit nulls parse");
+        assert_eq!(cleared.contact_email, Some(None));
+        assert_eq!(cleared.contact_phone, Some(None));
+        assert!(cleared.has_fields());
+
+        let set = serde_json::from_str::<UpdateTenantRequest>(
+            r#"{"contact_email":"ops@acme.test","contact_phone":"13800000000"}"#,
+        )
+        .expect("values parse");
+        assert_eq!(set.contact_email, Some(Some("ops@acme.test".to_owned())));
+        assert_eq!(set.contact_phone, Some(Some("13800000000".to_owned())));
     }
 }

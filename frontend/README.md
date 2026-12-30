@@ -183,7 +183,7 @@ npm run dev:portal
 - `GET /api/admin/v1/auth/me`：携带 `Authorization: Bearer <token>` 恢复当前用户；失败时清除本地会话并返回登录页。
 - `POST /api/admin/v1/auth/logout`：携带 Bearer token，成功返回 204。无论接口成功、失败或超时，前端都会清除 token、用户信息与 React Query 缓存并跳转 `/login`。
 - `POST /api/admin/v1/auth/change-password`：`{credential}` → 204（purpose=`change_password`，加密明文 `{current_password,new_password}`）；顶栏账号菜单「修改密码」对所有已登录管理员开放，成功后保持当前会话并提示，其他会话由后端撤销。
-- `GET/POST /api/admin/v1/admin-users`：服务端分页/关键字列表与新增管理员（默认 `page=1&page_size=20`，页大小 10/20/50/100，新密码至少 8 位）；创建请求为 `{username,email,display_name,role,credential}`（purpose=`admin_create`，加密明文 `{password}`）。`PATCH /api/admin/v1/admin-users/{id}` 编辑资料/角色/启停；`POST /api/admin/v1/admin-users/{id}/reset-password` 接收 `{credential}`（purpose=`admin_reset`，加密明文 `{new_password}`）。当前登录用户自己的角色/状态控件禁用，且不提供停用与重置密码动作。
+- `GET/POST /api/admin/v1/admin-users`：服务端分页/关键字列表与新增管理员（默认 `page=1&page_size=20`，页大小 10/20/50/100，新密码至少 8 位且不超过 1024 字节）；创建请求为 `{username,email,display_name,role,credential}`（purpose=`admin_create`，加密明文 `{password}`）。`PATCH /api/admin/v1/admin-users/{id}` 编辑资料/角色/启停（停用时后端撤销目标全部会话，重新启用不会恢复旧令牌）；`POST /api/admin/v1/admin-users/{id}/reset-password` 接收 `{credential}`（purpose=`admin_reset`，加密明文 `{new_password}`）。当前登录用户自己的角色/状态控件禁用，且不提供停用与重置密码动作。
 - `GET /api/admin/v1/recharge-orders?status&tenant_id&keyword&page&page_size`、`GET /api/admin/v1/recharge-orders/{id}`：充值订单分页/筛选列表与详情（含凭证元数据）；`GET /api/admin/v1/recharge-orders/{id}/attachments/{attachment_id}` 返回凭证原始字节（Bearer token 下载）。
 - `POST /api/admin/v1/recharge-orders/{id}/approve`：请求体必须为 JSON 对象（无备注时为 `{}`，有备注时为 `{review_remark}`），通过后订单入账并返回 `{order, wallet}`；重复或非待审核返回 409。`POST /api/admin/v1/recharge-orders/{id}/reject`：请求体 `{review_remark}`（1~500 字必填），不产生账本变动。
 - `GET /api/admin/v1/tenants/{id}/keys?status&page&page_size`：租户 Key 只读列表（同 KeySummary 字段，不含明文/哈希；租户不存在 404）。`PATCH /api/admin/v1/tenants/{id}/keys/{key_id}` 请求体 `{status}`（active/disabled）用于启停；不提供 admin 创建/删除/分配/改名。
@@ -204,7 +204,7 @@ npm run dev:portal
 - `GET /api/admin/v1/holidays?year&page&page_size`、`POST /api/admin/v1/holidays`、`DELETE /api/admin/v1/holidays/{date}`：节假日日历列表/新增/删除；`GET /api/admin/v1/fx/rates` 只读查询当前与历史汇率（空态空数组）。
 - `GET/POST /api/admin/v1/billing-schedules` 与 `PATCH/DELETE /api/admin/v1/billing-schedules/{id}`：全局命名时段规则库 CRUD，响应 `{id,name,description,timezone,holiday_calendar,rules,used_by_count,created_at,updated_at}`（列表按 name 排序，兼容数组或 `{items}` 包裹）；写操作仅 `super_admin`（普通 admin 读 403），名称 1~64 且忽略大小写唯一（重名 409 `schedule_name_exists`）、时区 IANA ≤64、rules 复用时段规则校验（至少 1 条，非法 400）、删除被模型价格引用返回 409 `schedule_in_use`；模型价格 create/update 通过 `schedule_id`（`null` 清除）引用规则库。
 - `GET /api/admin/v1/settings`、`PATCH /api/admin/v1/settings`：读取白名单设置项（`platform_name`、`portal_registration_enabled`、`portal_invite_enabled`、`fx_markup`、`fx_provider_url`（默认值 `https://open.er-api.com/v6/latest/USD`）、`fx_refresh_seconds`、`fx_stale_seconds`、`fx_manual_rates`、`platform_rate_limit_enabled`（默认 true）、`platform_default_rpm_limit`（默认 100）、`platform_default_tpm_limit`（默认 1000000），未落库返回默认值）；PATCH 请求体 `{values}` 仅提交需修改键，未知键/类型错/平台名 1~64 字符/非法 fx 或限流值返回 400，仅 `super_admin` 可写；基础设置页提供「平台限流配置」开关与默认 RPM/TPM 输入框（超管可编辑，普通管理员只读禁用）。
-- `GET/PATCH/DELETE /api/admin/v1/tenants`（及详情）：租户 DTO 含 `group_id`/`group_name`（`group_id` 可空=默认 1.0×，校验分组存在且 active）；PATCH 支持 `group_id`（显式 `null` 清空分组），钱包与充值/调账金额统一 micro-CNY（1 元 = 1,000,000 micro，调账 `±1..=1e15`）。
+- `GET/PATCH/DELETE /api/admin/v1/tenants`（及详情）：租户 DTO 含 `group_id`/`group_name`（`group_id` 可空=默认 1.0×，校验分组存在且 active）；PATCH 支持 `group_id`（显式 `null` 清空分组），`contact_email`/`contact_phone` 显式 `null` 清空、省略保持原值，钱包与充值/调账金额统一 micro-CNY（1 元 = 1,000,000 micro，调账 `±1..=1e15`）。
 - `GET /api/admin/v1/config/revisions?table_name&from&to&page&page_size`、`GET /api/admin/v1/config/revisions/latest`：配置版本分页列表（`table_name` 白名单校验）与最新 revision（无记录返回 `revision=0` 的空对象）。
 
 任意已携带 token 的请求返回 401 时，共享 HTTP 客户端触发统一的会话清理。错误提示展示后端 `error.message`，并在副标题中给出错误码与 `request_id`。网络异常归一化为 `network_error`。
@@ -293,6 +293,7 @@ npm run preview:admin
 
 - `npm run typecheck`：严格的 TypeScript 检查，包含测试与 Vite 配置。
 - `npm run lint`：ESLint flat config，开启 typescript-eslint、react-hooks、`no-console`（禁止 `console.log`）、`no-debugger` 与未使用变量检查。
+- `apps/admin/vite.config.ts` 全局 `testTimeout: 60000` 且 `maxWorkers: '50%'`（限制并行 worker 避免重型 AntD 用例 CPU 争用超时）；慢用例优先 `userEvent.setup({ delay: null })` 或 `fireEvent`，短超时重型用例统一至少 60s（`req020` 90s、`req042` 120s）。
 - `npm run test:admin`：Vitest + jsdom + Testing Library，在 `fetch` 边界 mock 后端并使用真实 WebCrypto 加解密信封，共 115 条测试（覆盖 REQ-035/036/039/040/042/044/045/047/048/055/056/057/058/059/060 及租户折扣批次聚合、租户-用户树等）：
   1. 登录失败展示后端 message、错误码与 request_id，按钮恢复；随后成功写入 token 并进入仪表盘；
   2. 未登录守卫重定向 `/login`，已有 token 通过 `/auth/me` 恢复用户并离开登录页；

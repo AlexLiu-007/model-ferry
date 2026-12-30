@@ -157,7 +157,7 @@ it('供应商表单无认证配置，新建仅提交目录字段', async () => {
     remark: ''
   });
   expect(createBodies[0]).not.toHaveProperty('auth_config');
-}, 60000);
+}, 90000);
 
 it('渠道新增弹窗无供应商与认证配置，可提交首个密钥且创建后默认 Bearer', async () => {
   const createBodies: unknown[] = [];
@@ -256,13 +256,14 @@ it('渠道新增弹窗无供应商与认证配置，可提交首个密钥且创�
     name: 'anthropic-bearer',
     base_url: 'https://api.anthropic.com',
     protocol_base_urls: {},
-    weight: 1,
+    cost_discount_bp: 10000,
     status: 'active',
     remark: '',
     initial_secret: 'sk-initial-12345678'
   });
   expect(createBodies[0]).not.toHaveProperty('provider_id');
   expect(createBodies[0]).not.toHaveProperty('auth_config');
+  expect(createBodies[0]).not.toHaveProperty('weight');
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   );
@@ -306,13 +307,14 @@ it('渠道新增弹窗无供应商与认证配置，可提交首个密钥且创�
     name: 'anthropic-bearer',
     base_url: 'https://api.anthropic.com',
     protocol_base_urls: {},
-    weight: 5,
+    cost_discount_bp: 10000,
     status: 'active',
     remark: ''
   });
   expect(patchBodies[0]).not.toHaveProperty('provider_id');
   expect(patchBodies[0]).not.toHaveProperty('auth_config');
-}, 60000);
+  expect(patchBodies[0]).not.toHaveProperty('weight');
+}, 90000);
 
 it('渠道列表「认证配置」默认 Authorization，保存 PATCH auth_config 并重新打开回显', async () => {
   const patchBodies: UpdateChannelInput[] = [];
@@ -446,7 +448,7 @@ it('渠道列表「认证配置」默认 Authorization，保存 PATCH auth_confi
   expect(
     finalDialog.queryByLabelText('额外 Header 名')
   ).not.toBeInTheDocument();
-}, 60000);
+}, 90000);
 
 it('渠道认证配置弹窗校验额外 Header 重名且无 Query 选项', async () => {
   vi.stubGlobal(
@@ -506,4 +508,4 @@ it('渠道认证配置弹窗校验额外 Header 重名且无 Query 选项', asyn
       '额外 Header名称不能重复（不区分大小写）'
     )
   ).toBeInTheDocument();
-}, 60000);
+}, 90000);

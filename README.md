@@ -70,7 +70,7 @@ cargo run -p gateway --bin mf-gateway
 | `CHANNEL_SECRET_KEY` | prod 必填 | dev/test 留空派生 | 渠道密钥 AES-256-GCM 加密密钥：标准 base64 编码的 32 字节；`APP_ENV=prod` 缺失或格式非法时启动失败。dev/test 留空时由 `JWT_SECRET` 按 `SHA-256("model-ferry:channel-secret:v1:" || JWT_SECRET)` 派生并输出 WARNING。轮换该值（或派生场景的 `JWT_SECRET`）会使既有渠道密钥无法解密，需通过 `PATCH /api/admin/v1/channels/{id}/keys/{key_id}` 重录 secret |
 | `ADMIN_INITIAL_USERNAME` | 否 | `admin` | 初始超级管理员用户名；去除首尾空白后必须为 1~64 个字符 |
 | `ADMIN_INITIAL_EMAIL` | 否 | `admin@model-ferry.local` | 初始超级管理员邮箱；必须匹配 `^\S+@\S+$`，按输入原样保存，按小写比较唯一性 |
-| `ADMIN_INITIAL_PASSWORD` | 否 | `model_ferry@123` | 初始超级管理员密码；至少 8 个字符。仅用于首次创建时的 Argon2id 哈希，不会写入日志 |
+| `ADMIN_INITIAL_PASSWORD` | 否 | `model_ferry@123` | 初始超级管理员密码；至少 8 个字符且 UTF-8 字节数不超过 1024。仅用于首次创建时的 Argon2id 哈希，不会写入日志 |
 | `PORTAL_PUBLIC_URL` | 否 | 空 | 门户公开地址（如 `https://portal.example.com`），用于拼接成员邀请链接 `{PORTAL_PUBLIC_URL}/register?token=...`；自动去除首尾空白与结尾 `/`，留空时接口返回相对路径 `/register?token=...` |
 | `SMTP_HOST` | prod 必填 | 空 | SMTP 服务器主机名或 IP（不能带 scheme）。dev/test 留空时不发送邮件，验证码只写入数据库并在发码响应返回 `dev_code` 便于本地调试；prod 缺失启动失败 |
 | `SMTP_PORT` | 否 | 587（starttls）/465（tls）/25（none） | SMTP 端口，1~65535 |
@@ -124,7 +124,7 @@ cargo run -p mf-admin -- migrate
 - 数据库中存在二进制不认识的已应用版本（通常是新二进制已迁移、旧二进制仍在运行）视为二进制过旧；
 - 内嵌版本在数据库中缺失或记录为失败同样视为不一致。
 
-校验通过时日志输出已应用版本列表（`migration versions verified`，`applied=[...]`）。校验不一致时 `migrate` 以非 0 退出；启动路径直接失败退出，不会开始监听。错误信息包含内嵌版本、已应用版本列表及具体问题（如未知版本号）。部署新迁移时先更新二进制，多副本使用包含同一批迁移的二进制。
+校验通过时日志输出已应用版本列表（`migration versions verified`，`applied=[...]`）。校验不一致时 `migrate` 以非 0 退出；启动路径直接失败退出，不会开始监听。错误信息包含内嵌版本、已应用版本列表及具体问题（如未知版本号）。若 `sqlx` 迁移执行本身失败（如 dirty/DDL 已存在），错误信息同样附带内嵌版本、`_sqlx_migrations` 已应用版本列表与失败版本列表（查询失败时标注不可用）。部署新迁移时先更新二进制，多副本使用包含同一批迁移的二进制。
 
 ### 行尾统一 LF 与迁移 checksum
 
@@ -204,7 +204,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
   -d '{"identifier":"<username-or-email>","credential":{...}}'
 ```
 
-- `identifier` 去除首尾空白后与 `username` 精确匹配，或不区分大小写匹配 `lower(email)`；解密后的 `password` 不得为空。
+- `identifier` 去除首尾空白后与 `username` 精确匹配，或不区分大小写匹配 `lower(email)`；解密后的 `password` 不得为空且 UTF-8 字节数不超过 1024。
 - 成功返回 `200`：
 
 ```json
@@ -245,7 +245,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 
 `POST /api/admin/v1/auth/change-password`，请求头 `Authorization: Bearer <access_token>`，请求体 `{"credential":{...}}`（purpose=`change_password`，加密明文 `{"current_password":"...","new_password":"..."}`），任意已登录管理员（包括内置 `admin` 修改默认密码）均可调用。
 
-- `new_password` 至少 8 个字符且不得与 `current_password` 相同；`current_password` 校验失败、两者相同或新密码过短均返回 `400 invalid_request`。
+- `new_password` 至少 8 个字符、UTF-8 字节数不超过 1024 且不得与 `current_password` 相同；`current_password` 校验失败、两者相同或新密码过短/超长均返回 `400 invalid_request`。
 - 成功返回 `204 No Content`：在同一事务内更新 Argon2id 密码哈希、撤销该管理员除当前会话外的全部会话（当前令牌继续有效）并写入 `admin_password_changed` 审计；审计与响应不含密码或哈希。
 
 ### 管理员账号管理（仅 super_admin）
@@ -257,21 +257,22 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
   - `keyword` 对 `username`、`email`、`display_name` 做不区分大小写的模糊匹配，并始终排除内置 `admin`。
   - 返回 `200`：`{"items":[{"id","username","email","display_name","role","status","created_at","updated_at"}],"total","page","page_size"}`。
 - **创建** `POST /api/admin/v1/admin-users`，请求体 `{"username","email","display_name","role","credential":{...}}`（purpose=`admin_create`，加密明文 `{"password":"..."}`）。
-  - 校验：`username` 3~64 位且仅含字母数字与 `._-`；`email` 满足 `^\S+@\S+$` 且原样保留大小写；`display_name` 非空白且 ≤64；`password` ≥8；`role` 为 `admin` 或 `super_admin`。不满足或保留用户名精确为 `admin` 返回 `400 invalid_request`。
+  - 校验：`username` 3~64 位且仅含字母数字与 `._-`；`email` 满足 `^\S+@\S+$` 且原样保留大小写；`display_name` 非空白且 ≤64；`password` 至少 8 个字符且 UTF-8 字节数不超过 1024；`role` 为 `admin` 或 `super_admin`。不满足或保留用户名精确为 `admin` 返回 `400 invalid_request`。
   - `username` 唯一，`lower(email)` 唯一（大小写不敏感）；重复返回 `409 conflict`，并覆盖并发唯一键冲突。密码以 Argon2id 哈希保存。
   - 成功返回 `201` 与不含哈希的管理员对象；同事务写 `admin_user_created` 审计（仅记录目标 `username`/`role`，不含密码/哈希/令牌）。
 - **编辑/启停** `PATCH /api/admin/v1/admin-users/{id}`，请求体可含 `display_name`、`email`、`role`、`status`（`active` 或 `disabled`）中的任意字段。
   - 无任何可识别字段或字段非法返回 `400 invalid_request`；目标不存在或为内置 `admin` 返回 `404 not_found`；不能修改自己的 `role` 或 `status`，否则返回 `400 cannot_modify_self`；`email` 与其他账号冲突返回 `409 conflict`。
+  - `status=disabled` 时同事务撤销目标全部管理员会话；重新启用不会恢复停用前已撤销的旧令牌。
   - 成功返回 `200` 与更新后对象（显式刷新 `updated_at`），同事务写 `admin_user_updated` 审计（记录变更字段名，不含密码）。
 - **重置密码** `POST /api/admin/v1/admin-users/{id}/reset-password`，请求体 `{"credential":{...}}`（purpose=`admin_reset`，加密明文 `{"new_password":"..."}`）。
-  - 新密码不足 8 个字符返回 `400 invalid_request`；目标不存在或为内置 `admin` 返回 `404 not_found`。
+  - 新密码不足 8 个字符或 UTF-8 字节数超过 1024 返回 `400 invalid_request`；目标不存在或为内置 `admin` 返回 `404 not_found`。
   - 成功返回 `204 No Content`：同事务更新 Argon2id 哈希、将目标全部会话标记为 `revoked_at=now()` 并写入 `admin_password_reset` 审计；目标旧令牌立即失效，审计不含密码/哈希。
 
 ### 租户 / 用户 / 钱包（任意 active 管理员）
 
 `/api/admin/v1/tenants`、`/api/admin/v1/users`、`/api/admin/v1/wallets` 使用 Bearer 管理员会话，**任意 active 管理员（`admin` 或 `super_admin`）**均可访问；未登录返回 `401 unauthorized`。列表统一返回 `{"items","total","page","page_size"}`，`page` 默认 1、`page_size` 默认 20 且上限 100，按 `created_at DESC, id DESC` 排序。请求体使用 `deny_unknown_fields`，未知字段返回 `400 invalid_request`。
 
-- **租户**：`GET /tenants`（`keyword` 匹配 name/slug，`status` 过滤）、`GET/PATCH/DELETE /tenants/{id}`、`GET /tenants/{id}/disabled-users`（该租户 `status='disabled'` 用户，`tenant_disabled` 在前、`manual` 在后，再按邮箱）。建租户 + 零余额钱包的服务函数保留供门户注册复用，但管理端不再提供 `POST /tenants`（返回 405）。`PATCH /tenants/{id}` 的 `status` 实际变更时同事务处理成员：`active→disabled` 将该租户全部 `active` 用户置 `disabled` 且 `disabled_reason='tenant_disabled'`（原本手动禁用者不覆盖）；`disabled→active` 可带 `restore_user_ids`，先校验 id 全部属于该租户（否则 `400 invalid_request` 并回滚），仅将所选且当前 `disabled` 的用户恢复为 `active` 并清空原因；未提供或空数组不恢复，同状态变更不级联/不恢复。删除守卫：存在用户、存在账本记录、或钱包 `balance`/`frozen` 非零时返回 `409 conflict`，否则事务内先删钱包再删租户并返回 204。
+- **租户**：`GET /tenants`（`keyword` 匹配 name/slug，`status` 过滤）、`GET/PATCH/DELETE /tenants/{id}`、`GET /tenants/{id}/disabled-users`（该租户 `status='disabled'` 用户，`tenant_disabled` 在前、`manual` 在后，再按邮箱）。建租户 + 零余额钱包的服务函数保留供门户注册复用，但管理端不再提供 `POST /tenants`（返回 405）。`PATCH /tenants/{id}` 的 `status` 实际变更时同事务处理成员：`active→disabled` 将该租户全部 `active` 用户置 `disabled` 且 `disabled_reason='tenant_disabled'`（原本手动禁用者不覆盖）；`disabled→active` 可带 `restore_user_ids`，先校验 id 全部属于该租户（否则 `400 invalid_request` 并回滚），仅将所选且当前 `disabled` 的用户恢复为 `active` 并清空原因；未提供或空数组不恢复，同状态变更不级联/不恢复。`contact_email`/`contact_phone` 省略保持原值、显式 `null` 清空、非空字符串更新（空串或非法格式返回 `400 invalid_request`）。删除守卫：存在用户、存在账本记录、或钱包 `balance`/`frozen` 非零时返回 `409 conflict`，否则事务内先删钱包再删租户并返回 204。
 - **用户**：C 端租户用户，与管理端 `admin_users` 隔离；租户由门户开放注册创建，成员由租户 owner 邀请注册，管理端不再创建用户（`POST /users` 返回 405）。`GET /users`（`tenant_id`/`status`/`keyword`，items 带 `tenant_name`、`role`、`registered_via`、`status`、`disabled_reason`、`registered_at`、`last_login_at`）、`GET /users/{id}`、`DELETE /users/{id}`（前端不暴露；被 `quota_ledger.user_id` 引用时返回 `409 conflict`）。`PATCH /users/{id}` 仅接受 `{"status":"active|disabled"}`，携带其它字段（如 `email`、`display_name`、`tenant_id`）返回 `400 invalid_request`；手动禁用写 `disabled_reason='manual'`，启用清空原因。
 - **钱包 / 账本（读取）**：`GET /wallets`（`tenant_id`/`currency` 过滤）、`GET /tenants/{id}/wallet`、`GET /tenants/{id}/wallet/ledger`（`created_at DESC, id DESC` 分页）；余额写入仅通过充值审核与手动调账（见下文「充值审核与调账」）。
 - **账本追加**：`modules/wallets/ledger.rs::append_entry(tx, entry)` 是钱包余额的唯一写入路径：钱包行 `FOR UPDATE` 锁定后，先 `INSERT quota_ledger ... ON CONFLICT (idempotency_key) DO NOTHING`，幂等命中不重复入账、返回既有账本行与当前钱包；成功插入才 `UPDATE wallets` 加余额、`version + 1`、刷新 `updated_at` 并回填 `balance_after`。`amount` 不可为 0，任意时刻满足 `wallets.balance = SUM(quota_ledger.amount)`（按钱包）。REQ-008 充值审核/调账复用此函数。

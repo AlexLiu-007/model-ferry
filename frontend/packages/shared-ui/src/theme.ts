@@ -49,7 +49,7 @@ export const createBrandTheme = (): ThemeConfig => ({
       subMenuItemBg: 'transparent',
       itemColor: '#3D4E66',
       itemHoverColor: brandTokens.primary,
-      itemHoverBg: '#EAF3FE',
+      itemHoverBg: '#F5F9FD',
       itemSelectedBg: '#E8F2FE',
       itemSelectedColor: brandTokens.primary,
       itemActiveBg: '#DDEBFF',

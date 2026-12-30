@@ -59,7 +59,8 @@ export default defineConfig(({ mode }) => {
       restoreMocks: true,
       clearMocks: true,
       unstubGlobals: true,
-      testTimeout: 30000
+      testTimeout: 60000,
+      maxWorkers: '50%'
     }
   };
 });

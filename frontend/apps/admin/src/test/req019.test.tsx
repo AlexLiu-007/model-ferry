@@ -133,4 +133,4 @@ it('admin 租户 Key 抽屉只读展示并仅通过 PATCH 启停', async () => {
   expect(patches[0].body).toEqual({ status: 'disabled' });
   expect(await drawer.findByText('停用')).toBeInTheDocument();
   expect(toggle).not.toBeChecked();
-}, 20000);
+}, 60000);

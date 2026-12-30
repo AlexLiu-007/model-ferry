@@ -1,9 +1,38 @@
+import { LockOutlined } from '@ant-design/icons';
 import { Button, Result } from 'antd';
 import type { ReactNode } from 'react';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/useAuth';
 import { getPermissionsForUser, type AdminPermission } from '../app/permissions';
 import { FullPageLoader } from './FullPageLoader';
+
+function ForbiddenResult({
+  message,
+  onBack
+}: {
+  message: string;
+  onBack: () => void;
+}) {
+  return (
+    <div className="not-found-page">
+      <Result
+        icon={
+          <LockOutlined
+            className="forbidden-result-icon"
+            aria-hidden="true"
+          />
+        }
+        title="403"
+        subTitle={message}
+        extra={
+          <Button type="primary" onClick={onBack}>
+            返回仪表盘
+          </Button>
+        }
+      />
+    </div>
+  );
+}
 
 export function RequireAuth() {
   const { user, initializing } = useAuth();
@@ -30,18 +59,10 @@ export function RequireSuperAdmin({ children }: { children: ReactNode }) {
   }
   if (user.role !== 'super_admin') {
     return (
-      <div className="not-found-page">
-        <Result
-          status="403"
-          title="403"
-          subTitle="仅超级管理员可访问"
-          extra={
-            <Button type="primary" onClick={() => navigate('/')}>
-              返回仪表盘
-            </Button>
-          }
-        />
-      </div>
+      <ForbiddenResult
+        message="仅超级管理员可访问"
+        onBack={() => navigate('/')}
+      />
     );
   }
   return <>{children}</>;
@@ -65,18 +86,10 @@ export function RequirePermission({
   }
   if (!getPermissionsForUser(user).has(permission)) {
     return (
-      <div className="not-found-page">
-        <Result
-          status="403"
-          title="403"
-          subTitle="当前角色无权访问该页面"
-          extra={
-            <Button type="primary" onClick={() => navigate('/')}>
-              返回仪表盘
-            </Button>
-          }
-        />
-      </div>
+      <ForbiddenResult
+        message="当前角色无权访问该页面"
+        onBack={() => navigate('/')}
+      />
     );
   }
   return <>{children}</>;

@@ -169,8 +169,8 @@ pub async fn insert_wallet(
 pub struct TenantUpdate<'a> {
     pub name: Option<&'a str>,
     pub slug: Option<&'a str>,
-    pub contact_email: Option<&'a str>,
-    pub contact_phone: Option<&'a str>,
+    pub contact_email: Option<Option<&'a str>>,
+    pub contact_phone: Option<Option<&'a str>>,
     pub remark: Option<&'a str>,
     pub status: Option<&'a str>,
 }
@@ -184,10 +184,10 @@ pub async fn update_tenant(
         "UPDATE tenants SET \
             name = COALESCE($2, name), \
             slug = COALESCE($3, slug), \
-            contact_email = COALESCE($4, contact_email), \
-            contact_phone = COALESCE($5, contact_phone), \
-            remark = COALESCE($6, remark), \
-            status = COALESCE($7, status), \
+            contact_email = CASE WHEN $4 THEN $5::text ELSE contact_email END, \
+            contact_phone = CASE WHEN $6 THEN $7::text ELSE contact_phone END, \
+            remark = COALESCE($8, remark), \
+            status = COALESCE($9, status), \
             updated_at = now() \
          WHERE id = $1 \
          RETURNING id, name, slug, status, contact_email, contact_phone, \
@@ -197,8 +197,10 @@ pub async fn update_tenant(
     .bind(id)
     .bind(update.name)
     .bind(update.slug)
-    .bind(update.contact_email)
-    .bind(update.contact_phone)
+    .bind(update.contact_email.is_some())
+    .bind(update.contact_email.flatten())
+    .bind(update.contact_phone.is_some())
+    .bind(update.contact_phone.flatten())
     .bind(update.remark)
     .bind(update.status)
     .fetch_one(connection)

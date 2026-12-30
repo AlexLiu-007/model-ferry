@@ -211,6 +211,11 @@ impl AdminUsersService {
             }
             Err(error) => return Err(AdminUsersError::internal(error)),
         };
+        if request.status.as_deref() == Some(validation::DISABLED_STATUS) {
+            repository::revoke_all_sessions(&mut transaction, target_id)
+                .await
+                .map_err(AdminUsersError::internal)?;
+        }
         let mut changed_fields = Vec::new();
         if request.display_name.is_some() {
             changed_fields.push("display_name");

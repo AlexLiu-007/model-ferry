@@ -379,8 +379,15 @@ input {
     background 0.2s ease;
 }
 
-.admin-menu .ant-menu-item:hover {
+.admin-menu.ant-menu .ant-menu-item:not(.ant-menu-item-selected):hover,
+.admin-menu.ant-menu .ant-menu-item:not(.ant-menu-item-selected).ant-menu-item-active {
   color: var(--mf-primary);
+  background: var(--mf-bg);
+}
+
+.not-found-page .ant-result-icon .forbidden-result-icon.anticon {
+  color: var(--mf-primary);
+  font-size: 72px;
 }
 
 .admin-menu .ant-menu-item-selected {

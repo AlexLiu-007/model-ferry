@@ -47,8 +47,8 @@ export interface TenantTreeResponse {
 export interface UpdateTenantInput {
   name?: string;
   slug?: string;
-  contact_email?: string;
-  contact_phone?: string;
+  contact_email?: string | null;
+  contact_phone?: string | null;
   remark?: string;
   status?: TenantStatus;
   restore_user_ids?: string[];

@@ -106,6 +106,8 @@ export function AdminUsersPage() {
       await createMutation.mutateAsync(input);
       notification.success({ message: '管理员已创建' });
       setCreateOpen(false);
+      setSearchText('');
+      setKeyword('');
       setPage(1);
       await invalidateList();
     } catch (error) {

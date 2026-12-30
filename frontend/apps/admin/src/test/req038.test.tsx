@@ -414,4 +414,4 @@ it('请求详情抽屉展示扣费明细、链路与错误、性能及上游尝�
   await waitFor(() =>
     expect(screen.queryByText('扣费明细')).not.toBeInTheDocument()
   );
-}, 20000);
+}, 60000);

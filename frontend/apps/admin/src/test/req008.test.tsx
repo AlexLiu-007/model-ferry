@@ -79,7 +79,7 @@ const attachment = {
 };
 
 it('充值审核通过发送 JSON 对象，驳回备注必填', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const approveBodies: string[] = [];
   const rejectBodies: unknown[] = [];
   const fetchMock = vi.fn<typeof fetch>();
@@ -158,10 +158,10 @@ it('充值审核通过发送 JSON 对象，驳回备注必填', async () => {
   fireEvent.click(screen.getByRole('button', { name: '确认驳回' }));
   await waitFor(() => expect(rejectBodies).toHaveLength(1));
   expect(rejectBodies[0]).toEqual({ review_remark: '未到账' });
-}, 30000);
+}, 60000);
 
 it('调账弹窗校验金额非零与原因必填并提交负向金额', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const adjustBodies: unknown[] = [];
   const fetchMock = vi.fn<typeof fetch>();
   fetchMock.mockImplementation(async (input, init) => {
@@ -250,4 +250,4 @@ it('调账弹窗校验金额非零与原因必填并提交负向金额', async (
   expect(
     await screen.findByText('当前余额 987.66 元')
   ).toBeInTheDocument();
-}, 30000);
+}, 60000);

@@ -17,6 +17,12 @@ pub enum StoreError {
     Database(#[source] sqlx::Error),
     #[error("database migration failed: {0}")]
     Migration(#[source] sqlx::migrate::MigrateError),
+    #[error("database migration failed: {source}; {state}")]
+    MigrationFailed {
+        #[source]
+        source: sqlx::migrate::MigrateError,
+        state: String,
+    },
     #[error("database migration verification failed: {0}")]
     MigrationVerification(String),
     #[error("database health check timed out")]
@@ -142,17 +148,17 @@ async fn apply_and_verify_migrations(
     connection: &mut sqlx::PgConnection,
 ) -> Result<(), StoreError> {
     let migrator = sqlx::migrate!("../../backend/migrations");
+    let embedded: Vec<i64> = migrator.iter().map(|migration| migration.version).collect();
     if let Err(err) = migrator.run(&mut *connection).await {
         if !matches!(err, sqlx::migrate::MigrateError::VersionMissing(_)) {
-            return Err(StoreError::Migration(err));
+            let state = match load_migration_records(&mut *connection).await {
+                Ok(records) => migration_state_detail(&embedded, &records),
+                Err(error) => format!("applied versions unavailable: {error}"),
+            };
+            return Err(StoreError::MigrationFailed { source: err, state });
         }
     }
-    let records: Vec<(i64, bool)> =
-        sqlx::query_as("SELECT version, success FROM _sqlx_migrations ORDER BY version")
-            .fetch_all(&mut *connection)
-            .await
-            .map_err(StoreError::Database)?;
-    let embedded: Vec<i64> = migrator.iter().map(|migration| migration.version).collect();
+    let records = load_migration_records(&mut *connection).await?;
     verify_migration_state(&embedded, &records).map_err(StoreError::MigrationVerification)?;
     let applied: Vec<i64> = records
         .iter()
@@ -161,6 +167,29 @@ async fn apply_and_verify_migrations(
         .collect();
     tracing::info!(?applied, "migration versions verified");
     Ok(())
+}
+
+async fn load_migration_records(
+    connection: &mut sqlx::PgConnection,
+) -> Result<Vec<(i64, bool)>, StoreError> {
+    sqlx::query_as("SELECT version, success FROM _sqlx_migrations ORDER BY version")
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(StoreError::Database)
+}
+
+fn migration_state_detail(embedded: &[i64], records: &[(i64, bool)]) -> String {
+    let applied: Vec<i64> = records.iter().map(|(version, _)| *version).collect();
+    let failed: Vec<i64> = records
+        .iter()
+        .filter(|(_, success)| !success)
+        .map(|(version, _)| *version)
+        .collect();
+    let mut detail = format!("embedded versions {embedded:?}, applied versions {applied:?}");
+    if !failed.is_empty() {
+        detail.push_str(&format!(", failed versions {failed:?}"));
+    }
+    detail
 }
 
 fn verify_migration_state(embedded: &[i64], applied: &[(i64, bool)]) -> Result<(), String> {
@@ -264,5 +293,28 @@ mod tests {
         let failed = verify_migration_state(&embedded, &[(1, true), (2, true), (3, false)])
             .expect_err("failed embedded version must fail");
         assert!(failed.contains("recorded as failed: [3]"));
+    }
+
+    #[test]
+    fn migration_failure_error_includes_embedded_and_applied_versions() {
+        let state = migration_state_detail(&[1, 2, 3], &[(1, true), (2, true), (3, false)]);
+        let error = StoreError::MigrationFailed {
+            source: sqlx::migrate::MigrateError::Dirty(3),
+            state,
+        };
+        let rendered = error.to_string();
+        assert!(
+            rendered.contains("migration 3 is partially applied"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("embedded versions [1, 2, 3]"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("applied versions [1, 2, 3]"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("failed versions [3]"), "{rendered}");
     }
 }

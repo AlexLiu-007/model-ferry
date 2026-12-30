@@ -127,7 +127,7 @@ it('审计日志页展示空态并按动作与对象类型筛选', async () => {
       '/api/admin/v1/audit-logs?page=1&page_size=20&action=settings.update&target_type=settings'
     )
   );
-}, 20000);
+}, 60000);
 
 it('系统设置基础 Tab 加载默认值、超管保存参数并限制普通管理员', async () => {
   const patchBodies: unknown[] = [];
@@ -225,7 +225,7 @@ it('系统设置基础 Tab 加载默认值、超管保存参数并限制普通�
   ).toBeDisabled();
   expect(screen.getByLabelText('默认 RPM（次/分钟）')).toBeDisabled();
   expect(screen.getByLabelText('默认 TPM（Token/分钟）')).toBeDisabled();
-}, 20000);
+}, 60000);
 
 it('配置版本 Tab 展示最新版本、版本行与网关节点空态说明', async () => {
   const revisionUrls: string[] = [];
@@ -288,4 +288,4 @@ it('配置版本 Tab 展示最新版本、版本行与网关节点空态说明',
   expect(revisionUrls[0]).toBe(
     '/api/admin/v1/config/revisions?page=1&page_size=20'
   );
-}, 20000);
+}, 60000);

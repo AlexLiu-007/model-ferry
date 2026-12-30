@@ -47,15 +47,17 @@ pub async fn run_serve(config: Config, pools: DbPools) -> anyhow::Result<()> {
         info!("channel key expiry background scan disabled: SMTP is not configured");
     }
     let shutdown_timeout = Duration::from_secs(config.shutdown_timeout_secs);
-    let listener = TcpListener::bind(config.http_addr)
+    let http_addr = config.http_addr;
+    let app_env = config.app_env.clone();
+    let app = crate::api::routes::build_app(crate::state::AppState::new(pools, config)?);
+    let listener = TcpListener::bind(http_addr)
         .await
-        .with_context(|| format!("failed to bind {}", config.http_addr))?;
+        .with_context(|| format!("failed to bind {http_addr}"))?;
     info!(
-        addr = %config.http_addr,
-        env = %config.app_env,
+        addr = %http_addr,
+        env = %app_env,
         "mf-admin listening"
     );
-    let app = crate::api::routes::build_app(crate::state::AppState::new(pools, config)?);
     server::serve(listener, app, server::shutdown_signal(), shutdown_timeout).await?;
     info!("mf-admin stopped");
     Ok(())

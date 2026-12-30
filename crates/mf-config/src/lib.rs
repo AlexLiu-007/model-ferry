@@ -10,6 +10,7 @@ pub const DEFAULT_SHUTDOWN_TIMEOUT_SECS: u64 = 25;
 pub const DEFAULT_JWT_TTL_SECONDS: u64 = 28_800;
 pub const MIN_JWT_SECRET_LEN: usize = 32;
 pub const MIN_ADMIN_INITIAL_PASSWORD_LEN: usize = 8;
+pub const MAX_ADMIN_INITIAL_PASSWORD_BYTES: usize = 1024;
 pub const MAX_ADMIN_INITIAL_USERNAME_LEN: usize = 64;
 pub const DEFAULT_ADMIN_INITIAL_USERNAME: &str = "admin";
 pub const DEFAULT_ADMIN_INITIAL_EMAIL: &str = "admin@model-ferry.local";
@@ -43,12 +44,12 @@ impl ProxyCidr {
             Some((address, prefix)) => (address, prefix),
             None => (raw, ""),
         };
-        let base: IpAddr = address.parse().ok()?;
+        let mut base: IpAddr = address.parse().ok()?;
         let max_prefix = match base {
             IpAddr::V4(_) => 32,
             IpAddr::V6(_) => 128,
         };
-        let prefix = if prefix.is_empty() {
+        let mut prefix = if prefix.is_empty() {
             max_prefix
         } else {
             prefix.parse::<u8>().ok()?
@@ -56,11 +57,26 @@ impl ProxyCidr {
         if prefix > max_prefix {
             return None;
         }
+        if let IpAddr::V6(value) = base {
+            if let Some(mapped) = value.to_ipv4_mapped() {
+                if prefix >= 96 {
+                    base = IpAddr::V4(mapped);
+                    prefix -= 96;
+                }
+            }
+        }
         Some(Self { base, prefix })
     }
 
     pub fn contains(&self, ip: IpAddr) -> bool {
-        let ip = normalize_ip(ip);
+        if self.matches(ip) {
+            return true;
+        }
+        let normalized = normalize_ip(ip);
+        normalized != ip && self.matches(normalized)
+    }
+
+    fn matches(&self, ip: IpAddr) -> bool {
         match (self.base, ip) {
             (IpAddr::V4(base), IpAddr::V4(candidate)) => {
                 let mask = ipv4_mask(self.prefix);
@@ -554,6 +570,12 @@ fn parse_admin_initial_password(value: Option<String>) -> Result<SecretString, C
             reason: "must be at least 8 characters",
         });
     }
+    if password.len() > MAX_ADMIN_INITIAL_PASSWORD_BYTES {
+        return Err(ConfigError::Invalid {
+            name: "ADMIN_INITIAL_PASSWORD",
+            reason: "must be at most 1024 bytes",
+        });
+    }
     Ok(SecretString(password))
 }
 
@@ -698,6 +720,31 @@ mod tests {
             .expect("production config with channel key")
             .channel_secret_key
             .is_some());
+    }
+
+    #[test]
+    fn proxy_cidr_normalizes_ipv4_mapped_ranges() {
+        let mapped_exact =
+            ProxyCidr::parse("::ffff:127.0.0.1/128").expect("mapped loopback CIDR parses");
+        assert!(mapped_exact.contains("127.0.0.1".parse().expect("ipv4 loopback")));
+        assert!(mapped_exact.contains("::ffff:127.0.0.1".parse().expect("mapped loopback")));
+        assert!(!mapped_exact.contains("127.0.0.2".parse().expect("other ipv4")));
+
+        let mapped_range =
+            ProxyCidr::parse("::ffff:10.0.0.0/104").expect("mapped /104 CIDR parses");
+        assert!(mapped_range.contains("10.1.2.3".parse().expect("ipv4 in range")));
+        assert!(mapped_range.contains("::ffff:10.1.2.3".parse().expect("mapped in range")));
+        assert!(!mapped_range.contains("11.1.2.3".parse().expect("ipv4 outside range")));
+
+        let ipv6_all = ProxyCidr::parse("::/0").expect("ipv6 default route parses");
+        assert!(ipv6_all.contains("::ffff:127.0.0.1".parse().expect("mapped loopback")));
+        assert!(ipv6_all.contains("::1".parse().expect("ipv6 loopback")));
+        assert!(!ipv6_all.contains("127.0.0.1".parse().expect("ipv4 loopback")));
+
+        assert!(ProxyCidr::parse("::ffff:127.0.0.1/129").is_none());
+        assert!(ProxyCidr::parse("::ffff:127.0.0.1/95")
+            .expect("prefix below mapped boundary stays IPv6")
+            .contains("::ffff:127.0.0.1".parse().expect("mapped loopback")));
     }
 
     #[test]
@@ -905,6 +952,17 @@ mod tests {
         assert_eq!(initial.username, DEFAULT_ADMIN_INITIAL_USERNAME);
         assert_eq!(initial.email, DEFAULT_ADMIN_INITIAL_EMAIL);
         assert_eq!(initial.password.expose(), DEFAULT_ADMIN_INITIAL_PASSWORD);
+
+        let mut too_long_password = base_entries(Some(JWT_SECRET_VALUE));
+        too_long_password.push((
+            "ADMIN_INITIAL_PASSWORD",
+            "a".repeat(MAX_ADMIN_INITIAL_PASSWORD_BYTES + 1),
+        ));
+        let error = load(&too_long_password).expect_err("oversized initial password rejected");
+        assert!(
+            error.to_string().contains("ADMIN_INITIAL_PASSWORD"),
+            "{error}"
+        );
 
         let custom_password = "Custom#2026Test";
         let mut overrides = base_entries(Some(JWT_SECRET_VALUE));

@@ -149,17 +149,13 @@ export function TenantsPage() {
     if (values.slug.trim() !== editing.slug) {
       input.slug = values.slug.trim();
     }
-    if (
-      normalizeOptional(values.contact_email) !==
-      (editing.contact_email ?? undefined)
-    ) {
-      input.contact_email = normalizeOptional(values.contact_email);
+    const contactEmail = normalizeOptional(values.contact_email) ?? null;
+    if (contactEmail !== (editing.contact_email ?? null)) {
+      input.contact_email = contactEmail;
     }
-    if (
-      normalizeOptional(values.contact_phone) !==
-      (editing.contact_phone ?? undefined)
-    ) {
-      input.contact_phone = normalizeOptional(values.contact_phone);
+    const contactPhone = normalizeOptional(values.contact_phone) ?? null;
+    if (contactPhone !== (editing.contact_phone ?? null)) {
+      input.contact_phone = contactPhone;
     }
     if ((values.remark ?? '').trim() !== editing.remark) {
       input.remark = (values.remark ?? '').trim();

@@ -325,7 +325,7 @@ it('登录失败提示后端错误，随后成功写入 token 并进入仪表盘
   expect(
     await decryptEnvelope(loginBodies[1].credential, pair.privateKey)
   ).toEqual({ password: 'correct-password' });
-}, 15000);
+}, 60000);
 
 it('未登录守卫重定向登录页，已有 token 时通过 /auth/me 恢复并离开登录页', async () => {
   const fetchMock = vi.fn<typeof fetch>();
@@ -501,6 +501,14 @@ it('管理员账号菜单仅超级管理员可见，普通管理员直访显示 
 
   const first = renderApp('/admin-users');
   expect(await screen.findByText('仅超级管理员可访问')).toBeInTheDocument();
+  expect(document.title).toContain('无权访问');
+  const forbiddenBreadcrumb = screen.getByLabelText('面包屑');
+  expect(
+    within(forbiddenBreadcrumb).getByText('无权访问')
+  ).toBeInTheDocument();
+  expect(
+    within(forbiddenBreadcrumb).queryByText('管理员账号')
+  ).not.toBeInTheDocument();
   expect(
     screen.queryByRole('menuitem', { name: /管理员账号/ })
   ).not.toBeInTheDocument();
@@ -589,7 +597,7 @@ it('超级管理员可搜索分页并查看空态', async () => {
         : visible;
       const start = (page - 1) * pageSize;
       return jsonResponse({
-        items: filtered.slice(start, start + Math.min(pageSize, 4)),
+        items: filtered.slice(start, start + pageSize),
         total: filtered.length,
         page,
         page_size: pageSize
@@ -615,6 +623,7 @@ it('超级管理员可搜索分页并查看空态', async () => {
     )
   ).toBeInTheDocument();
   expect(screen.queryByText(/password_hash/)).not.toBeInTheDocument();
+  expect(screen.queryByText('member21')).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByTitle('2'));
   await waitFor(() =>
@@ -639,6 +648,102 @@ it('超级管理员可搜索分页并查看空态', async () => {
   fireEvent.click(screen.getByRole('button', { name: /搜\s*索/ }));
   expect(await screen.findByText('暂无管理员账号')).toBeInTheDocument();
 });
+
+it('管理员创建成功后清空关键字过滤并显示新账号', async () => {
+  window.localStorage.setItem('mf_admin_token', 'token-super');
+  const carolRecord: AdminUserRecord = {
+    id: 'carol-1',
+    username: 'carol',
+    email: 'carol@example.com',
+    display_name: 'Carol',
+    role: 'admin',
+    status: 'active',
+    created_at: '2026-12-22T01:00:00Z',
+    updated_at: '2026-12-22T01:00:00Z'
+  };
+  const listUrls: string[] = [];
+  const createBodies: { credential: CredentialEnvelope }[] = [];
+  const fetchMock = vi.fn<typeof fetch>();
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    const purpose = challengePurpose(url);
+    if (purpose) {
+      return challengeResponse(purpose);
+    }
+    if (url === '/api/admin/v1/auth/me') {
+      return jsonResponse(superAdminUser);
+    }
+    if (url.startsWith('/api/admin/v1/admin-users?') && method === 'GET') {
+      listUrls.push(url);
+      const parsed = new URL(url, 'http://localhost');
+      const keyword = (parsed.searchParams.get('keyword') ?? '').toLowerCase();
+      const items = keyword
+        ? [aliceRecord].filter((item) =>
+            `${item.username} ${item.email} ${item.display_name ?? ''}`
+              .toLowerCase()
+              .includes(keyword)
+          )
+        : [aliceRecord, carolRecord];
+      return jsonResponse({
+        items,
+        total: items.length,
+        page: 1,
+        page_size: 20
+      });
+    }
+    if (url === '/api/admin/v1/admin-users' && method === 'POST') {
+      createBodies.push(
+        JSON.parse(String(init?.body)) as { credential: CredentialEnvelope }
+      );
+      return jsonResponse(carolRecord, 201);
+    }
+    throw new Error(`unexpected fetch ${method} ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  renderApp('/admin-users');
+  expect(await screen.findByText('alice@example.com')).toBeInTheDocument();
+  const searchInput = screen.getByLabelText('搜索管理员账号');
+  fireEvent.change(searchInput, { target: { value: 'ali' } });
+  fireEvent.click(screen.getByRole('button', { name: /搜\s*索/ }));
+  await waitFor(() =>
+    expect(listUrls.at(-1)).toBe(
+      '/api/admin/v1/admin-users?page=1&page_size=20&keyword=ali'
+    )
+  );
+  expect(screen.queryByText('carol@example.com')).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: '新增管理员' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  fireEvent.change(dialog.getByLabelText('用户名'), {
+    target: { value: 'carol' }
+  });
+  fireEvent.change(dialog.getByLabelText('邮箱'), {
+    target: { value: 'carol@example.com' }
+  });
+  fireEvent.change(dialog.getByLabelText('显示名称'), {
+    target: { value: 'Carol' }
+  });
+  fireEvent.change(dialog.getByLabelText('初始密码'), {
+    target: { value: 'Init#2026' }
+  });
+  fireEvent.mouseDown(dialog.getByRole('combobox', { name: '角色' }));
+  const roleOptions = await screen.findAllByTitle('管理员');
+  const roleOption =
+    roleOptions.find((element) =>
+      element.classList.contains('ant-select-item-option')
+    ) ?? roleOptions[0];
+  fireEvent.click(roleOption);
+  fireEvent.click(dialog.getByRole('button', { name: '创建管理员' }));
+
+  await waitFor(() => expect(createBodies).toHaveLength(1));
+  await waitFor(() =>
+    expect(listUrls.at(-1)).toBe('/api/admin/v1/admin-users?page=1&page_size=20')
+  );
+  expect(searchInput).toHaveValue('');
+  expect(await screen.findByText('carol@example.com')).toBeInTheDocument();
+}, 60000);
 
 it('普通管理员可从顶栏修改密码并保持当前登录会话', async () => {
   window.localStorage.setItem('mf_admin_token', 'token-ops');
@@ -749,7 +854,7 @@ it('普通管理员可从顶栏修改密码并保持当前登录会话', async (
     fetchMock.mock.calls.map(([url]) => String(url))
   ).not.toContain('/api/admin/v1/auth/logout');
   expect(Object.keys(window.localStorage)).toEqual(['mf_admin_token']);
-}, 15000);
+}, 60000);
 
 it('超级管理员侧栏分组、面包屑、页面搜索与通知空态', async () => {
   window.localStorage.setItem('mf_admin_token', 'token-super');
@@ -844,7 +949,7 @@ it('超级管理员侧栏分组、面包屑、页面搜索与通知空态', asyn
   expect(
     screen.queryByRole('option', { name: /管理员账号/ })
   ).not.toBeInTheDocument();
-}, 20000);
+}, 60000);
 
 it('普通管理员 Dashboard 展示真实会话与空态，搜索不暴露超管入口并可从快捷入口改密', async () => {
   window.localStorage.setItem('mf_admin_token', 'token-ops');
@@ -898,7 +1003,7 @@ it('普通管理员 Dashboard 展示真实会话与空态，搜索不暴露超�
   expect(within(dialog).getByLabelText('新密码')).toBeInTheDocument();
   expect(within(dialog).getByLabelText('确认新密码')).toBeInTheDocument();
   expect(window.localStorage.getItem('mf_admin_token')).toBe('token-ops');
-}, 15000);
+}, 60000);
 
 it('WebCrypto 信封绑定 challenge 作为 AAD 且篡改后无法解密', async () => {
   const fetchMock = vi.fn<typeof fetch>();

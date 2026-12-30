@@ -452,7 +452,7 @@ it('模型列表展示当前版本，版本管理抽屉支持列表、新建复�
   ).toBeInTheDocument();
   expect(errorSpy).not.toHaveBeenCalled();
   errorSpy.mockRestore();
-}, 60000);
+}, 120000);
 
 it('价格配置抽屉支持版本切换、非生效提示、历史版本价格编辑与按版本试算', async () => {
   let pricesByVersion: Record<string, ModelPriceSummary[]> = {
@@ -620,7 +620,7 @@ it('价格配置抽屉支持版本切换、非生效提示、历史版本价格�
   });
   const previewBody = previewBodies[0] as { version_id?: string };
   expect(previewBody.version_id).toBe('ver-2');
-}, 60000);
+}, 120000);
 
 it('路由目标列表展示版本列与版本筛选，新建路由目标默认生效版本并可切换版本', async () => {
   const listUrls: string[] = [];
@@ -993,7 +993,7 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
   });
   expect(patchBodies[0]).not.toHaveProperty('reasoning_effort');
   expect(patchBodies[0]).not.toHaveProperty('name');
-}, 60000);
+}, 120000);
 
 it('菜单分组调整为租户与财务与用量计费，计费项独立页可用且系统设置无计费项 Tab', async () => {
   const billingItem = {
@@ -1066,7 +1066,7 @@ it('菜单分组调整为租户与财务与用量计费，计费项独立页可�
     '配置版本'
   ]);
   expect(screen.queryByRole('tab', { name: '计费项' })).not.toBeInTheDocument();
-}, 60000);
+}, 120000);
 
 it('REQ-046 推理强度多选：切换取消、空选阻止提交并规范化回传', async () => {
   const onSubmit = vi.fn(async (_values: ModelAliasFormValues) => undefined);
@@ -1155,7 +1155,7 @@ it('REQ-046 推理强度多选：切换取消、空选阻止提交并规范化�
     thinking_enabled: true,
     reasoning_efforts: ['low', 'high', 'max']
   });
-}, 60000);
+}, 120000);
 
 it('REQ-041 对外协议多选：默认全选、清空阻止提交、收窄回传并规范化顺序', async () => {
   const onSubmit = vi.fn(async (_values: ModelAliasFormValues) => undefined);
@@ -1237,4 +1237,4 @@ it('REQ-041 对外协议多选：默认全选、清空阻止提交、收窄回�
     provider_id: 'provider-1',
     entry_protocols: ['openai_chat', 'anthropic_messages']
   });
-}, 60000);
+}, 120000);

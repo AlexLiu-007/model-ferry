@@ -135,6 +135,67 @@ it('编辑租户不再展示 RPM/TPM 配置，仅提交租户基础字段', asyn
   });
 });
 
+it('清空租户联系邮箱与联系电话时提交显式 null', async () => {
+  const contactTenant = {
+    ...tenant,
+    contact_email: 'ops@acme.test',
+    contact_phone: '13800000000'
+  };
+  const requests: { url: string; method: string; body?: unknown }[] = [];
+  const fetchMock = vi.fn<typeof fetch>();
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    const body =
+      typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+    requests.push({ url, method, body });
+    if (url === '/api/admin/v1/auth/me') {
+      return jsonResponse(adminUser);
+    }
+    if (url.startsWith('/api/admin/v1/tenants/tree?')) {
+      return jsonResponse({
+        items: [{ ...contactTenant, users: [] }],
+        total: 1,
+        page: 1,
+        page_size: 20
+      });
+    }
+    if (url === '/api/admin/v1/tenants/tenant-1' && method === 'PATCH') {
+      return jsonResponse({
+        ...contactTenant,
+        ...(body as Record<string, unknown>)
+      });
+    }
+    throw new Error(`unexpected fetch ${method} ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  renderAdmin('/tenants');
+  expect(await screen.findByText('Acme')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /编\s*辑/ }));
+  const dialog = within(await screen.findByRole('dialog'));
+  const emailInput = dialog.getByLabelText('联系邮箱');
+  expect(emailInput).toHaveValue('ops@acme.test');
+  fireEvent.change(emailInput, { target: { value: '' } });
+  fireEvent.change(dialog.getByLabelText('联系电话'), {
+    target: { value: '   ' }
+  });
+  fireEvent.click(dialog.getByRole('button', { name: /保存修改/ }));
+
+  await waitFor(() => {
+    const patch = requests.find(
+      (request) =>
+        request.url === '/api/admin/v1/tenants/tenant-1' &&
+        request.method === 'PATCH'
+    );
+    expect(patch?.body).toEqual({
+      contact_email: null,
+      contact_phone: null
+    });
+  });
+});
+
 it('租户管理页以树状列表合并展示租户与用户，支持搜索与用户启停', async () => {
   const requests: { url: string; method: string; body?: unknown }[] = [];
   const treeUrls: string[] = [];

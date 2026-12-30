@@ -278,8 +278,10 @@ impl TenantsService {
                 return Err(DomainError::InvalidRequest);
             }
         }
-        if !validation::contact_email_is_valid(request.contact_email.as_deref())
-            || !validation::contact_phone_is_valid(request.contact_phone.as_deref())
+        let contact_email = request.contact_email.as_ref().map(|value| value.as_deref());
+        let contact_phone = request.contact_phone.as_ref().map(|value| value.as_deref());
+        if !validation::contact_email_is_valid(contact_email.flatten())
+            || !validation::contact_phone_is_valid(contact_phone.flatten())
         {
             return Err(DomainError::InvalidRequest);
         }
@@ -324,8 +326,8 @@ impl TenantsService {
         let update = repository::TenantUpdate {
             name: request.name.as_deref(),
             slug: request.slug.as_deref(),
-            contact_email: request.contact_email.as_deref(),
-            contact_phone: request.contact_phone.as_deref(),
+            contact_email,
+            contact_phone,
             remark: request.remark.as_deref(),
             status: request.status.as_deref(),
         };
