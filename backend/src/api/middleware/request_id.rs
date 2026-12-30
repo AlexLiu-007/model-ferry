@@ -13,6 +13,19 @@ pub const REQUEST_ID_HEADER: &str = "x-request-id";
 
 const MAX_REQUEST_ID_LEN: usize = 128;
 
+const QUIET_REQUEST_PATHS: &[&str] = &[
+    "/livez",
+    "/readyz",
+    "/healthz",
+    "/metrics",
+    "/internal/gateway/v1/snapshot",
+    "/internal/gateway/v1/nodes/heartbeat",
+];
+
+fn should_log_request(path: &str) -> bool {
+    !QUIET_REQUEST_PATHS.contains(&path)
+}
+
 #[derive(Clone, Debug)]
 pub struct RequestId(pub String);
 
@@ -58,24 +71,44 @@ pub async fn request_id_middleware(mut request: Request, next: Next) -> Response
     let method = request.method().clone();
     let path = request.uri().path().to_owned();
     let started = Instant::now();
-    let span = tracing::info_span!(
-        "request",
-        request_id = %request_id,
-        method = %method,
-        path = %path,
-        client_ip = %ClientIpField(client_ip)
-    );
+    let log_request = should_log_request(&path);
+    let span = if log_request {
+        tracing::info_span!(
+            "request",
+            request_id = %request_id,
+            method = %method,
+            path = %path,
+            client_ip = %ClientIpField(client_ip)
+        )
+    } else {
+        tracing::debug_span!(
+            "request",
+            request_id = %request_id,
+            method = %method,
+            path = %path,
+            client_ip = %ClientIpField(client_ip)
+        )
+    };
     let mut response = next.run(request).instrument(span.clone()).await;
     if let Ok(value) = HeaderValue::from_str(&request_id) {
         response
             .headers_mut()
             .insert(HeaderName::from_static(REQUEST_ID_HEADER), value);
     }
-    tracing::info!(
-        parent: &span,
-        status = response.status().as_u16(),
-        elapsed_ms = started.elapsed().as_millis() as u64,
-        "request completed"
-    );
+    if log_request {
+        tracing::info!(
+            parent: &span,
+            status = response.status().as_u16(),
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "request completed"
+        );
+    } else {
+        tracing::debug!(
+            parent: &span,
+            status = response.status().as_u16(),
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "request completed"
+        );
+    }
     response
 }

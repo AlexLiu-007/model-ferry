@@ -1,3 +1,4 @@
+use std::io::{self, IsTerminal};
 use thiserror::Error;
 use tracing_subscriber::EnvFilter;
 
@@ -12,8 +13,10 @@ pub enum ObsError {
 pub fn init_tracing(log_level: &str) -> Result<(), ObsError> {
     let filter =
         EnvFilter::try_new(log_level).map_err(|err| ObsError::InvalidLogLevel(err.to_string()))?;
+    let ansi = io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     tracing_subscriber::fmt()
         .with_env_filter(filter)
+        .with_ansi(ansi)
         .try_init()
         .map_err(|_| ObsError::Subscriber)
 }
