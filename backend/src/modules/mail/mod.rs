@@ -12,8 +12,7 @@ use templates::EmailTemplate;
 const SMTP_TIMEOUT: Duration = Duration::from_secs(10);
 const SENDER_NAME: &str = "Model Ferry 模渡";
 const LOGO_CID: &str = "<mf-logo>";
-const LOGO_PNG: &[u8] =
-    include_bytes!("../../../../frontend/apps/portal/public/brand/logo-icon-128.png");
+const LOGO_PNG: &[u8] = include_bytes!("../../../assets/logo-icon-128.png");
 
 pub async fn send_email(
     config: &Config,

@@ -83,23 +83,26 @@ fn layout(title: &str, content: &str) -> String {
 <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n\
 <title>{title}</title>\n\
 </head>\n\
-<body style=\"margin:0;padding:0;background-color:#f2f3f5;font-family:{FONT_STACK};color:#1f2937;\">\n\
-<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background-color:#f2f3f5;padding:40px 16px;\">\n\
+<body style=\"margin:0;padding:0;background-color:#eef6ff;font-family:{FONT_STACK};color:#334155;-webkit-font-smoothing:antialiased;\">\n\
+<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background-color:#eef6ff;background-image:radial-gradient(circle at 12% 14%,rgba(54,197,240,0.16),transparent 34%),radial-gradient(circle at 88% 84%,rgba(22,119,232,0.12),transparent 32%),linear-gradient(180deg,#f7fbff 0%,#eaf4ff 100%);padding:44px 16px;\">\n\
 <tr><td align=\"center\">\n\
-<table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\" style=\"width:100%;max-width:600px;background-color:#ffffff;border:1px solid #e5e7eb;border-radius:10px;\">\n\
-<tr><td style=\"padding:28px 36px 30px;\">\n\
-<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" align=\"center\" style=\"margin:0 auto 18px;border-collapse:collapse;\">\n\
+<table role=\"presentation\" width=\"580\" cellpadding=\"0\" cellspacing=\"0\" style=\"width:100%;max-width:580px;overflow:hidden;background-color:#ffffff;border:1px solid #d8e8fb;border-radius:20px;box-shadow:0 24px 60px rgba(16,43,80,0.12);\">\n\
+<tr><td style=\"padding:28px 34px 24px;background-color:#f4faff;background-image:radial-gradient(circle at 86% 10%,rgba(54,197,240,0.24),transparent 36%),linear-gradient(158deg,#f6fbff 0%,#e9f4ff 62%,#eef8ff 100%);border-bottom:1px solid #dcebfb;text-align:left;\">\n\
+<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" align=\"left\" style=\"margin:0;border-collapse:collapse;\">\n\
 <tr>\n\
-<td style=\"vertical-align:middle;padding:0 8px 0 0;\"><img src=\"cid:mf-logo\" width=\"32\" height=\"32\" alt=\"Model Ferry\" style=\"display:block;width:32px;height:32px;border:0;outline:none;\" /></td>\n\
-<td style=\"vertical-align:middle;font-size:18px;font-weight:700;color:#102b50;letter-spacing:0.02em;\">Model Ferry <span style=\"font-weight:500;\">模渡</span></td>\n\
+<td style=\"vertical-align:middle;padding:0 9px 0 0;\"><img src=\"cid:mf-logo\" width=\"30\" height=\"30\" alt=\"Model Ferry\" style=\"display:block;width:30px;height:30px;border:0;outline:none;\" /></td>\n\
+<td style=\"vertical-align:middle;text-align:left;\"><div style=\"font-size:17px;line-height:1.1;font-weight:700;color:#102b50;letter-spacing:-0.02em;\">Model Ferry</div><div style=\"margin-top:3px;font-size:10px;line-height:1.1;font-weight:600;color:#4a6584;letter-spacing:0.28em;\">模渡</div></td>\n\
 </tr>\n\
 </table>\n\
-<div style=\"margin:0 0 22px;text-align:center;font-size:20px;line-height:1.4;font-weight:700;color:#1f2937;\">{}</div>\n\
-<div style=\"font-size:15px;line-height:1.8;color:#374151;\">{content}</div>\n\
-<div style=\"margin-top:28px;padding-top:18px;border-top:1px solid #eef2f7;font-size:13px;line-height:1.8;color:#6b7280;\">\n\
+<div style=\"clear:both;\"></div>\n\
+<div style=\"margin-top:18px;font-size:21px;line-height:1.45;font-weight:700;color:#102b50;letter-spacing:-0.01em;\">{}</div>\n\
+</td></tr>\n\
+<tr><td style=\"padding:28px 34px 30px;\">\n\
+<div style=\"font-size:14px;line-height:1.8;color:#334155;\">{content}</div>\n\
+<div style=\"margin-top:28px;padding-top:18px;border-top:1px solid #eef4fb;font-size:12px;line-height:1.75;color:#7a8ba1;\">\n\
 <div>此致，</div>\n\
-<div style=\"font-weight:600;color:#374151;\">Model Ferry 模渡团队</div>\n\
-<div style=\"margin-top:8px;font-size:12px;color:#9ca3af;\">请不要直接回复此电子邮件；由系统自动发送。</div>\n\
+<div style=\"margin-top:2px;color:#4a6584;font-weight:600;\">Model Ferry 模渡团队</div>\n\
+<div style=\"margin-top:8px;color:#9aacbf;\">请不要直接回复此电子邮件；由系统自动发送。</div>\n\
 </div>\n\
 </td></tr>\n\
 </table>\n\
@@ -113,9 +116,9 @@ fn layout(title: &str, content: &str) -> String {
 
 fn code_box(label: &str, code: &str) -> String {
     format!(
-        "<div style=\"margin:24px 0;padding:20px 24px;border:1px solid #cfe3fa;border-radius:12px;background-color:#f5faff;text-align:center;\">\
-<div style=\"font-size:12px;font-weight:600;letter-spacing:0.12em;color:#55708f;\">{}</div>\
-<div style=\"margin-top:10px;font-size:32px;font-weight:700;letter-spacing:0.22em;color:#0f6de0;\">{}</div>\
+        "<div style=\"margin:20px 0;padding:17px 20px;border:1px solid #cfe3fa;border-radius:12px;background-color:#f4faff;text-align:center;\">\
+<div style=\"font-size:12px;letter-spacing:0.08em;color:#55708f;\">{}</div>\
+<div style=\"margin-top:8px;font-family:'SFMono-Regular',Consolas,Menlo,monospace;font-size:30px;font-weight:700;letter-spacing:0.18em;color:#1677e8;\">{}</div>\
 </div>",
         escape_html(label),
         escape_html(code)
@@ -160,7 +163,7 @@ pub fn tenant_register_code(email: &str, code: &str, ttl_minutes: i64) -> EmailT
     EmailTemplate {
         subject: subject.clone(),
         plain,
-        html: layout(&subject, &content),
+        html: layout("租户注册验证码", &content),
     }
 }
 
@@ -169,22 +172,40 @@ pub fn member_register_code(
     email: &str,
     code: &str,
     ttl_minutes: i64,
+    invite_url: Option<&str>,
 ) -> EmailTemplate {
     let subject = "【Model Ferry】成员邀请注册验证码".to_owned();
+    let invite_plain = match invite_url {
+        Some(url) => format!("邀请链接：{url}\n\n请打开邀请链接继续完成注册。\n"),
+        None => "请返回邀请页面继续完成注册。\n".to_owned(),
+    };
     let plain = format!(
         "您好：\n\n\
          你已收到租户「{tenant_name}」的成员邀请，正在使用邮箱 {email} 完成注册。\n\n\
          邮箱验证码：{code}\n\n\
          验证码 {ttl_minutes} 分钟内有效，仅可使用一次。\n\
          请勿将验证码转发给他人。如非本人操作，请忽略本邮件。\n\n\
-         请返回邀请页面继续完成注册。\n\
+         {invite_plain}\n\
          {BRAND}\n"
     );
+    let invite_html = match invite_url {
+        Some(url) => {
+            let safe_url = escape_html(url);
+            format!(
+                "<div style=\"margin:24px 0 18px;text-align:center;\">\
+<a href=\"{safe_url}\" style=\"display:inline-block;padding:11px 30px;border-radius:8px;background-color:#1677e8;background-image:linear-gradient(90deg,#1677e8 0%,#36c5f0 100%);color:#ffffff;font-size:14px;font-weight:600;text-decoration:none;line-height:1.4;\">接受邀请并注册</a>\
+</div>\
+<p style=\"margin:0;font-size:12px;line-height:1.7;color:#9ca3af;word-break:break-all;\">如果按钮无法点击，请复制链接到浏览器打开：<br /><a href=\"{safe_url}\" style=\"color:#1677e8;text-decoration:none;\">{safe_url}</a></p>"
+            )
+        }
+        None => "<p style=\"margin:0;font-size:12px;line-height:1.7;color:#9ca3af;\">请返回邀请页面继续完成注册。</p>".to_owned(),
+    };
     let content = format!(
         "<p style=\"margin:0 0 14px;\">您好：</p>\
 <p style=\"margin:0 0 12px;\">你已收到租户「<strong>{}</strong>」的成员邀请，正在使用邮箱 {} 完成注册。</p>\
 {}\
-<p style=\"margin:0;color:#64748b;font-size:13px;\">验证码 {} 分钟内有效，仅可使用一次。<br />请勿将验证码转发给他人。如非本人操作，请忽略本邮件。<br />请返回邀请页面继续完成注册。</p>",
+<p style=\"margin:0;color:#9ca3af;font-size:12px;line-height:1.7;\">验证码 {} 分钟内有效，仅可使用一次。<br />请勿将验证码转发给他人。如非本人操作，请忽略本邮件。</p>\
+{invite_html}",
         escape_html(tenant_name),
         escape_html(email),
         code_box("邮箱验证码", code),
@@ -193,7 +214,7 @@ pub fn member_register_code(
     EmailTemplate {
         subject: subject.clone(),
         plain,
-        html: layout(&subject, &content),
+        html: layout("成员邀请验证码", &content),
     }
 }
 
@@ -218,7 +239,7 @@ pub fn portal_login_code(code: &str, ttl_minutes: i64) -> EmailTemplate {
     EmailTemplate {
         subject: subject.clone(),
         plain,
-        html: layout(&subject, &content),
+        html: layout("门户登录验证码", &content),
     }
 }
 
@@ -261,7 +282,7 @@ pub fn channel_key_expiry(items: &[ChannelKeyExpiryItem<'_>]) -> EmailTemplate {
     EmailTemplate {
         subject: subject.clone(),
         plain,
-        html: layout(&subject, &content),
+        html: layout("渠道密钥即将过期提醒", &content),
     }
 }
 
@@ -306,7 +327,7 @@ pub fn recharge_pending_admin(
     EmailTemplate {
         subject: subject.clone(),
         plain,
-        html: layout(&subject, &content),
+        html: layout("新的待审核充值申请", &content),
     }
 }
 
@@ -344,7 +365,7 @@ pub fn recharge_approved(
     EmailTemplate {
         subject: subject.clone(),
         plain,
-        html: layout(&subject, &content),
+        html: layout("充值申请已通过", &content),
     }
 }
 
@@ -385,7 +406,7 @@ pub fn recharge_rejected(
     EmailTemplate {
         subject: subject.clone(),
         plain,
-        html: layout(&subject, &content),
+        html: layout("充值申请未通过", &content),
     }
 }
 
@@ -429,13 +450,30 @@ mod tests {
         assert!(template.html.contains("owner@acme.test"));
         assert!(template.html.contains("654321"));
 
-        let template = member_register_code("Acme", "member@acme.test", "112233", 10);
+        let template = member_register_code(
+            "Acme",
+            "member@acme.test",
+            "112233",
+            10,
+            Some("https://mf-protal.alex.cn/register?token=invite-token"),
+        );
         assert_eq!(template.subject, "【Model Ferry】成员邀请注册验证码");
         assert!(template.plain.contains("租户「Acme」"));
         assert!(template.plain.contains("member@acme.test"));
         assert!(template.plain.contains("邮箱验证码：112233"));
+        assert!(template
+            .plain
+            .contains("邀请链接：https://mf-protal.alex.cn/register?token=invite-token"));
         assert!(template.html.contains("Acme"));
         assert!(template.html.contains("member@acme.test"));
+        assert!(template
+            .html
+            .contains("href=\"https://mf-protal.alex.cn/register?token=invite-token\""));
+        assert!(template.html.contains("接受邀请并注册"));
+
+        let template = member_register_code("Acme", "member@acme.test", "112233", 10, None);
+        assert!(template.plain.contains("请返回邀请页面继续完成注册"));
+        assert!(!template.html.contains("接受邀请并注册"));
     }
 
     #[test]

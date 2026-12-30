@@ -49,7 +49,7 @@ impl EmailVerificationService {
     ) -> Result<SendEmailCodeResponse, PortalError> {
         let purpose =
             EmailCodePurpose::parse(&request.purpose).ok_or(PortalError::InvalidRequest)?;
-        let (email, context_id, tenant_name) = match purpose {
+        let (email, context_id, tenant_name, invite_url) = match purpose {
             EmailCodePurpose::TenantRegister => {
                 if !self.registration_enabled().await? {
                     return Err(PortalError::RegistrationDisabled);
@@ -70,7 +70,7 @@ impl EmailVerificationService {
                 {
                     return Err(PortalError::Conflict);
                 }
-                (email.to_owned(), None, None)
+                (email.to_owned(), None, None, None)
             }
             EmailCodePurpose::MemberRegister => {
                 if !self.registration_enabled().await? {
@@ -102,7 +102,14 @@ impl EmailVerificationService {
                 {
                     return Err(PortalError::Conflict);
                 }
-                (invite.email, Some(invite.id), Some(invite.tenant_name))
+                let invite_url =
+                    invite_validation::invite_url(self.config.portal_public_url.as_deref(), token);
+                (
+                    invite.email,
+                    Some(invite.id),
+                    Some(invite.tenant_name),
+                    Some(invite_url),
+                )
             }
             EmailCodePurpose::PortalLogin => {
                 let email = request
@@ -128,7 +135,7 @@ impl EmailVerificationService {
                         dev_code: None,
                     });
                 }
-                (email.to_owned(), None, None)
+                (email.to_owned(), None, None, None)
             }
         };
 
@@ -158,6 +165,7 @@ impl EmailVerificationService {
                     &email,
                     &code,
                     minutes,
+                    invite_url.as_deref(),
                 ),
                 EmailCodePurpose::PortalLogin => templates::portal_login_code(&code, minutes),
             };
