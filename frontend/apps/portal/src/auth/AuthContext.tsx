@@ -11,7 +11,9 @@ import {
 import {
   getMeRequest,
   loginRequest,
+  loginWithEmailCodeRequest,
   logoutRequest,
+  type PortalLoginResult,
   type PortalMeTenant,
   type PortalMeUser
 } from '../api/auth';
@@ -28,6 +30,7 @@ export interface AuthContextValue {
   tenant: PortalMeTenant | null;
   initializing: boolean;
   login: (email: string, password: string) => Promise<void>;
+  loginWithCode: (email: string, emailCode: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshMe: () => Promise<void>;
 }
@@ -94,9 +97,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [notification, resetSession]);
 
-  const login = useCallback(
-    async (email: string, password: string) => {
-      const result = await loginRequest(email, password);
+  const establishSession = useCallback(
+    async (result: PortalLoginResult) => {
       queryClient.clear();
       setStoredToken(result.token);
       const me = await getMeRequest();
@@ -104,6 +106,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setTenant(me.tenant);
     },
     [queryClient]
+  );
+
+  const login = useCallback(
+    async (email: string, password: string) => {
+      await establishSession(await loginRequest(email, password));
+    },
+    [establishSession]
+  );
+
+  const loginWithCode = useCallback(
+    async (email: string, emailCode: string) => {
+      await establishSession(await loginWithEmailCodeRequest(email, emailCode));
+    },
+    [establishSession]
   );
 
   const logout = useCallback(async () => {
@@ -123,8 +139,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, tenant, initializing, login, logout, refreshMe }),
-    [user, tenant, initializing, login, logout, refreshMe]
+    () => ({
+      user,
+      tenant,
+      initializing,
+      login,
+      loginWithCode,
+      logout,
+      refreshMe
+    }),
+    [user, tenant, initializing, login, loginWithCode, logout, refreshMe]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -71,17 +71,22 @@ pub async fn scan_and_notify(
 }
 
 pub fn compose_email(keys: &[DueKey], now: DateTime<Utc>) -> (String, String) {
-    let subject = format!("[Model Ferry] 渠道密钥即将过期提醒（{} 个）", keys.len());
-    let mut body = String::from("以下渠道密钥即将过期，请及时轮换或延长有效期：\n\n");
-    for key in keys {
-        let expires_at = key.expires_at.format("%Y-%m-%d %H:%M UTC");
+    let subject = format!("【Model Ferry】渠道密钥即将过期提醒（{} 个）", keys.len());
+    let mut body = String::from("您好：\n\n以下渠道密钥即将过期，请及时轮换或延长有效期：\n\n");
+    for (index, key) in keys.iter().enumerate() {
+        let expires_at = mail::templates::format_beijing_time(key.expires_at);
         let days = remaining_days(key.expires_at, now);
         body.push_str(&format!(
-            "- [{}] {}（末4位 {}）到期 {}（剩余 {} 天）\n",
-            key.channel_name, key.label, key.secret_last4, expires_at, days
+            "{}. 渠道：{}\n   密钥：{}（末 4 位：{}）\n   到期时间：{}，剩余 {} 天\n\n",
+            index + 1,
+            key.channel_name,
+            key.label,
+            key.secret_last4,
+            expires_at,
+            days
         ));
     }
-    body.push_str("\n请登录 Model Ferry 管理端处理。\n");
+    body.push_str("请登录 Model Ferry 模渡管理端处理。\n\nModel Ferry 模渡\n");
     (subject, body)
 }
 
@@ -114,11 +119,9 @@ mod tests {
             expires_at: now + Duration::days(3),
         }];
         let (subject, body) = compose_email(&keys, now);
-        assert_eq!(subject, "[Model Ferry] 渠道密钥即将过期提醒（1 个）");
-        assert!(body.contains("主渠道"));
-        assert!(body.contains("default"));
-        assert!(body.contains("abcd"));
-        assert!(body.contains("2026-12-28 10:00 UTC"));
-        assert!(body.contains("剩余 3 天"));
+        assert_eq!(subject, "【Model Ferry】渠道密钥即将过期提醒（1 个）");
+        assert!(body.contains("1. 渠道：主渠道"));
+        assert!(body.contains("密钥：default（末 4 位：abcd）"));
+        assert!(body.contains("2026-12-28 18:00（北京时间），剩余 3 天"));
     }
 }

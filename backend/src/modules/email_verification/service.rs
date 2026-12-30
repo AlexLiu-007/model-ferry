@@ -3,8 +3,9 @@ use crate::modules::email_verification::dto::{
     EmailCodePurpose, SendEmailCodeRequest, SendEmailCodeResponse,
 };
 use crate::modules::email_verification::repository;
-use crate::modules::mail;
+use crate::modules::mail::{self, templates};
 use crate::modules::portal_auth::error::PortalError;
+use crate::modules::portal_auth::repository as portal_repository;
 use crate::modules::settings::{dto as settings_dto, service as settings_service};
 use crate::modules::tenant_invites::{
     repository as invite_repository, validation as invite_validation,
@@ -48,11 +49,11 @@ impl EmailVerificationService {
     ) -> Result<SendEmailCodeResponse, PortalError> {
         let purpose =
             EmailCodePurpose::parse(&request.purpose).ok_or(PortalError::InvalidRequest)?;
-        if !self.registration_enabled().await? {
-            return Err(PortalError::RegistrationDisabled);
-        }
-        let (email, context_id) = match purpose {
+        let (email, context_id, tenant_name) = match purpose {
             EmailCodePurpose::TenantRegister => {
+                if !self.registration_enabled().await? {
+                    return Err(PortalError::RegistrationDisabled);
+                }
                 let email = request
                     .email
                     .as_deref()
@@ -69,9 +70,12 @@ impl EmailVerificationService {
                 {
                     return Err(PortalError::Conflict);
                 }
-                (email.to_owned(), None)
+                (email.to_owned(), None, None)
             }
             EmailCodePurpose::MemberRegister => {
+                if !self.registration_enabled().await? {
+                    return Err(PortalError::RegistrationDisabled);
+                }
                 let token = request
                     .token
                     .as_deref()
@@ -98,7 +102,33 @@ impl EmailVerificationService {
                 {
                     return Err(PortalError::Conflict);
                 }
-                (invite.email, Some(invite.id))
+                (invite.email, Some(invite.id), Some(invite.tenant_name))
+            }
+            EmailCodePurpose::PortalLogin => {
+                let email = request
+                    .email
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or(PortalError::InvalidRequest)?;
+                if !user_validation::email_is_valid(email) {
+                    return Err(PortalError::InvalidRequest);
+                }
+                let eligible = portal_repository::find_user_by_email(&self.pool, email)
+                    .await
+                    .map_err(PortalError::internal)?
+                    .is_some_and(|record| {
+                        record.removed_at.is_none()
+                            && record.status == "active"
+                            && record.tenant_status == "active"
+                    });
+                if !eligible {
+                    return Ok(SendEmailCodeResponse {
+                        expires_in: repository::CODE_TTL_SECS as u64,
+                        dev_code: None,
+                    });
+                }
+                (email.to_owned(), None, None)
             }
         };
 
@@ -119,17 +149,20 @@ impl EmailVerificationService {
 
         if self.config.smtp.is_some() {
             let minutes = repository::CODE_TTL_SECS / 60;
-            let body = format!(
-                "Your Model Ferry verification code is {code}.\n\
-                 It expires in {minutes} minutes. If you did not request this code, ignore this email.\n"
-            );
-            if let Err(error) = mail::send_plain_text(
-                &self.config,
-                vec![email.clone()],
-                "Model Ferry verification code".to_owned(),
-                body,
-            )
-            .await
+            let (subject, body) = match purpose {
+                EmailCodePurpose::TenantRegister => {
+                    templates::tenant_register_code(&email, &code, minutes)
+                }
+                EmailCodePurpose::MemberRegister => templates::member_register_code(
+                    tenant_name.as_deref().unwrap_or_default(),
+                    &email,
+                    &code,
+                    minutes,
+                ),
+                EmailCodePurpose::PortalLogin => templates::portal_login_code(&code, minutes),
+            };
+            if let Err(error) =
+                mail::send_plain_text(&self.config, vec![email.clone()], subject, body).await
             {
                 let _ = repository::delete_code(&self.pool, code_id).await;
                 tracing::error!(

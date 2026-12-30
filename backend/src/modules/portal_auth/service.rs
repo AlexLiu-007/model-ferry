@@ -16,7 +16,7 @@ use crate::modules::portal_auth::dto::{
     RegistrationInfoResponse, UpdatePortalTenantProfileRequest,
 };
 use crate::modules::portal_auth::error::PortalError;
-use crate::modules::portal_auth::repository::{self, NewPortalSession};
+use crate::modules::portal_auth::repository::{self, NewPortalSession, PortalLoginRecord};
 use crate::modules::portal_auth::validation;
 use crate::modules::settings::{dto as settings_dto, service as settings_service};
 use crate::modules::tenant_invites::{
@@ -487,6 +487,93 @@ impl PortalAuthService {
             return Err(PortalError::Forbidden);
         }
 
+        self.issue_login_session(record, "password", request_id, client_ip)
+            .await
+    }
+
+    pub async fn login_with_email_code(
+        &self,
+        email: &str,
+        email_code: &str,
+        request_id: &str,
+        client_ip: Option<IpAddr>,
+    ) -> Result<PortalLoginResponse, PortalError> {
+        let email = email.trim();
+        if !user_validation::email_is_valid(email) {
+            return Err(PortalError::InvalidRequest);
+        }
+        if !code_format_is_valid(email_code) {
+            self.audit_login_failure(email, None, None, "bad_email_code", request_id, client_ip)
+                .await;
+            return Err(PortalError::InvalidVerificationCode);
+        }
+        let mut transaction = self.pool.begin().await.map_err(PortalError::internal)?;
+        let verified = email_code_repository::verify_code(
+            &mut transaction,
+            EmailCodePurpose::PortalLogin.as_str(),
+            email,
+            None,
+            email_code,
+        )
+        .await
+        .map_err(PortalError::internal)?;
+        transaction.commit().await.map_err(PortalError::internal)?;
+        if verified != VerifyOutcome::Matched {
+            self.audit_login_failure(email, None, None, "bad_email_code", request_id, client_ip)
+                .await;
+            return Err(PortalError::InvalidVerificationCode);
+        }
+        let record = repository::find_user_by_email(&self.pool, email)
+            .await
+            .map_err(PortalError::internal)?
+            .ok_or_else(|| PortalError::InvalidCredentials)?;
+        if record.removed_at.is_some() {
+            self.audit_login_failure(
+                email,
+                Some(record.id),
+                Some(record.tenant_id),
+                "removed",
+                request_id,
+                client_ip,
+            )
+            .await;
+            return Err(PortalError::AccountDisabled);
+        }
+        if record.status != "active" {
+            self.audit_login_failure(
+                email,
+                Some(record.id),
+                Some(record.tenant_id),
+                "disabled",
+                request_id,
+                client_ip,
+            )
+            .await;
+            return Err(PortalError::AccountDisabled);
+        }
+        if record.tenant_status != "active" {
+            self.audit_login_failure(
+                email,
+                Some(record.id),
+                Some(record.tenant_id),
+                "tenant_disabled",
+                request_id,
+                client_ip,
+            )
+            .await;
+            return Err(PortalError::Forbidden);
+        }
+        self.issue_login_session(record, "email_code", request_id, client_ip)
+            .await
+    }
+
+    async fn issue_login_session(
+        &self,
+        record: PortalLoginRecord,
+        login_method: &str,
+        request_id: &str,
+        client_ip: Option<IpAddr>,
+    ) -> Result<PortalLoginResponse, PortalError> {
         let issued = self
             .issuer
             .issue(record.id, &record.role)
@@ -508,6 +595,7 @@ impl PortalAuthService {
                 "email": &record.email,
                 "tenant_id": record.tenant_id,
                 "role": &record.role,
+                "login_method": login_method,
             }),
             request_id: Some(request_id),
             ip_address: client_ip,

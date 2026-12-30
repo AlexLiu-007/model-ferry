@@ -7,8 +7,8 @@ use crate::modules::auth::dto::CredentialChallengeQuery;
 use crate::modules::email_verification::dto::SendEmailCodeRequest;
 use crate::modules::email_verification::service::EmailVerificationService;
 use crate::modules::portal_auth::dto::{
-    AuthenticatedPortalUser, PortalChangePasswordRequest, PortalLoginRequest,
-    RegisterMemberRequest, RegisterTenantRequest, RegistrationInfoQuery,
+    AuthenticatedPortalUser, PortalChangePasswordRequest, PortalLoginEmailCodeRequest,
+    PortalLoginRequest, RegisterMemberRequest, RegisterTenantRequest, RegistrationInfoQuery,
 };
 use crate::modules::portal_auth::error::PortalError;
 use crate::modules::portal_auth::service::PortalAuthService;
@@ -48,13 +48,13 @@ pub fn router(
             email_code_limiter,
             rate_limit_middleware,
         ));
-    let login =
-        Router::new()
-            .route("/login", post(login))
-            .route_layer(middleware::from_fn_with_state(
-                login_limiter,
-                rate_limit_middleware,
-            ));
+    let login = Router::new()
+        .route("/login", post(login))
+        .route("/login/email-code", post(login_with_email_code))
+        .route_layer(middleware::from_fn_with_state(
+            login_limiter,
+            rate_limit_middleware,
+        ));
     let session = Router::new()
         .route("/me", get(me))
         .route("/logout", post(logout))
@@ -166,6 +166,30 @@ async fn login(
         .login(
             &request.email,
             &request.credential,
+            &request_id.0,
+            client_ip.0,
+        )
+        .await
+    {
+        Ok(response) => Json(response).into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
+}
+
+async fn login_with_email_code(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    Extension(client_ip): Extension<ClientIp>,
+    payload: Result<Json<PortalLoginEmailCodeRequest>, JsonRejection>,
+) -> Response {
+    let Ok(Json(request)) = payload else {
+        return PortalError::InvalidRequest.into_response(&request_id.0);
+    };
+    let service = PortalAuthService::new(&state);
+    match service
+        .login_with_email_code(
+            &request.email,
+            &request.email_code,
             &request_id.0,
             client_ip.0,
         )

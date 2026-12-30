@@ -3,11 +3,13 @@ use lettre::transport::smtp::authentication::Credentials;
 use lettre::transport::smtp::SmtpTransport;
 use lettre::{Address, Transport};
 use mf_config::{Config, SmtpConfig, SmtpTlsMode};
+pub mod templates;
+
 use std::collections::HashSet;
 use std::time::Duration;
 
 const SMTP_TIMEOUT: Duration = Duration::from_secs(10);
-const SENDER_NAME: &str = "Model Ferry";
+const SENDER_NAME: &str = "Model Ferry 模渡";
 
 pub async fn send_plain_text(
     config: &Config,

@@ -4,31 +4,52 @@ import {
   MailOutlined,
   SafetyCertificateOutlined
 } from '@ant-design/icons';
-import { App, Button, Form, Input, Typography } from 'antd';
+import { App, Button, Form, Input, Segmented, Typography } from 'antd';
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AppLogo } from '@model-ferry/shared-ui';
+import { sendEmailCodeRequest } from '../api/auth';
 import { showApiError } from '../app/feedback';
 import { useAuth } from '../auth/useAuth';
+import { EmailCodeField } from '../components/EmailCodeField';
 
 interface LoginFormValues {
   email: string;
-  password: string;
+  password?: string;
+  email_code?: string;
 }
+
+type LoginMode = 'password' | 'code';
 
 const { Paragraph, Text, Title } = Typography;
 
 export function LoginPage() {
-  const { login } = useAuth();
+  const { login, loginWithCode } = useAuth();
   const { notification } = App.useApp();
   const navigate = useNavigate();
   const location = useLocation();
+  const [form] = Form.useForm<LoginFormValues>();
+  const [mode, setMode] = useState<LoginMode>('password');
   const [submitting, setSubmitting] = useState(false);
+
+  const handleModeChange = (next: LoginMode) => {
+    const email = form.getFieldValue('email');
+    setMode(next);
+    form.resetFields();
+    if (email) {
+      form.setFieldsValue({ email });
+    }
+  };
 
   const handleSubmit = async (values: LoginFormValues) => {
     setSubmitting(true);
     try {
-      await login(values.email.trim(), values.password);
+      const email = values.email.trim();
+      if (mode === 'password') {
+        await login(email, values.password ?? '');
+      } else {
+        await loginWithCode(email, (values.email_code ?? '').trim());
+      }
       const state = location.state;
       const from =
         state &&
@@ -72,9 +93,22 @@ export function LoginPage() {
             <span className="eyebrow">欢迎回来</span>
             <Title level={3}>登录 Model Ferry</Title>
             <Paragraph className="login-subtitle">
-              使用租户账号邮箱与密码继续
+              {mode === 'password'
+                ? '使用租户账号邮箱与密码继续'
+                : '使用租户账号邮箱与验证码继续'}
             </Paragraph>
+            <Segmented<LoginMode>
+              block
+              value={mode}
+              onChange={handleModeChange}
+              options={[
+                { label: '密码登录', value: 'password' },
+                { label: '验证码登录', value: 'code' }
+              ]}
+              className="login-mode-switch"
+            />
             <Form<LoginFormValues>
+              form={form}
               layout="vertical"
               requiredMark={false}
               onFinish={handleSubmit}
@@ -97,19 +131,29 @@ export function LoginPage() {
                   aria-label="邮箱"
                 />
               </Form.Item>
-              <Form.Item
-                label="密码"
-                name="password"
-                rules={[{ required: true, message: '请输入密码' }]}
-              >
-                <Input.Password
-                  size="large"
-                  prefix={<LockOutlined aria-hidden="true" />}
-                  placeholder="请输入登录密码"
-                  autoComplete="current-password"
-                  aria-label="密码"
+              {mode === 'password' ? (
+                <Form.Item
+                  label="密码"
+                  name="password"
+                  rules={[{ required: true, message: '请输入密码' }]}
+                >
+                  <Input.Password
+                    size="large"
+                    prefix={<LockOutlined aria-hidden="true" />}
+                    placeholder="请输入登录密码"
+                    autoComplete="current-password"
+                    aria-label="密码"
+                  />
+                </Form.Item>
+              ) : (
+                <EmailCodeField
+                  disabled={submitting}
+                  getEmail={() => form.getFieldValue('email')}
+                  onSend={(email) =>
+                    sendEmailCodeRequest({ purpose: 'portal_login', email })
+                  }
                 />
-              </Form.Item>
+              )}
               <Button
                 type="primary"
                 htmlType="submit"

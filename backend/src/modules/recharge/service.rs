@@ -1,6 +1,8 @@
 use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
 use crate::modules::auth::service::AuthenticatedAdmin;
+use crate::modules::channel_expiry::repository as channel_repository;
 use crate::modules::common::DomainError;
+use crate::modules::mail::{self, templates};
 use crate::modules::portal_auth::dto::AuthenticatedPortalUser;
 use crate::modules::portal_auth::error::PortalError;
 use crate::modules::portal_auth::service::ROLE_OWNER;
@@ -10,14 +12,16 @@ use crate::modules::recharge::dto::{
     LedgerEntryBrief, PortalOrderDetailResponse, PortalOrderListResponse, RechargeOrderCreated,
     RejectOrderRequest, RejectOrderResponse, WalletBalance,
 };
-use crate::modules::recharge::repository;
+use crate::modules::recharge::repository::{self, AdminOrderSummary, OrderRow};
 use crate::modules::recharge::validation;
 use crate::modules::wallets::ledger::{self, AppendOutcome, LedgerError, NewLedgerEntry};
 use crate::modules::wallets::repository as wallet_repository;
 use crate::state::AppState;
+use mf_config::Config;
 use serde_json::json;
 use sqlx::PgPool;
 use std::net::IpAddr;
+use std::sync::Arc;
 use uuid::Uuid;
 
 pub const AUDIT_RECHARGE_SUBMITTED: &str = "recharge_submitted";
@@ -31,12 +35,14 @@ const ACTOR_PORTAL_USER: &str = "portal_user";
 
 pub struct RechargeService {
     pool: PgPool,
+    config: Arc<Config>,
 }
 
 impl RechargeService {
     pub fn new(state: &AppState) -> Self {
         Self {
             pool: state.db.writer().clone(),
+            config: Arc::clone(&state.config),
         }
     }
 
@@ -107,6 +113,7 @@ impl RechargeService {
             .await
             .map_err(PortalError::internal)?;
         transaction.commit().await.map_err(PortalError::internal)?;
+        self.notify_pending_admins(actor, &order).await;
         Ok(RechargeOrderCreated {
             id: order.id,
             status: order.status,
@@ -365,6 +372,7 @@ impl RechargeService {
             .await
             .map_err(DomainError::internal)?;
         transaction.commit().await.map_err(DomainError::internal)?;
+        self.notify_approved(&updated);
         Ok(ApproveOrderResponse {
             order: updated,
             wallet: WalletBalance { balance, version },
@@ -417,7 +425,95 @@ impl RechargeService {
             .await
             .map_err(DomainError::internal)?;
         transaction.commit().await.map_err(DomainError::internal)?;
+        self.notify_rejected(&updated, &review_remark);
         Ok(RejectOrderResponse { order: updated })
+    }
+
+    async fn notify_pending_admins(&self, actor: &AuthenticatedPortalUser, order: &OrderRow) {
+        if self.config.smtp.is_none() {
+            return;
+        }
+        let recipients = match channel_repository::list_admin_recipients(&self.pool).await {
+            Ok(recipients) if !recipients.is_empty() => recipients,
+            Ok(_) => {
+                tracing::warn!("recharge pending notification skipped: no active admin recipients");
+                return;
+            }
+            Err(error) => {
+                tracing::warn!(
+                    error = %mf_obs::redact_credentials(&error.to_string()),
+                    "failed to load admin recipients for recharge notification"
+                );
+                return;
+            }
+        };
+        let (subject, body) = templates::recharge_pending_admin(
+            &actor.tenant_name,
+            &actor.display_name,
+            &actor.email,
+            order.amount,
+            &order.transfer_ref,
+            order.created_at,
+        );
+        self.spawn_mail(recipients, subject, body, "recharge_pending_admin");
+    }
+
+    fn notify_approved(&self, order: &AdminOrderSummary) {
+        if self.config.smtp.is_none() {
+            return;
+        }
+        let reviewed_at = order.reviewed_at.unwrap_or_else(chrono::Utc::now);
+        let (subject, body) = templates::recharge_approved(
+            &order.tenant_name,
+            order.amount,
+            &order.transfer_ref,
+            reviewed_at,
+        );
+        self.spawn_mail(
+            vec![order.submitted_by_email.clone()],
+            subject,
+            body,
+            "recharge_approved",
+        );
+    }
+
+    fn notify_rejected(&self, order: &AdminOrderSummary, review_remark: &str) {
+        if self.config.smtp.is_none() {
+            return;
+        }
+        let reviewed_at = order.reviewed_at.unwrap_or_else(chrono::Utc::now);
+        let (subject, body) = templates::recharge_rejected(
+            &order.tenant_name,
+            order.amount,
+            &order.transfer_ref,
+            reviewed_at,
+            review_remark,
+        );
+        self.spawn_mail(
+            vec![order.submitted_by_email.clone()],
+            subject,
+            body,
+            "recharge_rejected",
+        );
+    }
+
+    fn spawn_mail(
+        &self,
+        recipients: Vec<String>,
+        subject: String,
+        body: String,
+        kind: &'static str,
+    ) {
+        let config = Arc::clone(&self.config);
+        tokio::spawn(async move {
+            if let Err(error) = mail::send_plain_text(&config, recipients, subject, body).await {
+                tracing::warn!(
+                    error = %mf_obs::redact_credentials(&error),
+                    kind,
+                    "recharge notification email failed"
+                );
+            }
+        });
     }
 
     pub async fn adjust(

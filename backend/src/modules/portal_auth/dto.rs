@@ -44,6 +44,13 @@ pub struct PortalLoginRequest {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct PortalLoginEmailCodeRequest {
+    pub email: String,
+    pub email_code: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PortalChangePasswordRequest {
     pub credential: CredentialEnvelope,
 }

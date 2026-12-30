@@ -271,6 +271,120 @@ it('门户登录成功默认进入仪表盘 /usage', async () => {
   errorSpy.mockRestore();
 }, 30000);
 
+it('门户支持邮箱验证码登录并进入仪表盘', async () => {
+  const requests: { url: string; method: string; body?: unknown }[] = [];
+  const fetchMock = vi.fn<typeof fetch>();
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    const body =
+      typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+    requests.push({ url, method, body });
+    if (
+      url === '/api/portal/v1/auth/email-verification/send' &&
+      method === 'POST'
+    ) {
+      return jsonResponse({ expires_in: 600 });
+    }
+    if (url === '/api/portal/v1/auth/login/email-code' && method === 'POST') {
+      return jsonResponse({
+        token: 'member-token',
+        expires_at: '2026-12-31T00:00:00Z',
+        user: {
+          id: 'u-member',
+          email: 'member@acme.test',
+          display_name: 'Member',
+          role: 'member',
+          tenant_id: 'tenant-1',
+          tenant_name: 'Acme'
+        }
+      });
+    }
+    if (url === '/api/portal/v1/auth/me') {
+      return jsonResponse({
+        user: {
+          id: 'u-member',
+          email: 'member@acme.test',
+          display_name: 'Member',
+          role: 'member',
+          tenant_id: 'tenant-1'
+        },
+        tenant: { id: 'tenant-1', name: 'Acme', slug: 'acme', status: 'active' }
+      });
+    }
+    if (url === '/api/portal/v1/wallet') {
+      return jsonResponse({
+        balance: 0,
+        currency: 'CNY',
+        updated_at: '2026-12-25T06:00:00Z'
+      });
+    }
+    if (url.startsWith('/api/portal/v1/usage/overview')) {
+      return jsonResponse({
+        requests: 0,
+        success_count: 0,
+        error_count: 0,
+        canceled_count: 0,
+        success_rate: 0,
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        cache_write_tokens: 0,
+        cached_input_tokens: 0,
+        total_tokens: 0,
+        cost_micro: 0,
+        upstream_cost_micro: 0,
+        profit_micro: 0,
+        avg_ttft_ms: 0,
+        avg_duration_ms: 0,
+        days: []
+      });
+    }
+    if (url.startsWith('/api/portal/v1/usage/requests?')) {
+      return jsonResponse({ items: [], total: 0, page: 1, page_size: 10 });
+    }
+    if (url.startsWith('/api/portal/v1/usage/report?')) {
+      return jsonResponse({ items: [], total: 0, page: 1, page_size: 10 });
+    }
+    throw new Error(`unexpected fetch ${method} ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  renderPortal('/login');
+  fireEvent.click(screen.getByText('验证码登录'));
+  setInput('邮箱', 'member@acme.test');
+  fireEvent.click(screen.getByRole('button', { name: '发送验证码' }));
+  expect(
+    await screen.findByText('验证码已发送，请查收邮箱（10 分钟内有效）')
+  ).toBeInTheDocument();
+  expect(
+    requests.find(
+      (request) =>
+        request.url === '/api/portal/v1/auth/email-verification/send'
+    )
+  ).toEqual({
+    url: '/api/portal/v1/auth/email-verification/send',
+    method: 'POST',
+    body: { purpose: 'portal_login', email: 'member@acme.test' }
+  });
+
+  setInput('邮箱验证码', '123456');
+  fireEvent.click(screen.getByRole('button', { name: /登录/ }));
+
+  expect(
+    await screen.findByRole('heading', { name: '仪表盘' })
+  ).toBeInTheDocument();
+  expect(
+    requests.find(
+      (request) => request.url === '/api/portal/v1/auth/login/email-code'
+    )?.body
+  ).toEqual({ email: 'member@acme.test', email_code: '123456' });
+  expect(
+    requests.some((request) =>
+      request.url.startsWith('/api/portal/v1/auth/credential-challenge')
+    )
+  ).toBe(false);
+}, 30000);
+
 it('本地调试发送验证码只落库并返回开发验证码', async () => {
   const requests: { url: string; method: string; body?: unknown }[] = [];
   const fetchMock = vi.fn<typeof fetch>();

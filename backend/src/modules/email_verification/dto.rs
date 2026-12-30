@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 pub enum EmailCodePurpose {
     TenantRegister,
     MemberRegister,
+    PortalLogin,
 }
 
 impl EmailCodePurpose {
@@ -11,6 +12,7 @@ impl EmailCodePurpose {
         match self {
             Self::TenantRegister => "tenant_register",
             Self::MemberRegister => "member_register",
+            Self::PortalLogin => "portal_login",
         }
     }
 
@@ -18,6 +20,7 @@ impl EmailCodePurpose {
         match value {
             "tenant_register" => Some(Self::TenantRegister),
             "member_register" => Some(Self::MemberRegister),
+            "portal_login" => Some(Self::PortalLogin),
             _ => None,
         }
     }

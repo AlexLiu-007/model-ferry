@@ -271,7 +271,7 @@ input {
   display: grid;
   grid-template-columns: 1.02fr 0.98fr;
   width: min(1040px, 100%);
-  min-height: 560px;
+  min-height: 600px;
   overflow: hidden;
   border: 1px solid var(--mf-border);
   border-radius: 24px;
@@ -397,9 +397,14 @@ input {
 }
 
 .login-subtitle.ant-typography {
-  margin: 0 0 26px;
+  margin: 0 0 30px;
   color: var(--mf-text-muted);
   font-size: 14px;
+}
+
+.login-mode-switch.ant-segmented {
+  margin: -10px 0 22px;
+  font-weight: 600;
 }
 
 .tenant-profile-card {
@@ -407,7 +412,7 @@ input {
 }
 
 .login-form .ant-form-item {
-  margin-bottom: 18px;
+  margin-bottom: 20px;
 }
 
 .login-form .ant-form-item-label {
@@ -423,6 +428,21 @@ input {
 .login-form .ant-input-affix-wrapper,
 .login-form .ant-input {
   border-radius: var(--mf-radius);
+}
+
+.login-form .ant-input-affix-wrapper {
+  padding: 10px 14px;
+  border-color: var(--mf-border-strong);
+  background: var(--mf-surface);
+}
+
+.login-form .ant-input-affix-wrapper:hover {
+  border-color: #9cc4f2;
+}
+
+.login-form .ant-input-prefix {
+  margin-inline-end: 10px;
+  color: var(--mf-text-muted);
 }
 
 .login-submit.ant-btn {

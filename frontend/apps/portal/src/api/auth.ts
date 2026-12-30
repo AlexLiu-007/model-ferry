@@ -80,7 +80,8 @@ export interface SendEmailCodeResult {
 
 export type SendEmailCodeInput =
   | { purpose: 'tenant_register'; email: string }
-  | { purpose: 'member_register'; token: string };
+  | { purpose: 'member_register'; token: string }
+  | { purpose: 'portal_login'; email: string };
 
 export interface UpdateTenantProfileInput {
   name: string;
@@ -106,6 +107,15 @@ export const loginRequest = async (
     body: { email, credential }
   });
 };
+
+export const loginWithEmailCodeRequest = (
+  email: string,
+  emailCode: string
+): Promise<PortalLoginResult> =>
+  httpClient.request<PortalLoginResult>(`${AUTH_PATH}/login/email-code`, {
+    method: 'POST',
+    body: { email, email_code: emailCode }
+  });
 
 export const getMeRequest = (): Promise<PortalMeResponse> =>
   httpClient.request<PortalMeResponse>(`${AUTH_PATH}/me`);
