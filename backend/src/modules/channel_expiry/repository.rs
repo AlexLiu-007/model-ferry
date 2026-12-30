@@ -40,7 +40,7 @@ pub async fn list_due_keys(
 pub async fn list_admin_recipients(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar::<_, String>(
         "SELECT DISTINCT lower(email) FROM admin_users \
-         WHERE status = 'active' AND btrim(email) <> '' \
+         WHERE status = 'active' AND username <> 'admin' AND btrim(email) <> '' \
          ORDER BY 1",
     )
     .fetch_all(pool)
