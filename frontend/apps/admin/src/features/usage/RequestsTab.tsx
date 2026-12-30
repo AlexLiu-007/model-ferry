@@ -22,6 +22,7 @@ import {
 import { describeApiError } from '../../app/feedback';
 import { usePermissions } from '../../auth/usePermissions';
 import {
+  defaultUsageDateRange,
   formatDateTime,
   formatMicroAmount,
   PAGE_SIZE_OPTIONS,
@@ -46,12 +47,16 @@ export function RequestsTab() {
   const [draftTenantId, setDraftTenantId] = useState<string | undefined>(
     undefined
   );
-  const [draftRange, setDraftRange] = useState<[Dayjs, Dayjs] | null>(null);
+  const [draftRange, setDraftRange] = useState<[Dayjs, Dayjs] | null>(() =>
+    defaultUsageDateRange()
+  );
   const [keyword, setKeyword] = useState('');
   const [model, setModel] = useState('');
   const [status, setStatus] = useState<UsageStatus | undefined>(undefined);
   const [tenantId, setTenantId] = useState<string | undefined>(undefined);
-  const [range, setRange] = useState<[Dayjs, Dayjs] | null>(null);
+  const [range, setRange] = useState<[Dayjs, Dayjs] | null>(() =>
+    defaultUsageDateRange()
+  );
   const [searchVersion, setSearchVersion] = useState(0);
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(
     null
@@ -132,12 +137,12 @@ export function RequestsTab() {
     setDraftModel('');
     setDraftStatus(undefined);
     setDraftTenantId(undefined);
-    setDraftRange(null);
+    setDraftRange(defaultUsageDateRange());
     setKeyword('');
     setModel('');
     setStatus(undefined);
     setTenantId(undefined);
-    setRange(null);
+    setRange(defaultUsageDateRange());
     setPage(1);
     setSearchVersion((value) => value + 1);
   };

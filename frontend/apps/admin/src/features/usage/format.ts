@@ -131,6 +131,13 @@ export const toUtcStart = (value: Dayjs): string =>
 export const toUtcEnd = (value: Dayjs): string =>
   dayjs.utc(value.format('YYYY-MM-DD')).endOf('day').toISOString();
 
+export const defaultUsageDateRange = (
+  now: Dayjs = dayjs()
+): [Dayjs, Dayjs] => {
+  const today = now.startOf('day');
+  return [today, today];
+};
+
 export const reportRowKey = (
   row: UsageReportItem,
   groupBy: UsageGroupBy

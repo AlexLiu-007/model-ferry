@@ -6,6 +6,7 @@ import {
   waitFor,
   within
 } from '@testing-library/react';
+import dayjs from 'dayjs';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import type {
@@ -13,6 +14,7 @@ import type {
   UsageOverview,
   UsageRequestItem
 } from '../api/usage';
+import { toUtcEnd, toUtcStart } from '../features/usage/format';
 import { AppProviders, createAppQueryClient } from '../app/providers';
 import { AppRoutes } from '../app/router';
 
@@ -373,25 +375,43 @@ it('用量日志页仅展示请求日志，筛选发送查询参数并展示空�
   );
   window.localStorage.setItem('mf_admin_token', 'admin-token');
 
+  const today = dayjs();
+  const todayFrom = toUtcStart(today);
+  const todayTo = toUtcEnd(today);
+  const todayText = today.format('YYYY-MM-DD');
+  const queryOf = (url: string | undefined) =>
+    new URL(url as string, 'http://localhost').searchParams;
+  const expectTodayRange = (url: string | undefined) => {
+    expect(url).toBeDefined();
+    const params = queryOf(url);
+    expect(params.get('from')).toBe(todayFrom);
+    expect(params.get('to')).toBe(todayTo);
+    return params;
+  };
+
   renderAdmin('/usage-logs');
   expect(
     await screen.findByRole('heading', { name: '用量日志' })
   ).toBeInTheDocument();
   expect(screen.queryByRole('tab')).not.toBeInTheDocument();
   expect(await screen.findByText('暂无用量记录')).toBeInTheDocument();
-  expect(requestsUrls[0]).toBe(
-    '/api/admin/v1/usage/requests?page=1&page_size=20'
-  );
+  expect(screen.getByPlaceholderText('开始日期')).toHaveValue(todayText);
+  expect(screen.getByPlaceholderText('结束日期')).toHaveValue(todayText);
+  const initialParams = expectTodayRange(requestsUrls[0]);
+  expect(initialParams.get('page')).toBe('1');
+  expect(initialParams.get('page_size')).toBe('20');
+  expect(initialParams.get('keyword')).toBeNull();
+  expect(initialParams.get('model')).toBeNull();
 
   fireEvent.change(screen.getByLabelText('搜索用量日志'), {
     target: { value: 'req-1' }
   });
   fireEvent.click(screen.getByRole('button', { name: /搜\s*索/ }));
-  await waitFor(() =>
-    expect(requestsUrls.at(-1)).toBe(
-      '/api/admin/v1/usage/requests?page=1&page_size=20&keyword=req-1'
-    )
-  );
+  await waitFor(() => {
+    const params = expectTodayRange(requestsUrls.at(-1));
+    expect(params.get('keyword')).toBe('req-1');
+    expect(params.get('model')).toBeNull();
+  });
 
   fireEvent.mouseDown(screen.getByLabelText('模型'));
   fireEvent.click(
@@ -400,11 +420,11 @@ it('用量日志页仅展示请求日志，筛选发送查询参数并展示空�
     })
   );
   fireEvent.click(screen.getByRole('button', { name: /搜\s*索/ }));
-  await waitFor(() =>
-    expect(requestsUrls.at(-1)).toBe(
-      '/api/admin/v1/usage/requests?page=1&page_size=20&keyword=req-1&model=gpt-4o'
-    )
-  );
+  await waitFor(() => {
+    const params = expectTodayRange(requestsUrls.at(-1));
+    expect(params.get('keyword')).toBe('req-1');
+    expect(params.get('model')).toBe('gpt-4o');
+  });
   // 条件不变时再次点击搜索/重置也必须刷新列表。
   await waitFor(() =>
     expect(
@@ -416,23 +436,29 @@ it('用量日志页仅展示请求日志，筛选发送查询参数并展示空�
   await waitFor(() =>
     expect(requestsUrls.length).toBeGreaterThan(beforeRepeatSearch)
   );
-  expect(requestsUrls.at(-1)).toBe(
-    '/api/admin/v1/usage/requests?page=1&page_size=20&keyword=req-1&model=gpt-4o'
-  );
+  {
+    const params = expectTodayRange(requestsUrls.at(-1));
+    expect(params.get('keyword')).toBe('req-1');
+    expect(params.get('model')).toBe('gpt-4o');
+  }
   const beforeReset = requestsUrls.length;
   fireEvent.click(screen.getByRole('button', { name: /重\s*置/ }));
   await waitFor(() => expect(requestsUrls.length).toBeGreaterThan(beforeReset));
-  expect(requestsUrls.at(-1)).toBe(
-    '/api/admin/v1/usage/requests?page=1&page_size=20'
-  );
+  await waitFor(() => {
+    const params = expectTodayRange(requestsUrls.at(-1));
+    expect(params.get('keyword')).toBeNull();
+    expect(params.get('model')).toBeNull();
+  });
   const beforeRepeatReset = requestsUrls.length;
   fireEvent.click(screen.getByRole('button', { name: /重\s*置/ }));
   await waitFor(() =>
     expect(requestsUrls.length).toBeGreaterThan(beforeRepeatReset)
   );
-  expect(requestsUrls.at(-1)).toBe(
-    '/api/admin/v1/usage/requests?page=1&page_size=20'
-  );
+  {
+    const params = expectTodayRange(requestsUrls.at(-1));
+    expect(params.get('keyword')).toBeNull();
+    expect(params.get('model')).toBeNull();
+  }
   expect(reportUrls).toHaveLength(0);
 }, 60000);
 
