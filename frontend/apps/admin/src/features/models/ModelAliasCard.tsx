@@ -64,7 +64,7 @@ function CapabilitySummary({ record }: { record: ModelAliasSummary }) {
     <div className="model-capability">
       <div className="model-capability__row">
         <span className="model-capability__label">模态</span>
-        <span className="model-capability__io">
+        <div className="model-capability__value">
           {inputModalities.map((modality) => (
             <Tag
               key={`in-${modality}`}
@@ -84,54 +84,63 @@ function CapabilitySummary({ record }: { record: ModelAliasSummary }) {
               {MODALITY_LABELS[modality] ?? modality}
             </Tag>
           ))}
-        </span>
+        </div>
       </div>
       <div className="model-capability__row">
-        <span className="model-capability__label">入口</span>
-        <span className="model-capability__protocols">
-          {entryProtocols.map((protocol) => (
-            <Tag
-              key={protocol}
-              className="model-capability__tag model-capability__tag--protocol"
-            >
-              {ENTRY_PROTOCOL_LABELS[protocol] ?? protocol}
+        <span className="model-capability__label">能力</span>
+        <div className="model-capability__value">
+          {record.supports_tools && (
+            <Tag className="model-capability__tag model-capability__tag--feature">
+              工具
             </Tag>
-          ))}
-        </span>
-      </div>
-      <div className="model-capability__row model-capability__row--features">
-        {record.supports_tools && (
-          <Tag className="model-capability__tag model-capability__tag--feature">
-            工具
-          </Tag>
-        )}
-        {record.supports_structured_output && (
-          <Tag className="model-capability__tag model-capability__tag--feature">
-            结构化输出
-          </Tag>
-        )}
-        <Tag
-          className={`model-capability__tag ${
-            thinkingEnabled
-              ? 'model-capability__tag--on'
-              : 'model-capability__tag--off'
-          }`}
-        >
-          {thinkingEnabled ? '思考：开' : '思考：关'}
-        </Tag>
-        {thinkingEnabled && reasoningEfforts.length > 0 && (
-          <span
-            className="model-capability__note"
-            title={`档位：${reasoningEfforts.join(' · ')}`}
+          )}
+          {record.supports_structured_output && (
+            <Tag className="model-capability__tag model-capability__tag--feature">
+              结构化输出
+            </Tag>
+          )}
+          <Tag
+            className={`model-capability__tag ${
+              thinkingEnabled
+                ? 'model-capability__tag--on'
+                : 'model-capability__tag--off'
+            }`}
           >
-            {`档位：${reasoningEfforts.join(' · ')}`}
-          </span>
-        )}
+            {thinkingEnabled ? '思考：开' : '思考：关'}
+          </Tag>
+          {thinkingEnabled && reasoningEfforts.length > 0 && (
+            <span
+              className="model-capability__note"
+              title={`档位：${reasoningEfforts.join(' · ')}`}
+            >
+              {`档位：${reasoningEfforts.join(' · ')}`}
+            </span>
+          )}
+        </div>
       </div>
-      <div className="model-capability__meta">
-        {hasContext || hasOutput
-          ? `上下文 ${formatTokenCount(record.max_context_tokens)} · 输出 ${formatTokenCount(record.max_output_tokens)}`
-          : '上下文/输出未限制'}
+      <div className="model-capability__row">
+        <span className="model-capability__label">协议</span>
+        <div className="model-capability__value model-capability__protocols">
+          {entryProtocols.length > 0 ? (
+            entryProtocols.map((protocol) => (
+              <span key={protocol} className="model-capability__protocol">
+                {ENTRY_PROTOCOL_LABELS[protocol] ?? protocol}
+              </span>
+            ))
+          ) : (
+            <span className="model-capability__protocol-empty">—</span>
+          )}
+        </div>
+      </div>
+      <div className="model-capability__row">
+        <span className="model-capability__label">限额</span>
+        <div className="model-capability__value">
+          <span className="model-capability__meta">
+            {hasContext || hasOutput
+              ? `上下文 ${formatTokenCount(record.max_context_tokens)} · 输出 ${formatTokenCount(record.max_output_tokens)}`
+              : '上下文/输出未限制'}
+          </span>
+        </div>
       </div>
     </div>
   );
@@ -139,10 +148,8 @@ function CapabilitySummary({ record }: { record: ModelAliasSummary }) {
 
 export interface ModelAliasCardProps {
   record: ModelAliasSummary;
-  canReadRouteTargets: boolean;
   canManageModel: boolean;
   canManagePrice: boolean;
-  onRoutes: (record: ModelAliasSummary) => void;
   onVersions: (record: ModelAliasSummary) => void;
   onPricing: (record: ModelAliasSummary) => void;
   onEdit: (record: ModelAliasSummary) => void;
@@ -151,10 +158,8 @@ export interface ModelAliasCardProps {
 
 export function ModelAliasCard({
   record,
-  canReadRouteTargets,
   canManageModel,
   canManagePrice,
-  onRoutes,
   onVersions,
   onPricing,
   onEdit,
@@ -166,18 +171,6 @@ export function ModelAliasCard({
       ? formatTokenCount(record.max_context_tokens)
       : null;
   const actions = [];
-  if (canReadRouteTargets) {
-    actions.push(
-      <Button
-        key="routes"
-        type="link"
-        size="small"
-        onClick={() => onRoutes(record)}
-      >
-        路由配置
-      </Button>
-    );
-  }
   if (canManageModel) {
     actions.push(
       <Button

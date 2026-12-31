@@ -2251,29 +2251,30 @@ input {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
 }
 
-.model-capability__row,
-.model-capability__io,
-.model-capability__protocols {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px 6px;
-  min-width: 0;
-}
-
-.model-capability__row--features {
-  flex-wrap: wrap;
+.model-capability__row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  align-items: start;
+  column-gap: 8px;
   min-width: 0;
 }
 
 .model-capability__label {
-  flex: none;
   color: var(--mf-text-muted);
   font-size: 11.5px;
-  line-height: 20px;
+  line-height: 22px;
+  white-space: nowrap;
+}
+
+.model-capability__value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
 }
 
 .model-capability__arrow {
@@ -2286,7 +2287,7 @@ input {
   margin-inline-end: 0;
   padding: 0 8px;
   border: none;
-  border-radius: 999px;
+  border-radius: 6px;
   color: #475569;
   font-size: 11.5px;
   line-height: 20px;
@@ -2294,27 +2295,22 @@ input {
 }
 
 .model-capability__tag--io.ant-tag {
-  color: #1d4ed8;
+  color: #2563eb;
   background: #eff6ff;
 }
 
-.model-capability__tag--protocol.ant-tag {
-  color: #334155;
-  background: #f1f5f9;
-}
-
 .model-capability__tag--feature.ant-tag {
-  border: 1px solid #dbe5f1;
+  border: 1px solid #e2e8f0;
   line-height: 18px;
   color: #475569;
   background: #ffffff;
 }
 
 .model-capability__tag--on.ant-tag {
-  border: 1px solid #d1fae5;
+  border: 1px solid #bbf7d0;
   line-height: 18px;
   color: #15803d;
-  background: #f0fdf4;
+  background: #ecfdf5;
 }
 
 .model-capability__tag--off.ant-tag {
@@ -2324,19 +2320,37 @@ input {
   background: #f8fafc;
 }
 
-.model-capability__note,
+.model-capability__protocols {
+  gap: 2px 0;
+}
+
+.model-capability__protocol {
+  display: inline-flex;
+  align-items: center;
+  color: var(--mf-text-secondary);
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.model-capability__protocol:not(:last-child)::after {
+  content: "·";
+  margin: 0 6px;
+  color: #cbd5e1;
+}
+
+.model-capability__protocol-empty,
 .model-capability__meta {
   color: #7b8aa0;
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 22px;
 }
 
 .model-capability__note {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  flex-basis: 100%;
+  color: #7b8aa0;
+  font-size: 11.5px;
+  line-height: 1.5;
 }
 
 @media (max-width: 720px) {

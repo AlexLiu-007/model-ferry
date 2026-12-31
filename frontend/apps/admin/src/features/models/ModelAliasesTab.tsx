@@ -18,7 +18,6 @@ import {
   Spin
 } from 'antd';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import {
   createModelAlias,
   deleteModelAlias,
@@ -41,11 +40,9 @@ import { PAGE_SIZE_OPTIONS, STATUS_OPTIONS } from './constants';
 export function ModelAliasesTab() {
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const { can } = usePermissions();
   const canManageModel = can('model:manage');
   const canManagePrice = can('model_price:manage');
-  const canReadRouteTargets = can('route_target:read');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [searchText, setSearchText] = useState('');
@@ -198,14 +195,8 @@ export function ModelAliasesTab() {
               <Col xs={24} md={12} xxl={8} key={record.id}>
                 <ModelAliasCard
                   record={record}
-                  canReadRouteTargets={canReadRouteTargets}
                   canManageModel={canManageModel}
                   canManagePrice={canManagePrice}
-                  onRoutes={(alias) =>
-                    navigate(
-                      `/route-targets?alias_id=${encodeURIComponent(alias.id)}`
-                    )
-                  }
                   onVersions={setVersionAlias}
                   onPricing={setPricingAlias}
                   onEdit={(alias) => {
