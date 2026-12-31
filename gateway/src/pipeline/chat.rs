@@ -16,10 +16,10 @@ use crate::ledger::{self, LedgerContext};
 use crate::observability::event::emit_usage_event;
 use crate::routing::ratelimit::check_rate_limits;
 use crate::routing::{
-    build_candidates_with_binding, build_upstream_headers, select_channel_key_with_binding,
-    tenant_route_binding, RouteTransform,
+    build_candidates_with_binding, build_upstream_headers, ordered_channel_keys_with_binding,
+    prefer_non_cooling_channels, tenant_route_binding, RouteTransform,
 };
-use crate::snapshot::{ChannelCfg, CompiledAlias, CompiledSnapshot};
+use crate::snapshot::{ChannelCfg, ChannelKeyCfg, CompiledAlias, CompiledSnapshot};
 use crate::state::AppState;
 use crate::upstream::{
     build_upstream_error, estimate_prompt_tokens, estimate_tokens_for_text,
@@ -35,6 +35,7 @@ use mf_billing::Meta;
 use mf_proto::ir::{ChatRequest, ChatResponse, ContentBlock, FinishReason, ThinkingConfig};
 use mf_proto::{ANTHROPIC_MESSAGES, GEMINI_GENERATE_CONTENT, OPENAI_CHAT, OPENAI_RESPONSES};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -81,19 +82,7 @@ pub fn extract_model_label(body: &[u8]) -> String {
 }
 
 fn extract_trace_id(headers: &HeaderMap) -> String {
-    headers
-        .get("x-trace-id")
-        .and_then(|value| value.to_str().ok())
-        .map(str::trim)
-        .filter(|value| {
-            !value.is_empty()
-                && value.len() <= 128
-                && value
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
-        })
-        .map(str::to_owned)
-        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
+    trace_id_from_headers(headers)
 }
 
 fn extract_upstream_request_id(headers: &reqwest::header::HeaderMap) -> String {
@@ -255,6 +244,7 @@ fn upstream_failure_error(
     status: Option<u16>,
     upstream_error: &Value,
     last_body: Option<(Bytes, Option<String>)>,
+    retry_after: Option<u64>,
 ) -> ApiError {
     let status_code = status
         .and_then(|code| StatusCode::from_u16(code).ok())
@@ -271,7 +261,7 @@ fn upstream_failure_error(
                         message,
                         error_type: "upstream_error".to_owned(),
                         param: None,
-                        retry_after: (status == Some(429)).then_some(60),
+                        retry_after: retry_after.or((status == Some(429)).then_some(60)),
                         extra_headers: Vec::new(),
                         passthrough_body: Some(body),
                         passthrough_content_type: content_type,
@@ -281,8 +271,10 @@ fn upstream_failure_error(
         }
     }
     let mut error = ApiError::new(status_code, &code, message).with_type("upstream_error");
-    if status == Some(429) {
-        error = error.with_retry_after(60);
+    if let Some(seconds) = retry_after.or((status == Some(429)).then_some(60)) {
+        if status == Some(429) || retry_after.is_some() {
+            error = error.with_retry_after(seconds);
+        }
     }
     error
 }
@@ -345,9 +337,10 @@ async fn entry_response(
                 duration_ms = elapsed_ms(t0),
                 "gateway request failed"
             );
+            // 错误路径不信任请求体 model（鉴权前/任意输入），只用有界标签，避免指标基数放大。
             state
                 .metrics
-                .record_request(error_class, &model_label, Some(&error.code));
+                .record_request(error_class, "unknown", Some(error_class));
             error.into_protocol_response(entry_protocol)
         }
     }
@@ -620,19 +613,115 @@ fn apply_model_thinking_policy(alias: &CompiledAlias, ir: &mut ChatRequest) {
     );
 }
 
-fn reserve_protocol_for(
+/// 候选路由涉及的 distinct 上游协议集合（预留/默认 max_tokens 需覆盖所有可能命中的协议）。
+fn distinct_upstream_protocols(
     candidates: &[crate::routing::RouteCandidate<'_>],
     entry_protocol: &str,
-) -> String {
-    candidates
-        .first()
-        .map(|candidate| {
+) -> BTreeSet<String> {
+    let mut protocols = BTreeSet::new();
+    for candidate in candidates {
+        protocols.insert(
             candidate
                 .transform
                 .upstream_protocol(entry_protocol)
-                .to_owned()
-        })
-        .unwrap_or_else(|| entry_protocol.to_owned())
+                .to_owned(),
+        );
+    }
+    if protocols.is_empty() {
+        protocols.insert(entry_protocol.to_owned());
+    }
+    protocols
+}
+
+/// 默认 max_tokens 取所有候选上游协议默认值的最大值（Anthropic 32000 > 其他 1024）。
+fn max_default_max_tokens(protocols: &BTreeSet<String>) -> i64 {
+    protocols
+        .iter()
+        .map(|protocol| mf_proto::upstream::default_max_tokens_for_protocol(protocol))
+        .max()
+        .unwrap_or(DEFAULT_MAX_TOKENS)
+}
+
+/// 预留金额 R：对每个候选上游协议分别定价后取最大值，避免只按首条路由估算导致预留不足。
+#[allow(clippy::too_many_arguments)]
+fn compute_reserve_micro_max(
+    alias: &CompiledAlias,
+    snapshot: &CompiledSnapshot,
+    sale_discount_bp: i32,
+    protocols: &BTreeSet<String>,
+    prompt_tokens: i64,
+    max_tokens: i64,
+    meta: &Meta,
+    requested_at: DateTime<FixedOffset>,
+) -> Result<i64, ApiError> {
+    let mut reserve = 0i64;
+    for protocol in protocols {
+        let amount = billing::compute_reserve_micro(
+            alias,
+            snapshot,
+            sale_discount_bp,
+            protocol,
+            prompt_tokens,
+            max_tokens,
+            meta,
+            requested_at,
+        )?;
+        reserve = reserve.max(amount);
+    }
+    Ok(reserve)
+}
+
+/// 渠道 query 认证/额外 query 参数名（用于错误文本脱敏，值不得进入日志/事件）。
+pub(super) fn sensitive_query_params(channel: &ChannelCfg) -> Vec<String> {
+    let mut names = Vec::new();
+    if !channel.auth_query_name.trim().is_empty() {
+        names.push(channel.auth_query_name.trim().to_owned());
+    }
+    for (name, _) in &channel.extra_query {
+        if !name.trim().is_empty() {
+            names.push(name.trim().to_owned());
+        }
+    }
+    names
+}
+
+/// 计费 flags/warnings/overdraft 可观测：WARN 日志 + 有界 Prometheus 指标。
+pub(super) fn observe_charge_flags(
+    metrics: &crate::observability::metrics::Metrics,
+    alias: &str,
+    protocol: &str,
+    charge: &Value,
+    overdraft: bool,
+) {
+    let mapping_miss = charge
+        .pointer("/flags/mapping_miss")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if mapping_miss {
+        tracing::warn!(alias, protocol, "charge mapping_miss flag raised");
+        metrics.record_charge_flag("mapping_miss", alias, protocol);
+    }
+    let warnings = charge
+        .get("warnings")
+        .and_then(Value::as_array)
+        .map(|items| items.len())
+        .unwrap_or(0);
+    if warnings > 0 {
+        tracing::warn!(alias, protocol, warnings, "charge warnings raised");
+        metrics.record_charge_flag("warnings", alias, protocol);
+    }
+    if overdraft {
+        tracing::warn!(alias, protocol, "ledger commit produced overdraft");
+        metrics.record_charge_flag("overdraft", alias, protocol);
+    }
+}
+
+/// 错误响应携带上游 request id（存在时）。
+pub(super) fn attach_upstream_request_id(mut error: ApiError, request_id: &str) -> ApiError {
+    if !request_id.is_empty() {
+        error = error.with_header("x-request-id", request_id);
+    }
+    error
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -683,16 +772,7 @@ async fn handle_entry(
     };
     let raw_max_tokens = raw_requested_max_tokens(&body);
     let stream = ir.stream;
-    let prompt_estimate = if parse_error.is_some() {
-        estimate_prompt_tokens(&body)
-    } else {
-        estimate_tokens_for_text(&ir.prompt_text())
-    };
-    let max_tokens = ir
-        .max_tokens
-        .or(raw_max_tokens)
-        .unwrap_or(DEFAULT_MAX_TOKENS);
-    let tpm_tokens = prompt_estimate.saturating_add(max_tokens).max(0);
+    let prompt_estimate = estimate_prompt_tokens(&body);
     let request_id = uuid::Uuid::new_v4().to_string();
     let load_test = headers.contains_key("x-load-test");
     let ledger_ctx = LedgerContext::from_config(&state.config);
@@ -749,6 +829,19 @@ async fn handle_entry(
     } else {
         candidates
     };
+    // 冷却中的渠道仅在全部候选都冷却时才兜底使用。
+    let candidates = prefer_non_cooling_channels(candidates, &state.cooldown, Instant::now());
+
+    // 候选路由涉及的上游协议：TPM 与预留默认 max_tokens 统一取候选协议最大值（Anthropic 32000）。
+    let candidate_protocols = distinct_upstream_protocols(&candidates, entry_protocol);
+    let max_tokens = ir
+        .max_tokens
+        .or(raw_max_tokens)
+        .unwrap_or_else(|| max_default_max_tokens(&candidate_protocols));
+    let tpm_tokens = prompt_estimate.saturating_add(max_tokens).max(0);
+
+    // 并发准入/背压：permit 持有到普通请求结束或流式任务结束。
+    let admission_permit = state.acquire_admission().await?;
 
     // 限流（租户级 + Key 级 RPM/TPM 单次原子检查）；放在模型/协议校验之后，
     // 无效模型与协议错误不消耗额度，且拒绝路径不产生上游调用或计费事件。
@@ -767,20 +860,15 @@ async fn handle_entry(
     let reserve_sale_discount_bp =
         billing::reserve_sale_discount_bp(&snapshot, &key.tenant_id, alias);
 
-    // 定价预留估算 R（按首条可用路由的上游协议价格表）
-    let reserve_protocol = reserve_protocol_for(&candidates, entry_protocol);
-    let reserve_max_tokens = ir
-        .max_tokens
-        .or(raw_max_tokens)
-        .unwrap_or_else(|| mf_proto::upstream::default_max_tokens_for_protocol(&reserve_protocol));
+    // 定价预留估算 R：对候选路由涉及的 distinct 上游协议分别计算后取最大值。
     let meta_base = billing::base_meta(&request_id, alias, &trace_id, requested_at);
-    let reserve_micro = billing::compute_reserve_micro(
+    let reserve_micro = compute_reserve_micro_max(
         alias,
         &snapshot,
         reserve_sale_discount_bp,
-        &reserve_protocol,
+        &candidate_protocols,
         prompt_estimate,
-        reserve_max_tokens,
+        max_tokens,
         &meta_base,
         requested_at,
     )?;
@@ -806,7 +894,6 @@ async fn handle_entry(
 
     let t1 = Instant::now();
     let queue_ms = since_ms(t0, t1);
-    state.metrics.observe_queue(queue_ms.max(0) as u64);
 
     let user_id = key
         .assigned_user_id
@@ -830,24 +917,41 @@ async fn handle_entry(
     let mut last_api_error: Option<ApiError> = None;
     let mut capability_error: Option<mf_proto::ProtocolError> = None;
     let mut dropped_fields: Vec<String> = Vec::new();
+    let mut last_retry_after: Option<u64> = None;
 
+    // 展开尝试计划：每个候选渠道内优先轮换该渠道其他可用 Key（同渠道失败后先换 Key，
+    // 仍失败再进入下一个候选渠道），总数仍受 GATEWAY_MAX_ATTEMPTS 限制。
+    let attempt_at = Instant::now();
+    let mut attempt_plan: Vec<(&crate::routing::RouteCandidate<'_>, &ChannelKeyCfg)> = Vec::new();
     for candidate in &candidates {
+        let allowed_key_ids = tenant_binding.channel_key_ids(&candidate.channel.id);
+        let mut rng = rand::thread_rng();
+        for key in ordered_channel_keys_with_binding(
+            candidate.channel,
+            allowed_key_ids,
+            requested_at,
+            &mut rng,
+            &state.cooldown,
+            attempt_at,
+        ) {
+            attempt_plan.push((candidate, key));
+        }
+    }
+
+    for (candidate, channel_key) in &attempt_plan {
         if attempt_count >= state.config.max_attempts {
             break;
         }
+        let candidate = *candidate;
+        let channel_key = *channel_key;
         let channel = candidate.channel;
         let transform = candidate.transform;
         let upstream_protocol = transform.upstream_protocol(entry_protocol).to_owned();
         let passthrough = matches!(transform, RouteTransform::Passthrough);
         last_upstream_protocol = upstream_protocol.clone();
-        let allowed_key_ids = tenant_binding.channel_key_ids(&channel.id);
-        let Some(channel_key) = ({
-            let mut rng = rand::thread_rng();
-            select_channel_key_with_binding(channel, allowed_key_ids, requested_at, &mut rng)
-                .cloned()
-        }) else {
-            continue;
-        };
+        let query_params = sensitive_query_params(channel);
+        let channel_cooldown_id = format!("channel:{}", channel.id);
+        let key_cooldown_id = format!("key:{}", channel_key.id);
         let sale_discount = billing::resolve_sale_discount(
             &snapshot,
             &key.tenant_id,
@@ -890,7 +994,7 @@ async fn handle_entry(
 
         let secret = match state
             .secret_cache
-            .decrypt(&channel_key, &state.config.channel_secret_key)
+            .decrypt(channel_key, &state.config.channel_secret_key)
         {
             Ok(secret) => secret,
             Err(err) => {
@@ -910,13 +1014,19 @@ async fn handle_entry(
                 last_status = None;
                 last_body = None;
                 last_error_class = "internal".to_owned();
+                state
+                    .cooldown
+                    .record_failure(&channel_cooldown_id, Instant::now(), None);
+                state
+                    .cooldown
+                    .record_failure(&key_cooldown_id, Instant::now(), None);
                 continue;
             }
         };
         let service_account_token = if channel.auth_type == "service_account" {
             match state
                 .service_account_cache
-                .resolve(&state.http, channel, &channel_key, &secret)
+                .resolve(&state.http, channel, channel_key, &secret)
                 .await
             {
                 Ok(token) => Some(token),
@@ -931,10 +1041,17 @@ async fn handle_entry(
                         None,
                         duration_ms,
                     );
-                    last_error = build_upstream_error(None, "", Some(&err));
+                    last_error =
+                        build_upstream_error_with_params(None, "", Some(&err), &query_params);
                     last_status = None;
                     last_body = None;
                     last_error_class = "internal".to_owned();
+                    state
+                        .cooldown
+                        .record_failure(&channel_cooldown_id, Instant::now(), None);
+                    state
+                        .cooldown
+                        .record_failure(&key_cooldown_id, Instant::now(), None);
                     continue;
                 }
             }
@@ -960,10 +1077,16 @@ async fn handle_entry(
                     None,
                     duration_ms,
                 );
-                last_error = build_upstream_error(None, "", Some(&err));
+                last_error = build_upstream_error_with_params(None, "", Some(&err), &query_params);
                 last_status = None;
                 last_body = None;
                 last_error_class = "internal".to_owned();
+                state
+                    .cooldown
+                    .record_failure(&channel_cooldown_id, Instant::now(), None);
+                state
+                    .cooldown
+                    .record_failure(&key_cooldown_id, Instant::now(), None);
                 continue;
             }
         };
@@ -1042,6 +1165,12 @@ async fn handle_entry(
                 last_status = None;
                 last_body = None;
                 last_error_class = "timeout_phase".to_owned();
+                state
+                    .cooldown
+                    .record_failure(&channel_cooldown_id, Instant::now(), None);
+                state
+                    .cooldown
+                    .record_failure(&key_cooldown_id, Instant::now(), None);
                 continue;
             }
             Ok(Err(err)) => {
@@ -1051,7 +1180,7 @@ async fn handle_entry(
                 } else {
                     "upstream_unavailable"
                 };
-                let message = err.to_string();
+                let message = redact_text_with_params(&err.to_string(), &query_params);
                 push_attempt_error(
                     &mut attempts,
                     &context,
@@ -1065,6 +1194,12 @@ async fn handle_entry(
                 last_status = None;
                 last_body = None;
                 last_error_class = class.to_owned();
+                state
+                    .cooldown
+                    .record_failure(&channel_cooldown_id, Instant::now(), None);
+                state
+                    .cooldown
+                    .record_failure(&key_cooldown_id, Instant::now(), None);
                 continue;
             }
             Ok(Ok(response)) => response,
@@ -1072,6 +1207,7 @@ async fn handle_entry(
 
         let status = response.status();
         let upstream_request_id = extract_upstream_request_id(response.headers());
+        let retry_after_secs = parse_retry_after_header(response.headers());
         let content_type = response
             .headers()
             .get(header::CONTENT_TYPE)
@@ -1086,7 +1222,12 @@ async fn handle_entry(
                 _ => Bytes::new(),
             };
             let body_text = String::from_utf8_lossy(&body_bytes).into_owned();
-            let upstream_error = build_upstream_error(Some(status.as_u16()), &body_text, None);
+            let upstream_error = build_upstream_error_with_params(
+                Some(status.as_u16()),
+                &body_text,
+                None,
+                &query_params,
+            );
             let class = classify_upstream_status(status);
             let duration_ms = since_ms(attempt_start, Instant::now());
             let (_, message) = crate::upstream::upstream_error_summary(&upstream_error);
@@ -1104,11 +1245,13 @@ async fn handle_entry(
             last_body = Some((body_bytes.clone(), content_type.clone()));
             last_error_class = class.to_owned();
             last_upstream_request_id = upstream_request_id.clone();
+            last_retry_after = retry_after_secs;
             last_api_error = Some(if passthrough {
                 upstream_failure_error(
                     Some(status.as_u16()),
                     &last_error,
                     Some((body_bytes, content_type.clone())),
+                    retry_after_secs,
                 )
             } else {
                 let mapped =
@@ -1119,12 +1262,18 @@ async fn handle_entry(
                 error
             });
             if status.as_u16() == 429 || status.is_server_error() {
+                let retry_after = retry_after_secs.map(Duration::from_secs);
+                state
+                    .cooldown
+                    .record_failure(&channel_cooldown_id, Instant::now(), retry_after);
+                state
+                    .cooldown
+                    .record_failure(&key_cooldown_id, Instant::now(), retry_after);
                 continue;
             }
             // 4xx 参数类错误：不 fallback
             break;
         }
-
         let is_sse = stream
             && content_type
                 .as_deref()
@@ -1183,11 +1332,14 @@ async fn handle_entry(
                 ledger_reservation: reservation.clone(),
                 reserve_mode: ledger_ctx.mode().to_owned(),
                 ledger: ledger_ctx.clone(),
-                upstream_request_id,
+                upstream_request_id: upstream_request_id.clone(),
                 upstream_status: status.as_u16(),
                 upstream_model: context.upstream_model.clone(),
                 channel_id: context.channel_id.clone(),
                 channel_name: context.channel_name.clone(),
+                channel_key_id: channel_key.id.clone(),
+                sensitive_query_params: query_params.clone(),
+                admission_permit,
                 provider_id,
                 provider_code,
                 provider_name,
@@ -1242,10 +1394,21 @@ async fn handle_entry(
                     None,
                     duration_ms,
                 );
-                last_error = build_upstream_error(Some(status.as_u16()), "", Some(message));
+                last_error = build_upstream_error_with_params(
+                    Some(status.as_u16()),
+                    "",
+                    Some(message),
+                    &query_params,
+                );
                 last_status = Some(status.as_u16());
                 last_body = None;
                 last_error_class = class.to_owned();
+                state
+                    .cooldown
+                    .record_failure(&channel_cooldown_id, Instant::now(), None);
+                state
+                    .cooldown
+                    .record_failure(&key_cooldown_id, Instant::now(), None);
                 continue;
             }
             Err(_) => {
@@ -1261,10 +1424,21 @@ async fn handle_entry(
                     None,
                     duration_ms,
                 );
-                last_error = build_upstream_error(Some(status.as_u16()), "", Some(message));
+                last_error = build_upstream_error_with_params(
+                    Some(status.as_u16()),
+                    "",
+                    Some(message),
+                    &query_params,
+                );
                 last_status = Some(status.as_u16());
                 last_body = None;
                 last_error_class = class.to_owned();
+                state
+                    .cooldown
+                    .record_failure(&channel_cooldown_id, Instant::now(), None);
+                state
+                    .cooldown
+                    .record_failure(&key_cooldown_id, Instant::now(), None);
                 continue;
             }
         };
@@ -1292,7 +1466,7 @@ async fn handle_entry(
             .unwrap_or_else(|| Value::Object(Map::new()));
         let output_text = parsed_response
             .as_ref()
-            .map(ChatResponse::output_text)
+            .map(chat_response_output_with_tools)
             .unwrap_or_else(|| {
                 parsed
                     .as_ref()
@@ -1441,6 +1615,13 @@ async fn handle_entry(
                         "message": "Billing ledger commit failed.",
                         "http_status": 503
                     });
+                    observe_charge_flags(
+                        &state.metrics,
+                        &alias.name,
+                        &upstream_protocol,
+                        &charge_json,
+                        false,
+                    );
                     let failure_event = EventFields {
                         request_id: request_id.clone(),
                         trace_id: trace_id.clone(),
@@ -1511,6 +1692,13 @@ async fn handle_entry(
                 reservation_guard.disarm();
             }
         }
+        observe_charge_flags(
+            &state.metrics,
+            &alias.name,
+            &upstream_protocol,
+            &charge_json,
+            overdraft,
+        );
         let completed_at = Utc::now().fixed_offset();
         let event = EventFields {
             request_id: request_id.clone(),
@@ -1625,6 +1813,8 @@ async fn handle_entry(
         if !upstream_request_id.is_empty() {
             set_header(&mut response, "x-request-id", &upstream_request_id);
         }
+        state.cooldown.record_success(&channel_cooldown_id);
+        state.cooldown.record_success(&key_cooldown_id);
         return Ok(response);
     }
 
@@ -1776,7 +1966,10 @@ async fn handle_entry(
     if let Some(error) = last_api_error {
         return Err(error);
     }
-    Err(upstream_failure_error(last_status, &last_error, last_body))
+    Err(attach_upstream_request_id(
+        upstream_failure_error(last_status, &last_error, last_body, last_retry_after),
+        &last_upstream_request_id,
+    ))
 }
 
 #[cfg(test)]
@@ -2054,5 +2247,187 @@ mod tests {
         assert_eq!(error.status, StatusCode::BAD_REQUEST);
         assert_eq!(error.code, "unsupported_capability");
         assert_eq!(error.param.as_deref(), Some("response_format"));
+    }
+
+    #[test]
+    fn default_max_tokens_uses_max_across_candidate_protocols() {
+        let protocols: BTreeSet<String> = ["openai_chat", "anthropic_messages"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(max_default_max_tokens(&protocols), 32000);
+        let chat_only: BTreeSet<String> = ["openai_chat".to_owned()].into_iter().collect();
+        assert_eq!(max_default_max_tokens(&chat_only), 1024);
+    }
+
+    #[test]
+    fn distinct_protocols_cover_all_candidate_routes() {
+        use crate::routing::{RouteCandidate, RouteTransform};
+        use crate::snapshot::{ChannelCfg, RouteTarget};
+        use std::collections::BTreeMap;
+        let channel = ChannelCfg {
+            id: "ch".to_owned(),
+            name: "chan".to_owned(),
+            base_url: "https://api.example.com".to_owned(),
+            protocol_base_urls: BTreeMap::new(),
+            cost_discount_bp: 10_000,
+            status: "active".to_owned(),
+            auth_type: "bearer".to_owned(),
+            auth_header_name: "Authorization".to_owned(),
+            auth_value_prefix: "Bearer ".to_owned(),
+            auth_query_name: String::new(),
+            extra_headers: Vec::new(),
+            extra_query: Vec::new(),
+            service_account_email: String::new(),
+            service_account_token_uri: String::new(),
+            service_account_scope: String::new(),
+            keys: Vec::new(),
+        };
+        let route = RouteTarget {
+            route_target_id: "rt".to_owned(),
+            version_id: None,
+            channel_id: "ch".to_owned(),
+            upstream_model: "up".to_owned(),
+            protocols: vec!["openai_chat".to_owned()],
+            normalize_targets: BTreeMap::new(),
+            priority: 10,
+            weight: 1,
+        };
+        let candidates = vec![
+            RouteCandidate {
+                route: &route,
+                channel: &channel,
+                transform: RouteTransform::Canonical {
+                    upstream_protocol: "anthropic_messages",
+                },
+            },
+            RouteCandidate {
+                route: &route,
+                channel: &channel,
+                transform: RouteTransform::Passthrough,
+            },
+        ];
+        let protocols = distinct_upstream_protocols(&candidates, "openai_chat");
+        assert_eq!(protocols.len(), 2);
+        assert!(protocols.contains("anthropic_messages"));
+        assert!(protocols.contains("openai_chat"));
+    }
+
+    #[test]
+    fn reserve_takes_max_across_distinct_protocol_books() {
+        let payload: crate::snapshot::SnapshotPayload = serde_json::from_value(json!({
+            "schema_version": 1,
+            "aliases": [{
+                "alias_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+                "name": "dual-model",
+                "status": "active",
+                "discount_bp": 10000,
+                "currency": "CNY",
+                "tier_scheme": {"levels": []},
+                "schedule": {},
+                "items": [
+                    {
+                        "item_code": "text_input", "unit": "token", "category": "input",
+                        "per_units": 1000000, "prices": {"default": 1000000},
+                        "cost_prices": {"default": 0}, "cost_mode": "computed",
+                        "status": "active", "mapping": {}
+                    },
+                    {
+                        "item_code": "extra_input", "unit": "token", "category": "input",
+                        "per_units": 1000000, "prices": {"default": 5000000},
+                        "cost_prices": {"default": 0}, "cost_mode": "computed",
+                        "status": "active", "mapping": {}
+                    }
+                ],
+                "routes": [{
+                    "route_target_id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+                    "version_id": "cccccccc-cccc-cccc-cccc-cccccccccccc",
+                    "channel_id": "dddddddd-dddd-dddd-dddd-dddddddddddd",
+                    "upstream_model": "dual-model",
+                    "protocols": ["openai_chat", "anthropic_messages"],
+                    "priority": 10, "weight": 1
+                }],
+                "mappings_by_protocol": {
+                    "openai_chat": {
+                        "text_input": {"sources": [{"paths": ["usage.prompt_tokens"], "sign": 1}]}
+                    },
+                    "anthropic_messages": {
+                        "text_input": {"sources": [{"paths": ["usage.prompt_tokens"], "sign": 1}]},
+                        "extra_input": {"sources": [{"paths": ["usage.prompt_tokens"], "sign": 1}]}
+                    }
+                }
+            }],
+            "channels": [{
+                "id": "dddddddd-dddd-dddd-dddd-dddddddddddd",
+                "name": "chan", "base_url": "https://api.example.com", "status": "active"
+            }],
+            "tenants": [{"id": "tttttttt-tttt-tttt-tttt-tttttttttttt", "status": "active"}]
+        }))
+        .expect("payload");
+        let snapshot = crate::snapshot::compile_snapshot(&payload).expect("compile");
+        let alias = snapshot.aliases.get("dual-model").expect("alias");
+        let meta = Meta::default();
+        let requested_at = DateTime::parse_from_rfc3339("2026-12-31T10:00:00+08:00").unwrap();
+        let protocols: BTreeSet<String> = ["openai_chat", "anthropic_messages"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let max = compute_reserve_micro_max(
+            alias,
+            &snapshot,
+            10_000,
+            &protocols,
+            1000,
+            1000,
+            &meta,
+            requested_at,
+        )
+        .expect("reserve max");
+        let openai = billing::compute_reserve_micro(
+            alias,
+            &snapshot,
+            10_000,
+            "openai_chat",
+            1000,
+            1000,
+            &meta,
+            requested_at,
+        )
+        .expect("openai reserve");
+        let anthropic = billing::compute_reserve_micro(
+            alias,
+            &snapshot,
+            10_000,
+            "anthropic_messages",
+            1000,
+            1000,
+            &meta,
+            requested_at,
+        )
+        .expect("anthropic reserve");
+        assert!(anthropic > openai, "anthropic={anthropic} openai={openai}");
+        assert_eq!(max, anthropic.max(openai));
+    }
+
+    #[test]
+    fn charge_flags_observe_warns_and_records_bounded_metrics() {
+        let metrics = crate::observability::metrics::Metrics::new();
+        observe_charge_flags(
+            &metrics,
+            "test-model",
+            "openai_chat",
+            &json!({"flags": {"mapping_miss": true}, "warnings": ["mapping_miss:text_input"]}),
+            true,
+        );
+        let rendered = metrics.render();
+        assert!(rendered.contains(
+            "mf_gateway_charge_flags_total{flag=\"mapping_miss\",alias=\"test-model\",protocol=\"openai_chat\"} 1"
+        ));
+        assert!(rendered.contains(
+            "mf_gateway_charge_flags_total{flag=\"warnings\",alias=\"test-model\",protocol=\"openai_chat\"} 1"
+        ));
+        assert!(rendered.contains(
+            "mf_gateway_charge_flags_total{flag=\"overdraft\",alias=\"test-model\",protocol=\"openai_chat\"} 1"
+        ));
     }
 }

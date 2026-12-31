@@ -1,13 +1,16 @@
-//! 模型列表端点：`GET /v1/models`（Bearer 鉴权；仅返回该 Key 可访问的 active 已上架模型）。
+//! 模型列表端点：`GET /v1/models`、`GET /v1/models/{model}`（Bearer / x-api-key / x-goog-api-key / ?key=；
+//! 仅返回/可见该 Key 可访问的 active 已上架模型）。
 
 use crate::api::error::ApiError;
-use crate::auth::authenticate_key;
+use crate::api::meta::trace_id_from_headers;
+use crate::auth::authenticate_key_flexible;
 use crate::pipeline;
 use crate::state::AppState;
-use axum::extract::State;
+use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 pub(crate) async fn models(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {

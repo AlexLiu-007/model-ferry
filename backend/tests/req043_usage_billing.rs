@@ -465,8 +465,8 @@ async fn req043_overview_cache_fields_default_today_and_explicit_range() {
     assert_field(&body, "cached_input_tokens", 8);
     assert_field(&body, "total_tokens", 47);
     assert_field(&body, "cost_micro", 150);
-    assert_field(&body, "upstream_cost_micro", 50);
-    assert_field(&body, "profit_micro", 100);
+    assert_portal_forbidden_absent(&body);
+    assert!(body.get("channels").is_none(), "{body}");
     assert_field(&body, "avg_ttft_ms", 100);
     assert_field(&body, "avg_duration_ms", 250);
     assert!((body["success_rate"].as_f64().expect("success_rate") - 0.5).abs() < 1e-9);
@@ -508,8 +508,8 @@ async fn req043_overview_cache_fields_default_today_and_explicit_range() {
     assert_field(&body, "cached_input_tokens", 26);
     assert_field(&body, "total_tokens", 401);
     assert_field(&body, "cost_micro", 1180);
-    assert_field(&body, "upstream_cost_micro", 455);
-    assert_field(&body, "profit_micro", 725);
+    assert_portal_forbidden_absent(&body);
+    assert!(body.get("channels").is_none(), "{body}");
     assert_field(&body, "avg_ttft_ms", 300);
     assert_field(&body, "avg_duration_ms", 375);
     assert!(
@@ -531,11 +531,27 @@ async fn req043_overview_cache_fields_default_today_and_explicit_range() {
     assert_eq!(explicit_hours[3]["avg_ttft_ms"], 300);
     let days = body["days"].as_array().expect("days");
     assert!(!days.is_empty());
-    assert!(days
-        .iter()
-        .all(|day| day["upstream_cost_micro"].is_i64() && day["profit_micro"].is_i64()));
+    for day in days {
+        assert_portal_forbidden_absent(day);
+        assert!(day.get("cost_micro").is_some(), "{day}");
+    }
+
+    // admin overview 保留 cost/upstream/profit 与 channels。
+    let (status, body) = get(&app, "/api/admin/v1/usage/overview", Some(&admin_token)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_field(&body, "requests", 2);
+    assert_field(&body, "prompt_tokens", 30);
+    assert_field(&body, "cache_write_tokens", 6);
+    assert_field(&body, "cached_input_tokens", 8);
+    assert_field(&body, "total_tokens", 47);
+    assert_field(&body, "cost_micro", 150);
+    assert_field(&body, "upstream_cost_micro", 50);
+    assert_field(&body, "profit_micro", 100);
+    assert!(
+        (body["cache_hit_rate"].as_f64().expect("cache_hit_rate") - 8.0 / 33.0).abs() < 1e-9,
+        "{body}"
+    );
     let channels = body["channels"].as_array().expect("channels");
-    // 未分配到渠道的请求（路由/能力校验失败等）不计入渠道维度统计。
     assert_eq!(channels.len(), 1, "{channels:?}");
     let primary = channels
         .iter()
@@ -553,22 +569,10 @@ async fn req043_overview_cache_fields_default_today_and_explicit_range() {
     assert!(channels
         .iter()
         .all(|channel| channel["channel_name"] != "未知渠道"));
-
-    // admin 与 portal 共用 overview：默认今天与显式范围一致，且保留 cost/upstream/profit。
-    let (status, body) = get(&app, "/api/admin/v1/usage/overview", Some(&admin_token)).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_field(&body, "requests", 2);
-    assert_field(&body, "prompt_tokens", 30);
-    assert_field(&body, "cache_write_tokens", 6);
-    assert_field(&body, "cached_input_tokens", 8);
-    assert_field(&body, "total_tokens", 47);
-    assert_field(&body, "cost_micro", 150);
-    assert_field(&body, "upstream_cost_micro", 50);
-    assert_field(&body, "profit_micro", 100);
-    assert!(
-        (body["cache_hit_rate"].as_f64().expect("cache_hit_rate") - 8.0 / 33.0).abs() < 1e-9,
-        "{body}"
-    );
+    let admin_days = body["days"].as_array().expect("days");
+    assert!(admin_days
+        .iter()
+        .all(|day| day["upstream_cost_micro"].is_i64() && day["profit_micro"].is_i64()));
 
     let admin_explicit_uri = format!(
         "/api/admin/v1/usage/overview?from={}&to={}",
@@ -677,8 +681,8 @@ async fn req043_portal_scope_overview_list_report_and_detail() {
     assert_field(&body, "cached_input_tokens", 3);
     assert_field(&body, "total_tokens", 3);
     assert_field(&body, "cost_micro", 30);
-    assert_field(&body, "upstream_cost_micro", 6);
-    assert_field(&body, "profit_micro", 24);
+    assert_portal_forbidden_absent(&body);
+    assert!(body.get("channels").is_none(), "{body}");
 
     let (status, body) = get(&app, list_uri, Some(&a_token)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -749,8 +753,8 @@ async fn req043_portal_scope_overview_list_report_and_detail() {
     assert_field(&body, "cached_input_tokens", 7);
     assert_field(&body, "total_tokens", 7);
     assert_field(&body, "cost_micro", 70);
-    assert_field(&body, "upstream_cost_micro", 14);
-    assert_field(&body, "profit_micro", 56);
+    assert_portal_forbidden_absent(&body);
+    assert!(body.get("channels").is_none(), "{body}");
 
     let (status, body) = get(&app, list_uri, Some(&owner_token)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -818,6 +822,10 @@ async fn req043_portal_scope_overview_list_report_and_detail() {
         .expect("deleted key request remains visible");
     assert_eq!(k3_row["key_name"], "K3");
     assert_eq!(k3_row["key_deleted"], true);
+    for row in rows {
+        assert_portal_forbidden_absent(row);
+        assert!(row.get("cost_micro").is_some(), "{row}");
+    }
     let k1_row = rows
         .iter()
         .find(|row| row["request_id"] == "req-k1")
@@ -847,6 +855,11 @@ async fn req043_portal_scope_overview_list_report_and_detail() {
         .find(|row| row["key_name"] == "K1")
         .expect("active key report row");
     assert_eq!(k1_report["key_deleted"], false);
+    for row in report_rows {
+        assert_portal_forbidden_absent(row);
+        assert!(row.get("upstream_cost_micro").is_none());
+        assert!(row.get("cost_micro").is_some(), "{row}");
+    }
 
     cleanup(&maintenance, pool, &db_name).await;
 }

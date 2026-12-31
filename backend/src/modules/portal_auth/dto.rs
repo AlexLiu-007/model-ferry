@@ -72,6 +72,17 @@ pub struct RegistrationInfoResponse {
 }
 
 #[derive(Serialize)]
+pub struct PortalPublicConfigResponse {
+    pub platform_name: String,
+    pub registration_enabled: bool,
+    pub invite_enabled: bool,
+    pub recharge_account_name: String,
+    pub recharge_bank_name: String,
+    pub recharge_account_number: String,
+    pub recharge_instructions: String,
+}
+
+#[derive(Serialize)]
 pub struct PortalLoginUser {
     pub id: Uuid,
     pub email: String,

@@ -3,8 +3,8 @@ use crate::modules::common::{is_foreign_key_violation, is_unique_violation, Doma
 use crate::modules::model_versions::repository as version_repository;
 use crate::modules::protocols::DEFAULT_PROTOCOL;
 use crate::modules::route_targets::dto::{
-    CreateRouteTargetRequest, ListRouteTargetsQuery, RouteTargetGlobalListResponse,
-    RouteTargetListResponse, UpdateRouteTargetRequest,
+    BatchReplaceRouteTargetsRequest, CreateRouteTargetRequest, ListRouteTargetsQuery,
+    RouteTargetGlobalListResponse, RouteTargetListResponse, UpdateRouteTargetRequest,
 };
 use crate::modules::route_targets::repository::{
     self, NewRouteTarget, RouteTargetSummary, RouteTargetUpdate,
@@ -13,6 +13,7 @@ use crate::modules::route_targets::validation;
 use crate::state::AppState;
 use serde_json::json;
 use sqlx::PgPool;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::IpAddr;
 use uuid::Uuid;
 
@@ -370,6 +371,219 @@ impl RouteTargetsService {
             .map_err(DomainError::internal)?;
         transaction.commit().await.map_err(DomainError::internal)?;
         Ok(updated)
+    }
+
+    pub async fn batch_replace(
+        &self,
+        actor_id: Uuid,
+        alias_id: Uuid,
+        request: BatchReplaceRouteTargetsRequest,
+        request_id: &str,
+        client_ip: Option<IpAddr>,
+    ) -> Result<RouteTargetListResponse, DomainError> {
+        struct PreparedTarget {
+            id: Option<Uuid>,
+            channel_id: Uuid,
+            upstream_model: String,
+            priority: i32,
+            weight: i32,
+            protocols: Vec<String>,
+            normalize_targets: BTreeMap<String, String>,
+        }
+
+        let mut prepared: Vec<PreparedTarget> = Vec::with_capacity(request.targets.len());
+        let mut seen_ids: HashSet<Uuid> = HashSet::new();
+        let mut seen_unique: HashSet<(Uuid, String)> = HashSet::new();
+        for target in request.targets {
+            if let Some(id) = target.id {
+                if !seen_ids.insert(id) {
+                    return Err(DomainError::InvalidRequest);
+                }
+            }
+            let upstream_model = target.upstream_model.trim().to_owned();
+            if !validation::upstream_model_is_valid(&upstream_model) {
+                return Err(DomainError::InvalidRequest);
+            }
+            if !validation::priority_is_valid(target.priority)
+                || !validation::weight_is_valid(target.weight)
+            {
+                return Err(DomainError::InvalidRequest);
+            }
+            let protocols = validation::normalize_protocols(&target.protocols)
+                .ok_or(DomainError::InvalidRequest)?;
+            let normalize_targets = target.normalize_targets.unwrap_or_default();
+            if !validation::normalize_targets_are_valid(&normalize_targets, &protocols) {
+                return Err(DomainError::InvalidRequest);
+            }
+            if !seen_unique.insert((target.channel_id, upstream_model.to_lowercase())) {
+                return Err(DomainError::Conflict);
+            }
+            prepared.push(PreparedTarget {
+                id: target.id,
+                channel_id: target.channel_id,
+                upstream_model,
+                priority: target.priority as i32,
+                weight: target.weight as i32,
+                protocols,
+                normalize_targets,
+            });
+        }
+
+        let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
+        if !repository::alias_exists(&mut transaction, alias_id)
+            .await
+            .map_err(DomainError::internal)?
+        {
+            return Err(DomainError::InvalidRequest);
+        }
+        let version_id = match version_repository::resolve_version_id(
+            &mut transaction,
+            alias_id,
+            request.version_id,
+        )
+        .await
+        .map_err(DomainError::internal)?
+        {
+            Some(version_id) => version_id,
+            None if request.version_id.is_some() => return Err(DomainError::NotFound),
+            None => return Err(DomainError::ModelVersionRequired),
+        };
+        repository::lock_route_targets(&mut transaction, alias_id, version_id)
+            .await
+            .map_err(DomainError::internal)?;
+        let existing = repository::list_route_targets(&mut transaction, alias_id, version_id)
+            .await
+            .map_err(DomainError::internal)?;
+        let existing_map: HashMap<Uuid, RouteTargetSummary> = existing
+            .into_iter()
+            .map(|target| (target.id, target))
+            .collect();
+        for target in &prepared {
+            if let Some(id) = target.id {
+                if !existing_map.contains_key(&id) {
+                    return Err(DomainError::NotFound);
+                }
+            }
+        }
+        for target in &prepared {
+            if !repository::channel_exists(&mut transaction, target.channel_id)
+                .await
+                .map_err(DomainError::internal)?
+            {
+                return Err(DomainError::InvalidRequest);
+            }
+        }
+
+        let kept_ids: HashSet<Uuid> = prepared.iter().filter_map(|target| target.id).collect();
+        let mut deleted_ids: Vec<Uuid> = existing_map
+            .keys()
+            .filter(|id| !kept_ids.contains(id))
+            .copied()
+            .collect();
+        deleted_ids.sort();
+        for id in &deleted_ids {
+            repository::delete_route_target(&mut transaction, alias_id, *id)
+                .await
+                .map_err(DomainError::internal)?;
+        }
+
+        let mut created_ids: Vec<Uuid> = Vec::new();
+        let mut updated_ids: Vec<Uuid> = Vec::new();
+        for target in &prepared {
+            match target.id {
+                Some(id) => {
+                    match repository::update_route_target(
+                        &mut transaction,
+                        alias_id,
+                        id,
+                        &RouteTargetUpdate {
+                            channel_id: Some(target.channel_id),
+                            upstream_model: Some(&target.upstream_model),
+                            priority: Some(target.priority),
+                            weight: Some(target.weight),
+                            protocols: Some(&target.protocols),
+                            normalize_targets: Some(&target.normalize_targets),
+                        },
+                    )
+                    .await
+                    {
+                        Ok(()) => {}
+                        Err(error) if is_unique_violation(&error) => {
+                            return Err(DomainError::Conflict)
+                        }
+                        Err(error) if is_foreign_key_violation(&error) => {
+                            return Err(DomainError::InvalidRequest)
+                        }
+                        Err(error) => return Err(DomainError::internal(error)),
+                    }
+                    updated_ids.push(id);
+                }
+                None => {
+                    let id = match repository::insert_route_target(
+                        &mut transaction,
+                        &NewRouteTarget {
+                            alias_id,
+                            version_id,
+                            channel_id: target.channel_id,
+                            upstream_model: &target.upstream_model,
+                            priority: target.priority,
+                            weight: target.weight,
+                            protocols: &target.protocols,
+                            normalize_targets: &target.normalize_targets,
+                        },
+                    )
+                    .await
+                    {
+                        Ok(id) => id,
+                        Err(error) if is_unique_violation(&error) => {
+                            return Err(DomainError::Conflict)
+                        }
+                        Err(error) if is_foreign_key_violation(&error) => {
+                            return Err(DomainError::InvalidRequest)
+                        }
+                        Err(error) => return Err(DomainError::internal(error)),
+                    };
+                    created_ids.push(id);
+                }
+            }
+        }
+
+        let items = repository::list_route_targets(&mut transaction, alias_id, version_id)
+            .await
+            .map_err(DomainError::internal)?;
+        let version = items
+            .first()
+            .map(|item| item.version.clone())
+            .or_else(|| {
+                existing_map
+                    .values()
+                    .next()
+                    .map(|target| target.version.clone())
+            })
+            .unwrap_or_default();
+        let audit = AuditEntry {
+            actor_type: "admin",
+            actor_id: Some(actor_id),
+            action: "route_target_batch_replaced",
+            target_type: "route_target",
+            target_id: Some(alias_id.to_string()),
+            detail: json!({
+                "alias_id": alias_id,
+                "version_id": version_id,
+                "version": version,
+                "created_ids": created_ids,
+                "updated_ids": updated_ids,
+                "deleted_ids": deleted_ids,
+                "total": items.len(),
+            }),
+            request_id: Some(request_id),
+            ip_address: client_ip,
+        };
+        insert_audit_on(&mut transaction, &audit)
+            .await
+            .map_err(DomainError::internal)?;
+        transaction.commit().await.map_err(DomainError::internal)?;
+        Ok(RouteTargetListResponse { items })
     }
 
     pub async fn delete(

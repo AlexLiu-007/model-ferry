@@ -131,6 +131,28 @@ pub struct RouteTargetListResponse {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BatchRouteTargetInput {
+    #[serde(default)]
+    pub id: Option<Uuid>,
+    pub channel_id: Uuid,
+    pub upstream_model: String,
+    pub priority: i64,
+    pub weight: i64,
+    pub protocols: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_normalize_targets")]
+    pub normalize_targets: Option<BTreeMap<String, String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BatchReplaceRouteTargetsRequest {
+    #[serde(default)]
+    pub version_id: Option<Uuid>,
+    pub targets: Vec<BatchRouteTargetInput>,
+}
+
+#[derive(Deserialize)]
 pub struct ListRouteTargetsQuery {
     pub alias_id: Option<String>,
     pub channel_id: Option<String>,

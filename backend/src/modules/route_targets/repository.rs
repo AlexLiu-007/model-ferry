@@ -190,6 +190,22 @@ pub async fn find_route_target(
         .await
 }
 
+pub async fn lock_route_targets(
+    connection: &mut PgConnection,
+    alias_id: Uuid,
+    version_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM route_targets WHERE alias_id = $1 AND version_id = $2 \
+         ORDER BY id ASC FOR UPDATE",
+    )
+    .bind(alias_id)
+    .bind(version_id)
+    .fetch_all(connection)
+    .await?;
+    Ok(())
+}
+
 pub async fn lock_route_target(
     connection: &mut PgConnection,
     alias_id: Uuid,

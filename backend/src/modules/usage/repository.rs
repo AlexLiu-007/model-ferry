@@ -133,6 +133,31 @@ macro_rules! bind_request_filter {
     };
 }
 
+/// 按列表可见性过滤范围返回去重且非空的历史 model，按名称升序全量返回（不分页/不截断）。
+pub async fn distinct_models(
+    pool: &PgPool,
+    tenant_id: Option<Uuid>,
+    viewer: Option<Uuid>,
+) -> Result<Vec<String>, sqlx::Error> {
+    let filter = RequestFilter {
+        tenant_id,
+        viewer,
+        keyword_pattern: None,
+        model: None,
+        status: None,
+        key_prefix: None,
+        from: None,
+        to: None,
+    };
+    let sql = format!(
+        "SELECT DISTINCT r.model FROM usage_requests r {REQUEST_FILTER_SQL} \
+         AND r.model <> '' ORDER BY r.model ASC"
+    );
+    bind_request_filter!(sqlx::query_scalar::<_, String>(&sql), &filter)
+        .fetch_all(pool)
+        .await
+}
+
 pub async fn count_requests(pool: &PgPool, filter: &RequestFilter<'_>) -> Result<i64, sqlx::Error> {
     let sql = format!("SELECT count(*) FROM usage_requests r {REQUEST_FILTER_SQL}");
     bind_request_filter!(sqlx::query_scalar::<_, i64>(&sql), filter)

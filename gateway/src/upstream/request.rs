@@ -4,6 +4,10 @@ use crate::api::error::ApiError;
 use serde_json::{json, Map, Value};
 
 pub const DEFAULT_MAX_TOKENS: i64 = 1024;
+/// 图片输入固定估算（不下载图片，按常见 high-detail 视觉 token 量级取固定值）。
+pub const IMAGE_INPUT_TOKENS: i64 = 512;
+/// 音频/视频输入固定估算（按媒体块固定值，避免下载/解码）。
+pub const AUDIO_VIDEO_INPUT_TOKENS: i64 = 1024;
 
 /// 重写上游请求体：model=upstream_model；stream=true 且未设置 include_usage 时注入 true。
 pub fn rewrite_request_body(body: &Value, upstream_model: &str) -> Result<Value, ApiError> {
@@ -100,9 +104,20 @@ pub fn request_prompt_text(body: &Value) -> String {
             if let Some(content) = message.get("content") {
                 content_text(content, &mut text);
             }
+            if let Some(function) = message.get("function_call") {
+                if let Some(name) = function.get("name").and_then(Value::as_str) {
+                    text.push_str(name);
+                }
+                if let Some(arguments) = function.get("arguments").and_then(Value::as_str) {
+                    text.push_str(arguments);
+                }
+            }
             if let Some(tool_calls) = message.get("tool_calls").and_then(Value::as_array) {
                 for call in tool_calls {
                     if let Some(function) = call.get("function") {
+                        if let Some(name) = function.get("name").and_then(Value::as_str) {
+                            text.push_str(name);
+                        }
                         if let Some(arguments) = function.get("arguments").and_then(Value::as_str) {
                             text.push_str(arguments);
                         }
@@ -123,6 +138,12 @@ pub fn request_prompt_text(body: &Value) -> String {
     if let Some(input) = body.get("input") {
         if let Some(items) = input.as_array() {
             for item in items {
+                if let Some(arguments) = item.get("arguments") {
+                    content_text(arguments, &mut text);
+                }
+                if let Some(output) = item.get("output") {
+                    content_text(output, &mut text);
+                }
                 if let Some(content) = item.get("content") {
                     content_text(content, &mut text);
                 } else if let Some(input_item) = item.get("input") {
@@ -168,8 +189,59 @@ pub fn estimate_tokens_for_text(text: &str) -> i64 {
     }
 }
 
+/// 多模态输入估算：图片按 `IMAGE_INPUT_TOKENS`、音频/视频按 `AUDIO_VIDEO_INPUT_TOKENS` 固定计数，
+/// 不下载/解码媒体；同一内容块只计一次。
+fn media_input_tokens(value: &Value) -> i64 {
+    match value {
+        Value::Array(items) => items.iter().map(media_input_tokens).sum(),
+        Value::Object(object) => {
+            let kind = object.get("type").and_then(Value::as_str).unwrap_or("");
+            let has_image = object.contains_key("image_url")
+                || object.contains_key("input_image")
+                || kind == "image"
+                || kind == "image_url"
+                || kind == "input_image";
+            let has_av = kind == "audio"
+                || kind == "input_audio"
+                || kind == "video"
+                || object.contains_key("input_audio")
+                || object.contains_key("video_url")
+                || object.contains_key("inlineData")
+                || object.contains_key("fileData")
+                || object.contains_key("inline_data")
+                || object.contains_key("file_data");
+            if has_image {
+                return IMAGE_INPUT_TOKENS;
+            }
+            if has_av {
+                return AUDIO_VIDEO_INPUT_TOKENS;
+            }
+            object.values().map(media_input_tokens).sum()
+        }
+        _ => 0,
+    }
+}
+
 pub fn estimate_prompt_tokens(body: &Value) -> i64 {
     estimate_tokens_for_text(&request_prompt_text(body))
+}
+
+/// 非流式输出估算文本：可见文本 + 工具调用名称与参数（计入 output/has_output）。
+pub fn chat_response_output_with_tools(response: &mf_proto::ir::ChatResponse) -> String {
+    let mut text = response.output_text();
+    for block in &response.content {
+        match block {
+            mf_proto::ir::ContentBlock::ToolUse { name, input, .. } => {
+                text.push_str(name);
+                text.push_str(&mf_proto::ir::arguments_to_string(input));
+            }
+            mf_proto::ir::ContentBlock::ToolResult { content, .. } => {
+                text.push_str(content);
+            }
+            _ => {}
+        }
+    }
+    text
 }
 
 pub fn estimate_completion_tokens(text: &str) -> i64 {

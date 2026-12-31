@@ -453,7 +453,7 @@ async fn req038_admin_usage_detail_returns_items_and_extended_fields() {
     assert_i64(attempt, "queue_ms", 15);
     assert_eq!(attempt["perf"]["connect_ms"], 20);
 
-    // 门户详情兼容：仍返回请求信息 + attempts + 新增 items（额外字段可忽略）。
+    // 门户详情脱敏：返回请求信息 + items，但不返回 attempts/price_snapshot 与内部成本/折扣/FX 字段。
     let (status, portal_body) = get(
         &app,
         "/api/portal/v1/usage/requests/req-038-detail",

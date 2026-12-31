@@ -11,7 +11,7 @@
 
 use crate::api::error::ApiError;
 use crate::config::GatewayConfig;
-use crate::infra::redis::RedisHandle;
+use crate::infra::redis::{redis_command_timeout, RedisHandle};
 use crate::snapshot::{PlatformRateLimitCfg, RateLimitRuleCfg, TenantRateLimitCfg, VirtualKeyCfg};
 use redis::Script;
 use std::sync::Arc;
@@ -275,19 +275,22 @@ pub async fn check_rate_limits(
             tenant_tpm_key(&key.tenant_id),
         ),
     };
-    let result = Script::new(BUCKET_LUA)
-        .key(tenant_rpm_key)
-        .key(tenant_tpm_key)
-        .key(key_rpm_key(&key.tenant_id, &key.id))
-        .key(key_tpm_key(&key.tenant_id, &key.id))
-        .arg(WINDOW_SECS)
-        .arg(estimated_tokens.max(0))
-        .arg(limit_arg(tenant_limits.rpm))
-        .arg(limit_arg(tenant_limits.tpm))
-        .arg(limit_arg(key_limits.rpm))
-        .arg(limit_arg(key_limits.tpm))
-        .invoke_async::<Vec<i64>>(&mut conn)
-        .await;
+    let result = redis_command_timeout(
+        config.redis_timeout_ms,
+        Script::new(BUCKET_LUA)
+            .key(tenant_rpm_key)
+            .key(tenant_tpm_key)
+            .key(key_rpm_key(&key.tenant_id, &key.id))
+            .key(key_tpm_key(&key.tenant_id, &key.id))
+            .arg(WINDOW_SECS)
+            .arg(estimated_tokens.max(0))
+            .arg(limit_arg(tenant_limits.rpm))
+            .arg(limit_arg(tenant_limits.tpm))
+            .arg(limit_arg(key_limits.rpm))
+            .arg(limit_arg(key_limits.tpm))
+            .invoke_async::<Vec<i64>>(&mut conn),
+    )
+    .await;
     let values = match result {
         Ok(values) => values,
         Err(err) => {

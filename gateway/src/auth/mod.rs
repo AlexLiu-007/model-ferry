@@ -79,6 +79,25 @@ pub fn authenticate_key_for_protocol<'a>(
 ) -> Result<(&'a VirtualKeyCfg, &'a TenantCfg), ApiError> {
     let token =
         extract_entry_token(headers, entry_protocol).ok_or_else(ApiError::invalid_api_key)?;
+    authenticate_token(snapshot, token, now)
+}
+
+/// 兼容端点多 Key 来源：Bearer / x-api-key / x-goog-api-key / ?key=。
+pub fn authenticate_key_flexible<'a>(
+    snapshot: &'a CompiledSnapshot,
+    headers: &HeaderMap,
+    query_key: Option<&str>,
+    now: DateTime<FixedOffset>,
+) -> Result<(&'a VirtualKeyCfg, &'a TenantCfg), ApiError> {
+    let token = extract_any_key(headers, query_key).ok_or_else(ApiError::invalid_api_key)?;
+    authenticate_token(snapshot, token, now)
+}
+
+pub fn authenticate_token<'a>(
+    snapshot: &'a CompiledSnapshot,
+    token: &str,
+    now: DateTime<FixedOffset>,
+) -> Result<(&'a VirtualKeyCfg, &'a TenantCfg), ApiError> {
     if !token.starts_with(KEY_PREFIX) {
         return Err(ApiError::invalid_api_key());
     }

@@ -408,6 +408,11 @@ pub struct UsageRequestListResponse {
     pub page_size: i64,
 }
 
+#[derive(Serialize)]
+pub struct UsageModelListResponse {
+    pub items: Vec<String>,
+}
+
 #[derive(FromRow)]
 pub struct OverviewTotalsRow {
     pub requests: i64,

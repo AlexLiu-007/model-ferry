@@ -4,6 +4,7 @@
 //! `UsageService` 固定使用 `DbPools::reader()`，模块内无任何 INSERT/UPDATE/DELETE。
 
 pub mod dto;
+pub mod export;
 pub mod repository;
 pub mod service;
 pub mod validation;

@@ -95,10 +95,10 @@ pub struct ChannelListResponse {
 pub struct ChannelTestResponse {
     pub channel_id: Uuid,
     pub status: &'static str,
-    pub message: &'static str,
+    pub http_status: Option<u16>,
+    pub latency_ms: i64,
+    pub message: String,
 }
-
-pub const CHANNEL_TEST_MESSAGE: &str = "连通性测试占位：网关数据面接入后启用";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

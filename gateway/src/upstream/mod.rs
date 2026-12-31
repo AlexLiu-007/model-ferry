@@ -105,12 +105,21 @@ mod tests {
 
     #[test]
     fn estimate_uses_chars_over_four_and_handles_arrays() {
+        let text_only = json!({"messages":[
+            {"role":"system","content":"abcd"},
+            {"role":"user","content":[{"type":"text","text":"12345"}]}
+        ]});
+        // 4 + 5 = 9 chars -> ceil(9/4)=3
+        assert_eq!(estimate_prompt_tokens(&text_only), 3);
         let body = json!({"messages":[
             {"role":"system","content":"abcd"},
             {"role":"user","content":[{"type":"text","text":"12345"},{"type":"image_url","image_url":{"url":"x"}}]}
         ]});
-        // 4 + 5 = 9 chars -> ceil(9/4)=3
-        assert_eq!(estimate_prompt_tokens(&body), 3);
+        // 文本 3 + 图片固定估算 512
+        assert_eq!(
+            estimate_prompt_tokens(&body),
+            3 + crate::upstream::request::IMAGE_INPUT_TOKENS
+        );
         assert_eq!(estimate_completion_tokens("abcdefgh"), 2);
         let usage = estimated_usage(3, "abcdefgh");
         assert_eq!(usage["prompt_tokens"], 3);
@@ -192,5 +201,36 @@ mod tests {
             resolve_usage_for_protocol("gemini_generate_content", raw.clone(), 0, "");
         assert!(!estimated);
         assert_eq!(usage, raw);
+    }
+
+    #[test]
+    fn estimate_prompt_counts_media_and_tool_outputs() {
+        let body = json!({"messages":[
+            {"role":"user","content":[
+                {"type":"text","text":"abcd"},
+                {"type":"image_url","image_url":{"url":"https://example.com/a.png"}},
+                {"type":"input_audio","input_audio":{"data":"x"}}
+            ]},
+            {"role":"assistant","tool_calls":[{"function":{"name":"lookup","arguments":"{\"q\":1}"}}]}
+        ]});
+        let tokens = estimate_prompt_tokens(&body);
+        assert!(tokens >= crate::upstream::request::IMAGE_INPUT_TOKENS);
+        assert!(tokens >= crate::upstream::request::AUDIO_VIDEO_INPUT_TOKENS);
+        let _ = tokens;
+    }
+
+    #[test]
+    fn stream_aggregate_counts_tool_call_output() {
+        let mut aggregate = StreamAggregate::default();
+        aggregate.ingest_ir_event(&mf_proto::ir::StreamEvent::ToolCallDelta {
+            index: 0,
+            id: Some("call_1".to_owned()),
+            name: Some("get_weather".to_owned()),
+            arguments_delta: "{\"city\":\"Beijing\"}".to_owned(),
+            signature: None,
+        });
+        assert!(aggregate.has_tool_use);
+        assert!(aggregate.output_text.contains("get_weather"));
+        assert!(aggregate.output_text.contains("Beijing"));
     }
 }

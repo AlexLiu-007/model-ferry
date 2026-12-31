@@ -20,6 +20,20 @@ pub fn parse_i64(value: Option<&str>, default: i64) -> Option<i64> {
         Some(raw) => raw.parse::<i64>().ok(),
     }
 }
+
+pub fn csv_attachment_response(body: String) -> axum::response::Response {
+    use axum::http::{header, HeaderValue};
+    let mut response = axum::response::Response::new(axum::body::Body::from(body));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/csv; charset=utf-8"),
+    );
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_static("attachment; filename=\"usage-report.csv\""),
+    );
+    response
+}
 pub const PORTAL_API_PREFIX: &str = "/api/portal/v1";
 pub const GATEWAY_API_PREFIX: &str = "/internal/gateway/v1";
 

@@ -3,7 +3,7 @@ use crate::modules::channels::auth;
 use crate::modules::channels::crypto::{self, KEY_BYTES};
 use crate::modules::channels::dto::{
     ChannelListResponse, ChannelTestResponse, CreateChannelRequest, ListChannelsQuery,
-    UpdateChannelRequest, CHANNEL_TEST_MESSAGE,
+    UpdateChannelRequest,
 };
 use crate::modules::channels::keys::{insert_key, NewChannelKey};
 use crate::modules::channels::repository::{self, ChannelSummary, ChannelUpdate, NewChannel};
@@ -13,11 +13,63 @@ use crate::state::AppState;
 use serde_json::json;
 use sqlx::PgPool;
 use std::net::IpAddr;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const DEFAULT_STATUS: &str = "active";
 const DEFAULT_WEIGHT: i64 = 1;
 const INITIAL_KEY_LABEL: &str = "default";
+const CHANNEL_TEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub const TEST_STATUS_OK: &str = "ok";
+pub const TEST_STATUS_AUTH_FAILED: &str = "auth_failed";
+pub const TEST_STATUS_UNREACHABLE: &str = "unreachable";
+pub const TEST_STATUS_NO_KEY: &str = "no_key";
+
+fn classify_http_status(status: u16) -> &'static str {
+    if matches!(status, 401 | 403) {
+        TEST_STATUS_AUTH_FAILED
+    } else {
+        TEST_STATUS_OK
+    }
+}
+
+fn apply_test_auth(
+    mut builder: reqwest::RequestBuilder,
+    auth: &auth::AuthConfig,
+    secret: Option<&str>,
+) -> reqwest::RequestBuilder {
+    if matches!(
+        auth.auth_type.as_str(),
+        auth::AUTH_TYPE_BEARER | auth::AUTH_TYPE_API_KEY_HEADER
+    ) {
+        if let Some(secret) = secret {
+            let header = auth.auth_header_name.trim();
+            let name = if header.is_empty() {
+                auth::DEFAULT_BEARER_HEADER
+            } else {
+                header
+            };
+            let prefix = if auth.auth_type == auth::AUTH_TYPE_BEARER
+                && header.is_empty()
+                && auth.auth_value_prefix.is_empty()
+            {
+                auth::DEFAULT_BEARER_PREFIX
+            } else {
+                auth.auth_value_prefix.as_str()
+            };
+            builder = builder.header(name, format!("{prefix}{secret}"));
+        }
+    }
+    for pair in &auth.extra_headers {
+        builder = builder.header(pair.name.trim(), pair.value.as_str());
+    }
+    builder
+}
+
+fn elapsed_millis(started: Instant) -> i64 {
+    i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX)
+}
 
 pub struct ChannelsService {
     pool: PgPool,
@@ -89,17 +141,101 @@ impl ChannelsService {
 
     pub async fn test_channel(&self, id: Uuid) -> Result<ChannelTestResponse, DomainError> {
         let mut connection = self.pool.acquire().await.map_err(DomainError::internal)?;
-        if !repository::channel_exists(&mut connection, id)
+        let Some(channel) = repository::find_channel(&mut connection, id)
             .await
             .map_err(DomainError::internal)?
-        {
+        else {
             return Err(DomainError::NotFound);
+        };
+        let Some(ciphertext) = repository::find_active_channel_key_secret(&mut connection, id)
+            .await
+            .map_err(DomainError::internal)?
+        else {
+            return Ok(ChannelTestResponse {
+                channel_id: id,
+                status: TEST_STATUS_NO_KEY,
+                http_status: None,
+                latency_ms: 0,
+                message: "渠道无可用密钥".to_owned(),
+            });
+        };
+        drop(connection);
+
+        let secret = if channel.auth_config.auth_type == auth::AUTH_TYPE_SERVICE_ACCOUNT {
+            None
+        } else {
+            match crypto::decrypt_secret(&self.key, &ciphertext) {
+                Ok(secret) => Some(secret),
+                Err(_) => {
+                    return Ok(ChannelTestResponse {
+                        channel_id: id,
+                        status: TEST_STATUS_AUTH_FAILED,
+                        http_status: None,
+                        latency_ms: 0,
+                        message: "渠道密钥解密失败".to_owned(),
+                    });
+                }
+            }
+        };
+        let client = match reqwest::Client::builder()
+            .timeout(CHANNEL_TEST_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::limited(1))
+            .build()
+        {
+            Ok(client) => client,
+            Err(_) => {
+                return Ok(ChannelTestResponse {
+                    channel_id: id,
+                    status: TEST_STATUS_UNREACHABLE,
+                    http_status: None,
+                    latency_ms: 0,
+                    message: "无法初始化 HTTP 客户端".to_owned(),
+                });
+            }
+        };
+        let started = Instant::now();
+        let request = apply_test_auth(
+            client.get(&channel.base_url),
+            &channel.auth_config,
+            secret.as_deref(),
+        );
+        match request.send().await {
+            Ok(response) => {
+                let latency_ms = elapsed_millis(started);
+                let http_status = response.status().as_u16();
+                let status = classify_http_status(http_status);
+                let mut message = if status == TEST_STATUS_AUTH_FAILED {
+                    format!("HTTP {http_status} 认证失败")
+                } else {
+                    format!("HTTP {http_status} 渠道可达")
+                };
+                if channel.auth_config.auth_type == auth::AUTH_TYPE_SERVICE_ACCOUNT {
+                    message.push_str("；service_account 仅验证网络可达，需通过模型请求验证认证");
+                }
+                Ok(ChannelTestResponse {
+                    channel_id: id,
+                    status,
+                    http_status: Some(http_status),
+                    latency_ms,
+                    message,
+                })
+            }
+            Err(error) => {
+                let latency_ms = elapsed_millis(started);
+                let message = if error.is_timeout() {
+                    format!("请求超时（{}s）", CHANNEL_TEST_TIMEOUT.as_secs())
+                } else {
+                    format!("网络不可达：{error}")
+                };
+                Ok(ChannelTestResponse {
+                    channel_id: id,
+                    status: TEST_STATUS_UNREACHABLE,
+                    http_status: None,
+                    latency_ms,
+                    message,
+                })
+            }
         }
-        Ok(ChannelTestResponse {
-            channel_id: id,
-            status: "not_implemented",
-            message: CHANNEL_TEST_MESSAGE,
-        })
     }
 
     pub async fn create(
@@ -414,5 +550,22 @@ impl ChannelsService {
             .map_err(DomainError::internal)?;
         transaction.commit().await.map_err(DomainError::internal)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn http_status_classification_matches_contract() {
+        assert_eq!(classify_http_status(200), TEST_STATUS_OK);
+        assert_eq!(classify_http_status(204), TEST_STATUS_OK);
+        assert_eq!(classify_http_status(301), TEST_STATUS_OK);
+        assert_eq!(classify_http_status(400), TEST_STATUS_OK);
+        assert_eq!(classify_http_status(404), TEST_STATUS_OK);
+        assert_eq!(classify_http_status(429), TEST_STATUS_OK);
+        assert_eq!(classify_http_status(401), TEST_STATUS_AUTH_FAILED);
+        assert_eq!(classify_http_status(403), TEST_STATUS_AUTH_FAILED);
     }
 }

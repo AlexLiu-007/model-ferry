@@ -11,7 +11,10 @@ mod stream;
 mod telemetry;
 
 pub use chat::{chat_completions, gemini_generate_content, messages, responses};
-pub use models::{estimate_tpm_tokens, models_response};
+pub use models::{
+    estimate_tpm_tokens, gemini_model_response, gemini_models_response, model_by_id_response,
+    models_response,
+};
 
 use axum::http::HeaderValue;
 use axum::response::Response;

@@ -1,6 +1,6 @@
 use crate::api::middleware::request_id::RequestId;
 use crate::api::routes::admin::{RequireBillingReportRead, RequireUsageRead};
-use crate::api::routes::parse_i64;
+use crate::api::routes::{csv_attachment_response, parse_i64};
 use crate::modules::auth::permissions::Permission;
 use crate::modules::common::DomainError;
 use crate::modules::usage::dto::{
@@ -19,8 +19,10 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/requests", get(list_requests))
         .route("/requests/{request_id}", get(request_detail))
+        .route("/models", get(models))
         .route("/overview", get(overview))
         .route("/report", get(report))
+        .route("/report/export", get(report_export))
 }
 
 fn redact_request_item(item: &mut UsageRequestItem) {
@@ -130,6 +132,18 @@ async fn request_detail(
     }
 }
 
+async fn models(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    _admin: RequireUsageRead,
+) -> Response {
+    let service = UsageService::new(&state);
+    match service.admin_model_options().await {
+        Ok(response) => axum::Json(response).into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
+}
+
 async fn overview(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
@@ -182,6 +196,22 @@ async fn report(
     let service = UsageService::new(&state);
     match service.admin_report(query, page, page_size).await {
         Ok(response) => axum::Json(response).into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
+}
+
+async fn report_export(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    _admin: RequireBillingReportRead,
+    query: Result<Query<AdminUsageReportQuery>, QueryRejection>,
+) -> Response {
+    let Ok(Query(query)) = query else {
+        return DomainError::InvalidRequest.into_response(&request_id.0);
+    };
+    let service = UsageService::new(&state);
+    match service.admin_report_export(query).await {
+        Ok(csv) => csv_attachment_response(csv),
         Err(error) => error.into_response(&request_id.0),
     }
 }

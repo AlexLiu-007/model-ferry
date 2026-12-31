@@ -15,6 +15,10 @@ pub const KEY_FX_MANUAL_RATES: &str = "fx_manual_rates";
 pub const KEY_PLATFORM_RATE_LIMIT_ENABLED: &str = "platform_rate_limit_enabled";
 pub const KEY_PLATFORM_DEFAULT_RPM_LIMIT: &str = "platform_default_rpm_limit";
 pub const KEY_PLATFORM_DEFAULT_TPM_LIMIT: &str = "platform_default_tpm_limit";
+pub const KEY_RECHARGE_ACCOUNT_NAME: &str = "recharge_account_name";
+pub const KEY_RECHARGE_BANK_NAME: &str = "recharge_bank_name";
+pub const KEY_RECHARGE_ACCOUNT_NUMBER: &str = "recharge_account_number";
+pub const KEY_RECHARGE_INSTRUCTIONS: &str = "recharge_instructions";
 
 pub const DEFAULT_PLATFORM_NAME: &str = "模渡";
 pub const DEFAULT_FX_PROVIDER_URL: &str = "https://open.er-api.com/v6/latest/USD";
@@ -28,6 +32,10 @@ pub const DEFAULT_PLATFORM_RPM_LIMIT: i64 = 100;
 pub const DEFAULT_PLATFORM_TPM_LIMIT: i64 = 1_000_000;
 pub const MAX_PLATFORM_RPM_LIMIT: i64 = 1_000_000;
 pub const MAX_PLATFORM_TPM_LIMIT: i64 = 1_000_000_000;
+pub const MAX_RECHARGE_ACCOUNT_NAME_CHARS: usize = 64;
+pub const MAX_RECHARGE_BANK_NAME_CHARS: usize = 128;
+pub const MAX_RECHARGE_ACCOUNT_NUMBER_CHARS: usize = 64;
+pub const MAX_RECHARGE_INSTRUCTIONS_CHARS: usize = 500;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingKind {
@@ -57,7 +65,7 @@ pub struct SettingDefinition {
 }
 
 /// 白名单顺序即 `GET /settings` 返回顺序。
-pub const DEFINITIONS: [SettingDefinition; 11] = [
+pub const DEFINITIONS: [SettingDefinition; 15] = [
     SettingDefinition {
         key: KEY_PLATFORM_NAME,
         kind: SettingKind::Text,
@@ -125,6 +133,30 @@ pub const DEFINITIONS: [SettingDefinition; 11] = [
         default_value: default_platform_tpm_limit,
         description: "平台默认每分钟 Token 数（TPM），1~1000000000，默认 1000000",
     },
+    SettingDefinition {
+        key: KEY_RECHARGE_ACCOUNT_NAME,
+        kind: SettingKind::Text,
+        default_value: default_empty_text,
+        description: "充值收款户名，0~64 个字符，默认空字符串",
+    },
+    SettingDefinition {
+        key: KEY_RECHARGE_BANK_NAME,
+        kind: SettingKind::Text,
+        default_value: default_empty_text,
+        description: "充值收款开户行，0~128 个字符，默认空字符串",
+    },
+    SettingDefinition {
+        key: KEY_RECHARGE_ACCOUNT_NUMBER,
+        kind: SettingKind::Text,
+        default_value: default_empty_text,
+        description: "充值收款账号，0~64 个字符，默认空字符串",
+    },
+    SettingDefinition {
+        key: KEY_RECHARGE_INSTRUCTIONS,
+        kind: SettingKind::Text,
+        default_value: default_empty_text,
+        description: "充值说明文案，0~500 个字符，默认空字符串",
+    },
 ];
 
 fn default_platform_name() -> Value {
@@ -161,6 +193,10 @@ fn default_platform_rpm_limit() -> Value {
 
 fn default_platform_tpm_limit() -> Value {
     Value::Number(DEFAULT_PLATFORM_TPM_LIMIT.into())
+}
+
+fn default_empty_text() -> Value {
+    Value::String(String::new())
 }
 
 pub fn definition(key: &str) -> Option<SettingDefinition> {
@@ -258,11 +294,29 @@ fn provider_url_is_valid(raw: &str) -> bool {
     raw.starts_with("http://") || raw.starts_with("https://")
 }
 
+fn recharge_text_max_chars(key: &str) -> Option<usize> {
+    match key {
+        KEY_RECHARGE_ACCOUNT_NAME => Some(MAX_RECHARGE_ACCOUNT_NAME_CHARS),
+        KEY_RECHARGE_BANK_NAME => Some(MAX_RECHARGE_BANK_NAME_CHARS),
+        KEY_RECHARGE_ACCOUNT_NUMBER => Some(MAX_RECHARGE_ACCOUNT_NUMBER_CHARS),
+        KEY_RECHARGE_INSTRUCTIONS => Some(MAX_RECHARGE_INSTRUCTIONS_CHARS),
+        _ => None,
+    }
+}
+
 fn validate_value(key: &str, kind: SettingKind, value: &Value) -> Option<SettingValue> {
     match kind {
         SettingKind::Text if key == KEY_FX_PROVIDER_URL => {
             let raw = value.as_str()?.trim();
             if !provider_url_is_valid(raw) {
+                return None;
+            }
+            Some(SettingValue::Text(raw.to_owned()))
+        }
+        SettingKind::Text if recharge_text_max_chars(key).is_some() => {
+            let max = recharge_text_max_chars(key)?;
+            let raw = value.as_str()?.trim();
+            if raw.chars().count() > max {
                 return None;
             }
             Some(SettingValue::Text(raw.to_owned()))
@@ -406,6 +460,10 @@ mod tests {
                 KEY_PLATFORM_RATE_LIMIT_ENABLED,
                 KEY_PLATFORM_DEFAULT_RPM_LIMIT,
                 KEY_PLATFORM_DEFAULT_TPM_LIMIT,
+                KEY_RECHARGE_ACCOUNT_NAME,
+                KEY_RECHARGE_BANK_NAME,
+                KEY_RECHARGE_ACCOUNT_NUMBER,
+                KEY_RECHARGE_INSTRUCTIONS,
             ]
         );
         assert_eq!(
@@ -444,6 +502,22 @@ mod tests {
         assert_eq!(
             default_value(KEY_PLATFORM_DEFAULT_TPM_LIMIT),
             Some(json!(1_000_000))
+        );
+        assert_eq!(
+            default_value(KEY_RECHARGE_ACCOUNT_NAME),
+            Some(Value::String(String::new()))
+        );
+        assert_eq!(
+            default_value(KEY_RECHARGE_BANK_NAME),
+            Some(Value::String(String::new()))
+        );
+        assert_eq!(
+            default_value(KEY_RECHARGE_ACCOUNT_NUMBER),
+            Some(Value::String(String::new()))
+        );
+        assert_eq!(
+            default_value(KEY_RECHARGE_INSTRUCTIONS),
+            Some(Value::String(String::new()))
         );
         assert_eq!(
             definition(KEY_PLATFORM_NAME).unwrap().kind.label(),
@@ -589,7 +663,7 @@ mod tests {
     #[test]
     fn build_response_falls_back_to_defaults() {
         let response = build_response(&[]);
-        assert_eq!(response.items.len(), 11);
+        assert_eq!(response.items.len(), 15);
         assert_eq!(response.items[0].key, KEY_PLATFORM_NAME);
         assert_eq!(
             response.items[0].value,
@@ -611,6 +685,14 @@ mod tests {
         assert_eq!(response.items[8].value, json!(true));
         assert_eq!(response.items[9].value, json!(100));
         assert_eq!(response.items[10].value, json!(1_000_000));
+        assert_eq!(response.items[11].key, KEY_RECHARGE_ACCOUNT_NAME);
+        assert_eq!(response.items[11].value, "");
+        assert_eq!(response.items[12].key, KEY_RECHARGE_BANK_NAME);
+        assert_eq!(response.items[12].value, "");
+        assert_eq!(response.items[13].key, KEY_RECHARGE_ACCOUNT_NUMBER);
+        assert_eq!(response.items[13].value, "");
+        assert_eq!(response.items[14].key, KEY_RECHARGE_INSTRUCTIONS);
+        assert_eq!(response.items[14].value, "");
         assert!(response
             .items
             .iter()

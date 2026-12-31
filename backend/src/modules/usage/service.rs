@@ -70,6 +70,24 @@ impl UsageService {
         }
     }
 
+    pub async fn admin_model_options(&self) -> Result<UsageModelListResponse, DomainError> {
+        let items = repository::distinct_models(&self.pool, None, None)
+            .await
+            .map_err(DomainError::internal)?;
+        Ok(UsageModelListResponse { items })
+    }
+
+    pub async fn portal_model_options(
+        &self,
+        actor: &AuthenticatedPortalUser,
+    ) -> Result<UsageModelListResponse, PortalError> {
+        let (tenant_id, viewer) = portal_scope(actor).parts();
+        let items = repository::distinct_models(&self.pool, tenant_id, viewer)
+            .await
+            .map_err(DomainError::internal)?;
+        Ok(UsageModelListResponse { items })
+    }
+
     pub async fn admin_list_requests(
         &self,
         query: AdminUsageRequestsQuery,
@@ -97,7 +115,7 @@ impl UsageService {
         query: PortalUsageRequestsQuery,
         page: i64,
         page_size: i64,
-    ) -> Result<UsageRequestListResponse, PortalError> {
+    ) -> Result<PortalUsageRequestListResponse, PortalError> {
         let params = ListParams {
             keyword: query.keyword,
             model: query.model,
@@ -110,7 +128,8 @@ impl UsageService {
         };
         Ok(self
             .list_requests_inner(portal_scope(actor), params)
-            .await?)
+            .await?
+            .into())
     }
 
     async fn list_requests_inner(
@@ -154,18 +173,20 @@ impl UsageService {
         &self,
         request_id: &str,
     ) -> Result<UsageRequestDetail, DomainError> {
-        self.request_detail_inner(None, None, request_id).await
+        self.request_detail_inner(None, None, request_id, true)
+            .await
     }
 
     pub async fn portal_request_detail(
         &self,
         actor: &AuthenticatedPortalUser,
         request_id: &str,
-    ) -> Result<UsageRequestDetail, PortalError> {
+    ) -> Result<PortalUsageRequestDetail, PortalError> {
         let (tenant_id, viewer) = portal_scope(actor).parts();
         Ok(self
-            .request_detail_inner(tenant_id, viewer, request_id)
-            .await?)
+            .request_detail_inner(tenant_id, viewer, request_id, false)
+            .await?
+            .into())
     }
 
     async fn request_detail_inner(
@@ -173,6 +194,7 @@ impl UsageService {
         tenant_id: Option<Uuid>,
         viewer: Option<Uuid>,
         request_id: &str,
+        include_attempts: bool,
     ) -> Result<UsageRequestDetail, DomainError> {
         let request_id = request_id.trim();
         if request_id.is_empty() || request_id.chars().count() > MAX_REQUEST_ID_CHARS {
@@ -182,9 +204,13 @@ impl UsageService {
             .await
             .map_err(DomainError::internal)?
             .ok_or(DomainError::NotFound)?;
-        let attempts = repository::list_attempts(&self.pool, request_id)
-            .await
-            .map_err(DomainError::internal)?;
+        let attempts = if include_attempts {
+            repository::list_attempts(&self.pool, request_id)
+                .await
+                .map_err(DomainError::internal)?
+        } else {
+            Vec::new()
+        };
         let items = repository::list_request_items(&self.pool, request_id)
             .await
             .map_err(DomainError::internal)?;
@@ -203,8 +229,11 @@ impl UsageService {
         &self,
         actor: &AuthenticatedPortalUser,
         query: UsageOverviewQuery,
-    ) -> Result<UsageOverview, PortalError> {
-        Ok(self.overview_inner(portal_scope(actor), query).await?)
+    ) -> Result<PortalUsageOverview, PortalError> {
+        Ok(self
+            .overview_inner(portal_scope(actor), query)
+            .await?
+            .into())
     }
 
     async fn overview_inner(
@@ -298,7 +327,7 @@ impl UsageService {
         query: PortalUsageReportQuery,
         page: i64,
         page_size: i64,
-    ) -> Result<UsageReportResponse, PortalError> {
+    ) -> Result<PortalUsageReportResponse, PortalError> {
         let params = ReportParams {
             from: query.from,
             to: query.to,

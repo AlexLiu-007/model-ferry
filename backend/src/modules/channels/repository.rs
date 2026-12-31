@@ -177,6 +177,21 @@ pub async fn channel_exists(connection: &mut PgConnection, id: Uuid) -> Result<b
         .await
 }
 
+/// 取渠道首个 active 且未过期的密钥密文（order by weight desc, id asc，与网关快照一致）。
+pub async fn find_active_channel_key_secret(
+    connection: &mut PgConnection,
+    channel_id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT secret_ciphertext FROM channel_keys \
+         WHERE channel_id = $1 AND status = 'active' \
+           AND (expires_at IS NULL OR expires_at > now()) \
+         ORDER BY weight DESC, id ASC LIMIT 1",
+    )
+    .bind(channel_id)
+    .fetch_optional(connection)
+    .await
+}
 pub async fn insert_channel(
     connection: &mut PgConnection,
     channel: &NewChannel<'_>,

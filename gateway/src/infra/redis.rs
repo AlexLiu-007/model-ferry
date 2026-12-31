@@ -3,9 +3,24 @@
 use redis::aio::{MultiplexedConnection, PubSub};
 use redis::Client;
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{Mutex, OwnedMutexGuard};
+
+/// 包裹 Redis 命令：`timeout_ms == 0` 关闭超时；超时按 Redis 错误返回并由调用方 invalidate/按 strict/soft 语义处理。
+pub async fn redis_command_timeout<T, F>(timeout_ms: u64, future: F) -> Result<T, String>
+where
+    F: Future<Output = Result<T, redis::RedisError>>,
+{
+    if timeout_ms == 0 {
+        return future.await.map_err(|err| err.to_string());
+    }
+    match tokio::time::timeout(Duration::from_millis(timeout_ms), future).await {
+        Ok(result) => result.map_err(|err| err.to_string()),
+        Err(_) => Err(format!("redis command timed out after {timeout_ms}ms")),
+    }
+}
 
 pub struct RedisHandle {
     client: Client,

@@ -26,6 +26,7 @@ pub struct PortalOrderSummary {
     pub amount: i64,
     pub currency: String,
     pub transfer_ref: String,
+    pub remark: String,
     pub status: String,
     pub review_remark: Option<String>,
     pub submitted_by: Uuid,
@@ -63,7 +64,7 @@ const ORDER_COLUMNS: &str = "id, tenant_id, submitted_by, amount, currency, tran
      status, reviewed_by, reviewed_at, review_remark, created_at";
 
 const PORTAL_SUMMARY_SELECT: &str =
-    "SELECT o.id, o.amount, o.currency, o.transfer_ref, o.status, o.review_remark, \
+    "SELECT o.id, o.amount, o.currency, o.transfer_ref, o.remark, o.status, o.review_remark, \
             o.submitted_by, u.display_name AS submitted_by_name, o.created_at, o.reviewed_at \
      FROM recharge_orders o JOIN users u ON u.id = o.submitted_by";
 

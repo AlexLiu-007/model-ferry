@@ -210,6 +210,17 @@ async fn redis_del(redis: &RedisHandle, keys: &[String]) {
     let _: Result<i64, _> = cmd.query_async(&mut conn).await;
 }
 
+async fn redis_set(redis: &RedisHandle, key: &str, value: &str) {
+    let Ok(mut conn) = redis.connection().await else {
+        return;
+    };
+    let _: Result<(), _> = redis::cmd("SET")
+        .arg(key)
+        .arg(value)
+        .query_async(&mut conn)
+        .await;
+}
+
 async fn redis_get_i64(redis: &RedisHandle, key: &str) -> Option<i64> {
     let mut conn = redis.connection().await.ok()?;
     let value: Option<String> = redis::cmd("GET")
@@ -297,6 +308,12 @@ enum Behavior {
     CacheUsage,
     /// 流式发送完整终态事件后保持上游连接不关闭，模拟客户端先断开。
     StreamCompletedHold,
+    /// 流式返回 200 SSE 头后挂起不发送任何 chunk（验证 idle/总时长超时）。
+    StreamHeadersHang,
+    /// 流式返回部分输出后连接中途断开（body stream 错误）。
+    StreamMidBroken,
+    /// 流式发送协议级错误事件后保持连接，验证错误后客户端断开不误记 canceled。
+    StreamErrorThenHold,
 }
 
 #[derive(Default)]
@@ -687,6 +704,38 @@ fn sse_response_hold(chunks: Vec<Bytes>, channel: &str) -> Response {
         .unwrap()
 }
 
+fn sse_response_hang(channel: &str) -> Response {
+    let (tx, rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(4);
+    let channel = channel.to_owned();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        drop(tx);
+    });
+    Response::builder()
+        .status(200)
+        .header(header::CONTENT_TYPE, "text/event-stream")
+        .header("x-request-id", format!("up-req-{channel}-hang"))
+        .body(Body::from_stream(ReceiverStream::new(rx)))
+        .unwrap()
+}
+
+fn sse_response_broken(first: Option<Bytes>, channel: &str) -> Response {
+    let mut chunks: Vec<Result<Bytes, std::io::Error>> = Vec::new();
+    if let Some(first) = first {
+        chunks.push(Ok(first));
+    }
+    chunks.push(Err(std::io::Error::new(
+        std::io::ErrorKind::ConnectionReset,
+        "upstream connection reset",
+    )));
+    Response::builder()
+        .status(200)
+        .header(header::CONTENT_TYPE, "text/event-stream")
+        .header("x-request-id", format!("up-req-{channel}-broken"))
+        .body(Body::from_stream(futures_util::stream::iter(chunks)))
+        .unwrap()
+}
+
 fn stream_chunks(protocol: &str, model: &str) -> Vec<Bytes> {
     let first = "hello ";
     let second = match protocol {
@@ -903,6 +952,14 @@ async fn mock_handler_with(
         Behavior::StreamCompletedHold if stream => {
             sse_response_hold(stream_chunks(protocol, &upstream_model), &channel)
         }
+        Behavior::StreamHeadersHang => sse_response_hang(&channel),
+        Behavior::StreamMidBroken => {
+            let chunks = stream_chunks(protocol, &upstream_model);
+            sse_response_broken(chunks.into_iter().next(), &channel)
+        }
+        Behavior::StreamErrorThenHold => {
+            sse_response_hold(stream_error_chunks(protocol, false), &channel)
+        }
         Behavior::StreamCompletedHold => {
             let payload = non_stream_payload(protocol, &upstream_model);
             Response::builder()
@@ -962,6 +1019,8 @@ struct TestOptions {
     price_input: i64,
     price_output: i64,
     extra_models: Vec<&'static str>,
+    stream_idle_timeout_secs: Option<u64>,
+    stream_max_duration_secs: Option<u64>,
 }
 
 impl Default for TestOptions {
@@ -972,6 +1031,8 @@ impl Default for TestOptions {
             price_input: 1_000_000,
             price_output: 2_000_000,
             extra_models: Vec::new(),
+            stream_idle_timeout_secs: None,
+            stream_max_duration_secs: None,
         }
     }
 }
@@ -1247,6 +1308,12 @@ impl TestEnv {
         config.database_url = Some(db.db_url.clone());
         config.node_id = "test-node".to_owned();
         config.spool_dir = spool_dir;
+        if let Some(secs) = opts.stream_idle_timeout_secs {
+            config.stream_idle_timeout = Duration::from_secs(secs);
+        }
+        if let Some(secs) = opts.stream_max_duration_secs {
+            config.stream_max_duration = Duration::from_secs(secs);
+        }
         let state = AppState::new(config).await.expect("gateway state");
         let payload: SnapshotPayload =
             serde_json::from_value(snapshot_value.clone()).expect("snapshot payload");
@@ -1353,6 +1420,10 @@ impl TestEnv {
 
     async fn bal(&self) -> Option<i64> {
         redis_get_i64(&self.redis, &format!("mf-bal:{}", self.tenant_id)).await
+    }
+
+    async fn frozen(&self) -> Option<i64> {
+        redis_get_i64(&self.redis, &format!("mf-frozen:{}", self.tenant_id)).await
     }
 
     async fn finish(&self) {
@@ -3655,5 +3726,172 @@ async fn gemini_native_passthrough_and_cross_protocol_conversion() {
             );
         }
     }
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn stream_idle_timeout_emits_error_frame_and_refunds() {
+    let opts = TestOptions {
+        stream_idle_timeout_secs: Some(1),
+        ..TestOptions::default()
+    };
+    let Some(ctx) = TestEnv::start(opts).await else {
+        return;
+    };
+    ctx.mock.set_behavior("chat", Behavior::StreamHeadersHang);
+    let trace = format!("trace-idle-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_responses(entry_body(OPENAI_RESPONSES, true, json!({})), &trace)
+        .await;
+    assert_eq!(response.status(), 200);
+    let body = read_stream_text(response).await;
+    assert!(
+        body.contains("stream_idle_timeout"),
+        "translated stream must emit error frame: {body}"
+    );
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(4)).await;
+    assert_eq!(event["outcome"], "error");
+    assert_eq!(event["error_class"], "stream_idle_timeout");
+    assert_eq!(event["http_status"], 200);
+    assert_eq!(event["charge"]["charge_cny_micro"], 0);
+    assert_eq!(ctx.bal().await, Some(ctx.balance));
+    assert_eq!(ctx.frozen().await, Some(0));
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn stream_max_duration_timeout_emits_error_and_refunds() {
+    let opts = TestOptions {
+        stream_idle_timeout_secs: Some(0),
+        stream_max_duration_secs: Some(1),
+        ..TestOptions::default()
+    };
+    let Some(ctx) = TestEnv::start(opts).await else {
+        return;
+    };
+    ctx.mock.set_behavior("chat", Behavior::StreamHeadersHang);
+    let trace = format!("trace-maxdur-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_responses(entry_body(OPENAI_RESPONSES, true, json!({})), &trace)
+        .await;
+    assert_eq!(response.status(), 200);
+    let body = read_stream_text(response).await;
+    assert!(
+        body.contains("stream_max_duration"),
+        "translated stream must emit timeout error frame: {body}"
+    );
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(4)).await;
+    assert_eq!(event["outcome"], "error");
+    assert_eq!(event["error_class"], "stream_max_duration");
+    assert_eq!(ctx.bal().await, Some(ctx.balance));
+    assert_eq!(ctx.frozen().await, Some(0));
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn stream_mid_broken_translation_emits_error_frame() {
+    let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
+        return;
+    };
+    ctx.mock.set_behavior("chat", Behavior::StreamMidBroken);
+    let trace = format!("trace-broken-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_responses(entry_body(OPENAI_RESPONSES, true, json!({})), &trace)
+        .await;
+    assert_eq!(response.status(), 200);
+    let body = read_stream_text(response).await;
+    assert!(
+        body.contains("event: error") || body.contains("response.failed"),
+        "translated stream must emit terminal error frame: {body}"
+    );
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(4)).await;
+    assert_eq!(event["outcome"], "error");
+    assert_eq!(event["error_class"], "stream_broken");
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn stream_error_event_then_client_disconnect_not_marked_canceled() {
+    let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
+        return;
+    };
+    ctx.mock.set_behavior("chat", Behavior::StreamErrorThenHold);
+    let trace = format!("trace-err-disconnect-{}", Uuid::new_v4().simple());
+    let response = ctx
+        .post_responses(entry_body(OPENAI_RESPONSES, true, json!({})), &trace)
+        .await;
+    assert_eq!(response.status(), 200);
+    let mut stream = response.bytes_stream();
+    let mut seen = String::new();
+    while let Some(chunk) = stream.next().await {
+        seen.push_str(&String::from_utf8_lossy(&chunk.expect("chunk")));
+        if seen.contains("response.failed") || seen.contains("event: error") {
+            break;
+        }
+    }
+    assert!(seen.contains("event: error"), "error frame missing: {seen}");
+    drop(stream);
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(4)).await;
+    assert_eq!(event["outcome"], "error");
+    assert_eq!(event["error_class"], "upstream_stream_error");
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn stream_commit_failure_marks_error_billing_unavailable() {
+    let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
+        return;
+    };
+    ctx.mock.set_behavior("chat", Behavior::StreamCompletedHold);
+    let trace = format!("trace-stream-commit-{}", Uuid::new_v4().simple());
+    let client = ctx.client.clone();
+    let url = format!("{}/v1/chat/completions", ctx.gateway_url);
+    let token = ctx.key_token.clone();
+    let trace_task = trace.clone();
+    let handle = tokio::spawn(async move {
+        client
+            .post(url)
+            .bearer_auth(token)
+            .header("X-Trace-Id", trace_task)
+            .json(&json!({
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "hi"}],
+                "stream": true
+            }))
+            .send()
+            .await
+            .expect("send")
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while ctx.mock.calls("chat") == 0 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(ctx.mock.calls("chat"), 1);
+    // reserve 已完成后破坏热键，使 commit Lua 失败。
+    redis_set(
+        &ctx.redis,
+        &format!("mf-bal:{}", ctx.tenant_id),
+        "corrupt-not-int",
+    )
+    .await;
+    let response = handle.await.expect("join");
+    assert_eq!(response.status(), 200);
+    let _ = read_stream_text(response).await;
+    let (_, event) = wait_event(&ctx.redis, &trace, Duration::from_secs(5)).await;
+    assert_eq!(event["outcome"], "error");
+    assert_eq!(event["error_class"], "billing_unavailable");
+    assert_eq!(event["http_status"], 503);
+    assert_eq!(event["upstream_error"]["code"], "billing_unavailable");
+    assert!(event["charge"]["charge_cny_micro"].as_i64().unwrap() > 0);
+    redis_del(
+        &ctx.redis,
+        &[
+            format!("mf-bal:{}", ctx.tenant_id),
+            format!("mf-frozen:{}", ctx.tenant_id),
+            format!("mf-gen:{}", ctx.tenant_id),
+            format!("mf-gen-seq:{}", ctx.tenant_id),
+        ],
+    )
+    .await;
     ctx.finish().await;
 }

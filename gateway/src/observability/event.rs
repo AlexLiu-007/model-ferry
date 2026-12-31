@@ -1,5 +1,6 @@
 //! 计费事件 XADD `mf-usage:stream`；失败写本地 spool 文件 `{GATEWAY_SPOOL_DIR}/{request_id}.json`。
 
+use crate::infra::redis::redis_command_timeout;
 use crate::state::AppState;
 use serde_json::Value;
 
@@ -61,19 +62,22 @@ pub async fn emit_usage_event(state: &AppState, request_id: &str, event: &Value)
                     .arg("~")
                     .arg(state.config.usage_stream_maxlen);
             }
-            let result: Result<String, redis::RedisError> = command
-                .arg("*")
-                .arg("schema_version")
-                .arg("1")
-                .arg("request_id")
-                .arg(request_id)
-                .arg("payload")
-                .arg(&event_json)
-                .query_async(&mut conn)
-                .await;
+            let result = redis_command_timeout(
+                state.config.redis_timeout_ms,
+                command
+                    .arg("*")
+                    .arg("schema_version")
+                    .arg("1")
+                    .arg("request_id")
+                    .arg(request_id)
+                    .arg("payload")
+                    .arg(&event_json)
+                    .query_async::<String>(&mut conn),
+            )
+            .await;
             if let Err(err) = result {
                 state.redis.invalidate().await;
-                add_error = Some(err.to_string());
+                add_error = Some(err);
             }
         }
         Err(err) => {

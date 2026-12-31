@@ -68,9 +68,9 @@ pub async fn fetch_snapshot(
     if !status.is_success() {
         return Err(SnapshotFetchError::Status(status.as_u16()));
     }
-    let body = response
-        .bytes()
+    let body = tokio::time::timeout(Duration::from_secs(10), response.bytes())
         .await
+        .map_err(|_| SnapshotFetchError::Http("snapshot response body timed out".to_owned()))?
         .map_err(|err| SnapshotFetchError::Http(err.to_string()))?;
     let value: Value =
         serde_json::from_slice(&body).map_err(|err| SnapshotFetchError::Decode(err.to_string()))?;
@@ -83,7 +83,11 @@ pub async fn fetch_snapshot(
     }
     let payload: SnapshotPayload =
         serde_json::from_value(value).map_err(|err| SnapshotFetchError::Decode(err.to_string()))?;
-    let compiled = compile_snapshot(&payload).map_err(SnapshotFetchError::Compile)?;
+    // 快照编译包含价格表映射编译，CPU 较重，放到阻塞线程池避免卡住 async runtime。
+    let compiled = tokio::task::spawn_blocking(move || compile_snapshot(&payload))
+        .await
+        .map_err(|err| SnapshotFetchError::Compile(err.to_string()))?
+        .map_err(SnapshotFetchError::Compile)?;
     Ok(Some(compiled))
 }
 

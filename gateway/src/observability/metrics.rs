@@ -1,4 +1,4 @@
-//! Prometheus 文本指标（请求计数 / 错误 / TTFT·duration histogram / inflight / queue depth / tokens）。
+//! Prometheus 文本指标（请求计数 / 错误 / TTFT·duration histogram / inflight / queue depth / tokens / 计费标志）。
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -8,6 +8,10 @@ use std::sync::Mutex;
 pub const HISTOGRAM_BUCKETS_MS: [u64; 14] = [
     5, 10, 25, 50, 100, 200, 500, 1_000, 2_500, 5_000, 10_000, 30_000, 60_000, 300_000,
 ];
+
+/// 各标签 map 的硬上限；超过后新标签折叠到 `other` 兜底，防止随机 model 无限放大内存。
+pub const MAX_LABEL_SERIES: usize = 256;
+const OVERFLOW_LABEL: &str = "other";
 
 #[derive(Default, Clone, Debug)]
 pub struct Histogram {
@@ -53,6 +57,7 @@ pub struct Metrics {
     requests_total: Mutex<BTreeMap<(String, String), u64>>,
     errors_total: Mutex<BTreeMap<String, u64>>,
     tokens_total: Mutex<BTreeMap<String, u64>>,
+    charge_flags_total: Mutex<BTreeMap<(String, String, String), u64>>,
     ttft_ms: Mutex<Histogram>,
     duration_ms: Mutex<Histogram>,
     upstream_ttft_ms: Mutex<Histogram>,
@@ -66,6 +71,19 @@ fn escape_label(value: &str) -> String {
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('\n', "\\n")
+}
+
+fn inc_bounded<K, F>(map: &mut BTreeMap<K, u64>, key: K, overflow: F)
+where
+    K: Ord + Clone,
+    F: FnOnce() -> K,
+{
+    if map.contains_key(&key) || map.len() < MAX_LABEL_SERIES {
+        *map.entry(key).or_insert(0) += 1;
+        return;
+    }
+    let fallback = overflow();
+    *map.entry(fallback).or_insert(0) += 1;
 }
 
 impl Metrics {
@@ -85,15 +103,25 @@ impl Metrics {
         self.inflight.load(Ordering::SeqCst).max(0)
     }
 
+    pub fn queue_enter(&self) -> i64 {
+        self.queue_depth.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub fn queue_leave(&self) {
+        self.queue_depth.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    pub fn current_queue_depth(&self) -> i64 {
+        self.queue_depth.load(Ordering::SeqCst).max(0)
+    }
+
     pub fn record_request(&self, status: &str, model: &str, error_class: Option<&str>) {
         if let Ok(mut map) = self.requests_total.lock() {
             *map.entry((status.to_owned(), model.to_owned()))
                 .or_insert(0) += 1;
         }
         if let Some(class) = error_class {
-            if let Ok(mut map) = self.errors_total.lock() {
-                *map.entry(class.to_owned()).or_insert(0) += 1;
-            }
+            self.record_error(class);
         }
     }
 
@@ -108,7 +136,11 @@ impl Metrics {
             return;
         }
         if let Ok(mut map) = self.tokens_total.lock() {
-            *map.entry(direction.to_owned()).or_insert(0) += tokens as u64;
+            if map.contains_key(direction) || map.len() < MAX_LABEL_SERIES {
+                *map.entry(direction.to_owned()).or_insert(0) += tokens as u64;
+            } else {
+                *map.entry(OVERFLOW_LABEL.to_owned()).or_insert(0) += tokens as u64;
+            }
         }
     }
 
@@ -193,6 +225,27 @@ impl Metrics {
                 );
             }
         }
+        {
+            let flags = self
+                .charge_flags_total
+                .lock()
+                .map(|map| map.clone())
+                .unwrap_or_default();
+            let _ = writeln!(
+                out,
+                "# HELP mf_gateway_charge_flags_total Total billing charge flags"
+            );
+            let _ = writeln!(out, "# TYPE mf_gateway_charge_flags_total counter");
+            for ((flag, alias, protocol), count) in flags {
+                let _ = writeln!(
+                    out,
+                    "mf_gateway_charge_flags_total{{flag=\"{}\",alias=\"{}\",protocol=\"{}\"}} {count}",
+                    escape_label(&flag),
+                    escape_label(&alias),
+                    escape_label(&protocol)
+                );
+            }
+        }
         if let Ok(hist) = self.ttft_ms.lock() {
             hist.render(&mut out, "mf_gateway_ttft_ms", "Time to first token (ms)");
         }
@@ -221,8 +274,71 @@ impl Metrics {
         let _ = writeln!(
             out,
             "mf_gateway_queue_depth {}",
-            self.queue_depth.load(Ordering::SeqCst)
+            self.queue_depth.load(Ordering::SeqCst).max(0)
         );
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn label_maps_are_bounded_with_other_fallback() {
+        let metrics = Metrics::new();
+        for index in 0..(MAX_LABEL_SERIES + 50) {
+            metrics.record_request("success", &format!("random-model-{index}"), None);
+            metrics.record_error(&format!("error-{index}"));
+            metrics.record_tokens(&format!("direction-{index}"), 1);
+            metrics.record_charge_flag(
+                &format!("flag-{index}"),
+                &format!("alias-{index}"),
+                &format!("protocol-{index}"),
+            );
+        }
+        let rendered = metrics.render();
+        assert!(rendered.contains("model=\"other\""));
+        assert!(rendered.contains("class=\"other\""));
+        assert!(rendered.contains("direction=\"other\""));
+        assert!(rendered.contains("alias=\"other\""));
+        let request_lines = rendered
+            .lines()
+            .filter(|line| line.starts_with("mf_gateway_requests_total{"))
+            .count();
+        assert!(
+            request_lines <= MAX_LABEL_SERIES + 1,
+            "request series bounded: {request_lines}"
+        );
+        let error_lines = rendered
+            .lines()
+            .filter(|line| line.starts_with("mf_gateway_errors_total{"))
+            .count();
+        assert!(error_lines <= MAX_LABEL_SERIES + 1);
+        let flag_lines = rendered
+            .lines()
+            .filter(|line| line.starts_with("mf_gateway_charge_flags_total{"))
+            .count();
+        assert!(flag_lines <= MAX_LABEL_SERIES + 1);
+    }
+
+    #[test]
+    fn charge_flags_and_queue_depth_render() {
+        let metrics = Metrics::new();
+        metrics.record_charge_flag("mapping_miss", "gpt-x", "openai_chat");
+        metrics.record_charge_flag("mapping_miss", "gpt-x", "openai_chat");
+        metrics.record_charge_flag("overdraft", "gpt-x", "anthropic_messages");
+        assert_eq!(metrics.queue_enter(), 1);
+        assert_eq!(metrics.current_queue_depth(), 1);
+        let rendered = metrics.render();
+        assert!(rendered.contains(
+            "mf_gateway_charge_flags_total{flag=\"mapping_miss\",alias=\"gpt-x\",protocol=\"openai_chat\"} 2"
+        ));
+        assert!(rendered.contains(
+            "mf_gateway_charge_flags_total{flag=\"overdraft\",alias=\"gpt-x\",protocol=\"anthropic_messages\"} 1"
+        ));
+        assert!(rendered.contains("mf_gateway_queue_depth 1"));
+        metrics.queue_leave();
+        assert_eq!(metrics.current_queue_depth(), 0);
     }
 }

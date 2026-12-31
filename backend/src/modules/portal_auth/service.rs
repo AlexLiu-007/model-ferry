@@ -12,13 +12,16 @@ use crate::modules::email_verification::dto::EmailCodePurpose;
 use crate::modules::email_verification::repository as email_code_repository;
 use crate::modules::portal_auth::dto::{
     AuthenticatedPortalUser, PortalLoginResponse, PortalLoginUser, PortalMeResponse,
-    PortalMeTenant, PortalMeUser, RegisterMemberRequest, RegisterResponse, RegisterTenantRequest,
-    RegistrationInfoResponse, UpdatePortalTenantProfileRequest,
+    PortalMeTenant, PortalMeUser, PortalPublicConfigResponse, RegisterMemberRequest,
+    RegisterResponse, RegisterTenantRequest, RegistrationInfoResponse,
+    UpdatePortalTenantProfileRequest,
 };
 use crate::modules::portal_auth::error::PortalError;
 use crate::modules::portal_auth::repository::{self, NewPortalSession, PortalLoginRecord};
 use crate::modules::portal_auth::validation;
-use crate::modules::settings::{dto as settings_dto, service as settings_service};
+use crate::modules::settings::{
+    dto as settings_dto, repository as settings_repository, service as settings_service,
+};
 use crate::modules::tenant_invites::{
     repository as invite_repository, validation as invite_validation,
 };
@@ -67,6 +70,43 @@ impl PortalAuthService {
         )
         .await
         .map_err(PortalError::internal)
+    }
+
+    /// 门户公共配置（无鉴权）：平台名称、注册/邀请开关与充值收款信息；行缺失或类型非法回退默认值。
+    pub async fn public_config(&self) -> Result<PortalPublicConfigResponse, PortalError> {
+        let rows = settings_repository::list_from_pool(&self.pool)
+            .await
+            .map_err(PortalError::internal)?;
+        let bool_value = |key: &str, default: bool| {
+            rows.iter()
+                .find(|row| row.key == key)
+                .and_then(|row| row.value.as_bool())
+                .unwrap_or(default)
+        };
+        let text_value = |key: &str| {
+            rows.iter()
+                .find(|row| row.key == key)
+                .and_then(|row| row.value.as_str())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let platform_name = {
+            let stored = text_value(settings_dto::KEY_PLATFORM_NAME);
+            if stored.trim().is_empty() {
+                settings_dto::DEFAULT_PLATFORM_NAME.to_owned()
+            } else {
+                stored
+            }
+        };
+        Ok(PortalPublicConfigResponse {
+            platform_name,
+            registration_enabled: bool_value(settings_dto::KEY_PORTAL_REGISTRATION_ENABLED, true),
+            invite_enabled: bool_value(settings_dto::KEY_PORTAL_INVITE_ENABLED, true),
+            recharge_account_name: text_value(settings_dto::KEY_RECHARGE_ACCOUNT_NAME),
+            recharge_bank_name: text_value(settings_dto::KEY_RECHARGE_BANK_NAME),
+            recharge_account_number: text_value(settings_dto::KEY_RECHARGE_ACCOUNT_NUMBER),
+            recharge_instructions: text_value(settings_dto::KEY_RECHARGE_INSTRUCTIONS),
+        })
     }
 
     async fn ensure_registration_enabled(&self) -> Result<(), PortalError> {

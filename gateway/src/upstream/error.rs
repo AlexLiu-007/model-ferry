@@ -1,5 +1,6 @@
 //! 上游错误摘要：截断（≤2KB）与脱敏（sk-*/Bearer/URL 凭据），不泄漏密钥。
 
+use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 
 pub const MAX_RAW_EXCERPT_BYTES: usize = 2048;
@@ -10,7 +11,12 @@ pub fn redact_text(input: &str) -> String {
 }
 
 fn redact_excerpt(input: &str) -> String {
+    redact_excerpt_with_params(input, &[])
+}
+
+fn redact_excerpt_with_params(input: &str, extra_params: &[String]) -> String {
     let redacted = mf_obs::redact_credentials(input);
+    let redacted = redact_query_parameters(&redacted, extra_params);
     let mut output = String::with_capacity(redacted.len());
     let bytes = redacted.as_bytes();
     let mut index = 0usize;
@@ -66,13 +72,23 @@ pub fn build_upstream_error(
     body_text: &str,
     transport_error: Option<&str>,
 ) -> Value {
+    build_upstream_error_with_params(http_status, body_text, transport_error, &[])
+}
+
+/// 同上，额外传入渠道自定义 query 参数名参与脱敏。
+pub fn build_upstream_error_with_params(
+    http_status: Option<u16>,
+    body_text: &str,
+    transport_error: Option<&str>,
+    extra_params: &[String],
+) -> Value {
     let mut code = Value::Null;
     let mut error_type = Value::Null;
     let mut message = String::new();
     if let Some(transport) = transport_error {
         code = Value::String("connection_error".to_owned());
         error_type = Value::String("transport_error".to_owned());
-        message = redact_excerpt(transport);
+        message = redact_excerpt_with_params(transport, extra_params);
     } else if let Ok(parsed) = serde_json::from_str::<Value>(body_text) {
         if let Some(error) = parsed.get("error") {
             if let Some(obj) = error.as_object() {
@@ -83,13 +99,13 @@ pub fn build_upstream_error(
                     error_type = value.clone();
                 }
                 if let Some(value) = obj.get("message").and_then(Value::as_str) {
-                    message = redact_excerpt(value);
+                    message = redact_excerpt_with_params(value, extra_params);
                 }
             } else if let Some(text) = error.as_str() {
-                message = redact_excerpt(text);
+                message = redact_excerpt_with_params(text, extra_params);
             }
         } else if let Some(value) = parsed.get("message").and_then(Value::as_str) {
-            message = redact_excerpt(value);
+            message = redact_excerpt_with_params(value, extra_params);
         }
     }
     if message.is_empty() {
@@ -117,6 +133,25 @@ pub fn build_upstream_error(
         "raw_excerpt": excerpt,
         "http_status": http_status
     })
+}
+
+/// 解析上游 `Retry-After`（秒或 HTTP-date），裁剪到 1..=3600 秒；缺失/非法返回 `None`。
+pub fn parse_retry_after(raw: &str, now: DateTime<Utc>) -> Option<u64> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if let Ok(seconds) = raw.parse::<i64>() {
+        return Some(seconds.clamp(1, 3600) as u64);
+    }
+    let at = DateTime::parse_from_rfc2822(raw).ok()?.with_timezone(&Utc);
+    let seconds = (at - now).num_seconds();
+    Some(seconds.clamp(1, 3600) as u64)
+}
+
+pub fn parse_retry_after_header(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    let raw = headers.get("retry-after")?.to_str().ok()?;
+    parse_retry_after(raw, Utc::now())
 }
 
 /// 上游错误体提取（用于 OpenAI 错误体透传/归一）。

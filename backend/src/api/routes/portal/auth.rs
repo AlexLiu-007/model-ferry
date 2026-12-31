@@ -63,6 +63,18 @@ pub fn router(
         .merge(email_verification)
         .merge(login)
         .merge(session)
+        .route("/public-config", get(public_config))
+}
+
+async fn public_config(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+) -> Response {
+    let service = PortalAuthService::new(&state);
+    match service.public_config().await {
+        Ok(response) => Json(response).into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
 }
 
 async fn credential_challenge(

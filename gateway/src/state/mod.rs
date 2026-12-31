@@ -1,9 +1,10 @@
 //! 网关共享状态：快照（读多写少原子替换）、HTTP 客户端、Redis、PG、指标、密钥缓存。
 
+use crate::api::error::ApiError;
 use crate::config::GatewayConfig;
 use crate::infra::redis::RedisHandle;
 use crate::observability::metrics::Metrics;
-use crate::routing::SecretCache;
+use crate::routing::{CooldownTracker, SecretCache};
 use crate::snapshot::{
     compile_snapshot, fetch_snapshot, send_heartbeat, CompiledSnapshot, HeartbeatBody,
     SnapshotFetchError, SnapshotPayload,
@@ -13,9 +14,16 @@ use chrono::{DateTime, FixedOffset, Utc};
 use futures_util::StreamExt;
 use sqlx::PgPool;
 use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 pub const CFG_REV_CHANNEL: &str = "mf-cfg:rev";
+
+/// 并发准入许可：持有到普通请求结束或流式任务结束；`0` 并发配置时为 `Unlimited`。
+pub enum AdmissionPermit {
+    Unlimited,
+    Limited(OwnedSemaphorePermit),
+}
 
 pub struct AppState {
     pub config: Arc<GatewayConfig>,
@@ -27,6 +35,8 @@ pub struct AppState {
     pub secret_cache: SecretCache,
     pub service_account_cache: ServiceAccountTokenCache,
     pub started_at: DateTime<FixedOffset>,
+    admission: Option<Arc<Semaphore>>,
+    pub cooldown: CooldownTracker,
 }
 
 impl AppState {
@@ -51,6 +61,9 @@ impl AppState {
             .no_proxy()
             .build()
             .map_err(|err| format!("failed to build http client: {err}"))?;
+        let admission = (config.max_concurrent_requests > 0)
+            .then(|| Arc::new(Semaphore::new(config.max_concurrent_requests)));
+        let cooldown = CooldownTracker::new(config.channel_cooldown);
         Ok(Arc::new(Self {
             config: Arc::new(config),
             snapshot: RwLock::new(None),
@@ -61,11 +74,48 @@ impl AppState {
             secret_cache: SecretCache::default(),
             service_account_cache: ServiceAccountTokenCache::default(),
             started_at: Utc::now().fixed_offset(),
+            admission,
+            cooldown,
         }))
     }
 
     pub fn snapshot(&self) -> Option<Arc<CompiledSnapshot>> {
         self.snapshot.read().ok().and_then(|guard| guard.clone())
+    }
+
+    /// 并发准入：超过 `GATEWAY_MAX_CONCURRENT_REQUESTS` 时排队等待 `GATEWAY_QUEUE_TIMEOUT_MS`，
+    /// 等待期间递增 `queue_depth` 并记录真实排队耗时；超时返回 503 `server_busy` + Retry-After。
+    pub async fn acquire_admission(&self) -> Result<AdmissionPermit, ApiError> {
+        let Some(semaphore) = self.admission.as_ref() else {
+            self.metrics.observe_queue(0);
+            return Ok(AdmissionPermit::Unlimited);
+        };
+        match semaphore.clone().try_acquire_owned() {
+            Ok(permit) => {
+                self.metrics.observe_queue(0);
+                Ok(AdmissionPermit::Limited(permit))
+            }
+            Err(_) => {
+                self.metrics.queue_enter();
+                let wait_start = Instant::now();
+                let acquired = tokio::time::timeout(
+                    Duration::from_millis(self.config.queue_timeout_ms),
+                    semaphore.clone().acquire_owned(),
+                )
+                .await;
+                self.metrics.queue_leave();
+                self.metrics
+                    .observe_queue(wait_start.elapsed().as_millis() as u64);
+                match acquired {
+                    Ok(Ok(permit)) => Ok(AdmissionPermit::Limited(permit)),
+                    _ => Err(ApiError::unavailable(
+                        "server_busy",
+                        "Gateway is busy, please retry later.",
+                    )
+                    .with_retry_after(1)),
+                }
+            }
+        }
     }
 
     pub fn apply_snapshot(&self, compiled: CompiledSnapshot) -> Arc<CompiledSnapshot> {

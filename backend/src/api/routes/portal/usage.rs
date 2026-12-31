@@ -1,5 +1,4 @@
 use crate::api::middleware::request_id::RequestId;
-use crate::api::routes::parse_i64;
 use crate::api::routes::portal::auth::PortalAuth;
 use crate::modules::portal_auth::error::PortalError;
 use crate::modules::usage::dto::{
@@ -17,8 +16,10 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/requests", get(list_requests))
         .route("/requests/{request_id}", get(request_detail))
+        .route("/models", get(models))
         .route("/overview", get(overview))
         .route("/report", get(report))
+        .route("/report/export", get(report_export))
 }
 
 async fn list_requests(
@@ -66,6 +67,18 @@ async fn request_detail(
     }
 }
 
+async fn models(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    auth: PortalAuth,
+) -> Response {
+    let service = UsageService::new(&state);
+    match service.portal_model_options(&auth.0).await {
+        Ok(response) => axum::Json(response).into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
+}
+
 async fn overview(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
@@ -101,6 +114,22 @@ async fn report(
     let service = UsageService::new(&state);
     match service.portal_report(&auth.0, query, page, page_size).await {
         Ok(response) => axum::Json(response).into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
+}
+
+async fn report_export(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    auth: PortalAuth,
+    query: Result<Query<PortalUsageReportQuery>, QueryRejection>,
+) -> Response {
+    let Ok(Query(query)) = query else {
+        return PortalError::InvalidRequest.into_response(&request_id.0);
+    };
+    let service = UsageService::new(&state);
+    match service.portal_report_export(&auth.0, query).await {
+        Ok(csv) => csv_attachment_response(csv),
         Err(error) => error.into_response(&request_id.0),
     }
 }

@@ -24,7 +24,7 @@
 
 use crate::api::error::ApiError;
 use crate::config::GatewayConfig;
-use crate::infra::redis::RedisHandle;
+use crate::infra::redis::{redis_command_timeout, RedisHandle};
 use axum::http::StatusCode;
 use chrono::Utc;
 use redis::Script;
@@ -237,6 +237,7 @@ pub struct LedgerContext {
     pub strict: bool,
     pub reserve_ttl_secs: u64,
     pub hot_ttl_secs: u64,
+    pub redis_timeout_ms: u64,
     pub node: String,
 }
 
@@ -246,6 +247,7 @@ impl LedgerContext {
             strict: config.strict_mode,
             reserve_ttl_secs: config.reserve_ttl_secs,
             hot_ttl_secs: config.hot_key_ttl_secs,
+            redis_timeout_ms: config.redis_timeout_ms,
             node: config.node_id.clone(),
         }
     }
@@ -309,6 +311,7 @@ async fn cold_start_values(
     redis: &RedisHandle,
     db: Option<&PgPool>,
     tenant_id: &str,
+    timeout_ms: u64,
 ) -> Result<(i64, i64), String> {
     let _singleflight = redis.tenant_lock(tenant_id).await;
     let mut conn = match redis.connection().await {
@@ -318,15 +321,18 @@ async fn cold_start_values(
             return Err(err.to_string());
         }
     };
-    let exists: i64 = match redis::cmd("EXISTS")
-        .arg(bal_key(tenant_id))
-        .query_async(&mut conn)
-        .await
+    let exists: i64 = match redis_command_timeout(
+        timeout_ms,
+        redis::cmd("EXISTS")
+            .arg(bal_key(tenant_id))
+            .query_async(&mut conn),
+    )
+    .await
     {
         Ok(exists) => exists,
         Err(err) => {
             redis.invalidate().await;
-            return Err(err.to_string());
+            return Err(err);
         }
     };
     if exists == 1 {
@@ -346,19 +352,22 @@ async fn cold_start_values(
     let available = balance.saturating_add(credit_limit).saturating_sub(frozen);
     let frozen = frozen.max(0);
     // 原子初始化热键；若期间被并行操作重建，Lua 仍保持既有键不变。
-    let initialized: Result<i64, redis::RedisError> = Script::new(PRECHECK_LUA)
-        .key(bal_key(tenant_id))
-        .key(frozen_key(tenant_id))
-        .key(gen_key(tenant_id))
-        .key(gen_seq_key(tenant_id))
-        .arg(available)
-        .arg(frozen)
-        .arg(DEFAULT_HOT_TTL_INIT_SECS)
-        .invoke_async(&mut conn)
-        .await;
+    let initialized = redis_command_timeout(
+        timeout_ms,
+        Script::new(PRECHECK_LUA)
+            .key(bal_key(tenant_id))
+            .key(frozen_key(tenant_id))
+            .key(gen_key(tenant_id))
+            .key(gen_seq_key(tenant_id))
+            .arg(available)
+            .arg(frozen)
+            .arg(DEFAULT_HOT_TTL_INIT_SECS)
+            .invoke_async::<i64>(&mut conn),
+    )
+    .await;
     if let Err(err) = initialized {
         redis.invalidate().await;
-        return Err(err.to_string());
+        return Err(err);
     }
     Ok((available, frozen))
 }
@@ -371,7 +380,7 @@ pub async fn ensure_hot_keys(
     tenant_id: &str,
 ) -> Result<i64, ApiError> {
     let (base_avail, base_frozen) =
-        cold_start_values(redis, db, tenant_id)
+        cold_start_values(redis, db, tenant_id, ledger.redis_timeout_ms)
             .await
             .map_err(|err| {
                 tracing::warn!(error = %err, "redis ledger cold start failed");
@@ -381,16 +390,19 @@ pub async fn ensure_hot_keys(
         tracing::warn!(error = %err, "redis connection failed");
         internal_unavailable("Billing ledger is unavailable.")
     })?;
-    match Script::new(PRECHECK_LUA)
-        .key(bal_key(tenant_id))
-        .key(frozen_key(tenant_id))
-        .key(gen_key(tenant_id))
-        .key(gen_seq_key(tenant_id))
-        .arg(base_avail)
-        .arg(base_frozen)
-        .arg(ledger.hot_ttl_secs)
-        .invoke_async::<i64>(&mut conn)
-        .await
+    match redis_command_timeout(
+        ledger.redis_timeout_ms,
+        Script::new(PRECHECK_LUA)
+            .key(bal_key(tenant_id))
+            .key(frozen_key(tenant_id))
+            .key(gen_key(tenant_id))
+            .key(gen_seq_key(tenant_id))
+            .arg(base_avail)
+            .arg(base_frozen)
+            .arg(ledger.hot_ttl_secs)
+            .invoke_async::<i64>(&mut conn),
+    )
+    .await
     {
         Ok(available) => Ok(available),
         Err(err) => {
@@ -436,13 +448,14 @@ pub async fn reserve(
             }
         }
     }
-    let (base_avail, base_frozen) = match cold_start_values(redis, db, tenant_id).await {
-        Ok(values) => values,
-        Err(err) => {
-            tracing::warn!(error = %err, "redis ledger cold start failed");
-            return Err(internal_unavailable("Billing ledger is unavailable."));
-        }
-    };
+    let (base_avail, base_frozen) =
+        match cold_start_values(redis, db, tenant_id, ledger.redis_timeout_ms).await {
+            Ok(values) => values,
+            Err(err) => {
+                tracing::warn!(error = %err, "redis ledger cold start failed");
+                return Err(internal_unavailable("Billing ledger is unavailable."));
+            }
+        };
     let mut conn = match redis.connection().await {
         Ok(conn) => conn,
         Err(err) => {
@@ -452,21 +465,24 @@ pub async fn reserve(
         }
     };
     let now_ms = Utc::now().timestamp_millis();
-    let result: (i64, i64, String) = match Script::new(RESERVE_LUA)
-        .key(bal_key(tenant_id))
-        .key(frozen_key(tenant_id))
-        .key(rsv_key(request_id))
-        .key(gen_key(tenant_id))
-        .key(gen_seq_key(tenant_id))
-        .arg(base_avail)
-        .arg(base_frozen)
-        .arg(amount)
-        .arg(tenant_id)
-        .arg(ledger.reserve_ttl_secs)
-        .arg(ledger.hot_ttl_secs)
-        .arg(now_ms)
-        .invoke_async(&mut conn)
-        .await
+    let result: (i64, i64, String) = match redis_command_timeout(
+        ledger.redis_timeout_ms,
+        Script::new(RESERVE_LUA)
+            .key(bal_key(tenant_id))
+            .key(frozen_key(tenant_id))
+            .key(rsv_key(request_id))
+            .key(gen_key(tenant_id))
+            .key(gen_seq_key(tenant_id))
+            .arg(base_avail)
+            .arg(base_frozen)
+            .arg(amount)
+            .arg(tenant_id)
+            .arg(ledger.reserve_ttl_secs)
+            .arg(ledger.hot_ttl_secs)
+            .arg(now_ms)
+            .invoke_async(&mut conn),
+    )
+    .await
     {
         Ok(result) => result,
         Err(err) => {
@@ -510,7 +526,8 @@ pub async fn commit(
     } else {
         ""
     };
-    let (base_avail, base_frozen) = cold_start_values(redis, db, tenant_id).await?;
+    let (base_avail, base_frozen) =
+        cold_start_values(redis, db, tenant_id, ledger.redis_timeout_ms).await?;
     let mut conn = match redis.connection().await {
         Ok(conn) => conn,
         Err(err) => {
@@ -536,7 +553,7 @@ pub async fn commit(
         Ok(result) => result,
         Err(err) => {
             redis.invalidate().await;
-            return Err(err.to_string());
+            return Err(err);
         }
     };
     Ok(CommitResult {
@@ -561,7 +578,8 @@ pub async fn refund(
     } else {
         ""
     };
-    let (base_avail, base_frozen) = cold_start_values(redis, db, tenant_id).await?;
+    let (base_avail, base_frozen) =
+        cold_start_values(redis, db, tenant_id, ledger.redis_timeout_ms).await?;
     let mut conn = match redis.connection().await {
         Ok(conn) => conn,
         Err(err) => {
@@ -586,7 +604,7 @@ pub async fn refund(
         Ok(_) => Ok(()),
         Err(err) => {
             redis.invalidate().await;
-            Err(err.to_string())
+            Err(err)
         }
     }
 }
@@ -601,6 +619,7 @@ mod tests {
             strict: true,
             reserve_ttl_secs: 900,
             hot_ttl_secs: 300,
+            redis_timeout_ms: 2000,
             node: "test".to_owned(),
         };
         assert_eq!(settlement_reserve(&ledger, 204), 204);

@@ -20,6 +20,12 @@ pub const DEFAULT_UPSTREAM_CONNECT_TIMEOUT_SECS: u64 = 5;
 pub const DEFAULT_SPOOL_DIR: &str = "./gateway-spool";
 /// 0 表示不主动裁剪 usage stream（产生端裁剪会误删尚未消费/待重投的事件）。
 pub const DEFAULT_USAGE_STREAM_MAXLEN: u64 = 0;
+pub const DEFAULT_STREAM_IDLE_TIMEOUT_SECS: u64 = 60;
+pub const DEFAULT_STREAM_MAX_DURATION_SECS: u64 = 1800;
+pub const DEFAULT_REDIS_TIMEOUT_MS: u64 = 2000;
+pub const DEFAULT_MAX_CONCURRENT_REQUESTS: u64 = 256;
+pub const DEFAULT_QUEUE_TIMEOUT_MS: u64 = 5000;
+pub const DEFAULT_CHANNEL_COOLDOWN_SECS: u64 = 30;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -52,6 +58,13 @@ pub struct GatewayConfig {
     pub upstream_timeout: Duration,
     pub upstream_connect_timeout: Duration,
     pub trusted_proxies: TrustedProxies,
+    pub metrics_token: Option<String>,
+    pub stream_idle_timeout: Duration,
+    pub stream_max_duration: Duration,
+    pub redis_timeout_ms: u64,
+    pub max_concurrent_requests: usize,
+    pub queue_timeout_ms: u64,
+    pub channel_cooldown: Duration,
 }
 
 fn env_opt(name: &str) -> Option<String> {
@@ -210,6 +223,13 @@ impl GatewayConfig {
             upstream_timeout,
             upstream_connect_timeout,
             trusted_proxies,
+            metrics_token,
+            stream_idle_timeout,
+            stream_max_duration,
+            redis_timeout_ms,
+            max_concurrent_requests: max_concurrent_requests as usize,
+            queue_timeout_ms,
+            channel_cooldown,
         })
     }
 
@@ -235,6 +255,13 @@ impl GatewayConfig {
             upstream_timeout: Duration::from_secs(DEFAULT_UPSTREAM_TIMEOUT_SECS),
             upstream_connect_timeout: Duration::from_millis(500),
             trusted_proxies: TrustedProxies::default(),
+            metrics_token: None,
+            stream_idle_timeout: Duration::from_secs(DEFAULT_STREAM_IDLE_TIMEOUT_SECS),
+            stream_max_duration: Duration::from_secs(DEFAULT_STREAM_MAX_DURATION_SECS),
+            redis_timeout_ms: DEFAULT_REDIS_TIMEOUT_MS,
+            max_concurrent_requests: DEFAULT_MAX_CONCURRENT_REQUESTS as usize,
+            queue_timeout_ms: DEFAULT_QUEUE_TIMEOUT_MS,
+            channel_cooldown: Duration::from_secs(DEFAULT_CHANNEL_COOLDOWN_SECS),
         }
     }
 }

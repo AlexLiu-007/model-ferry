@@ -19,7 +19,7 @@ pub fn openapi_document() -> Value {
             {"name": "gemini", "description": "Gemini generateContent 原生入口（x-goog-api-key / ?key= / Bearer；同协议透传或跨协议翻译）"},
             {"name": "models", "description": "模型列表"},
             {"name": "health", "description": "健康检查"},
-            {"name": "metrics", "description": "Prometheus 指标"},
+            {"name": "metrics", "description": "Prometheus 指标（可选 GATEWAY_METRICS_TOKEN 鉴权）"},
             {"name": "docs", "description": "API 文档"}
         ],
         "paths": {
@@ -79,7 +79,9 @@ pub fn openapi_document() -> Value {
                         "401": {"$ref": "#/components/responses/Unauthorized"},
                         "402": {"$ref": "#/components/responses/PaymentRequired"},
                         "403": {"$ref": "#/components/responses/Forbidden"},
+                        "404": {"$ref": "#/components/responses/NotFound"},
                         "429": {"$ref": "#/components/responses/RateLimited"},
+                        "501": {"description": "无可用协议路由（501 protocol_not_supported）", "headers": {"x-trace-id": {"$ref": "#/components/headers/TraceId"}, "x-request-id": {"$ref": "#/components/headers/RequestId"}}},
                         "500": {"$ref": "#/components/responses/InternalError"},
                         "502": {"$ref": "#/components/responses/BadGateway"},
                         "503": {"$ref": "#/components/responses/ServiceUnavailable"}
@@ -139,9 +141,10 @@ pub fn openapi_document() -> Value {
                         "401": {"$ref": "#/components/responses/Unauthorized"},
                         "402": {"$ref": "#/components/responses/PaymentRequired"},
                         "403": {"$ref": "#/components/responses/Forbidden"},
+                        "404": {"$ref": "#/components/responses/NotFound"},
                         "429": {"$ref": "#/components/responses/RateLimited"},
                         "500": {"$ref": "#/components/responses/InternalError"},
-                        "501": {"description": "无可用协议路由（501 protocol_not_supported）"},
+                        "501": {"description": "无可用协议路由（501 protocol_not_supported）", "headers": {"x-trace-id": {"$ref": "#/components/headers/TraceId"}, "x-request-id": {"$ref": "#/components/headers/RequestId"}}},
                         "502": {"$ref": "#/components/responses/BadGateway"},
                         "503": {"$ref": "#/components/responses/ServiceUnavailable"}
                     }
@@ -190,15 +193,16 @@ pub fn openapi_document() -> Value {
                                 }
                             }
                         },
-                        "400": {"description": "参数错误或无法解析/无法降级的结构错误（Anthropic 错误体）"},
-                        "401": {"description": "无效或缺失 API Key（401 authentication_error）"},
-                        "402": {"description": "余额不足（402 insufficient_quota）"},
-                        "403": {"description": "Key/模型白名单/入口协议禁用（403）"},
-                        "429": {"description": "RPM/TPM 限流（429 rate_limit_error）"},
-                        "500": {"description": "内部错误（500 api_error）"},
-                        "501": {"description": "无可用协议路由（501 protocol_not_supported）"},
-                        "502": {"description": "上游失败（502 api_error）"},
-                        "503": {"description": "无快照/无可用渠道/计费后端不可用（503）"}
+                        "400": {"description": "参数错误或无法解析/无法降级的结构错误（Anthropic 错误体）", "headers": {"x-trace-id": {"$ref": "#/components/headers/TraceId"}, "x-request-id": {"$ref": "#/components/headers/RequestId"}}},
+                        "401": {"description": "无效或缺失 API Key（401 authentication_error）", "headers": {"x-trace-id": {"$ref": "#/components/headers/TraceId"}, "x-request-id": {"$ref": "#/components/headers/RequestId"}}},
+                        "402": {"description": "余额不足（402 insufficient_quota）", "headers": {"x-trace-id": {"$ref": "#/components/headers/TraceId"}, "x-request-id": {"$ref": "#/components/headers/RequestId"}}},
+                        "403": {"description": "Key/模型白名单/入口协议禁用（403）", "headers": {"x-trace-id": {"$ref": "#/components/headers/TraceId"}, "x-request-id": {"$ref": "#/components/headers/RequestId"}}},
+                        "404": {"description": "模型不存在（404 model_not_found）", "headers": {"x-trace-id": {"$ref": "#/components/headers/TraceId"}, "x-request-id": {"$ref": "#/components/headers/RequestId"}}},
+                        "429": {"description": "RPM/TPM 限流（429 rate_limit_error）", "headers": {"x-trace-id": {"$ref": "#/components/headers/TraceId"}, "x-request-id": {"$ref": "#/components/headers/RequestId"}}},
+                        "500": {"description": "内部错误（500 api_error）", "headers": {"x-trace-id": {"$ref": "#/components/headers/TraceId"}, "x-request-id": {"$ref": "#/components/headers/RequestId"}}},
+                        "501": {"description": "无可用协议路由（501 protocol_not_supported）", "headers": {"x-trace-id": {"$ref": "#/components/headers/TraceId"}, "x-request-id": {"$ref": "#/components/headers/RequestId"}}},
+                        "502": {"description": "上游失败（502 api_error）", "headers": {"x-trace-id": {"$ref": "#/components/headers/TraceId"}, "x-request-id": {"$ref": "#/components/headers/RequestId"}}},
+                        "503": {"description": "无快照/无可用渠道/计费后端不可用（503）", "headers": {"x-trace-id": {"$ref": "#/components/headers/TraceId"}, "x-request-id": {"$ref": "#/components/headers/RequestId"}}}
                     }
                 }
             },
@@ -206,11 +210,11 @@ pub fn openapi_document() -> Value {
                 "post": {
                     "tags": ["gemini"],
                     "summary": "Gemini generateContent",
-                    "description": "Gemini generateContent 原生入口（模型名在 URL 路径，`:streamGenerateContent` 为流式 SSE `?alt=sse` 语义）。鉴权：`x-goog-api-key: sk-mf-...` 或 `?key=sk-mf-...`（兼容 `Authorization: Bearer`）。请求体使用 `contents`/`systemInstruction`/`tools`/`toolConfig`/`generationConfig`；路由上游为 `gemini_generate_content` 时透传（请求体移除 `model`/`stream`，端点按模型与流式拼装），否则经 IR 翻译为 chat/responses/anthropic 上游并回译。错误体：`{error:{code,message,status}}`。",
+                    "description": "Gemini generateContent 原生入口（模型名在 URL 路径，`:streamGenerateContent` 保持 SSE：`?alt=sse` 或省略 `alt`；其他 `alt` 返回 Gemini 格式 400）。鉴权：`x-goog-api-key: sk-mf-...` 或 `?key=sk-mf-...`（兼容 `Authorization: Bearer`）。请求体使用 `contents`/`systemInstruction`/`tools`/`toolConfig`/`generationConfig`；路由上游为 `gemini_generate_content` 时透传（请求体移除 `model`/`stream`，端点按模型与流式拼装），否则经 IR 翻译为 chat/responses/anthropic 上游并回译。错误体：`{error:{code,message,status}}`。",
                     "security": [{"xGoogApiKey": []}, {"bearerAuth": []}],
                     "parameters": [
                         {"name": "model", "in": "path", "required": true, "schema": {"type": "string"}, "description": "对外模型别名；动作后缀为 `:generateContent` 或 `:streamGenerateContent`"},
-                        {"name": "alt", "in": "query", "required": false, "schema": {"type": "string", "enum": ["sse"]}, "description": "流式 SSE（`streamGenerateContent`）"},
+                        {"name": "alt", "in": "query", "required": false, "schema": {"type": "string", "enum": ["sse"]}, "description": "streamGenerateContent 流式 SSE：`alt=sse` 或省略保持 SSE；其他值返回 Gemini 格式 400"},
                         {"name": "key", "in": "query", "required": false, "schema": {"type": "string"}, "description": "虚拟 Key（等价 `x-goog-api-key`）"}
                     ],
                     "requestBody": {
@@ -246,16 +250,93 @@ pub fn openapi_document() -> Value {
                                 }
                             }
                         },
-                        "400": {"description": "参数错误（Gemini `{error:{code,message,status}}`）"},
-                        "401": {"description": "无效或缺失 API Key（401 UNAUTHENTICATED）"},
-                        "402": {"description": "余额不足（402 RESOURCE_EXHAUSTED）"},
-                        "403": {"description": "Key/模型白名单/入口协议禁用（403 PERMISSION_DENIED）"},
-                        "404": {"description": "端点/模型不存在（404 NOT_FOUND）"},
-                        "429": {"description": "RPM/TPM 限流（429 RESOURCE_EXHAUSTED）"},
-                        "500": {"description": "内部错误（500 INTERNAL）"},
-                        "501": {"description": "无可用协议路由（501 UNIMPLEMENTED）"},
-                        "502": {"description": "上游失败（502）"},
-                        "503": {"description": "无快照/无可用渠道/计费后端不可用（503 UNAVAILABLE）"}
+                        "400": {"description": "参数错误（Gemini `{error:{code,message,status}}`）", "headers": {"x-trace-id": {"$ref": "#/components/headers/TraceId"}, "x-request-id": {"$ref": "#/components/headers/RequestId"}}},
+                        "401": {"description": "无效或缺失 API Key（401 UNAUTHENTICATED）", "headers": {"x-trace-id": {"$ref": "#/components/headers/TraceId"}, "x-request-id": {"$ref": "#/components/headers/RequestId"}}},
+                        "402": {"description": "余额不足（402 RESOURCE_EXHAUSTED）", "headers": {"x-trace-id": {"$ref": "#/components/headers/TraceId"}, "x-request-id": {"$ref": "#/components/headers/RequestId"}}},
+                        "403": {"description": "Key/模型白名单/入口协议禁用（403 PERMISSION_DENIED）", "headers": {"x-trace-id": {"$ref": "#/components/headers/TraceId"}, "x-request-id": {"$ref": "#/components/headers/RequestId"}}},
+                        "404": {"description": "端点/模型不存在（404 NOT_FOUND）", "headers": {"x-trace-id": {"$ref": "#/components/headers/TraceId"}, "x-request-id": {"$ref": "#/components/headers/RequestId"}}},
+                        "429": {"description": "RPM/TPM 限流（429 RESOURCE_EXHAUSTED）", "headers": {"x-trace-id": {"$ref": "#/components/headers/TraceId"}, "x-request-id": {"$ref": "#/components/headers/RequestId"}}},
+                        "500": {"description": "内部错误（500 INTERNAL）", "headers": {"x-trace-id": {"$ref": "#/components/headers/TraceId"}, "x-request-id": {"$ref": "#/components/headers/RequestId"}}},
+                        "501": {"description": "无可用协议路由（501 UNIMPLEMENTED）", "headers": {"x-trace-id": {"$ref": "#/components/headers/TraceId"}, "x-request-id": {"$ref": "#/components/headers/RequestId"}}},
+                        "502": {"description": "上游失败（502）", "headers": {"x-trace-id": {"$ref": "#/components/headers/TraceId"}, "x-request-id": {"$ref": "#/components/headers/RequestId"}}},
+                        "503": {"description": "无快照/无可用渠道/计费后端不可用（503 UNAVAILABLE）", "headers": {"x-trace-id": {"$ref": "#/components/headers/TraceId"}, "x-request-id": {"$ref": "#/components/headers/RequestId"}}}
+                    }
+                }
+            },
+            "/v1/models/{model}": {
+                "get": {
+                    "tags": ["models"],
+                    "summary": "Retrieve Model",
+                    "description": "OpenAI 单模型格式；按当前 Key `allowed_models` 过滤，不可见/未上架返回 404。鉴权兼容 `Authorization: Bearer`、`x-api-key`、`x-goog-api-key` 与 `?key=`。",
+                    "security": [{"bearerAuth": []}, {"xApiKey": []}, {"xGoogApiKey": []}],
+                    "parameters": [
+                        {"name": "model", "in": "path", "required": true, "schema": {"type": "string"}},
+                        {"name": "key", "in": "query", "required": false, "schema": {"type": "string"}, "description": "虚拟 Key"}
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "单模型对象",
+                            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Model"}}}
+                        },
+                        "401": {"$ref": "#/components/responses/Unauthorized"},
+                        "404": {"$ref": "#/components/responses/NotFound"},
+                        "503": {"$ref": "#/components/responses/ServiceUnavailable"}
+                    }
+                }
+            },
+            "/v1/messages/count_tokens": {
+                "post": {
+                    "tags": ["messages"],
+                    "summary": "Anthropic count_tokens（近似估算）",
+                    "description": "按现有虚拟 Key 鉴权（`x-api-key` 或 Bearer）并校验模型白名单，使用网关字符/媒体启发式估算器返回 `{input_tokens}`；**为近似估算，不等同 Anthropic 官方 tokenizer**。",
+                    "security": [{"xApiKey": []}, {"bearerAuth": []}],
+                    "requestBody": {
+                        "required": true,
+                        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/MessagesRequest"}}}
+                    },
+                    "responses": {
+                        "200": {
+                            "description": "近似 input token 数",
+                            "content": {"application/json": {"schema": {"type": "object", "required": ["input_tokens"], "properties": {"input_tokens": {"type": "integer"}}}}}
+                        },
+                        "400": {"$ref": "#/components/responses/BadRequest"},
+                        "401": {"$ref": "#/components/responses/Unauthorized"},
+                        "403": {"$ref": "#/components/responses/Forbidden"},
+                        "503": {"$ref": "#/components/responses/ServiceUnavailable"}
+                    }
+                }
+            },
+            "/v1beta/models": {
+                "get": {
+                    "tags": ["gemini"],
+                    "summary": "Gemini List Models",
+                    "description": "返回 `{models:[{name:\"models/<alias>\",displayName,...}]}`；按 Key `allowed_models` 与 active/listed 过滤。鉴权兼容 `x-goog-api-key`、Bearer 与 `?key=`。",
+                    "security": [{"xGoogApiKey": []}, {"bearerAuth": []}],
+                    "parameters": [
+                        {"name": "key", "in": "query", "required": false, "schema": {"type": "string"}}
+                    ],
+                    "responses": {
+                        "200": {"description": "Gemini 模型列表", "content": {"application/json": {"schema": {"type": "object", "additionalProperties": true}}}},
+                        "401": {"$ref": "#/components/responses/Unauthorized"},
+                        "503": {"$ref": "#/components/responses/ServiceUnavailable"}
+                    }
+                }
+            },
+            "/v1beta/models/{model}": {
+                "get": {
+                    "tags": ["gemini"],
+                    "summary": "Gemini Get Model",
+                    "description": "按 `models/<alias>` 或裸别名返回单个 Gemini 模型对象；不可见/未上架返回 Gemini 格式 404。",
+                    "security": [{"xGoogApiKey": []}, {"bearerAuth": []}],
+                    "parameters": [
+                        {"name": "model", "in": "path", "required": true, "schema": {"type": "string"}},
+                        {"name": "key", "in": "query", "required": false, "schema": {"type": "string"}}
+                    ],
+                    "responses": {
+                        "200": {"description": "Gemini 模型对象", "content": {"application/json": {"schema": {"type": "object", "additionalProperties": true}}}},
+                        "401": {"$ref": "#/components/responses/Unauthorized"},
+                        "404": {"$ref": "#/components/responses/NotFound"},
+                        "503": {"$ref": "#/components/responses/ServiceUnavailable"}
                     }
                 }
             },
@@ -263,8 +344,8 @@ pub fn openapi_document() -> Value {
                 "get": {
                     "tags": ["models"],
                     "summary": "List Models",
-                    "description": "返回当前 API Key 可访问的 active 已上架模型列表（按 `allowed_models` 过滤；空数组拒绝所有模型）。",
-                    "security": [{"bearerAuth": []}],
+                    "description": "返回当前 API Key 可访问的 active 已上架模型列表（按 `allowed_models` 过滤；空数组拒绝所有模型）。鉴权兼容 `Authorization: Bearer`、`x-api-key`、`x-goog-api-key` 与 `?key=`。",
+                    "security": [{"bearerAuth": []}, {"xApiKey": []}, {"xGoogApiKey": []}],
                     "responses": {
                         "200": {
                             "description": "模型列表",
@@ -345,6 +426,7 @@ pub fn openapi_document() -> Value {
                 "get": {
                     "tags": ["metrics"],
                     "summary": "Prometheus metrics",
+                    "description": "设置 `GATEWAY_METRICS_TOKEN` 后需 `Authorization: Bearer <token>` 或 `X-Metrics-Token: <token>`；未设置保持匿名兼容。",
                     "responses": {
                         "200": {
                             "description": "Prometheus 文本格式指标（请求/错误/TTFT/duration/inflight/queue/tokens）",
@@ -354,7 +436,8 @@ pub fn openapi_document() -> Value {
                                     "example": "# TYPE mf_gateway_inflight gauge\nmf_gateway_inflight 0\n"
                                 }
                             }
-                        }
+                        },
+                        "401": {"$ref": "#/components/responses/Unauthorized"}
                     }
                 }
             },
@@ -667,6 +750,16 @@ pub fn openapi_document() -> Value {
                     "properties": {"status": {"type": "string"}}
                 }
             },
+            "headers": {
+                "TraceId": {
+                    "description": "请求追踪 ID（所有错误响应均返回；成功响应也返回）",
+                    "schema": {"type": "string"}
+                },
+                "RequestId": {
+                    "description": "上游 request id；错误响应无上游 ID 时可用 trace id 兜底",
+                    "schema": {"type": "string"}
+                }
+            },
             "responses": {
                 "BadRequest": error_response("请求参数/请求体错误（400）", "invalid_request_error"),
                 "Unauthorized": error_response("无效或缺失 API Key（401 invalid_api_key）", "invalid_api_key"),
@@ -675,7 +768,8 @@ pub fn openapi_document() -> Value {
                 "RateLimited": error_response("RPM/TPM 超限（429 rate_limit_exceeded）", "rate_limit_exceeded"),
                 "InternalError": error_response("内部错误（500 internal_error）", "internal_error"),
                 "BadGateway": error_response("上游失败（502 upstream_error）", "upstream_error"),
-                "ServiceUnavailable": error_response("无快照/无可用渠道/计费后端不可用（503）", "billing_unavailable")
+                "ServiceUnavailable": error_response("无快照/无可用渠道/计费后端不可用/并发队列超时（503）", "billing_unavailable"),
+                "NotFound": error_response("模型或端点不存在（404 model_not_found）", "model_not_found")
             }
         }
     })
@@ -684,6 +778,10 @@ pub fn openapi_document() -> Value {
 fn error_response(description: &str, example_code: &str) -> Value {
     json!({
         "description": description,
+        "headers": {
+            "x-trace-id": {"$ref": "#/components/headers/TraceId"},
+            "x-request-id": {"$ref": "#/components/headers/RequestId"}
+        },
         "content": {
             "application/json": {
                 "schema": {"$ref": "#/components/schemas/ErrorResponse"},

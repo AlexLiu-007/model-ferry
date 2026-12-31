@@ -3,7 +3,7 @@
 //! 入口链：`main.rs` 启动 → `app::build_app` 装配路由 → `api::routes::*` 处理器
 //! → `pipeline`（鉴权/限流/路由/转发/结算）与 `observability` 等业务模块。
 
-use crate::api::meta::request_meta_middleware;
+use crate::api::meta::{request_meta_middleware, trace_id_from_headers};
 use crate::api::routes::{
     chat_completions, docs, gemini, health, messages, metrics, models, responses,
 };
@@ -46,6 +46,25 @@ async fn security_headers_middleware(request: Request, next: Next) -> Response {
     response
 }
 
+/// 所有响应都带 `x-trace-id`（优先回显请求头合法值，否则生成 UUID）；错误响应若缺 `x-request-id` 用 trace id 兜底。
+async fn trace_id_middleware(request: Request, next: Next) -> Response {
+    let trace_id = trace_id_from_headers(request.headers());
+    let mut response = next.run(request).await;
+    let is_error = response.status().is_client_error() || response.status().is_server_error();
+    let headers = response.headers_mut();
+    if !headers.contains_key("x-trace-id") {
+        if let Ok(value) = HeaderValue::from_str(&trace_id) {
+            headers.insert(HeaderName::from_static("x-trace-id"), value);
+        }
+    }
+    if is_error && !headers.contains_key("x-request-id") {
+        if let Ok(value) = HeaderValue::from_str(&trace_id) {
+            headers.insert(HeaderName::from_static("x-request-id"), value);
+        }
+    }
+    response
+}
+
 pub fn build_app(state: Arc<AppState>) -> Router {
     let meta_state = Arc::clone(&state);
     Router::new()
@@ -57,16 +76,20 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/readyz", get(health::readyz))
         .route("/metrics", get(metrics::metrics))
         .route("/v1/models", get(models::models))
+        .route("/v1/models/{model}", get(models::model_by_id))
         .route(
             "/v1/chat/completions",
             post(chat_completions::chat_completions),
         )
         .route("/v1/responses", post(responses::responses))
         .route("/v1/messages", post(messages::messages))
+        .route("/v1/messages/count_tokens", post(messages::count_tokens))
+        .route("/v1beta/models", get(gemini::list_models))
         .route(
-            "/v1beta/models/{model_action}",
-            post(gemini::generate_content),
+            "/v1beta/models/{model}",
+            get(gemini::get_model).post(gemini::generate_content),
         )
+        .layer(middleware::from_fn(trace_id_middleware))
         .layer(middleware::from_fn(security_headers_middleware))
         .layer(middleware::from_fn_with_state(
             meta_state,

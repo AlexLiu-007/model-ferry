@@ -27,6 +27,7 @@ fn hot_key_ttl_seconds() -> u64 {
 pub struct ReconcileReport {
     pub wallets_scanned: usize,
     pub redis_repaired: usize,
+    pub redis_skipped: usize,
     pub invariant_mismatches: usize,
     pub orphans_reclaimed: usize,
     pub orphan_skips: usize,
@@ -52,6 +53,7 @@ pub async fn reconcile_once(pool: &PgPool, redis: &redis::Client) -> Result<Reco
     tracing::info!(
         wallets_scanned = report.wallets_scanned,
         redis_repaired = report.redis_repaired,
+        redis_skipped = report.redis_skipped,
         invariant_mismatches = report.invariant_mismatches,
         orphans_reclaimed = report.orphans_reclaimed,
         orphan_skips = report.orphan_skips,
@@ -66,6 +68,8 @@ async fn reconcile_wallets(
     conn: &mut MultiplexedConnection,
     report: &mut ReconcileReport,
 ) -> Result<()> {
+    // 安全门每轮钱包扫描只评估一次；Lua 脚本内再次校验热键是否活跃，避免与 gateway 交错。
+    let block_reason = hot_repair_block_reason(conn).await?;
     let mut last_id: Option<Uuid> = None;
     loop {
         let wallets: Vec<WalletRow> = sqlx::query_as(
@@ -101,7 +105,16 @@ async fn reconcile_wallets(
                 .balance
                 .saturating_add(wallet.credit_limit)
                 .saturating_sub(wallet.frozen);
-            repair_redis_pair(conn, &tenant, available, wallet.frozen, report, "wallet").await?;
+            repair_redis_pair(
+                conn,
+                &tenant,
+                available,
+                wallet.frozen,
+                report,
+                "wallet",
+                block_reason.as_deref(),
+            )
+            .await?;
             let (ledger_amount, ledger_frozen) = sums.get(&wallet.id).copied().unwrap_or((0, 0));
             if wallet.balance != ledger_amount || wallet.frozen != ledger_frozen {
                 report.invariant_mismatches += 1;
@@ -124,6 +137,7 @@ async fn repair_redis_pair(
     frozen: i64,
     report: &mut ReconcileReport,
     context: &str,
+    block_reason: Option<&str>,
 ) -> Result<()> {
     let bal_key = format!("mf-bal:{tenant}");
     let frozen_key = format!("mf-frozen:{tenant}");
@@ -162,6 +176,42 @@ async fn repair_redis_pair(
         return Ok(());
     }
 
+    let mismatched_keys = usize::from(bal_mismatch) + usize::from(frozen_mismatch);
+    let describe = || {
+        let mut details = Vec::new();
+        if bal_mismatch {
+            details.push(format!("{bal_key}: redis={bal_before:?} pg={available}"));
+        }
+        if frozen_mismatch {
+            details.push(format!("{frozen_key}: redis={frozen_before:?} pg={frozen}"));
+        }
+        details.join(", ")
+    };
+
+    // 仍活跃的热账本（任一热键带 TTL）只记录告警，绝不以 PG 覆盖。
+    if bal_ttl > 0 || frozen_ttl > 0 {
+        report.redis_skipped += mismatched_keys;
+        let message = format!(
+            "reconcile skipped active redis hot key mismatch ({context}) tenant={tenant}: {}",
+            describe()
+        );
+        tracing::warn!("{message}");
+        report.warnings.push(message);
+        return Ok(());
+    }
+
+    // 存在在途预留或未消费 stream 事件时禁止修复缺失/过期热键，避免回退刚扣费用。
+    if let Some(reason) = block_reason {
+        report.redis_skipped += mismatched_keys;
+        let message = format!(
+            "reconcile skipped redis hot key repair ({context}) tenant={tenant}: {}; reason={reason}",
+            describe()
+        );
+        tracing::warn!("{message}");
+        report.warnings.push(message);
+        return Ok(());
+    }
+
     // 保留仍在生效的热键 TTL；缺失/无过期（<=0）时用 gateway 默认热键 TTL，
     // 避免修复后 mf-bal/mf-frozen 变成 TTL=-1（永不过期）。
     let ttl_seconds = match bal_ttl.max(frozen_ttl) {
@@ -170,19 +220,18 @@ async fn repair_redis_pair(
     }
     .max(1);
 
-    // BUG-083：PG 为准重写 bal/frozen 等价于热账本重建，必须同时让旧代际失效
-    // （DEL mf-gen），下次 gateway Lua 会 INCR mf-gen-seq 生成新代，在途 strict
-    // 回执按 generation mismatch 分支结算（commit 仅 bal -= A；refund 不改 bal/frozen）。
-    // 用 EVAL 原子完成「写回热键 + 保留 TTL + 轮换 mf-gen」，避免与 gateway 结算交错。
-    // 未过期的 mf-rsv:* 不在此删除：旧回执到达时由 gateway Lua 正常删除，未到达则由
-    // 过期孤儿回收兜底。
+    // 原子脚本再次确认两个热键均已缺失/非活跃，防止与 gateway 新建立的活跃账本交错；
+    // 仅重建缺失/过期热键并轮换 mf-gen（旧代际回执按 generation mismatch 结算）。
     const REPAIR_SCRIPT: &str = r#"
+if redis.call('TTL', KEYS[1]) > 0 or redis.call('TTL', KEYS[2]) > 0 then
+  return 0
+end
 redis.call('SET', KEYS[1], ARGV[1], 'EX', tonumber(ARGV[3]))
 redis.call('SET', KEYS[2], ARGV[2], 'EX', tonumber(ARGV[3]))
 redis.call('DEL', KEYS[3])
 return 1
 "#;
-    redis::cmd("EVAL")
+    let repaired: i64 = redis::cmd("EVAL")
         .arg(REPAIR_SCRIPT)
         .arg(3)
         .arg(&bal_key)
@@ -191,22 +240,24 @@ return 1
         .arg(available)
         .arg(frozen)
         .arg(ttl_seconds)
-        .query_async::<i64>(conn)
+        .query_async(conn)
         .await
         .map_err(|err| anyhow!("repair redis hot keys ({context}) tenant={tenant}: {err}"))?;
+    if repaired == 0 {
+        report.redis_skipped += mismatched_keys;
+        let message = format!(
+            "reconcile skipped redis hot key repair ({context}) tenant={tenant}: active hot key appeared concurrently: {}",
+            describe()
+        );
+        tracing::warn!("{message}");
+        report.warnings.push(message);
+        return Ok(());
+    }
 
-    let mut details: Vec<String> = Vec::new();
-    if bal_mismatch {
-        report.redis_repaired += 1;
-        details.push(format!("{bal_key}: {bal_before:?} -> {available}"));
-    }
-    if frozen_mismatch {
-        report.redis_repaired += 1;
-        details.push(format!("{frozen_key}: {frozen_before:?} -> {frozen}"));
-    }
+    report.redis_repaired += mismatched_keys;
     let message = format!(
         "reconcile repaired redis hot keys ({context}) tenant={tenant}: {}; ttl={ttl_seconds}s; mf-gen rotated",
-        details.join(", ")
+        describe()
     );
     tracing::warn!("{message}");
     report.warnings.push(message);
@@ -389,7 +440,17 @@ async fn reclaim_orphan(
     let available = balance
         .saturating_add(credit_limit)
         .saturating_sub(new_frozen);
-    repair_redis_pair(conn, &tenant, available, new_frozen, report, "orphan").await?;
+    let block_reason = hot_repair_block_reason(conn).await?;
+    repair_redis_pair(
+        conn,
+        &tenant,
+        available,
+        new_frozen,
+        report,
+        "orphan",
+        block_reason.as_deref(),
+    )
+    .await?;
     Ok(())
 }
 

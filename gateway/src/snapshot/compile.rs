@@ -506,9 +506,17 @@ pub fn compile_snapshot(payload: &SnapshotPayload) -> Result<CompiledSnapshot, S
         return Err("snapshot contains no aliases/channels/virtual_keys".to_owned());
     }
     let mut aliases = HashMap::new();
+    let mut alias_ids = std::collections::HashSet::new();
     for alias in &payload.aliases {
         let compiled = compile_alias(alias)?;
-        aliases.insert(compiled.name.to_ascii_lowercase(), compiled);
+        let lower_name = compiled.name.to_ascii_lowercase();
+        if aliases.contains_key(&lower_name) {
+            return Err(format!("duplicate alias name: {}", compiled.name));
+        }
+        if !compiled.alias_id.trim().is_empty() && !alias_ids.insert(compiled.alias_id.clone()) {
+            return Err(format!("duplicate alias id: {}", compiled.alias_id));
+        }
+        aliases.insert(lower_name, compiled);
     }
 
     let mut channels: HashMap<String, ChannelCfg> = HashMap::new();
@@ -620,7 +628,9 @@ pub fn compile_snapshot(payload: &SnapshotPayload) -> Result<CompiledSnapshot, S
             tpm_limit: key.tpm_limit,
             expires_at: parse_optional_timestamp("virtual_key.expires_at", &key.expires_at)?,
         };
-        keys_by_hash.insert(hash, cfg);
+        if keys_by_hash.insert(hash, cfg).is_some() {
+            return Err(format!("duplicate virtual key_hash for key {}", key.id));
+        }
     }
 
     let mut tenants = HashMap::new();

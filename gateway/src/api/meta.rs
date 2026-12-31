@@ -14,11 +14,29 @@ const FORWARDED_FOR: &str = "x-forwarded-for";
 const REAL_IP: &str = "x-real-ip";
 const MAX_FORWARDED_ENTRIES: usize = 64;
 const MAX_USER_AGENT_CHARS: usize = 512;
+const TRACE_ID_HEADER: &str = "x-trace-id";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RequestMeta {
     pub client_ip: Option<IpAddr>,
     pub user_agent: String,
+}
+
+/// 从请求头读取合法 `x-trace-id`，缺失/非法时生成新的 UUID。
+pub fn trace_id_from_headers(headers: &HeaderMap) -> String {
+    headers
+        .get(TRACE_ID_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| {
+            !value.is_empty()
+                && value.len() <= 128
+                && value
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+        })
+        .map(str::to_owned)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
 }
 
 pub async fn request_meta_middleware(

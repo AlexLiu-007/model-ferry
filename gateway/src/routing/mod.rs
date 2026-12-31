@@ -1,6 +1,9 @@
 //! 路由与准入控制：alias 路由按 priority 升序、同 priority 权重随机；过滤渠道/密钥可用性；RPM/TPM 限流。
 
+pub mod cooldown;
 pub mod ratelimit;
+
+pub use cooldown::CooldownTracker;
 
 use crate::api::error::ApiError;
 use crate::infra::crypto::decrypt_secret;
@@ -255,6 +258,57 @@ pub fn select_channel_key_with_binding<'a>(
         .next()
 }
 
+/// 按权重顺序返回渠道内所有可用 Key；冷却中的 Key 仅在全部 Key 都冷却时兜底。
+pub fn ordered_channel_keys_with_binding<'a>(
+    channel: &'a ChannelCfg,
+    allowed_key_ids: Option<&BTreeSet<String>>,
+    now: DateTime<FixedOffset>,
+    rng: &mut impl Rng,
+    cooldown: &CooldownTracker,
+    at: std::time::Instant,
+) -> Vec<&'a ChannelKeyCfg> {
+    let usable: Vec<&ChannelKeyCfg> = channel
+        .keys
+        .iter()
+        .filter(|key| {
+            key.is_usable(now) && allowed_key_ids.map_or(true, |ids| ids.contains(&key.id))
+        })
+        .collect();
+    let ordered = weighted_order(&usable, |key| key.weight as i64, rng);
+    let (ready, cooling): (Vec<&ChannelKeyCfg>, Vec<&ChannelKeyCfg>) = ordered
+        .into_iter()
+        .partition(|key| !cooldown.is_cooling(&format!("key:{}", key.id), at));
+    if ready.is_empty() {
+        cooling
+    } else {
+        ready
+    }
+}
+
+/// 过滤冷却中的渠道；若所有候选渠道都在冷却，则保留全部作为兜底。
+pub fn prefer_non_cooling_channels<'a, 'b>(
+    candidates: Vec<RouteCandidate<'a>>,
+    cooldown: &CooldownTracker,
+    at: std::time::Instant,
+) -> Vec<RouteCandidate<'a>> {
+    if cooldown.disabled() {
+        return candidates;
+    }
+    let ready: Vec<bool> = candidates
+        .iter()
+        .map(|candidate| !cooldown.is_cooling(&format!("channel:{}", candidate.channel.id), at))
+        .collect();
+    if ready.iter().any(|is_ready| !is_ready) && ready.iter().any(|is_ready| *is_ready) {
+        candidates
+            .into_iter()
+            .zip(ready)
+            .filter_map(|(candidate, is_ready)| is_ready.then_some(candidate))
+            .collect()
+    } else {
+        candidates
+    }
+}
+
 pub fn route_supports_entry(route: &RouteTarget, entry_protocol: &str) -> bool {
     resolve_route_transform(route, entry_protocol).is_some()
 }
@@ -379,6 +433,9 @@ pub fn build_candidates_with_binding<'a>(
 }
 
 /// 上游密钥内存缓存（按 channel_key id 缓存明文；不落日志）。
+/// 渠道密钥明文缓存上限；达到上限时整体清空轮换，避免无限增长。
+pub const MAX_SECRET_CACHE_ENTRIES: usize = 1024;
+
 #[derive(Default)]
 pub struct SecretCache {
     inner: Mutex<HashMap<String, String>>,
@@ -399,9 +456,20 @@ impl SecretCache {
         let plaintext = decrypt_secret(secret_key, &channel_key.secret_ciphertext)
             .map_err(|err| err.to_string())?;
         if let Ok(mut guard) = self.inner.lock() {
+            if guard.len() >= MAX_SECRET_CACHE_ENTRIES && !guard.contains_key(&cache_key) {
+                guard.clear();
+            }
             guard.insert(cache_key, plaintext.clone());
         }
         Ok(plaintext)
+    }
+
+    pub fn len(&self) -> usize {
+        self.inner.lock().map(|guard| guard.len()).unwrap_or(0)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 
