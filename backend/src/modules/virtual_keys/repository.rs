@@ -69,7 +69,7 @@ pub struct KeyState {
     pub disabled_at: Option<DateTime<Utc>>,
 }
 
-const SUMMARY_SELECT: &str = "SELECT k.id, k.name, k.key_prefix, (k.key_ciphertext IS NOT NULL) AS secret_available, \
+const SUMMARY_SELECT: &str = "SELECT k.id, k.name, k.key_prefix, (k.key_ciphertext IS NOT NULL AND k.key_ciphertext <> '') AS secret_available, \
             k.status, k.approval_status, \
             k.reviewed_by, k.reviewed_at, k.allowed_models, \
             k.rpm_limit, k.tpm_limit, \

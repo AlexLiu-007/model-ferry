@@ -249,8 +249,15 @@ impl VirtualKeysService {
             .as_deref()
             .filter(|value| !value.is_empty())
             .ok_or(PortalError::KeySecretUnavailable)?;
-        let secret = crypto::decrypt_secret(&self.virtual_key_key, ciphertext)
-            .map_err(PortalError::internal)?;
+        let secret =
+            crypto::decrypt_secret(&self.virtual_key_key, ciphertext).map_err(|error| {
+                tracing::warn!(
+                    key_id = %key_id,
+                    error = %error,
+                    "virtual key secret decryption failed"
+                );
+                PortalError::KeySecretUnavailable
+            })?;
         let audit = AuditEntry {
             actor_type: ACTOR_PORTAL_USER,
             actor_id: Some(actor.user_id),
