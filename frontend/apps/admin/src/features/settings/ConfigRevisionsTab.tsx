@@ -94,12 +94,6 @@ export function ConfigRevisionsTab() {
 
   return (
     <div className="settings-revisions">
-      <Alert
-        className="settings-phase-note"
-        type="info"
-        showIcon
-        message="网关节点未接入（Phase 3）"
-      />
       <Card title="最新配置版本" size="small" className="settings-latest-card">
         {latestError && (
           <Alert

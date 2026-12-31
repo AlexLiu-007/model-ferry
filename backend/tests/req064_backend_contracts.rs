@@ -699,8 +699,8 @@ async fn req064_channel_connectivity_test_contract() {
         let requests = captured.lock().await;
         let initial = requests
             .iter()
-            .find(|(path, _)| path.starts_with("/ok"))
-            .expect("ok request captured");
+            .find(|(path, _)| path == "/ok/models")
+            .expect("ok models request captured");
         assert_eq!(
             initial.1.as_deref(),
             Some("Bearer sk-test-064-secret"),
@@ -727,6 +727,15 @@ async fn req064_channel_connectivity_test_contract() {
     assert_eq!(body["status"], "auth_failed");
     assert_eq!(body["http_status"], 401);
     assert!(body["message"].as_str().expect("message").contains("401"));
+    {
+        let requests = captured.lock().await;
+        assert!(
+            requests
+                .iter()
+                .any(|(path, _)| path.as_str() == "/auth/models"),
+            "connectivity test must GET /auth/models: {requests:?}"
+        );
+    }
 
     let no_key_id = create_channel(
         "mock-nokey".to_owned(),
@@ -777,7 +786,7 @@ async fn req064_channel_connectivity_test_contract() {
         let requests = captured.lock().await;
         let service_requests: Vec<_> = requests
             .iter()
-            .filter(|(path, _)| path.starts_with("/ok"))
+            .filter(|(path, _)| path == "/ok/models")
             .collect();
         assert!(service_requests
             .iter()

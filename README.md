@@ -483,7 +483,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 | GET/PATCH/DELETE | `/api/admin/v1/channels/{id}` | 详情含 `auth_config`/`key_count`；PATCH 全部字段可选（`auth_config` 整体替换）；`base_url` 必须 `http://`/`https://` 且 ≤255、`weight 0..1000`；有密钥删除 `409` |
 | GET/POST | `/api/admin/v1/channels/{id}/keys` | 列表（仅 `secret_last4`，可按 `status` 过滤）；创建 `{label,secret,weight?,status?,expires_at?}`，`secret` 8..512 字符 |
 | PATCH/DELETE | `/api/admin/v1/channels/{id}/keys/{key_id}` | PATCH 可轮换 `secret`、`expires_at` 显式 `null` 清空；同渠道 `lower(label)` 冲突 `409`；跨渠道 `404` |
-| POST | `/api/admin/v1/channels/{id}/test` | 真实连通性探测：使用首个 active 未过期密钥解密后按认证配置 GET `base_url`（5s 超时，最多 1 次重定向），返回 `{channel_id,status:"ok"|"auth_failed"|"unreachable"|"no_key",http_status,latency_ms,message}`，不返回密钥 |
+| POST | `/api/admin/v1/channels/{id}/test` | 真实连通性探测：使用首个 active 未过期密钥解密后按认证配置 GET 上游 models 列表接口（`{base_url}/models`，保留 base_url 已有路径版本前缀；5s 超时，最多 1 次重定向），返回 `{channel_id,status:"ok"|"auth_failed"|"unreachable"|"no_key",http_status,latency_ms,message}`，不返回密钥 |
 
 - 渠道密钥仅以 AES-256-GCM 密文存储，格式 `v1:` + base64(随机 12 字节 nonce || ciphertext+tag)；API/列表/审计/日志只返回 `secret_last4`，永不含明文或密文。加密密钥来自 `CHANNEL_SECRET_KEY`（prod 必填，dev/test 可由 `JWT_SECRET` 派生），轮换后需重录 secret（见上文环境变量说明）。
 - 审计动作 `provider_*`、`channel_*`、`channel_key_*`（各 created/updated/deleted，共 9 个），`target_type` 分别为 `provider`/`channel`/`channel_key`，全部带 `request_id` 与 `ip_address`，`detail` 不含 secret/ciphertext。

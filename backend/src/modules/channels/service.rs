@@ -67,6 +67,22 @@ fn apply_test_auth(
     builder
 }
 
+fn models_list_url(base_url: &str) -> Result<String, String> {
+    let mut url = reqwest::Url::parse(base_url.trim()).map_err(|_| "无效的 Base URL".to_owned())?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("Base URL 必须以 http:// 或 https:// 开头".to_owned());
+    }
+    let path = url.path().trim_end_matches('/');
+    let next_path = if path.is_empty() {
+        "/models".to_owned()
+    } else {
+        format!("{path}/models")
+    };
+    url.set_path(&next_path);
+    url.set_fragment(None);
+    Ok(url.to_string())
+}
+
 fn elapsed_millis(started: Instant) -> i64 {
     i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX)
 }
@@ -177,6 +193,18 @@ impl ChannelsService {
                 }
             }
         };
+        let models_url = match models_list_url(&channel.base_url) {
+            Ok(url) => url,
+            Err(message) => {
+                return Ok(ChannelTestResponse {
+                    channel_id: id,
+                    status: TEST_STATUS_UNREACHABLE,
+                    http_status: None,
+                    latency_ms: 0,
+                    message,
+                });
+            }
+        };
         let client = match reqwest::Client::builder()
             .timeout(CHANNEL_TEST_TIMEOUT)
             .redirect(reqwest::redirect::Policy::limited(1))
@@ -195,7 +223,7 @@ impl ChannelsService {
         };
         let started = Instant::now();
         let request = apply_test_auth(
-            client.get(&channel.base_url),
+            client.get(&models_url),
             &channel.auth_config,
             secret.as_deref(),
         );
@@ -207,7 +235,7 @@ impl ChannelsService {
                 let mut message = if status == TEST_STATUS_AUTH_FAILED {
                     format!("HTTP {http_status} 认证失败")
                 } else {
-                    format!("HTTP {http_status} 渠道可达")
+                    format!("HTTP {http_status} 上游 models 接口可达")
                 };
                 if channel.auth_config.auth_type == auth::AUTH_TYPE_SERVICE_ACCOUNT {
                     message.push_str("；service_account 仅验证网络可达，需通过模型请求验证认证");
@@ -567,5 +595,22 @@ mod tests {
         assert_eq!(classify_http_status(429), TEST_STATUS_OK);
         assert_eq!(classify_http_status(401), TEST_STATUS_AUTH_FAILED);
         assert_eq!(classify_http_status(403), TEST_STATUS_AUTH_FAILED);
+    }
+
+    #[test]
+    fn models_list_url_appends_to_existing_base_path() {
+        assert_eq!(
+            models_list_url("https://api.deepseek.com").expect("root base"),
+            "https://api.deepseek.com/models"
+        );
+        assert_eq!(
+            models_list_url("https://api.example.com/v1/").expect("versioned base"),
+            "https://api.example.com/v1/models"
+        );
+        assert_eq!(
+            models_list_url("https://open-gateway.anspire.cn/v6").expect("gateway base"),
+            "https://open-gateway.anspire.cn/v6/models"
+        );
+        assert!(models_list_url("ftp://api.example.com").is_err());
     }
 }

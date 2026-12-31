@@ -231,7 +231,7 @@ it('系统设置基础 Tab 加载默认值、超管保存参数并限制普通�
   expect(screen.getByLabelText('默认 TPM（Token/分钟）')).toBeDisabled();
 }, 60000);
 
-it('配置版本 Tab 展示最新版本、版本行与网关节点空态说明', async () => {
+it('配置版本 Tab 展示最新版本与版本行', async () => {
   const revisionUrls: string[] = [];
   vi.stubGlobal(
     'fetch',
@@ -281,9 +281,6 @@ it('配置版本 Tab 展示最新版本、版本行与网关节点空态说明',
   fireEvent.click(
     await screen.findByRole('tab', { name: '配置版本' })
   );
-  expect(
-    await screen.findByText('网关节点未接入（Phase 3）')
-  ).toBeInTheDocument();
   await waitFor(() =>
     expect(screen.getAllByText('channels updated').length).toBeGreaterThan(0)
   );
