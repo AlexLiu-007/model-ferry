@@ -37,6 +37,7 @@ pub(crate) fn default_entry_protocols() -> Vec<String> {
         "openai_chat".to_owned(),
         "openai_responses".to_owned(),
         "anthropic_messages".to_owned(),
+        "gemini_generate_content".to_owned(),
     ]
 }
 /// 模型支持的推理强度集合（ADR-008 §2.2.2；旧快照缺字段时默认全选）。

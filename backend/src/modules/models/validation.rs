@@ -12,9 +12,13 @@ pub const ALLOWED_ENTRY_PROTOCOLS: [&str; 4] = [
     "anthropic_messages",
     "gemini_generate_content",
 ];
-/// 新模型默认对外入口协议（Gemini 原生入口需在管理端显式勾选启用）。
-pub const DEFAULT_ENTRY_PROTOCOLS: [&str; 3] =
-    ["openai_chat", "openai_responses", "anthropic_messages"];
+/// 新模型默认对外入口协议（四协议全开）。
+pub const DEFAULT_ENTRY_PROTOCOLS: [&str; 4] = [
+    "openai_chat",
+    "openai_responses",
+    "anthropic_messages",
+    "gemini_generate_content",
+];
 pub const DEFAULT_DISCOUNT_BP: i32 = 10_000;
 pub const MIN_DISCOUNT_BP: i32 = 1;
 pub const MAX_DISCOUNT_BP: i32 = 100_000;
@@ -76,7 +80,7 @@ pub fn token_limit_is_valid(value: i32) -> bool {
     (1..=MAX_TOKEN_LIMIT).contains(&value)
 }
 
-/// 对外入口协议集合默认值：三协议全开，保持固定顺序 openai_chat/openai_responses/anthropic_messages。
+/// 对外入口协议集合默认值：四协议全开，保持固定顺序 openai_chat/openai_responses/anthropic_messages/gemini_generate_content。
 pub fn default_entry_protocols() -> Vec<String> {
     DEFAULT_ENTRY_PROTOCOLS
         .iter()
@@ -257,7 +261,8 @@ mod tests {
             vec![
                 "openai_chat".to_owned(),
                 "openai_responses".to_owned(),
-                "anthropic_messages".to_owned()
+                "anthropic_messages".to_owned(),
+                "gemini_generate_content".to_owned()
             ]
         );
         assert_eq!(

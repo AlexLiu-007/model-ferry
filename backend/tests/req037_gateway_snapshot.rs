@@ -261,7 +261,7 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=54).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=55).collect::<Vec<u32>>());
 
     // ---------- 全新库：内嵌迁移 1..41 重复执行幂等 ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "fresh").await;
@@ -275,7 +275,7 @@ async fn migration_0037_fresh_upgrade_rerun_idempotent() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 54);
+    assert_eq!(latest_version, 55);
 
     {
         let mut connection = pool.acquire().await.expect("acquire");
@@ -1194,7 +1194,12 @@ async fn gateway_snapshot_content_hash_and_revision_semantics() {
     assert_eq!(alias_a["reasoning_effort"], "max");
     assert_eq!(
         alias_a["entry_protocols"],
-        json!(["openai_chat", "openai_responses", "anthropic_messages"])
+        json!([
+            "openai_chat",
+            "openai_responses",
+            "anthropic_messages",
+            "gemini_generate_content"
+        ])
     );
     assert_eq!(alias_a["currency"], "USD");
     assert_eq!(

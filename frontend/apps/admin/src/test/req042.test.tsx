@@ -943,7 +943,12 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
     provider_id: 'provider-1',
     thinking_enabled: true,
     reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-    entry_protocols: ['openai_chat', 'openai_responses', 'anthropic_messages']
+    entry_protocols: [
+      'openai_chat',
+      'openai_responses',
+      'anthropic_messages',
+      'gemini_generate_content'
+    ]
   });
   expect(createBodies[0]).not.toHaveProperty('reasoning_effort');
   await waitFor(() =>
@@ -1199,7 +1204,7 @@ it('REQ-041 对外协议多选：默认全选、清空阻止提交、收窄回�
   expect(dialog.getByTitle('OpenAI Chat')).toBeInTheDocument();
   expect(dialog.getByTitle('OpenAI Responses')).toBeInTheDocument();
   expect(dialog.getByTitle('Anthropic Messages')).toBeInTheDocument();
-  expect(dialog.queryByTitle('Gemini generateContent')).not.toBeInTheDocument();
+  expect(dialog.getByTitle('Gemini generateContent')).toBeInTheDocument();
   fireEvent.change(dialog.getByLabelText('模型别名'), {
     target: { value: 'Protocol-Model' }
   });
@@ -1216,6 +1221,7 @@ it('REQ-041 对外协议多选：默认全选、清空阻止提交、收窄回�
   expect(dialog.queryByTitle('OpenAI Chat')).not.toBeInTheDocument();
   expect(dialog.queryByTitle('OpenAI Responses')).not.toBeInTheDocument();
   expect(dialog.queryByTitle('Anthropic Messages')).not.toBeInTheDocument();
+  expect(dialog.queryByTitle('Gemini generateContent')).not.toBeInTheDocument();
   fireEvent.click(dialog.getByRole('button', { name: /^创\s*建$/ }));
   expect(
     await dialog.findByText('请至少选择一种对外协议')

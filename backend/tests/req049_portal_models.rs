@@ -483,11 +483,21 @@ async fn req049_portal_models_provider_protocols_and_filter() {
     assert!(alpha_item.get("reasoning_effort").is_none());
     assert_eq!(
         alpha_item["entry_protocols"],
-        json!(["openai_chat", "openai_responses", "anthropic_messages"])
+        json!([
+            "openai_chat",
+            "openai_responses",
+            "anthropic_messages",
+            "gemini_generate_content"
+        ])
     );
     assert_eq!(
         alpha_item["protocols"],
-        json!(["openai_chat", "openai_responses", "anthropic_messages"])
+        json!([
+            "openai_chat",
+            "openai_responses",
+            "anthropic_messages",
+            "gemini_generate_content"
+        ])
     );
     for item in items {
         assert!(item.get("provider_id").is_some(), "{item}");
@@ -500,13 +510,23 @@ async fn req049_portal_models_provider_protocols_and_filter() {
     // 对外支持协议取模型 entry_protocols（默认三协议），不随上游路由协议变化。
     assert_eq!(
         beta_item["protocols"],
-        json!(["openai_chat", "openai_responses", "anthropic_messages"])
+        json!([
+            "openai_chat",
+            "openai_responses",
+            "anthropic_messages",
+            "gemini_generate_content"
+        ])
     );
     let eps_item = find_portal_item(&portal, "epsilon-model");
     assert_eq!(eps_item["provider_id"], openai_id.as_str());
     assert_eq!(
         eps_item["protocols"],
-        json!(["openai_chat", "openai_responses", "anthropic_messages"])
+        json!([
+            "openai_chat",
+            "openai_responses",
+            "anthropic_messages",
+            "gemini_generate_content"
+        ])
     );
 
     // provider_id 过滤：命中仅返回该供应商已上架模型。
@@ -610,7 +630,12 @@ async fn req049_portal_models_provider_protocols_and_filter() {
     let eps_item = find_portal_item(&openai_portal, "epsilon-model");
     assert_eq!(
         eps_item["protocols"],
-        json!(["openai_chat", "openai_responses", "anthropic_messages"])
+        json!([
+            "openai_chat",
+            "openai_responses",
+            "anthropic_messages",
+            "gemini_generate_content"
+        ])
     );
 
     // 收窄模型对外协议后，门户 protocols 按白名单顺序返回收窄后的子集。

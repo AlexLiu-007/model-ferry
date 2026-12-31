@@ -90,7 +90,8 @@ const ENTRY_PROTOCOL_ORDER: EntryProtocol[] = ENTRY_PROTOCOL_OPTIONS.map(
 export const DEFAULT_ENTRY_PROTOCOLS: EntryProtocol[] = [
   'openai_chat',
   'openai_responses',
-  'anthropic_messages'
+  'anthropic_messages',
+  'gemini_generate_content'
 ];
 
 export const normalizeEntryProtocols = (

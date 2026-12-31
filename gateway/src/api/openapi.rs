@@ -281,7 +281,7 @@ pub fn openapi_document() -> Value {
                             "description": "test alias",
                             "thinking_enabled": true,
                             "reasoning_effort": "high",
-                            "supported_entry_protocols": ["openai_chat", "openai_responses", "anthropic_messages"],
+                            "supported_entry_protocols": ["openai_chat", "openai_responses", "anthropic_messages", "gemini_generate_content"],
                             "limit": {"context": 1000000, "output": 128000},
                             "modalities": {"input": ["text"], "output": ["text"]}
                         }]

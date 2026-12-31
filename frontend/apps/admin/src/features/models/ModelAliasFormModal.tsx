@@ -240,7 +240,7 @@ export function ModelAliasFormModal({
         <Form.Item
           label="对外协议"
           name="entry_protocols"
-          extra="可多选，至少选择一种；默认三种全开（Gemini 原生入口需手动勾选）。未启用的入口协议请求将返回 403 protocol_not_enabled"
+          extra="可多选，至少选择一种；默认四协议全开。未启用的入口协议请求将返回 403 protocol_not_enabled"
           rules={[
             {
               validator: (_, value: EntryProtocol[] | undefined) =>

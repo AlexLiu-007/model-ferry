@@ -117,6 +117,15 @@ fn default_entry_protocols() -> Vec<String> {
         "openai_chat".to_owned(),
         "openai_responses".to_owned(),
         "anthropic_messages".to_owned(),
+        "gemini_generate_content".to_owned(),
+    ]
+}
+
+fn legacy_entry_protocols() -> Vec<String> {
+    vec![
+        "openai_chat".to_owned(),
+        "openai_responses".to_owned(),
+        "anthropic_messages".to_owned(),
     ]
 }
 
@@ -300,7 +309,7 @@ async fn req041_migration_fresh_upgrade_check_comments_idempotence() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=54).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=55).collect::<Vec<u32>>());
 
     // ---------- 场景 A：upgrade 1..40 → 41，既有别名/用量行获得默认值，重复执行幂等 ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "upgrade").await;
@@ -354,14 +363,14 @@ async fn req041_migration_fresh_upgrade_check_comments_idempotence() {
             .await
             .expect("re-apply 0041");
 
-        // 既有别名获得默认三协议；历史用量行默认空字符串。
+        // 0041 回填既有别名获得当时默认三协议；历史用量行默认空字符串。
         let legacy_protocols: Vec<String> =
             sqlx::query_scalar("SELECT entry_protocols FROM model_aliases WHERE id = $1")
                 .bind(alias_id)
                 .fetch_one(&mut *connection)
                 .await
                 .expect("legacy protocols");
-        assert_eq!(legacy_protocols, default_entry_protocols());
+        assert_eq!(legacy_protocols, legacy_entry_protocols());
         let (request_entry, request_protocol): (String, String) = sqlx::query_as(
             "SELECT entry_protocol, protocol FROM usage_requests WHERE request_id = 'legacy-request'",
         )
@@ -533,7 +542,24 @@ async fn req041_migration_fresh_upgrade_check_comments_idempotence() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 54);
+    assert_eq!(latest_version, 55);
+    let fresh_default: Option<String> = sqlx::query_scalar(
+        "SELECT column_default FROM information_schema.columns \
+         WHERE table_schema = 'public' AND table_name = 'model_aliases' \
+           AND column_name = 'entry_protocols'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("fresh column default");
+    let fresh_default = fresh_default.expect("fresh entry_protocols default");
+    for protocol in [
+        "openai_chat",
+        "openai_responses",
+        "anthropic_messages",
+        "gemini_generate_content",
+    ] {
+        assert!(fresh_default.contains(protocol), "{fresh_default}");
+    }
     let alias_id: Uuid = sqlx::query_scalar(
         "INSERT INTO model_aliases (name, owned_by) VALUES ('fresh-model', 'Fresh') RETURNING id",
     )
@@ -547,6 +573,31 @@ async fn req041_migration_fresh_upgrade_check_comments_idempotence() {
             .await
             .expect("fresh protocols");
     assert_eq!(protocols, default_entry_protocols());
+
+    // 0055 回填：旧三协议行追加 gemini_generate_content（保持原顺序），重复执行幂等。
+    sqlx::query(
+        "UPDATE model_aliases SET entry_protocols = ARRAY['openai_chat','openai_responses','anthropic_messages']::text[] WHERE id = $1",
+    )
+    .bind(alias_id)
+    .execute(&pool)
+    .await
+    .expect("simulate legacy row");
+    let sql_0055 =
+        std::fs::read_to_string(migrations_dir().join("0055_gemini_entry_protocol_backfill.sql"))
+            .expect("read 0055");
+    for _ in 0..2 {
+        sqlx::raw_sql(&sql_0055)
+            .execute(&pool)
+            .await
+            .expect("apply 0055");
+    }
+    let backfilled: Vec<String> =
+        sqlx::query_scalar("SELECT entry_protocols FROM model_aliases WHERE id = $1")
+            .bind(alias_id)
+            .fetch_one(&pool)
+            .await
+            .expect("backfilled protocols");
+    assert_eq!(backfilled, default_entry_protocols());
     drop_isolated_database(&maintenance, pool, &db_name).await;
 }
 
