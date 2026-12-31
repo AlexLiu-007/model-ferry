@@ -19,7 +19,7 @@ ModelFerry（模渡）是一个面向多租户的 LLM 模型代理网关与运�
 
 ## 核心能力
 
-- **多协议网关**：对外提供 OpenAI 兼容、Anthropic Messages、OpenAI Responses 等入口，支持上游协议翻译与透传、SSE 流式响应、路由优先级/权重 fallback、RPM/TPM 限流与虚拟 Key 鉴权。
+- **多协议网关**：对外提供 OpenAI Chat/Responses、Anthropic Messages、Gemini generateContent 入口与兼容模型发现端点，支持上游协议翻译与透传、SSE 流式响应（idle/总时长超时与协议错误终帧）、路由优先级/权重 fallback、渠道 Key 轮换与失败冷却、并发准入、RPM/TPM 限流与虚拟 Key 鉴权。
 - **计费与账本**：模型价格、分时规则、折扣、汇率换算与用量映射；Redis 热账本 + PostgreSQL 账本落库，支持充值审核、人工调账与完整审计。
 - **管理端**：仪表盘、租户与管理员、供应商/渠道/模型/路由目标、定价与限流、充值审核、钱包账本、用量日志/账单、审计日志与系统设置；侧栏分组可折叠，列表默认每页 10 条。
 - **租户门户**：租户注册与成员邀请、邮箱验证码登录（或邮箱 + 密码）、模型广场、API Key 申请/审批、充值申请、用量账单与请求日志、成员管理。
@@ -61,7 +61,7 @@ cargo run -p gateway --bin mf-gateway
 ```
 
 - `GATEWAY_INTERNAL_URL` 指向 `mf-admin` 地址，`GATEWAY_INTERNAL_TOKEN` 必须与 `mf-admin` 的 `GATEWAY_INTERNAL_TOKEN` 一致；`mf-admin` 的 `GET /internal/gateway/v1/snapshot` 与 `POST /internal/gateway/v1/nodes/heartbeat` 使用 `X-Gateway-Token` 鉴权（未配置 token 返回 503，缺失 401、错误 403）。快照支持 `since_revision`/`since_fx_revision` 条件请求（304），网关启动拉取后通过 Redis `mf-cfg:rev` 通知 + 10s 轮询热更新并定期上报节点心跳。
-- 对外提供 OpenAI 兼容 `POST /v1/chat/completions`（流式/非流式）、`GET /v1/models`、`/healthz` `/livez` `/readyz` `/metrics`；虚拟 Key 鉴权/审批/白名单、RPM/TPM 限流、路由 fallback、usage/性能采集、`mf-billing` 定价、Redis 热账本与 `mf-usage:stream` 事件（失败写 spool）。
+- 对外提供 `POST /v1/chat/completions`、`POST /v1/responses`、`POST /v1/messages`、`POST /v1beta/models/{model}:generateContent|streamGenerateContent`，以及 `GET /v1/models`、`GET /v1/models/{model}`、`GET /v1beta/models`、`GET /v1beta/models/{model}`、`POST /v1/messages/count_tokens`（估算）、`/healthz` `/livez` `/readyz` `/metrics`；虚拟 Key 鉴权/审批/白名单（模型发现兼容 Bearer/`x-api-key`/`x-goog-api-key`/`?key=`）、RPM/TPM 限流、路由 fallback、渠道 Key 轮换与冷却、usage/性能采集、`mf-billing` 定价、Redis 热账本与 `mf-usage:stream` 事件（失败写 spool）；所有响应带 `x-trace-id`，错误响应缺 `x-request-id` 时以 trace id 兜底。
 - 网关自身环境变量（`GATEWAY_BIND_ADDR`、`DATABASE_URL`、`REDIS_URL`、`CHANNEL_SECRET_KEY` 等）与端点细节见 `gateway/README.md`；内部快照字段与迁移 0037（配置版本触发器覆盖 `virtual_keys`/`tenants`/`users`/`holiday_calendar`）见 `backend/README.md`。
 
 ### 前端开发
@@ -111,7 +111,7 @@ docker build --target portal -f frontend/Dockerfile \
   -t mf-portal-frontend:local frontend
 ```
 
-Worker 容器使用同一后端镜像，并将启动命令覆盖为 `/usr/local/bin/mf-worker`。Kubernetes 部署时先运行 `mf-admin migrate`（独立 Job 或初始化容器），再滚动 API/Worker/Gateway；生产环境需通过 Secret 注入 `DB_PRIMARY_URL`、`JWT_SECRET`、`AUTH_LOGIN_PRIVATE_KEY`、`CHANNEL_SECRET_KEY`、`GATEWAY_INTERNAL_TOKEN`、SMTP 等变量，不要把真实密钥写入镜像或 Git。
+Worker 容器使用同一后端镜像，并将启动命令覆盖为 `/usr/local/bin/mf-worker`。Kubernetes 部署时先运行 `mf-admin migrate`（独立 Job 或初始化容器），再滚动 API/Worker/Gateway；生产环境需通过 Secret 注入 `DB_PRIMARY_URL`、`JWT_SECRET`、`AUTH_LOGIN_PRIVATE_KEY`、`CHANNEL_SECRET_KEY`、`GATEWAY_INTERNAL_TOKEN`、SMTP 等变量，不要把真实密钥写入镜像或 Git。本地 k8s 清单提供 `mf-spool` RWX PVC，同时挂载到 `mf-gateway`（`/var/lib/mf-spool`）与 `mf-worker`（`GATEWAY_SPOOL_DIR`）用于 Redis 故障时 spool 补投；`mf-gateway` Ingress 屏蔽公网 `/metrics`，可另通过 `GATEWAY_METRICS_TOKEN` 启用 token 鉴权。
 
 ## 初始超级管理员
 
@@ -383,7 +383,8 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 | GET | `/api/portal/v1/auth/credential-challenge?purpose=tenant_register\|member_register\|portal_login` | 一次性凭证挑战（仅门户 3 个 purpose） |
 | POST | `/api/portal/v1/auth/email-verification/send` | 发送邮箱验证码：`{purpose:"tenant_register",email}`、`{purpose:"member_register",token}` 或 `{purpose:"portal_login",email}`；验证码 10 分钟有效、60 秒重发冷却、每邮箱每小时最多 5 次；dev/test 未配置 SMTP 时不发邮件，只写入 `email_verification_codes` 并在响应返回 `dev_code`（同时写日志），prod 通过 SMTP 发送 HTML 邮件且不返回验证码；`portal_login` 对不存在/停用的账号也返回统一成功响应，不泄露账号状态 |
 | POST | `/api/portal/v1/auth/register/tenant` | 开放注册租户：必须携带 `email_code`（先调用发码端点）；门户注册页只采集账号字段，公司名称/标识/联系人邮箱/联系电话通过 API 兼容可选传入，未提供公司名称时租户名称直接使用 slug（缺省 slug 为 `t-` + 8 位小写字母数字，冲突重试 3 次），登录后由 owner 在门户「个人中心」通过 `PUT /tenant/profile` 维护；单事务创建租户 + 零余额钱包 + `role=owner` 用户；`201 {tenant_id,user_id}`，不自动登录 |
-| GET | `/api/portal/v1/auth/registration-info?token=...` | 成员邀请信息 `{type:"member_invite",tenant_name,email,expires_at}`；未知/已用/撤销/过期统一 `400 invalid_request` |
+| GET | `/api/portal/v1/auth/registration-info?token=...` | 成员邀请信息 `{type:"member_invite",tenant_name,email,expires_at,registration_enabled}`；未知/已用/撤销/过期统一 `400 invalid_request` |
+| GET | `/api/portal/v1/auth/public-config` | 无鉴权公共配置 `{platform_name,registration_enabled,invite_enabled,recharge_account_name,recharge_bank_name,recharge_account_number,recharge_instructions}`，供注册/登录/充值页面在提交前展示开关与收款信息 |
 | POST | `/api/portal/v1/auth/register/member` | 原子消费邀请并创建 `role=member` 用户；必须携带绑定邀请邮箱的 `email_code`；邮箱必须与邀请绑定一致；`201 {tenant_id,user_id}` |
 | POST | `/api/portal/v1/auth/login` | 密码登录：校验 Argon2id `password_hash`，签发门户 JWT、写 `portal_sessions` 并更新 `last_login_at` |
 | POST | `/api/portal/v1/auth/login/email-code` | 邮箱验证码登录：`{email,email_code}`；消费 `portal_login` 用途验证码后签发门户 JWT，响应结构与密码登录一致；错误/过期/重放返回 `400 invalid_verification_code` |
@@ -432,7 +433,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 | POST | `/api/admin/v1/recharge-orders/{id}/reject` | 驳回 `{review_remark}`（1~500 必填）；非 `pending` `409 conflict`；不动钱包 |
 | POST | `/api/admin/v1/tenants/{id}/wallet/adjust` | 手动调账 `{amount,reason,idempotency_key?}`；`amount != 0`、`reason` 1~500、可省略幂等键时生成 `adjust:{uuid}`；扣减后余额不得为负（否则 `409 conflict`）；租户/钱包不存在 `404` |
 
-- 审核通过写 `quota_ledger(kind='recharge_approve', amount=+amount, ref_id=order_id, idempotency_key='recharge:{order_id}')`；重复幂等键不会重复入账。调账写 `kind='adjust'`，`ref_id` 与幂等键相同；提供 `idempotency_key` 时重复请求返回既有账本行（`200`）且不重复审计。
+- 审核通过写 `quota_ledger(kind='recharge_approve', amount=+amount, ref_id=order_id, idempotency_key='recharge:{order_id}')`；重复幂等键不会重复入账。调账写 `kind='adjust'`，`ref_id` 与幂等键相同；提供 `idempotency_key` 时重复请求返回既有账本行（`200`）且不重复审计；管理端调账弹窗每次会话自动生成 UUID 幂等键并在重试时复用。门户订单列表/详情返回用户 `remark`，充值页展示 `public-config` 的收款账户信息与备注。
 - 钱包写入只经 `modules/wallets/ledger.rs::append_entry`；审核与调账均在单个事务内完成订单/钱包/账本/审计，保持 `wallets.balance = SUM(quota_ledger.amount)`。
 - 审计动作：`recharge_submitted`（portal）、`recharge_approved`、`recharge_rejected`（`target_type='recharge_order'`）、`wallet_adjusted`（`target_type='wallet'`），均带 `request_id` 与来源 `ip_address`；`detail` 不含附件内容。
 - 附件下载需鉴权并流式返回 PG 中的字节；附件元数据可公开给有权限的调用方，但内容不进入列表、审计或日志。
@@ -443,7 +444,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 
 虚拟 API Key 归属租户（`tenant_id`），`created_by` 记录创建者；迁移 `0010_virtual_keys.sql` 新增 `virtual_keys`（`tenant_id`/`created_by`/`assigned_user_id` 外键、`key_hash bytea UNIQUE`、`status IN ('active','disabled')`、`disabled_at`/`last_used_at`、`(tenant_id, created_at DESC)`/`(created_by)`/`(assigned_user_id)` 索引），全部表/列带中文注释；`0001~0009` 未改动，不建 usage 表。
 
-- Key 格式：`sk-mf-` + 32 随机字节的 base64url 无填充（共 49 字符）；`key_prefix` 为前 12 字符（如 `sk-mf-AbCdEf`）仅用于展示；库中只存完整密钥的 SHA-256 哈希（32 字节，唯一）。**明文仅在创建响应中返回一次**，列表/详情/审计/日志均不含明文或哈希。
+- Key 格式：`sk-mf-` + 32 随机字节的 base64url 无填充（共 49 字符）；`key_prefix` 为前 12 字符（如 `sk-mf-AbCdEf`）仅用于展示；库中保存完整密钥的 SHA-256 哈希（32 字节，唯一）及迁移 `0042_virtual_key_ciphertext.sql` 新增的 AES-256-GCM 密文 `key_ciphertext`（仅新 Key 可回填）。创建响应返回一次明文；已有 `secret_available=true` 的 Key 可通过 `GET /api/portal/v1/keys/{id}/secret` 按需取回并写审计 `virtual_key_secret_revealed`，列表/详情/审计/日志仍不含明文或哈希。
 - 每租户上限 100；创建在事务内以 `SELECT id FROM tenants WHERE id=$1 FOR UPDATE` 串行化同租户创建后计数，超限 `409 conflict`。
 - 状态变更：`disabled` 且原为 `active` 时写 `disabled_at=now()`；恢复 `active` 清空；`updated_at` 显式刷新。
 - `assigned_user_id` 必须属于同一租户（否则 `400 invalid_request`）；仅 owner 可分配，member 创建时携带（含 null）→ `400`，更新时携带 → `403 forbidden`。
@@ -455,6 +456,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 | POST | `/api/portal/v1/keys` | 创建 `{name, assigned_user_id?}`，`201` 返回 `{id,name,key,key_prefix,status,tenant_id,created_by,assigned_user_id,created_at}`；`key` 仅此一次 |
 | GET | `/api/portal/v1/keys?status&page&page_size&keyword` | owner 本租户全部；member 仅 `created_by=me OR assigned_user_id=me`；keyword 模糊匹配 name/key_prefix |
 | GET | `/api/portal/v1/keys/{id}` | `{key: KeySummary}`；不可见或跨租户 `404 not_found` |
+| GET | `/api/portal/v1/keys/{id}/secret` | 返回 `{id,key}`（`Cache-Control: no-store`），仅 owner/创建者/被分配者可见并写审计；旧 Key 返回 `409 key_secret_unavailable` |
 | PATCH | `/api/portal/v1/keys/{id}` | `{name?, status?, assigned_user_id?: uuid\|null}`；owner 任意字段；member 仅自己创建且仅 name/status，携带 assigned → `403`；可见但非自己创建 → `403`；不可见 → `404`；空/未知字段 `400` |
 | DELETE | `/api/portal/v1/keys/{id}` | owner 任意本租户；member 仅自己创建；可见无权 `403`、不可见 `404`；`204` |
 
@@ -481,7 +483,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 | GET/PATCH/DELETE | `/api/admin/v1/channels/{id}` | 详情含 `auth_config`/`key_count`；PATCH 全部字段可选（`auth_config` 整体替换）；`base_url` 必须 `http://`/`https://` 且 ≤255、`weight 0..1000`；有密钥删除 `409` |
 | GET/POST | `/api/admin/v1/channels/{id}/keys` | 列表（仅 `secret_last4`，可按 `status` 过滤）；创建 `{label,secret,weight?,status?,expires_at?}`，`secret` 8..512 字符 |
 | PATCH/DELETE | `/api/admin/v1/channels/{id}/keys/{key_id}` | PATCH 可轮换 `secret`、`expires_at` 显式 `null` 清空；同渠道 `lower(label)` 冲突 `409`；跨渠道 `404` |
-| POST | `/api/admin/v1/channels/{id}/test` | 连通性测试占位：`200 {"channel_id","status":"not_implemented","message":"连通性测试占位：网关数据面接入后启用"}`，不发起外部请求 |
+| POST | `/api/admin/v1/channels/{id}/test` | 真实连通性探测：使用首个 active 未过期密钥解密后按认证配置 GET `base_url`（5s 超时，最多 1 次重定向），返回 `{channel_id,status:"ok"|"auth_failed"|"unreachable"|"no_key",http_status,latency_ms,message}`，不返回密钥 |
 
 - 渠道密钥仅以 AES-256-GCM 密文存储，格式 `v1:` + base64(随机 12 字节 nonce || ciphertext+tag)；API/列表/审计/日志只返回 `secret_last4`，永不含明文或密文。加密密钥来自 `CHANNEL_SECRET_KEY`（prod 必填，dev/test 可由 `JWT_SECRET` 派生），轮换后需重录 secret（见上文环境变量说明）。
 - 审计动作 `provider_*`、`channel_*`、`channel_key_*`（各 created/updated/deleted，共 9 个），`target_type` 分别为 `provider`/`channel`/`channel_key`，全部带 `request_id` 与 `ip_address`，`detail` 不含 secret/ciphertext。
@@ -507,6 +509,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 | GET/PATCH/DELETE | `/api/admin/v1/models/{id}` | 详情；PATCH `{name?,owned_by?,description?,status?}`（空 body `400`）；存在路由目标或价格行删除 `409 conflict` |
 | GET/POST | `/api/admin/v1/models/{id}/targets` | 列表 `{items}`（含 `version_id`/`version`/`channel_name`/`provider_code`/`channel_status`/`protocols`，按 priority 升序；别名不存在 `404`）；创建 `{channel_id,upstream_model,version_id?,priority?,weight?,protocols?}`，别名/渠道不存在或不合法 `400`，旧字段 `transform`/`capabilities` 返回 `400`，同版本+渠道+小写上游模型冲突 `409`；同一模型版本可创建多条不同渠道/优先级的路由目标 |
 | PATCH/DELETE | `/api/admin/v1/models/{id}/targets/{target_id}` | PATCH 全部字段可选（空 body `400`）；跨别名或不存在 `404`；DELETE `204`/`404` |
+| PUT | `/api/admin/v1/models/{id}/targets/batch` | 原子批量替换目标集合：`{version_id?,targets:[{id?,channel_id,upstream_model,priority,weight,protocols,normalize_targets?}]}`，单事务锁版本目标后按差量删除/更新/创建并写审计，返回 `{items}`；缺省 `version_id` 为当前生效版本 |
 | GET/POST | `/api/admin/v1/prices` | 分页列表（`?keyword&page&page_size`，keyword 匹配别名名/币种，items 含 `alias_name`）；创建 `{alias_id,currency?,sale_*,cost_*,per_request?,tiers?}`，别名不存在 `400`、同别名重复 `409` |
 | GET/PATCH/DELETE | `/api/admin/v1/prices/{id}` | 详情；PATCH 部分字段（空 body `400`）；删除 `204`/`404` |
 | GET/POST | `/api/admin/v1/groups` | 分页列表（`?keyword&status&page&page_size`）；创建 `{name,multiplier_bp,description?,status?}`，`lower(name)` 冲突 `409` |
@@ -525,12 +528,16 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 |------|------|------|
 | GET | `/api/admin/v1/usage/requests` | 分页列表 `{items,total,page,page_size}`；`?keyword&tenant_id&model&status&key_prefix&from&to&page&page_size`，items 含 `tenant_name`，按 `created_at DESC, request_id DESC` |
 | GET | `/api/admin/v1/usage/requests/{request_id}` | 请求全字段 + `price_snapshot`/`raw_usage` + `attempts[]`（attempt_index 升序）；不存在 `404` |
-| GET | `/api/admin/v1/usage/overview` | KPI totals + `days[]`（UTC 日界、仅有数据日期升序）；`?from&to`，默认近 7 天 |
+| GET | `/api/admin/v1/usage/overview` | KPI totals + `days[]`（仅有数据日期升序）；`?from&to`，缺省按 Asia/Shanghai 今天；管理端仪表盘/筛选统一按 Asia/Shanghai（UTC+8）日界 |
 | GET | `/api/admin/v1/usage/report` | 维度聚合；`?from&to&tenant_id&group_by=key|tenant|model|channel&page&page_size`，默认 key、近 30 天 |
+| GET | `/api/admin/v1/usage/report/export` | 同 report 过滤条件导出 UTF-8 BOM CSV（含成本/上游成本/毛利列，金额换算为元 6 位小数） |
+| GET | `/api/admin/v1/usage/models` | 全部历史去重非空模型名 `{items:[...]}`（升序），供日志/账单模型筛选 |
 | GET | `/api/portal/v1/usage/requests` | 同 admin 列表（无 `tenant_id`），固定本租户；member 仅见自己创建或被分配 key 的用量 |
 | GET | `/api/portal/v1/usage/requests/{request_id}` | 详情 + attempts；跨租户或成员不可见 `404` |
-| GET | `/api/portal/v1/usage/overview` | KPI + days（本租户 + 可见性），默认近 7 天 |
+| GET | `/api/portal/v1/usage/overview` | KPI + days（本租户 + 可见性），默认近 7 天；使用独立脱敏 DTO，不返回上游成本/利润/内部折扣/汇率加价/渠道与上游标识/价格快照/尝试记录 |
 | GET | `/api/portal/v1/usage/report` | 聚合；`group_by=key|model`（默认 key），默认近 30 天 |
+| GET | `/api/portal/v1/usage/report/export` | 门户脱敏 CSV 导出（维度/请求数/tokens/消费金额，金额换算为元） |
+| GET | `/api/portal/v1/usage/models` | 本租户/成员可见的全部历史去重模型名 `{items:[...]}`（升序），供日志/账单模型筛选 |
 
 - 校验与口径：`from`/`to` 为 RFC3339，`from>to` 或跨度 >366 天 `400`；`page` ≥1、`page_size` 1..=100（越界 `400`）；`keyword` 按 `like_pattern` 转义后 ILIKE 匹配 `request_id`/`key_prefix`/`key_name`。基于 `usage_requests` 聚合：`success_rate = success_count/requests`（空 `0.0`）、`profit_micro = cost_micro - upstream_cost_micro`（饱和减法）、`avg_ttft_ms` 仅统计成功且有首包的请求（空 0）、`avg_duration_ms` 空 0；`report` 排序 `cost_micro DESC, requests DESC, 维度值 ASC`，`key` 维度按 `(key_id, key_prefix)` 分组且 `key_name = max(key_name)`，非当前维度字段省略。单位：token 整数、成本为微货币单位（1e-6）、延迟/耗时为毫秒。
 - portal 可见性：owner 见租户全部；member 仅见当前 `virtual_keys` 中 `created_by=me OR assigned_user_id=me` 的 key（硬删 key 的历史用量对 member 不可见，owner 仍可见）。
@@ -543,13 +550,13 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 | 方法 | 路径 | 鉴权 | 说明 |
 |------|------|------|------|
 | GET | `/api/admin/v1/audit-logs` | `AdminAuth` | 审计分页列表 `{items,total,page,page_size}`；`?action&target_type&target_id&actor_type&actor_id&from&to&page&page_size`；items 含 `actor_name`、`detail`、`request_id`、`ip_address`，按 `created_at DESC, id DESC`；读不写审计 |
-| GET | `/api/admin/v1/settings` | `AdminAuth` | 3 项设置 `{items:[{key,value,type,description,default_value,updated_by,updated_at}]}`；未落库返回默认值且 `updated_at:null` |
+| GET | `/api/admin/v1/settings` | `AdminAuth` | 15 项设置 `{items:[{key,value,type,description,default_value,updated_by,updated_at}]}`；未落库返回默认值且 `updated_at:null` |
 | PATCH | `/api/admin/v1/settings` | 仅 `super_admin` | 局部更新 `{"values":{"<key>":<json>}}`；未知键/类型错/空串/超长 `400`，普通 admin `403 forbidden`；同一事务 upsert 并写审计 `settings.update`（`detail={changed,before,after}`），返回更新后全部设置 |
 | GET | `/api/admin/v1/config/revisions` | `AdminAuth` | 版本分页列表 `{items,total,page,page_size}`；`?table_name&from&to&page&page_size`（白名单外 `400`），按 `created_at DESC, id DESC` |
 | GET | `/api/admin/v1/config/revisions/latest` | `AdminAuth` | `{revision,table_name,op,summary,created_at}`；空库返回 `{revision:0,...null}` |
 
-- 设置白名单：`platform_name`（string，trim 后 1~64，默认 `模渡`）、`portal_registration_enabled`（bool，默认 `true`）、`portal_invite_enabled`（bool，默认 `true`）。
-- 行为开关：`portal_registration_enabled=false` 时 `POST /api/portal/v1/auth/register/tenant` 与 `/register/member` 返回 `403 registration_disabled`，且 `GET /api/portal/v1/auth/registration-info` 返回 `registration_enabled:false`；`portal_invite_enabled=false` 时 `POST /api/portal/v1/tenant/member-invites` 返回 `403 invites_disabled`。开关读取用 primary，修改后立即生效。
+- 设置白名单：`platform_name`（string，trim 后 1~64，默认 `模渡`）、`portal_registration_enabled`（bool，默认 `true`）、`portal_invite_enabled`（bool，默认 `true`）、`recharge_account_name`（string ≤64）、`recharge_bank_name`（string ≤128）、`recharge_account_number`（string ≤64）、`recharge_instructions`（string ≤500），以及汇率/平台限流配置项；充值收款字段默认空串，通过 `public-config` 暴露给门户。
+- 行为开关：`portal_registration_enabled=false` 时 `POST /api/portal/v1/auth/register/tenant` 与 `/register/member` 返回 `403 registration_disabled`，且 `GET /api/portal/v1/auth/registration-info`/`public-config` 返回 `registration_enabled:false`（门户注册页/邀请页直接提示关闭，不显示表单）；`portal_invite_enabled=false` 时 `POST /api/portal/v1/tenant/member-invites` 返回 `403 invites_disabled`。开关读取用 primary，修改后立即生效。
 - 参数校验：审计/版本列表的 `from`/`to` 为 RFC3339、`from>to` 或非法值 `400`；`page ≥1`、`page_size 1..=100` 越界 `400`。前端各列表默认每页 10 条（用户仍可通过分页器切换 10/20/50/100）。
 
 ## 优雅停机
