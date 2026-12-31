@@ -268,7 +268,7 @@ curl -i http://127.0.0.1:8080/readyz
 
 ## 错误与请求 ID
 
-所有错误返回 `{"error":{"code","message","request_id"}}`，未知路由返回 404、错误方法返回 405。请求 ID 统一为 `MF-` + 6 位大写字母/数字（如 `MF-A1B2C3`）；请求携带合法的 `x-request-id` 时原样回显，否则生成新 ID。后端 API 通过 Redis `SET NX`（无 TTL）与 `usage_requests` 校验、网关通过 Redis 7 天预占与 `usage_requests` 唯一约束校验并自动重试冲突，保证新生成的请求 ID 不重复；响应头、错误体、日志与审计使用同一 ID，历史 UUID 记录保持原样。
+所有错误返回 `{"error":{"code","message","request_id"}}`，未知路由返回 404、错误方法返回 405。请求 ID 统一为 `mf-` + 7 位小写字母/数字 + `-` + 6 位小写字母/数字（如 `mf-a1b2c34-d5e6f7`）；请求携带合法的 `x-request-id` 时原样回显，否则生成新 ID。后端 API 通过 Redis `SET NX`（无 TTL）与 `usage_requests` 校验、网关通过 Redis 7 天预占与 `usage_requests` 唯一约束校验并自动重试冲突，保证新生成的请求 ID 不重复；响应头、错误体、日志与审计使用同一 ID，历史 UUID 记录保持原样。
 
 ## 管理员认证 API
 

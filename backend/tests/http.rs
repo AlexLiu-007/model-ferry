@@ -38,7 +38,7 @@ fn response_request_id(response: &axum::response::Response) -> String {
 fn assert_mf_request_id(value: &str) {
     assert!(
         mf_obs::request_id::is_valid(value),
-        "expected MF-XXXXXX request id, got {value}"
+        "expected mf-xxxxxxx-xxxxxx request id, got {value}"
     );
 }
 
@@ -81,17 +81,17 @@ async fn error_envelope_and_request_id_propagation() {
         .oneshot(
             Request::builder()
                 .uri("/no-such-route")
-                .header("x-request-id", "MF-TEST01")
+                .header("x-request-id", "mf-test001-a1b2c3")
                 .body(Body::empty())
                 .expect("build request"),
         )
         .await
         .expect("not found response");
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert_eq!(response_request_id(&response), "MF-TEST01");
+    assert_eq!(response_request_id(&response), "mf-test001-a1b2c3");
     let body = body_json(response).await;
     assert_eq!(body["error"]["code"], "not_found");
-    assert_eq!(body["error"]["request_id"], "MF-TEST01");
+    assert_eq!(body["error"]["request_id"], "mf-test001-a1b2c3");
     assert!(!body["error"]["message"]
         .as_str()
         .expect("message")
@@ -145,17 +145,17 @@ async fn error_envelope_and_request_id_propagation() {
             Request::builder()
                 .method("POST")
                 .uri("/livez")
-                .header("x-request-id", "MF-LIVE01")
+                .header("x-request-id", "mf-live001-a1b2c3")
                 .body(Body::empty())
                 .expect("build request"),
         )
         .await
         .expect("method not allowed response");
     assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
-    assert_eq!(response_request_id(&response), "MF-LIVE01");
+    assert_eq!(response_request_id(&response), "mf-live001-a1b2c3");
     let body = body_json(response).await;
     assert_eq!(body["error"]["code"], "method_not_allowed");
-    assert_eq!(body["error"]["request_id"], "MF-LIVE01");
+    assert_eq!(body["error"]["request_id"], "mf-live001-a1b2c3");
 }
 
 #[tokio::test]
@@ -246,8 +246,8 @@ async fn credential_endpoints_reject_plaintext_and_invalid_purpose() {
 async fn admin_self_registration_routes_return_not_found_envelope() {
     let app = test_app();
     for (uri, request_id) in [
-        ("/api/admin/v1/auth/register", "MF-REG001"),
-        ("/api/admin/v1/auth/signup", "MF-SIGN01"),
+        ("/api/admin/v1/auth/register", "mf-reg0001-a1b2c3"),
+        ("/api/admin/v1/auth/signup", "mf-sign001-a1b2c3"),
     ] {
         let response = app
             .clone()

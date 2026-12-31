@@ -46,7 +46,7 @@ async fn security_headers_middleware(request: Request, next: Next) -> Response {
     response
 }
 
-/// 所有响应都带 `x-trace-id`（优先回显请求头合法值，否则生成 `MF-XXXXXX`）；错误响应若缺 `x-request-id` 用 trace id 兜底。
+/// 所有响应都带 `x-trace-id`（优先回显请求头合法值，否则生成 `mf-xxxxxxx-xxxxxx`）；错误响应若缺 `x-request-id` 用 trace id 兜底。
 async fn trace_id_middleware(request: Request, next: Next) -> Response {
     let trace_id = trace_id_from_headers(request.headers());
     let mut response = next.run(request).await;

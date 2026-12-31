@@ -22,7 +22,7 @@ pub struct RequestMeta {
     pub user_agent: String,
 }
 
-/// 从请求头读取合法 `x-trace-id`，缺失/非法时生成新的 `MF-XXXXXX` 请求标识。
+/// 从请求头读取合法 `x-trace-id`，缺失/非法时生成新的 `mf-xxxxxxx-xxxxxx` 请求标识。
 pub fn trace_id_from_headers(headers: &HeaderMap) -> String {
     headers
         .get(TRACE_ID_HEADER)

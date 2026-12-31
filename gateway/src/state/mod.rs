@@ -189,7 +189,7 @@ impl AppState {
         }
     }
 
-    /// 分配全局唯一 `MF-XXXXXX` 请求 ID：Redis SET NX 预占 + usage_requests 历史校验，冲突自动重试。
+    /// 分配全局唯一 `mf-xxxxxxx-xxxxxx` 请求 ID：Redis SET NX 预占 + usage_requests 历史校验，冲突自动重试。
     pub async fn generate_request_id(&self) -> String {
         for _ in 0..64 {
             let candidate = rid::generate_candidate();
