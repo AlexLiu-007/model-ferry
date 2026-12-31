@@ -7,12 +7,17 @@ use crate::worker::reconcile;
 use crate::worker::redis_util;
 use crate::worker::spool;
 use anyhow::{Context, Result};
+use redis::aio::MultiplexedConnection;
 use sqlx::PgPool;
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
+
+/// 阻塞读取超过 `block_ms + 该宽限` 仍未返回时，判定 Redis 连接已失效并重连。
+/// 连接层同时配置 `stream_connection_config` 响应超时，覆盖 XPENDING/XREADGROUP 等所有流命令。
+const READ_TIMEOUT_GRACE_MS: u64 = redis_util::STREAM_TIMEOUT_GRACE_MS;
 
 #[derive(Debug, Clone, Default)]
 pub struct WorkerRunSummary {
@@ -33,7 +38,7 @@ where
 {
     let redis_client =
         redis::Client::open(config.redis_url.as_str()).context("open worker redis client")?;
-    let mut conn = redis_util::connect(&redis_client).await?;
+    let mut conn = redis_util::connect_stream(&redis_client, config.block_ms).await?;
     let settings = ConsumerSettings::from_config(&config);
     consumer::ensure_group(&mut conn, &settings.stream, &settings.group).await?;
     tracing::info!(
@@ -136,42 +141,37 @@ where
             }
         }
 
+        let read_timeout = Duration::from_millis(
+            settings
+                .block_ms
+                .saturating_add(READ_TIMEOUT_GRACE_MS)
+                .max(1_000),
+        );
         let read_future = consumer::read_batch(&mut conn, &settings);
-        let entries = tokio::select! {
+        let read_result = tokio::select! {
             biased;
             _ = &mut shutdown => {
                 tracing::info!("mf-worker shutdown requested; stopping before next batch");
                 let _ = cancel_tx.send(true);
                 break;
             }
-            result = read_future => match result {
-                Ok(entries) => entries,
-                Err(err) => {
-                    tracing::warn!(error = %err, "XREADGROUP failed; backing off");
-                    tokio::time::sleep(Duration::from_millis(500)).await;
-                    match redis_util::connect(&redis_client).await {
-                        Ok(reconnected) => {
-                            conn = reconnected;
-                            tracing::info!("redis connection re-established for usage stream");
-                            if let Err(group_err) =
-                                consumer::ensure_group(&mut conn, &settings.stream, &settings.group)
-                                    .await
-                            {
-                                tracing::warn!(
-                                    error = %group_err,
-                                    "ensure consumer group after redis reconnect failed"
-                                );
-                            }
-                        }
-                        Err(connect_err) => {
-                            tracing::warn!(
-                                error = %connect_err,
-                                "redis reconnect failed; will retry"
-                            );
-                        }
-                    }
-                    continue;
-                }
+            result = tokio::time::timeout(read_timeout, read_future) => result,
+        };
+        let entries = match read_result {
+            Ok(Ok(entries)) => entries,
+            Ok(Err(err)) => {
+                tracing::warn!(error = %err, "XREADGROUP failed; backing off");
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                reconnect_stream_connection(&redis_client, &settings, &mut conn).await;
+                continue;
+            }
+            Err(_) => {
+                tracing::warn!(
+                    timeout_ms = read_timeout.as_millis() as u64,
+                    "XREADGROUP timed out; reconnecting redis"
+                );
+                reconnect_stream_connection(&redis_client, &settings, &mut conn).await;
+                continue;
             }
         };
 
@@ -214,6 +214,30 @@ where
         "mf-worker stopped"
     );
     Ok(summary)
+}
+
+async fn reconnect_stream_connection(
+    redis_client: &redis::Client,
+    settings: &ConsumerSettings,
+    conn: &mut MultiplexedConnection,
+) {
+    match redis_util::connect_stream(redis_client, settings.block_ms).await {
+        Ok(reconnected) => {
+            *conn = reconnected;
+            tracing::info!("redis connection re-established for usage stream");
+            if let Err(group_err) =
+                consumer::ensure_group(conn, &settings.stream, &settings.group).await
+            {
+                tracing::warn!(
+                    error = %group_err,
+                    "ensure consumer group after redis reconnect failed"
+                );
+            }
+        }
+        Err(connect_err) => {
+            tracing::warn!(error = %connect_err, "redis reconnect failed; will retry");
+        }
+    }
 }
 
 fn spawn_fx_task(
