@@ -228,7 +228,7 @@ it('版本管理抽屉删除版本：三类 Popconfirm 文案、DELETE 请求与
 
   renderAdmin('/models');
   expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
-  const aliasRow = screen.getByText('gpt-4o').closest('tr');
+  const aliasRow = screen.getByText('gpt-4o').closest('.model-alias-card') as HTMLElement | null;
   if (!aliasRow) {
     throw new Error('alias row missing');
   }
@@ -288,7 +288,7 @@ it('版本管理抽屉删除版本：三类 Popconfirm 文案、DELETE 请求与
     expect(within(v3Row).getByText('生效')).toBeInTheDocument();
   });
   expect(
-    within(screen.getByText('gpt-4o').closest('tr') as HTMLElement).getByText(
+    within(screen.getByText('gpt-4o').closest('.model-alias-card') as HTMLElement).getByText(
       'v3'
     )
   ).toBeInTheDocument();
@@ -315,7 +315,7 @@ it('版本管理抽屉删除版本：三类 Popconfirm 文案、DELETE 请求与
   expect(await drawer.findByText('暂无版本')).toBeInTheDocument();
   expect(
     await within(
-      screen.getByText('gpt-4o').closest('tr') as HTMLElement
+      screen.getByText('gpt-4o').closest('.model-alias-card') as HTMLElement
     ).findByText('未设置')
   ).toBeInTheDocument();
   expect(errorSpy).not.toHaveBeenCalled();
@@ -378,7 +378,7 @@ it('零版本模型列表显示未设置，价格抽屉与路由目标页提示�
 
   const modelsView = renderAdmin('/models');
   expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
-  const row = screen.getByText('gpt-4o').closest('tr');
+  const row = screen.getByText('gpt-4o').closest('.model-alias-card') as HTMLElement | null;
   if (!row) {
     throw new Error('alias row missing');
   }
@@ -480,7 +480,7 @@ it('零版本版本管理抽屉显示空态并可新建首个版本，首个版�
 
   renderAdmin('/models');
   expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
-  const row = screen.getByText('gpt-4o').closest('tr');
+  const row = screen.getByText('gpt-4o').closest('.model-alias-card') as HTMLElement | null;
   if (!row) {
     throw new Error('alias row missing');
   }
@@ -523,7 +523,7 @@ it('零版本版本管理抽屉显示空态并可新建首个版本，首个版�
   expect(within(createdRow).getByText('生效')).toBeInTheDocument();
   expect(
     await within(
-      screen.getByText('gpt-4o').closest('tr') as HTMLElement
+      screen.getByText('gpt-4o').closest('.model-alias-card') as HTMLElement
     ).findByText('v1')
   ).toBeInTheDocument();
   await waitFor(() =>
@@ -613,7 +613,7 @@ it('删除最后一个版本后不关闭抽屉直接新建版本，不携带已�
 
   renderAdmin('/models');
   expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
-  const aliasRow = screen.getByText('gpt-4o').closest('tr');
+  const aliasRow = screen.getByText('gpt-4o').closest('.model-alias-card') as HTMLElement | null;
   if (!aliasRow) {
     throw new Error('alias row missing');
   }
@@ -642,7 +642,7 @@ it('删除最后一个版本后不关闭抽屉直接新建版本，不携带已�
   expect(await drawer.findByText('暂无版本')).toBeInTheDocument();
   expect(
     await within(
-      screen.getByText('gpt-4o').closest('tr') as HTMLElement
+      screen.getByText('gpt-4o').closest('.model-alias-card') as HTMLElement
     ).findByText('未设置')
   ).toBeInTheDocument();
 
@@ -678,7 +678,7 @@ it('删除最后一个版本后不关闭抽屉直接新建版本，不携带已�
   expect(within(recreatedRow).getByText('生效')).toBeInTheDocument();
   expect(
     await within(
-      screen.getByText('gpt-4o').closest('tr') as HTMLElement
+      screen.getByText('gpt-4o').closest('.model-alias-card') as HTMLElement
     ).findByText('v1')
   ).toBeInTheDocument();
   expect(errorSpy).not.toHaveBeenCalled();

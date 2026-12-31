@@ -274,7 +274,7 @@ it('模型别名表单使用供应商下拉并提交 provider_id，编辑回显�
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   );
 
-  const row = (await screen.findByText('gpt-4o')).closest('tr');
+  const row = (await screen.findByText('gpt-4o')).closest('.model-alias-card') as HTMLElement | null;
   if (!row) {
     throw new Error('alias row missing');
   }

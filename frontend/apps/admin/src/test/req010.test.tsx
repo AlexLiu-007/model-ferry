@@ -341,7 +341,7 @@ it('价格配置抽屉展示元单位辅助文案并校验金额格式', async (
   window.localStorage.setItem('mf_admin_token', 'admin-token');
 
   renderAdmin('/models');
-  const gptRow = (await screen.findByText('gpt-4o')).closest('tr');
+  const gptRow = (await screen.findByText('gpt-4o')).closest('.model-alias-card') as HTMLElement | null;
   if (!gptRow) {
     throw new Error('alias row missing');
   }
@@ -374,8 +374,8 @@ it('模型列表无路由目标入口且独立页仍可按模型预选', async (
   window.localStorage.setItem('mf_admin_token', 'admin-token');
 
   const modelsView = renderAdmin('/models');
-  const qwenRow = (await screen.findByText('qwen-max')).closest('tr');
-  const gptRow = (await screen.findByText('gpt-4o')).closest('tr');
+  const qwenRow = (await screen.findByText('qwen-max')).closest('.model-alias-card') as HTMLElement | null;
+  const gptRow = (await screen.findByText('gpt-4o')).closest('.model-alias-card') as HTMLElement | null;
   if (!qwenRow || !gptRow) {
     throw new Error('alias row missing');
   }

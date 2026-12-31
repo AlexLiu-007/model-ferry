@@ -348,7 +348,7 @@ it('模型列表展示当前版本，版本管理抽屉支持列表、新建复�
 
   renderAdmin('/models');
   expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
-  const row = screen.getByText('gpt-4o').closest('tr');
+  const row = screen.getByText('gpt-4o').closest('.model-alias-card') as HTMLElement | null;
   if (!row) {
     throw new Error('alias row missing');
   }
@@ -572,7 +572,7 @@ it('价格配置抽屉支持版本切换、非生效提示、历史版本价格�
   window.localStorage.setItem('mf_admin_token', 'admin-token');
 
   renderAdmin('/models');
-  const row = (await screen.findByText('gpt-4o')).closest('tr');
+  const row = (await screen.findByText('gpt-4o')).closest('.model-alias-card') as HTMLElement | null;
   if (!row) {
     throw new Error('alias row missing');
   }
@@ -885,7 +885,7 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
 
   renderAdmin('/models');
   expect(await screen.findByText('gpt-4o')).toBeInTheDocument();
-  const summaryRow = screen.getByText('gpt-4o').closest('tr');
+  const summaryRow = screen.getByText('gpt-4o').closest('.model-alias-card') as HTMLElement | null;
   if (!summaryRow) {
     throw new Error('alias summary row missing');
   }
@@ -984,7 +984,7 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   );
 
-  const row = (await screen.findByText('gpt-4o')).closest('tr');
+  const row = (await screen.findByText('gpt-4o')).closest('.model-alias-card') as HTMLElement | null;
   if (!row) {
     throw new Error('alias row missing');
   }

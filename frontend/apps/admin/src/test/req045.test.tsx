@@ -308,8 +308,8 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
   expect(screen.queryByRole('tab', { name: '模型路由' })).not.toBeInTheDocument();
   expect(screen.queryByRole('tab', { name: '价格' })).not.toBeInTheDocument();
 
-  const listedRow = (await screen.findByText('gpt-4o')).closest('tr');
-  const unlistedRow = screen.getByText('qwen-max').closest('tr');
+  const listedRow = (await screen.findByText('gpt-4o')).closest('.model-alias-card') as HTMLElement | null;
+  const unlistedRow = screen.getByText('qwen-max').closest('.model-alias-card') as HTMLElement | null;
   if (!listedRow || !unlistedRow) {
     throw new Error('alias rows missing');
   }
@@ -422,7 +422,7 @@ it('模型能力表单回显、校验并提交默认与完整能力字段', asyn
   window.localStorage.setItem('mf_admin_token', 'admin-token');
 
   renderAdmin('/models');
-  const row = (await screen.findByText('gpt-4o')).closest('tr');
+  const row = (await screen.findByText('gpt-4o')).closest('.model-alias-card') as HTMLElement | null;
   if (!row) {
     throw new Error('alias row missing');
   }
@@ -661,7 +661,7 @@ it('价格配置抽屉空态新建、币种仅 CNY/USD、保存并打开试算',
   window.localStorage.setItem('mf_admin_token', 'admin-token');
 
   renderAdmin('/models');
-  const row = (await screen.findByText('gpt-4o')).closest('tr');
+  const row = (await screen.findByText('gpt-4o')).closest('.model-alias-card') as HTMLElement | null;
   if (!row) {
     throw new Error('alias row missing');
   }
