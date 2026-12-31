@@ -1090,15 +1090,34 @@ input {
 .model-plaza-card__capabilities {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid #eef3f9;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.model-plaza-capability-row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  align-items: start;
+  column-gap: 8px;
   min-width: 0;
 }
 
-.model-plaza-card__tags {
+.model-plaza-capability-label {
+  color: var(--mf-text-muted);
+  font-size: 11.5px;
+  line-height: 22px;
+  white-space: nowrap;
+}
+
+.model-plaza-capability-value {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
   min-width: 0;
 }
 
@@ -1106,20 +1125,22 @@ input {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 4px 6px;
   min-width: 0;
 }
 
 .model-plaza-card__field-label {
   flex: none;
   color: var(--mf-text-muted);
-  font-size: 12px;
+  font-size: 11.5px;
+  line-height: 22px;
 }
 
 .model-plaza-card__modality-arrow {
   flex: none;
-  color: var(--mf-text-muted);
-  font-size: 12px;
+  color: #94a3b8;
+  font-size: 11px;
+  line-height: 1;
 }
 
 .model-plaza-modality-list {
@@ -1129,28 +1150,36 @@ input {
   min-width: 0;
 }
 
-.model-plaza-modality-list .ant-tag {
+.model-plaza-card__capabilities .model-plaza-modality-list .ant-tag {
   max-width: 100%;
   margin-inline-end: 0;
+  padding: 0 8px;
+  border: none;
+  border-radius: 6px;
   overflow: hidden;
+  background: #eff6ff;
+  color: #2563eb;
+  font-size: 11.5px;
+  line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.model-plaza-card__tags .model-plaza-modality-list .ant-tag,
-.model-plaza-card__capability-tag.ant-tag {
-  padding-inline: 10px;
-  border-radius: 999px;
-  background: #f2f5f9;
-  color: var(--mf-text-secondary);
-  font-size: 12px;
-  line-height: 20px;
-}
-
 .model-plaza-card__capability-tag.ant-tag {
   margin-inline-end: 0;
-  background: #edf4ff;
-  color: var(--mf-primary);
+  padding: 0 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #475569;
+  font-size: 11.5px;
+  line-height: 18px;
+}
+
+.model-plaza-card__capability-tag--thinking.ant-tag {
+  border-color: #bbf7d0;
+  background: #ecfdf5;
+  color: #15803d;
 }
 
 .model-plaza-card__footer {

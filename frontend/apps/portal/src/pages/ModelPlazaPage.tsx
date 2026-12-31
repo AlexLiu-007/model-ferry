@@ -1544,61 +1544,70 @@ export function ModelPlazaPage() {
                           {model.description || '暂无描述'}
                         </Typography.Paragraph>
                         <div className="model-plaza-card__capabilities">
-                          <div className="model-plaza-card__tags">
-                            <span className="model-plaza-card__modality">
-                              <span className="model-plaza-card__field-label">
-                                输入
+                          <div className="model-plaza-capability-row">
+                            <span className="model-plaza-capability-label">
+                              模态
+                            </span>
+                            <div className="model-plaza-capability-value">
+                              <span className="model-plaza-card__modality">
+                                <span className="model-plaza-card__field-label">
+                                  输入
+                                </span>
+                                <ModalityTagList
+                                  modalities={model.input_modalities}
+                                  soft
+                                />
                               </span>
-                              <ModalityTagList
-                                modalities={model.input_modalities}
-                                soft
-                              />
-                            </span>
-                            <span
-                              className="model-plaza-card__modality-arrow"
-                              aria-hidden="true"
-                            >
-                              →
-                            </span>
-                            <span className="model-plaza-card__modality">
-                              <span className="model-plaza-card__field-label">
-                                输出
+                              <span
+                                className="model-plaza-card__modality-arrow"
+                                aria-hidden="true"
+                              >
+                                →
                               </span>
-                              <ModalityTagList
-                                modalities={model.output_modalities}
-                                soft
-                              />
-                            </span>
+                              <span className="model-plaza-card__modality">
+                                <span className="model-plaza-card__field-label">
+                                  输出
+                                </span>
+                                <ModalityTagList
+                                  modalities={model.output_modalities}
+                                  soft
+                                />
+                              </span>
+                            </div>
                           </div>
                           {(model.supports_tools ||
-                            model.supports_structured_output) && (
-                            <div className="model-plaza-card__tags">
-                              {model.supports_tools && (
-                                <Tag
-                                  bordered={false}
-                                  className="model-plaza-card__capability-tag"
-                                >
-                                  工具
-                                </Tag>
-                              )}
-                              {model.supports_structured_output && (
-                                <Tag
-                                  bordered={false}
-                                  className="model-plaza-card__capability-tag"
-                                >
-                                  结构化输出
-                                </Tag>
-                              )}
-                            </div>
-                          )}
-                          {model.thinking_enabled === true && (
-                            <div className="model-plaza-card__tags">
-                              <Tag
-                                bordered={false}
-                                className="model-plaza-card__capability-tag"
-                              >
-                                思考
-                              </Tag>
+                            model.supports_structured_output ||
+                            model.thinking_enabled === true) && (
+                            <div className="model-plaza-capability-row">
+                              <span className="model-plaza-capability-label">
+                                能力
+                              </span>
+                              <div className="model-plaza-capability-value">
+                                {model.supports_tools && (
+                                  <Tag
+                                    bordered={false}
+                                    className="model-plaza-card__capability-tag"
+                                  >
+                                    工具
+                                  </Tag>
+                                )}
+                                {model.supports_structured_output && (
+                                  <Tag
+                                    bordered={false}
+                                    className="model-plaza-card__capability-tag"
+                                  >
+                                    结构化输出
+                                  </Tag>
+                                )}
+                                {model.thinking_enabled === true && (
+                                  <Tag
+                                    bordered={false}
+                                    className="model-plaza-card__capability-tag model-plaza-card__capability-tag--thinking"
+                                  >
+                                    思考
+                                  </Tag>
+                                )}
+                              </div>
                             </div>
                           )}
                         </div>
