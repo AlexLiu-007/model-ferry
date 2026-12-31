@@ -4,14 +4,20 @@ use serde_json::Value;
 pub const AUTH_TYPE_NONE: &str = "none";
 pub const AUTH_TYPE_BEARER: &str = "bearer";
 pub const AUTH_TYPE_API_KEY_HEADER: &str = "api_key_header";
+pub const AUTH_TYPE_SERVICE_ACCOUNT: &str = "service_account";
 pub const DEFAULT_BEARER_HEADER: &str = "Authorization";
 pub const DEFAULT_BEARER_PREFIX: &str = "Bearer ";
+pub const DEFAULT_SERVICE_ACCOUNT_TOKEN_URI: &str = "https://oauth2.googleapis.com/token";
+pub const DEFAULT_SERVICE_ACCOUNT_SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
 
 pub const MAX_HEADER_NAME_CHARS: usize = 100;
 pub const MAX_PREFIX_CHARS: usize = 64;
 pub const MAX_EXTRA_ITEMS: usize = 20;
 pub const MAX_EXTRA_NAME_CHARS: usize = 100;
 pub const MAX_EXTRA_VALUE_CHARS: usize = 500;
+pub const MAX_SERVICE_ACCOUNT_EMAIL_CHARS: usize = 320;
+pub const MAX_SERVICE_ACCOUNT_TOKEN_URI_CHARS: usize = 255;
+pub const MAX_SERVICE_ACCOUNT_SCOPE_CHARS: usize = 1000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,6 +32,12 @@ pub struct AuthConfig {
     pub auth_header_name: String,
     pub auth_value_prefix: String,
     pub extra_headers: Vec<AuthPair>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub service_account_email: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub service_account_token_uri: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub service_account_scope: String,
 }
 
 impl AuthConfig {
@@ -35,6 +47,9 @@ impl AuthConfig {
             auth_header_name: String::new(),
             auth_value_prefix: String::new(),
             extra_headers: Vec::new(),
+            service_account_email: String::new(),
+            service_account_token_uri: String::new(),
+            service_account_scope: String::new(),
         }
     }
 
@@ -43,12 +58,18 @@ impl AuthConfig {
         auth_header_name: Option<String>,
         auth_value_prefix: Option<String>,
         extra_headers: Value,
+        service_account_email: Option<String>,
+        service_account_token_uri: Option<String>,
+        service_account_scope: Option<String>,
     ) -> Self {
         Self {
             auth_type,
             auth_header_name: auth_header_name.unwrap_or_default(),
             auth_value_prefix: auth_value_prefix.unwrap_or_default(),
             extra_headers: pairs_from_value(extra_headers),
+            service_account_email: service_account_email.unwrap_or_default(),
+            service_account_token_uri: service_account_token_uri.unwrap_or_default(),
+            service_account_scope: service_account_scope.unwrap_or_default(),
         }
     }
 }
@@ -60,6 +81,9 @@ impl Default for AuthConfig {
             auth_header_name: DEFAULT_BEARER_HEADER.to_owned(),
             auth_value_prefix: DEFAULT_BEARER_PREFIX.to_owned(),
             extra_headers: Vec::new(),
+            service_account_email: String::new(),
+            service_account_token_uri: String::new(),
+            service_account_scope: String::new(),
         }
     }
 }
@@ -75,6 +99,12 @@ pub struct AuthConfigInput {
     pub auth_value_prefix: Option<String>,
     #[serde(default)]
     pub extra_headers: Vec<AuthPair>,
+    #[serde(default)]
+    pub service_account_email: Option<String>,
+    #[serde(default)]
+    pub service_account_token_uri: Option<String>,
+    #[serde(default)]
+    pub service_account_scope: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,9 +131,47 @@ pub fn validate(input: &AuthConfigInput) -> Result<AuthConfig, AuthConfigError> 
     if !pairs_are_valid(&input.extra_headers) {
         return Err(AuthConfigError);
     }
+    let service_account_email = input
+        .service_account_email
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("");
+    let service_account_token_uri = input
+        .service_account_token_uri
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("");
+    let service_account_scope = input
+        .service_account_scope
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("");
+    if !service_account_email.is_empty() && !service_account_email_is_valid(service_account_email) {
+        return Err(AuthConfigError);
+    }
+    if !service_account_token_uri.is_empty()
+        && !service_account_token_uri_is_valid(service_account_token_uri)
+    {
+        return Err(AuthConfigError);
+    }
+    if !service_account_scope_is_valid(service_account_scope) {
+        return Err(AuthConfigError);
+    }
     let (header_name, value_prefix) = match auth_type {
         AUTH_TYPE_NONE => (String::new(), String::new()),
         AUTH_TYPE_BEARER => (
+            if header.is_empty() {
+                DEFAULT_BEARER_HEADER.to_owned()
+            } else {
+                header.to_owned()
+            },
+            input
+                .auth_value_prefix
+                .as_deref()
+                .unwrap_or(DEFAULT_BEARER_PREFIX)
+                .to_owned(),
+        ),
+        AUTH_TYPE_SERVICE_ACCOUNT => (
             if header.is_empty() {
                 DEFAULT_BEARER_HEADER.to_owned()
             } else {
@@ -125,19 +193,76 @@ pub fn validate(input: &AuthConfigInput) -> Result<AuthConfig, AuthConfigError> 
             )
         }
     };
+    let service_account = auth_type == AUTH_TYPE_SERVICE_ACCOUNT;
     Ok(AuthConfig {
         auth_type: auth_type.to_owned(),
         auth_header_name: header_name,
         auth_value_prefix: value_prefix,
         extra_headers: input.extra_headers.clone(),
+        service_account_email: if service_account {
+            service_account_email.to_owned()
+        } else {
+            String::new()
+        },
+        service_account_token_uri: if service_account {
+            service_account_token_uri.to_owned()
+        } else {
+            String::new()
+        },
+        service_account_scope: if service_account {
+            service_account_scope.to_owned()
+        } else {
+            String::new()
+        },
     })
 }
 
 pub fn auth_type_is_valid(auth_type: &str) -> bool {
     matches!(
         auth_type,
-        AUTH_TYPE_NONE | AUTH_TYPE_BEARER | AUTH_TYPE_API_KEY_HEADER
+        AUTH_TYPE_NONE | AUTH_TYPE_BEARER | AUTH_TYPE_API_KEY_HEADER | AUTH_TYPE_SERVICE_ACCOUNT
     )
+}
+
+pub fn service_account_email_is_valid(email: &str) -> bool {
+    let length = email.chars().count();
+    if length == 0 || length > MAX_SERVICE_ACCOUNT_EMAIL_CHARS {
+        return false;
+    }
+    if email
+        .chars()
+        .any(|value| value.is_whitespace() || value.is_control())
+    {
+        return false;
+    }
+    let mut parts = email.split('@');
+    let Some(local) = parts.next() else {
+        return false;
+    };
+    let Some(domain) = parts.next() else {
+        return false;
+    };
+    parts.next().is_none() && !local.is_empty() && !domain.is_empty()
+}
+
+pub fn service_account_token_uri_is_valid(uri: &str) -> bool {
+    if uri.chars().count() > MAX_SERVICE_ACCOUNT_TOKEN_URI_CHARS {
+        return false;
+    }
+    let remainder = uri
+        .strip_prefix("http://")
+        .or_else(|| uri.strip_prefix("https://"));
+    remainder.is_some_and(|rest| {
+        !rest.is_empty()
+            && !rest
+                .chars()
+                .any(|value| value.is_whitespace() || value.is_control())
+    })
+}
+
+pub fn service_account_scope_is_valid(scope: &str) -> bool {
+    scope.chars().count() <= MAX_SERVICE_ACCOUNT_SCOPE_CHARS
+        && !scope.chars().any(|value| value.is_control())
 }
 
 pub fn header_name_is_valid(name: &str) -> bool {
@@ -222,6 +347,9 @@ mod tests {
                 auth_header_name: DEFAULT_BEARER_HEADER.to_owned(),
                 auth_value_prefix: DEFAULT_BEARER_PREFIX.to_owned(),
                 extra_headers: Vec::new(),
+                service_account_email: String::new(),
+                service_account_token_uri: String::new(),
+                service_account_scope: String::new(),
             }
         );
         assert_eq!(
@@ -302,6 +430,88 @@ mod tests {
             "auth_header_name": "a".repeat(MAX_HEADER_NAME_CHARS + 1)
         })))
         .is_err());
+    }
+
+    #[test]
+    fn service_account_auth_normalizes_and_validates_fields() {
+        let config = validate(&input(json!({
+            "auth_type": "service_account",
+            "service_account_email": "  bot@example.iam.gserviceaccount.com  ",
+            "service_account_token_uri": "  https://oauth2.googleapis.com/token  ",
+            "service_account_scope": "  https://www.googleapis.com/auth/cloud-platform  "
+        })))
+        .expect("service account config");
+        assert_eq!(config.auth_type, AUTH_TYPE_SERVICE_ACCOUNT);
+        assert_eq!(config.auth_header_name, DEFAULT_BEARER_HEADER);
+        assert_eq!(config.auth_value_prefix, DEFAULT_BEARER_PREFIX);
+        assert_eq!(
+            config.service_account_email,
+            "bot@example.iam.gserviceaccount.com"
+        );
+        assert_eq!(
+            config.service_account_token_uri,
+            "https://oauth2.googleapis.com/token"
+        );
+        assert_eq!(
+            config.service_account_scope,
+            "https://www.googleapis.com/auth/cloud-platform"
+        );
+
+        let defaults = validate(&input(json!({"auth_type": "service_account"})))
+            .expect("service account defaults");
+        assert_eq!(defaults.auth_header_name, DEFAULT_BEARER_HEADER);
+        assert_eq!(defaults.auth_value_prefix, DEFAULT_BEARER_PREFIX);
+        assert!(defaults.service_account_email.is_empty());
+        assert!(defaults.service_account_token_uri.is_empty());
+        assert!(defaults.service_account_scope.is_empty());
+
+        let custom_header = validate(&input(json!({
+            "auth_type": "service_account",
+            "auth_header_name": "X-Goog-Token",
+            "auth_value_prefix": "Token "
+        })))
+        .expect("custom service account header");
+        assert_eq!(custom_header.auth_header_name, "X-Goog-Token");
+        assert_eq!(custom_header.auth_value_prefix, "Token ");
+
+        assert!(validate(&input(json!({
+            "auth_type": "service_account",
+            "service_account_email": "not-an-email"
+        })))
+        .is_err());
+        assert!(validate(&input(json!({
+            "auth_type": "service_account",
+            "service_account_email": "a@b@c"
+        })))
+        .is_err());
+        assert!(validate(&input(json!({
+            "auth_type": "service_account",
+            "service_account_email": "a b@example.com"
+        })))
+        .is_err());
+        assert!(validate(&input(json!({
+            "auth_type": "service_account",
+            "service_account_token_uri": "ftp://oauth2.googleapis.com/token"
+        })))
+        .is_err());
+        assert!(validate(&input(json!({
+            "auth_type": "service_account",
+            "service_account_scope": "a".repeat(MAX_SERVICE_ACCOUNT_SCOPE_CHARS + 1)
+        })))
+        .is_err());
+
+        let bearer_with_stray_fields = validate(&input(json!({
+            "auth_type": "bearer",
+            "service_account_email": "bot@example.com",
+            "service_account_token_uri": "https://oauth2.googleapis.com/token",
+            "service_account_scope": "scope"
+        })))
+        .expect("stray service account fields are ignored");
+        assert!(bearer_with_stray_fields.service_account_email.is_empty());
+        assert!(bearer_with_stray_fields
+            .service_account_token_uri
+            .is_empty());
+        assert!(bearer_with_stray_fields.service_account_scope.is_empty());
     }
 
     #[test]

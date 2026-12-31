@@ -309,7 +309,7 @@ async fn req041_migration_fresh_upgrade_check_comments_idempotence() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=56).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=57).collect::<Vec<u32>>());
 
     // ---------- 场景 A：upgrade 1..40 → 41，既有别名/用量行获得默认值，重复执行幂等 ----------
     let (pool, db_name) = create_isolated_pool(&maintenance, "upgrade").await;
@@ -542,7 +542,7 @@ async fn req041_migration_fresh_upgrade_check_comments_idempotence() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 56);
+    assert_eq!(latest_version, 57);
     let fresh_default: Option<String> = sqlx::query_scalar(
         "SELECT column_default FROM information_schema.columns \
          WHERE table_schema = 'public' AND table_name = 'model_aliases' \

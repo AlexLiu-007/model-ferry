@@ -93,6 +93,9 @@ pub struct ChannelRow {
     pub auth_header_name: Option<String>,
     pub auth_value_prefix: Option<String>,
     pub extra_headers: Value,
+    pub service_account_email: Option<String>,
+    pub service_account_token_uri: Option<String>,
+    pub service_account_scope: Option<String>,
 }
 
 #[derive(Debug, FromRow)]
@@ -324,7 +327,8 @@ pub async fn list_providers(pool: &PgPool) -> Result<Vec<ProviderRow>, sqlx::Err
 pub async fn list_channels(pool: &PgPool) -> Result<Vec<ChannelRow>, sqlx::Error> {
     sqlx::query_as::<_, ChannelRow>(
         "SELECT id, name, base_url, protocol_base_urls, weight, cost_discount_bp, status, \
-                auth_type, auth_header_name, auth_value_prefix, extra_headers \
+                auth_type, auth_header_name, auth_value_prefix, extra_headers, \
+                service_account_email, service_account_token_uri, service_account_scope \
          FROM channels ORDER BY name ASC, id ASC",
     )
     .fetch_all(pool)

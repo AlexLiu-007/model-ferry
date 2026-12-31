@@ -66,6 +66,9 @@ pub struct ChannelCfg {
     pub auth_query_name: String,
     pub extra_headers: Vec<(String, String)>,
     pub extra_query: Vec<(String, String)>,
+    pub service_account_email: String,
+    pub service_account_token_uri: String,
+    pub service_account_scope: String,
     pub keys: Vec<ChannelKeyCfg>,
 }
 
@@ -536,7 +539,8 @@ pub fn compile_snapshot(payload: &SnapshotPayload) -> Result<CompiledSnapshot, S
                 } else {
                     channel.auth_header_name.clone()
                 },
-                auth_value_prefix: if channel.auth_type.is_empty()
+                auth_value_prefix: if (channel.auth_type.is_empty()
+                    || channel.auth_type == "service_account")
                     && channel.auth_value_prefix.is_empty()
                 {
                     "Bearer ".to_owned()
@@ -556,6 +560,9 @@ pub fn compile_snapshot(payload: &SnapshotPayload) -> Result<CompiledSnapshot, S
                     .filter(|pair| !pair.name.is_empty())
                     .map(|pair| (pair.name.clone(), pair.value.clone()))
                     .collect(),
+                service_account_email: channel.service_account_email.trim().to_owned(),
+                service_account_token_uri: channel.service_account_token_uri.trim().to_owned(),
+                service_account_scope: channel.service_account_scope.trim().to_owned(),
                 keys: Vec::new(),
             },
         );

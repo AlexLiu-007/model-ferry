@@ -8,6 +8,7 @@ use crate::snapshot::{
     compile_snapshot, fetch_snapshot, send_heartbeat, CompiledSnapshot, HeartbeatBody,
     SnapshotFetchError, SnapshotPayload,
 };
+use crate::upstream::ServiceAccountTokenCache;
 use chrono::{DateTime, FixedOffset, Utc};
 use futures_util::StreamExt;
 use sqlx::PgPool;
@@ -24,6 +25,7 @@ pub struct AppState {
     pub db: Option<PgPool>,
     pub metrics: Arc<Metrics>,
     pub secret_cache: SecretCache,
+    pub service_account_cache: ServiceAccountTokenCache,
     pub started_at: DateTime<FixedOffset>,
 }
 
@@ -57,6 +59,7 @@ impl AppState {
             db,
             metrics: Arc::new(Metrics::new()),
             secret_cache: SecretCache::default(),
+            service_account_cache: ServiceAccountTokenCache::default(),
             started_at: Utc::now().fixed_offset(),
         }))
     }

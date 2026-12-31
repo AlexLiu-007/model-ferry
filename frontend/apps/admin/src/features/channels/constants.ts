@@ -20,7 +20,8 @@ export const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 export const AUTH_TYPE_OPTIONS: { label: string; value: AuthType }[] = [
   { label: '无认证', value: 'none' },
   { label: 'Bearer', value: 'bearer' },
-  { label: 'API Key Header', value: 'api_key_header' }
+  { label: 'API Key Header', value: 'api_key_header' },
+  { label: 'Service Account (Vertex AI)', value: 'service_account' }
 ];
 
 export interface ProtocolBaseUrlRow {
@@ -55,6 +56,9 @@ export interface AuthConfigFormValues {
   auth_header_name?: string | null;
   auth_value_prefix?: string | null;
   extra_headers?: AuthNameValue[];
+  service_account_email?: string | null;
+  service_account_token_uri?: string | null;
+  service_account_scope?: string | null;
 }
 
 const cleanNameValues = (
@@ -69,7 +73,10 @@ export const DEFAULT_AUTH_FORM_VALUES: AuthConfigFormValues = {
   auth_type: 'bearer',
   auth_header_name: 'Authorization',
   auth_value_prefix: 'Bearer ',
-  extra_headers: []
+  extra_headers: [],
+  service_account_email: '',
+  service_account_token_uri: '',
+  service_account_scope: ''
 };
 
 export const authConfigToFormValues = (
@@ -80,13 +87,19 @@ export const authConfigToFormValues = (
     config?.auth_header_name ?? DEFAULT_AUTH_FORM_VALUES.auth_header_name,
   auth_value_prefix:
     config?.auth_value_prefix ?? DEFAULT_AUTH_FORM_VALUES.auth_value_prefix,
-  extra_headers: (config?.extra_headers ?? []).map((item) => ({ ...item }))
+  extra_headers: (config?.extra_headers ?? []).map((item) => ({ ...item })),
+  service_account_email: config?.service_account_email ?? '',
+  service_account_token_uri: config?.service_account_token_uri ?? '',
+  service_account_scope: config?.service_account_scope ?? ''
 });
 
 export const toAuthConfig = (values: AuthConfigFormValues): AuthConfig => {
   const authType = values.auth_type ?? 'none';
-  const hasHeader = authType === 'bearer' || authType === 'api_key_header';
-  return {
+  const hasHeader =
+    authType === 'bearer' ||
+    authType === 'api_key_header' ||
+    authType === 'service_account';
+  const config: AuthConfig = {
     auth_type: authType,
     auth_header_name: hasHeader
       ? String(values.auth_header_name ?? '').trim()
@@ -94,4 +107,16 @@ export const toAuthConfig = (values: AuthConfigFormValues): AuthConfig => {
     auth_value_prefix: hasHeader ? (values.auth_value_prefix ?? '') : null,
     extra_headers: cleanNameValues(values.extra_headers)
   };
+  if (authType === 'service_account') {
+    config.service_account_email = String(
+      values.service_account_email ?? ''
+    ).trim();
+    config.service_account_token_uri = String(
+      values.service_account_token_uri ?? ''
+    ).trim();
+    config.service_account_scope = String(
+      values.service_account_scope ?? ''
+    ).trim();
+  }
+  return config;
 };

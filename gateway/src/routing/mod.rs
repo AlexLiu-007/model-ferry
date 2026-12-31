@@ -406,10 +406,33 @@ impl SecretCache {
 }
 
 /// 构造上游认证头与额外头（不记录日志）。
-pub fn build_upstream_headers(channel: &ChannelCfg, secret: Option<&str>) -> Vec<(String, String)> {
+/// `service_account_token` 仅在 `auth_type == "service_account"` 时使用（已换取并缓存的 access token）。
+pub fn build_upstream_headers(
+    channel: &ChannelCfg,
+    secret: Option<&str>,
+    service_account_token: Option<&str>,
+) -> Vec<(String, String)> {
     let mut headers = Vec::new();
     match channel.auth_type.as_str() {
         "none" => {}
+        "service_account" => {
+            if let Some(token) = service_account_token {
+                let name = if channel.auth_header_name.trim().is_empty() {
+                    "Authorization".to_owned()
+                } else {
+                    channel.auth_header_name.trim().to_owned()
+                };
+                let prefix = if channel.auth_value_prefix.is_empty()
+                    && (channel.auth_header_name.trim().is_empty()
+                        || name.eq_ignore_ascii_case("Authorization"))
+                {
+                    "Bearer ".to_owned()
+                } else {
+                    channel.auth_value_prefix.clone()
+                };
+                headers.push((name, format!("{prefix}{token}")));
+            }
+        }
         "bearer" | "api_key_header" => {
             if let Some(secret) = secret {
                 let name = if channel.auth_header_name.trim().is_empty() {
@@ -489,6 +512,40 @@ mod tests {
         let items = vec![(1, 0i64), (2, -5), (3, 0)];
         let mut rng = StdRng::seed_from_u64(1);
         assert!(weighted_order(&items, |item| item.1, &mut rng).is_empty());
+    }
+
+    #[test]
+    fn service_account_headers_use_access_token_not_channel_secret() {
+        let channel = ChannelCfg {
+            id: "ch".to_owned(),
+            name: "vertex".to_owned(),
+            base_url:
+                "https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1"
+                    .to_owned(),
+            protocol_base_urls: BTreeMap::new(),
+            cost_discount_bp: 10_000,
+            status: "active".to_owned(),
+            auth_type: "service_account".to_owned(),
+            auth_header_name: "Authorization".to_owned(),
+            auth_value_prefix: "Bearer ".to_owned(),
+            auth_query_name: String::new(),
+            extra_headers: vec![("x-custom".to_owned(), "1".to_owned())],
+            extra_query: Vec::new(),
+            service_account_email: String::new(),
+            service_account_token_uri: String::new(),
+            service_account_scope: String::new(),
+            keys: Vec::new(),
+        };
+        let headers = build_upstream_headers(
+            &channel,
+            Some("{\"private_key\":\"secret\"}"),
+            Some("access-token"),
+        );
+        assert!(headers.contains(&("Authorization".to_owned(), "Bearer access-token".to_owned())));
+        assert!(!headers
+            .iter()
+            .any(|(_, value)| value.contains("private_key")));
+        assert!(headers.contains(&("x-custom".to_owned(), "1".to_owned())));
     }
 
     fn route_with_protocols(protocols: &[&str]) -> RouteTarget {

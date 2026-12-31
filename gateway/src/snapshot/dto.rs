@@ -238,6 +238,12 @@ pub struct SnapshotChannel {
     pub extra_headers: Vec<SnapshotAuthPair>,
     #[serde(default)]
     pub extra_query: Vec<SnapshotAuthPair>,
+    #[serde(default)]
+    pub service_account_email: String,
+    #[serde(default)]
+    pub service_account_token_uri: String,
+    #[serde(default)]
+    pub service_account_scope: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Default)]

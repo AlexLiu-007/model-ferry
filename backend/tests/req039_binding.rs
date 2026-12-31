@@ -368,7 +368,7 @@ async fn migration_0030_backfill_decoupling_and_schema() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 56);
+    assert_eq!(latest_version, 57);
     drop_isolated_database(&maintenance, pool, &db_name).await;
 }
 
@@ -512,6 +512,62 @@ async fn req039_provider_channel_model_route_target_flows() {
         "x-api-key"
     );
 
+    let (status, service_account_channel) = send_json(
+        &app,
+        Method::POST,
+        "/api/admin/v1/channels",
+        &token,
+        Some(json!({
+            "name": "vertex-sa",
+            "base_url": "https://us-central1-aiplatform.googleapis.com/v1/projects/demo/locations/us-central1",
+            "auth_config": {
+                "auth_type": "service_account",
+                "service_account_email": "bot@example.iam.gserviceaccount.com",
+                "service_account_token_uri": "https://oauth2.googleapis.com/token",
+                "service_account_scope": "https://www.googleapis.com/auth/cloud-platform"
+            }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(
+        service_account_channel["auth_config"],
+        json!({
+            "auth_type": "service_account",
+            "auth_header_name": "Authorization",
+            "auth_value_prefix": "Bearer ",
+            "extra_headers": [],
+            "service_account_email": "bot@example.iam.gserviceaccount.com",
+            "service_account_token_uri": "https://oauth2.googleapis.com/token",
+            "service_account_scope": "https://www.googleapis.com/auth/cloud-platform"
+        })
+    );
+    let service_account_channel_id = service_account_channel["id"]
+        .as_str()
+        .expect("service account channel id")
+        .to_owned();
+    let (status, updated_service_account) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/admin/v1/channels/{service_account_channel_id}"),
+        &token,
+        Some(json!({
+            "auth_config": {
+                "auth_type": "service_account",
+                "service_account_email": "next@example.iam.gserviceaccount.com"
+            }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        updated_service_account["auth_config"]["service_account_email"],
+        "next@example.iam.gserviceaccount.com"
+    );
+    assert!(updated_service_account["auth_config"]
+        .get("service_account_token_uri")
+        .is_none());
+
     let (status, _) = send_json(
         &app,
         Method::PATCH,
@@ -536,7 +592,7 @@ async fn req039_provider_channel_model_route_target_flows() {
     let (status, channels) =
         send_json(&app, Method::GET, "/api/admin/v1/channels", &token, None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(channels["total"], 3);
+    assert_eq!(channels["total"], 4);
     for item in channels["items"].as_array().expect("channel items") {
         assert!(item.get("provider_id").is_none());
         assert!(item.get("provider_code").is_none());

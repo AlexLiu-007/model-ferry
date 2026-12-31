@@ -220,18 +220,18 @@ export function ChannelFormModal({
                   if (secret.trim().length === 0) {
                     throw new Error('首个密钥不能为空');
                   }
-                  if (secret.length < 8 || secret.length > 512) {
-                    throw new Error('首个密钥长度需在 8 到 512 位之间');
+                  if (secret.length < 8 || secret.length > 16384) {
+                    throw new Error('首个密钥长度需在 8 到 16384 位之间');
                   }
                 }
               }
             ]}
           >
             <Input.Password
-              maxLength={512}
+              maxLength={16384}
               autoComplete="new-password"
               aria-label="首个密钥"
-              placeholder="可选，8-512 位，创建后仅显示末 4 位"
+              placeholder="可选，8-16384 位，创建后仅显示末 4 位"
             />
           </Form.Item>
         )}

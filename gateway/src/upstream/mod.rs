@@ -2,10 +2,12 @@
 
 pub mod error;
 pub mod request;
+pub mod service_account;
 pub mod sse;
 
 pub use error::*;
 pub use request::*;
+pub use service_account::*;
 pub use sse::*;
 
 #[cfg(test)]

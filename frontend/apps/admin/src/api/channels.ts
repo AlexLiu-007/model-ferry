@@ -1,7 +1,7 @@
 import { httpClient } from './http';
 
 export type ChannelStatus = 'active' | 'disabled';
-export type AuthType = 'none' | 'bearer' | 'api_key_header';
+export type AuthType = 'none' | 'bearer' | 'api_key_header' | 'service_account';
 
 export interface AuthNameValue {
   name: string;
@@ -13,6 +13,9 @@ export interface AuthConfig {
   auth_header_name?: string | null;
   auth_value_prefix?: string | null;
   extra_headers: AuthNameValue[];
+  service_account_email?: string | null;
+  service_account_token_uri?: string | null;
+  service_account_scope?: string | null;
 }
 
 export interface ChannelSummary {

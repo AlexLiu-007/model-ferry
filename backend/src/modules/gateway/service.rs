@@ -382,6 +382,9 @@ impl GatewayService {
                     row.auth_header_name,
                     row.auth_value_prefix,
                     row.extra_headers,
+                    row.service_account_email,
+                    row.service_account_token_uri,
+                    row.service_account_scope,
                 );
                 SnapshotChannel {
                     id: row.id,
@@ -395,6 +398,9 @@ impl GatewayService {
                     auth_header_name: auth.auth_header_name,
                     auth_value_prefix: auth.auth_value_prefix,
                     extra_headers: auth.extra_headers,
+                    service_account_email: auth.service_account_email,
+                    service_account_token_uri: auth.service_account_token_uri,
+                    service_account_scope: auth.service_account_scope,
                 }
             })
             .collect();

@@ -207,6 +207,9 @@ pub struct SnapshotChannel {
     pub auth_header_name: String,
     pub auth_value_prefix: String,
     pub extra_headers: Vec<AuthPair>,
+    pub service_account_email: String,
+    pub service_account_token_uri: String,
+    pub service_account_scope: String,
 }
 
 #[derive(Debug, Serialize)]

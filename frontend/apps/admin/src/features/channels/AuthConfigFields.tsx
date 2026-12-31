@@ -41,10 +41,14 @@ export function AuthConfigFields({
 }: AuthConfigFieldsProps) {
   const form = Form.useFormInstance<AuthConfigFormValues>();
   const authType = Form.useWatch('auth_type', form) ?? 'none';
-  const needsHeader = authType === 'bearer' || authType === 'api_key_header';
+  const needsHeader =
+    authType === 'bearer' ||
+    authType === 'api_key_header' ||
+    authType === 'service_account';
+  const isServiceAccount = authType === 'service_account';
 
   const handleAuthTypeChange = (value: AuthType) => {
-    if (value !== 'bearer') {
+    if (value !== 'bearer' && value !== 'service_account') {
       return;
     }
     const current = form.getFieldsValue();
@@ -179,6 +183,95 @@ export function AuthConfigFields({
               maxLength={64}
               aria-label="认证值前缀"
               placeholder="如 Bearer , API Key Header 可留空"
+            />
+          </Form.Item>
+        </>
+      )}
+      {isServiceAccount && (
+        <>
+          <div
+            style={{
+              marginBottom: 12,
+              padding: '8px 12px',
+              borderRadius: 6,
+              background: 'rgba(22, 119, 255, 0.06)',
+              fontSize: 12,
+              lineHeight: 1.6
+            }}
+          >
+            Service Account 私钥请配置在渠道密钥池中：粘贴完整 Service Account JSON
+            （含 client_email/private_key），或粘贴 PEM 私钥并填写下方邮箱。网关将自动签发
+            JWT 换取 OAuth2 access token 并缓存续期，无需手工填写 Bearer Token。
+          </div>
+          <Form.Item
+            preserve
+            label="Service Account 邮箱（可选）"
+            name="service_account_email"
+            dependencies={['auth_type']}
+            rules={[
+              { max: 320, message: 'Service Account 邮箱不能超过 320 个字符' },
+              {
+                validator: async (_rule, value) => {
+                  const email = String(value ?? '').trim();
+                  if (email && !/^[^\s@]+@[^\s@]+$/.test(email)) {
+                    throw new Error('请输入合法的 Service Account 邮箱');
+                  }
+                }
+              }
+            ]}
+            extra="使用完整 Service Account JSON 时可留空（自动取 client_email）；使用 PEM 私钥时必填。"
+          >
+            <Input
+              maxLength={320}
+              autoComplete="off"
+              aria-label="Service Account 邮箱"
+              placeholder="bot@project.iam.gserviceaccount.com"
+            />
+          </Form.Item>
+          <Form.Item
+            preserve
+            label="Token URI（可选）"
+            name="service_account_token_uri"
+            dependencies={['auth_type']}
+            rules={[
+              { max: 255, message: 'Token URI 不能超过 255 个字符' },
+              {
+                validator: async (_rule, value) => {
+                  const uri = String(value ?? '').trim();
+                  if (uri && !/^https?:\/\/\S+$/.test(uri)) {
+                    throw new Error('Token URI 需以 http:// 或 https:// 开头');
+                  }
+                }
+              }
+            ]}
+            extra="留空使用密钥 JSON 的 token_uri 或 https://oauth2.googleapis.com/token。"
+          >
+            <Input
+              maxLength={255}
+              autoComplete="off"
+              aria-label="Token URI"
+              placeholder="https://oauth2.googleapis.com/token"
+            />
+          </Form.Item>
+          <Form.Item
+            preserve
+            label="Scope（可选）"
+            name="service_account_scope"
+            dependencies={['auth_type']}
+            rules={[
+              { max: 1000, message: 'Scope 不能超过 1000 个字符' },
+              {
+                pattern: NO_CRLF_PATTERN,
+                message: 'Scope 不能包含换行符'
+              }
+            ]}
+            extra="留空默认 https://www.googleapis.com/auth/cloud-platform。"
+          >
+            <Input
+              maxLength={1000}
+              autoComplete="off"
+              aria-label="Scope"
+              placeholder="https://www.googleapis.com/auth/cloud-platform"
             />
           </Form.Item>
         </>

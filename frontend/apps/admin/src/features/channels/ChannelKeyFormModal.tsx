@@ -82,19 +82,32 @@ export function ChannelKeyFormModal({
                 if (!isEdit && secret.length === 0) {
                   return Promise.reject(new Error('请输入密钥'));
                 }
-                if (secret.length > 0 && (secret.length < 8 || secret.length > 512)) {
-                  return Promise.reject(new Error('密钥长度需为 8-512 个字符'));
+                if (
+                  secret.length > 0 &&
+                  (secret.length < 8 || secret.length > 16384)
+                ) {
+                  return Promise.reject(new Error('密钥长度需为 8-16384 个字符'));
                 }
                 return Promise.resolve();
               }
             }
           ]}
-          extra={isEdit ? '留空则保持原密钥不变，填写后立即轮换。' : '密钥仅加密存储，保存后不再回显。'}
+          extra={
+            isEdit
+              ? '留空则保持原密钥不变，填写后立即轮换。Service Account 认证可粘贴完整 Service Account JSON 或 PEM 私钥。'
+              : '密钥仅加密存储，保存后不再回显。Service Account 认证请粘贴完整 Service Account JSON（含 client_email/private_key）或 PEM 私钥。'
+          }
         >
-          <Input.Password
+          <Input.TextArea
             autoComplete="new-password"
+            autoSize={{ minRows: 2, maxRows: 8 }}
+            spellCheck={false}
             aria-label="密钥"
-            placeholder={isEdit ? '留空不轮换' : '8-512 个字符'}
+            placeholder={
+              isEdit
+                ? '留空不轮换'
+                : '8-16384 个字符；Service Account 可粘贴完整 JSON'
+            }
           />
         </Form.Item>
         <Form.Item

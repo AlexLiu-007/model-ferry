@@ -186,12 +186,12 @@ async fn migration_0038_fresh_1_to_38_matches_builtin_and_idempotent() {
         })
         .collect();
     versions.sort_unstable();
-    assert_eq!(versions, (1..=56).collect::<Vec<u32>>());
+    assert_eq!(versions, (1..=57).collect::<Vec<u32>>());
     let latest_version: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 56);
+    assert_eq!(latest_version, 57);
 
     let db = db_protocol_map(&pool).await;
     assert_eq!(db, builtin_map());

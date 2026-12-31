@@ -509,3 +509,77 @@ it('渠道认证配置弹窗校验额外 Header 重名且无 Query 选项', asyn
     )
   ).toBeInTheDocument();
 }, 90000);
+
+it('渠道认证配置支持 Service Account 字段并提交规范化 auth_config', async () => {
+  const patchBodies: UpdateChannelInput[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url === '/api/admin/v1/auth/me') {
+        return jsonResponse(adminUser);
+      }
+      if (url.startsWith('/api/admin/v1/channels?') && method === 'GET') {
+        return jsonResponse({
+          items: [channelWithoutKeys],
+          total: 1,
+          page: 1,
+          page_size: 20
+        });
+      }
+      if (url === '/api/admin/v1/channels/channel-1' && method === 'PATCH') {
+        const body = JSON.parse(String(init?.body)) as UpdateChannelInput;
+        patchBodies.push(body);
+        return jsonResponse({
+          ...channelWithoutKeys,
+          auth_config: body.auth_config ?? channelWithoutKeys.auth_config
+        });
+      }
+      throw new Error(`unexpected fetch ${method} ${url}`);
+    })
+  );
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  renderAdmin('/channels');
+  const channelRow = (await screen.findByText('anthropic-main')).closest('tr');
+  if (!channelRow) {
+    throw new Error('channel row missing');
+  }
+  fireEvent.click(
+    within(channelRow).getByRole('button', { name: '认证配置' })
+  );
+
+  const dialog = within(await screen.findByRole('dialog'));
+  await chooseOption('认证类型', 'Service Account (Vertex AI)');
+  expect(dialog.getByLabelText('认证 Header 名')).toHaveValue(
+    'Authorization'
+  );
+  expect(dialog.getByLabelText('认证值前缀')).toHaveValue('Bearer ');
+  expect(
+    dialog.getByText(/Service Account 私钥请配置在渠道密钥池中/)
+  ).toBeInTheDocument();
+  fireEvent.change(dialog.getByLabelText('Service Account 邮箱'), {
+    target: { value: ' bot@example.iam.gserviceaccount.com ' }
+  });
+  fireEvent.change(dialog.getByLabelText('Token URI'), {
+    target: { value: 'https://oauth2.googleapis.com/token' }
+  });
+  fireEvent.change(dialog.getByLabelText('Scope'), {
+    target: { value: 'https://www.googleapis.com/auth/cloud-platform' }
+  });
+  fireEvent.click(dialog.getByRole('button', { name: /^保\s*存$/ }));
+
+  await waitFor(() => expect(patchBodies).toHaveLength(1));
+  expect(patchBodies[0]).toEqual({
+    auth_config: {
+      auth_type: 'service_account',
+      auth_header_name: 'Authorization',
+      auth_value_prefix: 'Bearer ',
+      extra_headers: [],
+      service_account_email: 'bot@example.iam.gserviceaccount.com',
+      service_account_token_uri: 'https://oauth2.googleapis.com/token',
+      service_account_scope: 'https://www.googleapis.com/auth/cloud-platform'
+    }
+  });
+}, 90000);

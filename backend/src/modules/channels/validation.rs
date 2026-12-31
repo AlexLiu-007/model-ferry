@@ -7,7 +7,7 @@ pub const MAX_WEIGHT: i64 = 1000;
 pub const MAX_REMARK_CHARS: usize = 500;
 pub const MAX_LABEL_CHARS: usize = 64;
 pub const MIN_SECRET_CHARS: usize = 8;
-pub const MAX_SECRET_CHARS: usize = 512;
+pub const MAX_SECRET_CHARS: usize = 16384;
 pub const DEFAULT_DISCOUNT_BP: i64 = 10_000;
 pub const MIN_DISCOUNT_BP: i64 = 1;
 pub const MAX_DISCOUNT_BP: i64 = 100_000;
@@ -135,8 +135,9 @@ mod tests {
         assert!(secret_is_valid("12345678"));
         assert!(secret_is_valid("  sk-secret-1234  "));
         assert!(secret_is_valid(&"x".repeat(512)));
+        assert!(secret_is_valid(&"x".repeat(MAX_SECRET_CHARS)));
         assert!(!secret_is_valid("1234567"));
-        assert!(!secret_is_valid(&"x".repeat(513)));
+        assert!(!secret_is_valid(&"x".repeat(MAX_SECRET_CHARS + 1)));
         assert!(!secret_is_valid("         "));
 
         assert!(deletion_allowed(0));

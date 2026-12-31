@@ -913,6 +913,34 @@ async fn handle_entry(
                 continue;
             }
         };
+        let service_account_token = if channel.auth_type == "service_account" {
+            match state
+                .service_account_cache
+                .resolve(&state.http, channel, &channel_key, &secret)
+                .await
+            {
+                Ok(token) => Some(token),
+                Err(err) => {
+                    let duration_ms = since_ms(attempt_start, Instant::now());
+                    push_attempt_error(
+                        &mut attempts,
+                        &context,
+                        "internal",
+                        None,
+                        Some(err.clone()),
+                        None,
+                        duration_ms,
+                    );
+                    last_error = build_upstream_error(None, "", Some(&err));
+                    last_status = None;
+                    last_body = None;
+                    last_error_class = "internal".to_owned();
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
         let url = match build_upstream_url(
             channel,
             Some(&secret),
@@ -969,7 +997,8 @@ async fn handle_entry(
         let rewritten_bytes = serde_json::to_vec(&rewritten)
             .map_err(|_| ApiError::bad_request("Request body must be valid JSON."))?;
 
-        let mut upstream_headers = build_upstream_headers(channel, Some(&secret));
+        let mut upstream_headers =
+            build_upstream_headers(channel, Some(&secret), service_account_token.as_deref());
         if upstream_protocol == ANTHROPIC_MESSAGES
             && !upstream_headers
                 .iter()

@@ -39,6 +39,9 @@ struct ChannelRow {
     auth_header_name: Option<String>,
     auth_value_prefix: Option<String>,
     extra_headers: Value,
+    service_account_email: Option<String>,
+    service_account_token_uri: Option<String>,
+    service_account_scope: Option<String>,
 }
 
 impl ChannelRow {
@@ -58,6 +61,9 @@ impl ChannelRow {
                 self.auth_header_name,
                 self.auth_value_prefix,
                 self.extra_headers,
+                self.service_account_email,
+                self.service_account_token_uri,
+                self.service_account_scope,
             ),
             created_at: self.created_at,
             updated_at: self.updated_at,
@@ -91,7 +97,8 @@ const SUMMARY_COLUMNS: &str =
     "c.id, c.name, c.base_url, c.protocol_base_urls, c.weight, c.cost_discount_bp, c.status, c.remark, \
      (SELECT count(*) FROM channel_keys k WHERE k.channel_id = c.id) AS key_count, \
      c.created_at, c.updated_at, \
-     c.auth_type, c.auth_header_name, c.auth_value_prefix, c.extra_headers";
+     c.auth_type, c.auth_header_name, c.auth_value_prefix, c.extra_headers, \
+     c.service_account_email, c.service_account_token_uri, c.service_account_scope";
 
 fn like_pattern(keyword: &str) -> String {
     let escaped = keyword
@@ -177,8 +184,9 @@ pub async fn insert_channel(
     sqlx::query_scalar(
         "INSERT INTO channels \
          (name, base_url, protocol_base_urls, weight, status, remark, auth_type, auth_header_name, \
-          auth_value_prefix, extra_headers, cost_discount_bp) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
+          auth_value_prefix, extra_headers, service_account_email, service_account_token_uri, \
+          service_account_scope, cost_discount_bp) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id",
     )
     .bind(channel.name)
     .bind(channel.base_url)
@@ -190,6 +198,9 @@ pub async fn insert_channel(
     .bind(auth::non_empty(&channel.auth.auth_header_name))
     .bind(auth::non_empty(&channel.auth.auth_value_prefix))
     .bind(Json(&channel.auth.extra_headers))
+    .bind(auth::non_empty(&channel.auth.service_account_email))
+    .bind(auth::non_empty(&channel.auth.service_account_token_uri))
+    .bind(auth::non_empty(&channel.auth.service_account_scope))
     .bind(channel.cost_discount_bp)
     .fetch_one(connection)
     .await
@@ -214,6 +225,9 @@ pub async fn update_channel(
             auth_header_name = CASE WHEN $7 THEN $9 ELSE auth_header_name END, \
             auth_value_prefix = CASE WHEN $7 THEN $10 ELSE auth_value_prefix END, \
             extra_headers = CASE WHEN $7 THEN $11 ELSE extra_headers END, \
+            service_account_email = CASE WHEN $7 THEN $15 ELSE service_account_email END, \
+            service_account_token_uri = CASE WHEN $7 THEN $16 ELSE service_account_token_uri END, \
+            service_account_scope = CASE WHEN $7 THEN $17 ELSE service_account_scope END, \
             cost_discount_bp = COALESCE($14, cost_discount_bp), \
             updated_at = now() \
          WHERE id = $1",
@@ -232,6 +246,9 @@ pub async fn update_channel(
     .bind(update.protocol_base_urls.is_some())
     .bind(update.protocol_base_urls.map(Json))
     .bind(update.cost_discount_bp)
+    .bind(auth::non_empty(&auth.service_account_email))
+    .bind(auth::non_empty(&auth.service_account_token_uri))
+    .bind(auth::non_empty(&auth.service_account_scope))
     .execute(connection)
     .await?;
     Ok(())
