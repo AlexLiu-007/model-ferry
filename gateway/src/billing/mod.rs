@@ -381,6 +381,105 @@ mod tests {
     }
 
     #[test]
+    fn gemini_usage_metadata_prices_through_gemini_protocol_book() {
+        let payload: SnapshotPayload = serde_json::from_value(json!({
+            "schema_version": 1,
+            "aliases": [{
+                "alias_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+                "name": "gemini-model",
+                "status": "active",
+                "discount_bp": 10000,
+                "currency": "CNY",
+                "tier_scheme": {"levels": []},
+                "schedule": {},
+                "items": [
+                    {
+                        "item_code": "text_input", "unit": "token", "category": "input",
+                        "per_units": 1000000, "prices": {"default": 1500000},
+                        "cost_prices": {"default": 0}, "cost_mode": "computed",
+                        "status": "active", "mapping": {}
+                    },
+                    {
+                        "item_code": "text_output", "unit": "token", "category": "output",
+                        "per_units": 1000000, "prices": {"default": 9000000},
+                        "cost_prices": {"default": 0}, "cost_mode": "computed",
+                        "status": "active", "mapping": {}
+                    }
+                ],
+                "routes": [{
+                    "route_target_id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+                    "version_id": "cccccccc-cccc-cccc-cccc-cccccccccccc",
+                    "channel_id": "dddddddd-dddd-dddd-dddd-dddddddddddd",
+                    "upstream_model": "gemini-3-flash-preview",
+                    "protocols": ["gemini_generate_content"],
+                    "priority": 10,
+                    "weight": 1
+                }],
+                "mappings_by_protocol": {
+                    "openai_chat": {},
+                    "gemini_generate_content": {
+                        "text_input": {"sources": [
+                            {"paths": ["usage.promptTokenCount"], "sign": 1},
+                            {"paths": ["usage.cachedContentTokenCount"], "sign": -1, "optional": true}
+                        ]},
+                        "text_output": {"sources": [
+                            {"paths": ["usage.candidatesTokenCount"], "sign": 1},
+                            {"paths": ["usage.thoughtsTokenCount"], "sign": 1, "optional": true}
+                        ]}
+                    }
+                }
+            }],
+            "channels": [{
+                "id": "dddddddd-dddd-dddd-dddd-dddddddddddd",
+                "name": "gemini-channel",
+                "base_url": "https://generativelanguage.googleapis.com",
+                "cost_discount_bp": 10000,
+                "status": "active"
+            }],
+            "channel_keys": [{
+                "id": "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+                "channel_id": "dddddddd-dddd-dddd-dddd-dddddddddddd",
+                "label": "primary",
+                "secret_ciphertext": "v1:test",
+                "status": "active",
+                "weight": 1
+            }],
+            "tenants": [{
+                "id": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+                "status": "active"
+            }]
+        }))
+        .expect("snapshot payload");
+        let snapshot = compile_snapshot(&payload).expect("compile");
+        let alias = snapshot.aliases.get("gemini-model").expect("alias");
+        let usage = json!({
+            "trafficType": "ON_DEMAND",
+            "promptTokenCount": 7524,
+            "candidatesTokenCount": 679,
+            "thoughtsTokenCount": 556,
+            "totalTokenCount": 8759,
+            "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 7524}],
+            "candidatesTokensDetails": [{"modality": "TEXT", "tokenCount": 679}]
+        });
+        let charge = compute_charge(
+            alias,
+            &snapshot,
+            10000,
+            "none",
+            10000,
+            "gemini_generate_content",
+            usage,
+            json!({}),
+            json!({}),
+            Meta::default(),
+            DateTime::parse_from_rfc3339("2026-12-31T10:00:00+08:00").unwrap(),
+        )
+        .expect("charge");
+        assert_eq!(charge.total_pricing_micro, 22401);
+        assert_eq!(charge.charge_cny_micro, 22401);
+    }
+
+    #[test]
     fn reserve_sale_discount_is_conservative_and_channel_discount_is_cost_only() {
         let snapshot = snapshot_with_discounts();
         let alias = snapshot

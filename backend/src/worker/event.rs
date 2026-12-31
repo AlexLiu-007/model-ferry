@@ -716,19 +716,36 @@ fn parse_attempts(
 }
 
 fn extract_tokens(usage: &Value, raw: &Value) -> TokenCounts {
+    let gemini_completion = |value: &Value| -> i64 {
+        number_at(value, &[&["candidatesTokenCount"]])
+            .max(0)
+            .saturating_add(number_at(value, &[&["thoughtsTokenCount"]]).max(0))
+    };
     let prompt = nonzero_or(
-        number_at(usage, &[&["prompt_tokens"], &["input_tokens"]]).max(0),
-        number_at(raw, &[&["prompt_tokens"], &["input_tokens"]]).max(0),
+        number_at(
+            usage,
+            &[&["prompt_tokens"], &["input_tokens"], &["promptTokenCount"]],
+        )
+        .max(0),
+        number_at(
+            raw,
+            &[&["prompt_tokens"], &["input_tokens"], &["promptTokenCount"]],
+        )
+        .max(0),
     );
     let completion = nonzero_or(
         number_at(usage, &[&["completion_tokens"], &["output_tokens"]]).max(0),
-        number_at(raw, &[&["completion_tokens"], &["output_tokens"]]).max(0),
+        nonzero_or(
+            number_at(raw, &[&["completion_tokens"], &["output_tokens"]]).max(0),
+            nonzero_or(gemini_completion(usage), gemini_completion(raw)),
+        ),
     );
-    let cached_paths: [&[&str]; 4] = [
+    let cached_paths: [&[&str]; 5] = [
         &["prompt_tokens_details", "cached_tokens"],
         &["input_tokens_details", "cached_tokens"],
         &["cache_read_input_tokens"],
         &["cached_input_tokens"],
+        &["cachedContentTokenCount"],
     ];
     let cache_write_paths: [&[&str]; 6] = [
         &["prompt_tokens_details", "cache_write_tokens"],
@@ -738,11 +755,12 @@ fn extract_tokens(usage: &Value, raw: &Value) -> TokenCounts {
         &["cache_creation_input_tokens"],
         &["cache_write_tokens"],
     ];
-    let reasoning_paths: [&[&str]; 4] = [
+    let reasoning_paths: [&[&str]; 5] = [
         &["completion_tokens_details", "reasoning_tokens"],
         &["output_tokens_details", "reasoning_tokens"],
         &["output_tokens_details", "thinking_tokens"],
         &["reasoning_tokens"],
+        &["thoughtsTokenCount"],
     ];
     let cached_input = nonzero_or(
         number_at(raw, &cached_paths).max(0),
@@ -757,9 +775,9 @@ fn extract_tokens(usage: &Value, raw: &Value) -> TokenCounts {
         number_at(usage, &reasoning_paths).max(0),
     );
     let total = nonzero_or(
-        number_at(usage, &[&["total_tokens"]]).max(0),
+        number_at(usage, &[&["total_tokens"], &["totalTokenCount"]]).max(0),
         nonzero_or(
-            number_at(raw, &[&["total_tokens"]]).max(0),
+            number_at(raw, &[&["total_tokens"], &["totalTokenCount"]]).max(0),
             prompt.saturating_add(completion),
         ),
     );
@@ -1073,6 +1091,30 @@ mod tests {
         assert_eq!(event.tokens.cache_write, 7428);
         assert_eq!(event.tokens.reasoning, 0);
         assert_eq!(event.tokens.total, 7584);
+    }
+
+    #[test]
+    fn parses_gemini_usage_metadata_tokens() {
+        let mut value = base_event();
+        let gemini_usage = json!({
+            "trafficType": "ON_DEMAND",
+            "promptTokenCount": 7524,
+            "candidatesTokenCount": 679,
+            "thoughtsTokenCount": 556,
+            "cachedContentTokenCount": 120,
+            "totalTokenCount": 8759,
+            "promptTokensDetails": [{"modality": "TEXT", "tokenCount": 7524}],
+            "candidatesTokensDetails": [{"modality": "TEXT", "tokenCount": 679}]
+        });
+        value["raw_usage"] = gemini_usage.clone();
+        value["usage"] = gemini_usage;
+        let event = UsageEvent::parse(&value.to_string()).expect("parse");
+        assert_eq!(event.tokens.prompt, 7524);
+        assert_eq!(event.tokens.completion, 1235);
+        assert_eq!(event.tokens.cached_input, 120);
+        assert_eq!(event.tokens.cache_write, 0);
+        assert_eq!(event.tokens.reasoning, 556);
+        assert_eq!(event.tokens.total, 8759);
     }
 
     #[test]

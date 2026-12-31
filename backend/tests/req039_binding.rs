@@ -368,7 +368,7 @@ async fn migration_0030_backfill_decoupling_and_schema() {
         .fetch_one(&pool)
         .await
         .expect("latest version");
-    assert_eq!(latest_version, 55);
+    assert_eq!(latest_version, 56);
     drop_isolated_database(&maintenance, pool, &db_name).await;
 }
 
