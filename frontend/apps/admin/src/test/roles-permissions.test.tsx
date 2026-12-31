@@ -408,8 +408,10 @@ it('运营角色仅展示运营菜单、隐藏财务数据与财务操作', asyn
     await screen.findByRole('heading', { name: '模型管理' })
   ).toBeInTheDocument();
   expect(await screen.findByText('gpt-6-2-sol')).toBeInTheDocument();
-  expect(screen.getByRole('tab', { name: '模型别名' })).toBeInTheDocument();
-  expect(screen.queryByRole('tab', { name: '模型折扣' })).not.toBeInTheDocument();
+  expect(screen.queryAllByRole('tab')).toHaveLength(0);
+  expect(
+    screen.queryByRole('button', { name: /设置模型折扣/ })
+  ).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: '新建模型别名' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: '版本管理' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: '编辑' })).toBeInTheDocument();
@@ -525,6 +527,11 @@ it('财务角色可维护价格/成本/汇率/时段，但不能访问运维与�
         patchBodies.push({ url, body: JSON.parse(String(init?.body)) });
         return jsonResponse({ items: [] });
       }
+      if (url === '/api/admin/v1/models/alias-1' && method === 'PATCH') {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        patchBodies.push({ url, body });
+        return jsonResponse({ ...alias, ...body });
+      }
       if (url.startsWith('/api/admin/v1/models?')) {
         return jsonResponse({ items: [alias], total: 1, page: 1, page_size: 100 });
       }
@@ -603,15 +610,34 @@ it('财务角色可维护价格/成本/汇率/时段，但不能访问运维与�
   for (const label of ['模型路由', '管理员账号', '系统设置']) {
     expect(within(sidebar).queryByRole('menuitem', { name: new RegExp(label) })).not.toBeInTheDocument();
   }
-  expect(screen.getByRole('tab', { name: '模型别名' })).toBeInTheDocument();
-  expect(screen.getByRole('tab', { name: '模型折扣' })).toBeInTheDocument();
+  expect(screen.queryAllByRole('tab')).toHaveLength(0);
   expect(screen.getByRole('button', { name: '价格配置' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '新建模型别名' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '版本管理' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '编辑' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '删除' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('tab', { name: '模型折扣' }));
-  expect(await screen.findByRole('button', { name: '设置折扣' })).toBeInTheDocument();
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: '设置模型折扣 gpt-6-2-sol'
+    })
+  );
+  const discountDialog = within(await screen.findByRole('dialog'));
+  expect(
+    await screen.findByText('设置模型折扣 · gpt-6-2-sol')
+  ).toBeInTheDocument();
+  fireEvent.change(discountDialog.getByLabelText('模型默认折扣'), {
+    target: { value: '0.85' }
+  });
+  fireEvent.click(discountDialog.getByRole('button', { name: /保\s*存/ }));
+  await waitFor(() =>
+    expect(
+      patchBodies.some((entry) => entry.url === '/api/admin/v1/models/alias-1')
+    ).toBe(true)
+  );
+  expect(
+    patchBodies.find((entry) => entry.url === '/api/admin/v1/models/alias-1')
+      ?.body
+  ).toEqual({ discount_bp: 8500 });
   models.unmount();
 
   const channels = renderAdmin('/channels');

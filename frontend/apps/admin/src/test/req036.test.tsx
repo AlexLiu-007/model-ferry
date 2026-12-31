@@ -725,7 +725,7 @@ it('试算抽屉前端拦截非法 JSON 且不发送预览请求', async () => {
   expect(previewRequests).toHaveLength(0);
 }, 60000);
 
-it('/models 的 Tabs 移除计费项与用量映射并保留其余配置页签', async () => {
+it('/models 移除独立模型折扣/计费项/用量映射 Tab 并直接展示模型列表', async () => {
   const adminUser = {
     id: 'admin-1',
     username: 'admin',
@@ -760,8 +760,12 @@ it('/models 的 Tabs 移除计费项与用量映射并保留其余配置页签',
   );
 
   expect(
-    await screen.findByRole('tab', { name: '模型别名' })
+    await screen.findByRole('button', { name: '新建模型别名' })
   ).toBeInTheDocument();
+  expect(screen.queryAllByRole('tab')).toHaveLength(0);
+  expect(
+    screen.queryByRole('tab', { name: '模型折扣' })
+  ).not.toBeInTheDocument();
   expect(
     screen.queryByRole('tab', { name: '用量映射' })
   ).not.toBeInTheDocument();

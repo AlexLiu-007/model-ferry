@@ -33,6 +33,7 @@ import {
   type ModelAliasFormValues
 } from './ModelAliasFormModal';
 import { ModelAliasCard } from './ModelAliasCard';
+import { ModelDiscountModal } from './ModelDiscountModal';
 import { PriceConfigDrawer } from './PriceConfigDrawer';
 import { VersionManagerDrawer } from './VersionManagerDrawer';
 import { PAGE_SIZE_OPTIONS, STATUS_OPTIONS } from './constants';
@@ -43,6 +44,8 @@ export function ModelAliasesTab() {
   const { can } = usePermissions();
   const canManageModel = can('model:manage');
   const canManagePrice = can('model_price:manage');
+  const canReadDiscount = can('model_discount:read');
+  const canManageDiscount = can('model_discount:manage');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [searchText, setSearchText] = useState('');
@@ -54,6 +57,9 @@ export function ModelAliasesTab() {
     null
   );
   const [versionAlias, setVersionAlias] = useState<ModelAliasSummary | null>(
+    null
+  );
+  const [discountAlias, setDiscountAlias] = useState<ModelAliasSummary | null>(
     null
   );
 
@@ -197,8 +203,11 @@ export function ModelAliasesTab() {
                   record={record}
                   canManageModel={canManageModel}
                   canManagePrice={canManagePrice}
+                  canReadDiscount={canReadDiscount}
+                  canManageDiscount={canManageDiscount}
                   onVersions={setVersionAlias}
                   onPricing={setPricingAlias}
+                  onDiscount={setDiscountAlias}
                   onEdit={(alias) => {
                     setEditing(alias);
                     setFormOpen(true);
@@ -247,6 +256,10 @@ export function ModelAliasesTab() {
       <VersionManagerDrawer
         alias={versionAlias}
         onClose={() => setVersionAlias(null)}
+      />
+      <ModelDiscountModal
+        alias={discountAlias}
+        onClose={() => setDiscountAlias(null)}
       />
     </div>
   );

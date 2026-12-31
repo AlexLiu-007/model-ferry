@@ -132,7 +132,7 @@ const templateLabels: Record<string, string> = {
   deepseek_chat: 'DeepSeek Chat'
 };
 
-it('REQ-048 模型管理 Tabs 仅保留模型别名与分组，不再有用量映射入口', async () => {
+it('REQ-048 模型管理不再显示独立模型折扣 Tab 与用量映射入口', async () => {
   const errorSpy = vi
     .spyOn(console, 'error')
     .mockImplementation(() => undefined);
@@ -156,11 +156,10 @@ it('REQ-048 模型管理 Tabs 仅保留模型别名与分组，不再有用量�
 
   renderAdmin('/models');
   await screen.findByRole('heading', { name: '模型管理' });
-  const tabs = await screen.findAllByRole('tab');
-  expect(tabs.map((tab) => tab.textContent)).toEqual([
-    '模型别名',
-    '模型折扣'
-  ]);
+  expect(screen.queryAllByRole('tab')).toHaveLength(0);
+  expect(
+    screen.queryByRole('tab', { name: '模型折扣' })
+  ).not.toBeInTheDocument();
   expect(
     screen.queryByRole('tab', { name: '用量映射' })
   ).not.toBeInTheDocument();

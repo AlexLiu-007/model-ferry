@@ -218,7 +218,7 @@ const previewResponse: BillingPreviewResponse = {
   }
 };
 
-it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async () => {
+it('侧边栏新 IA、模型卡片折扣与上架状态/能力摘要', async () => {
   const errorSpy = vi
     .spyOn(console, 'error')
     .mockImplementation(() => undefined);
@@ -297,11 +297,10 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
     within(sidebar).getByRole('menuitem', { name: /计费项/ })
   ).toBeInTheDocument();
 
-  const tabs = await screen.findAllByRole('tab');
-  expect(tabs.map((tab) => tab.textContent)).toEqual([
-    '模型别名',
-    '模型折扣'
-  ]);
+  expect(screen.queryAllByRole('tab')).toHaveLength(0);
+  expect(
+    screen.queryByRole('tab', { name: '模型折扣' })
+  ).not.toBeInTheDocument();
   expect(
     screen.queryByRole('tab', { name: '租户折扣' })
   ).not.toBeInTheDocument();
@@ -315,6 +314,8 @@ it('侧边栏新 IA、模型管理 Tabs、上架状态与能力摘要', async ()
   }
   expect(within(listedRow).getByText('已上架')).toBeInTheDocument();
   expect(within(unlistedRow).getByText('未上架')).toBeInTheDocument();
+  expect(within(listedRow).getByText('无折扣')).toBeInTheDocument();
+  expect(within(listedRow).getByRole('button', { name: '设置模型折扣 gpt-4o' })).toBeInTheDocument();
   expect(within(listedRow).getByText('图片')).toBeInTheDocument();
   expect(within(listedRow).getByText('工具')).toBeInTheDocument();
   expect(within(listedRow).getByText('结构化输出')).toBeInTheDocument();

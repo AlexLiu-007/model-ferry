@@ -14,6 +14,7 @@ import {
   ENTRY_PROTOCOL_LABELS,
   MODALITY_LABELS,
   STATUS_LABELS,
+  formatMultiplier,
   formatTokenCount,
   normalizeEntryProtocols,
   normalizeReasoningEfforts
@@ -150,26 +151,35 @@ export interface ModelAliasCardProps {
   record: ModelAliasSummary;
   canManageModel: boolean;
   canManagePrice: boolean;
+  canReadDiscount: boolean;
+  canManageDiscount: boolean;
   onVersions: (record: ModelAliasSummary) => void;
   onPricing: (record: ModelAliasSummary) => void;
+  onDiscount: (record: ModelAliasSummary) => void;
   onEdit: (record: ModelAliasSummary) => void;
   onDelete: (record: ModelAliasSummary) => void;
+}
+
+function formatDiscountBadge(discountBp: number | undefined): string {
+  const discount = discountBp ?? 10000;
+  return discount === 10000 ? '无折扣' : `折扣 ${formatMultiplier(discount)}`;
 }
 
 export function ModelAliasCard({
   record,
   canManageModel,
   canManagePrice,
+  canReadDiscount,
+  canManageDiscount,
   onVersions,
   onPricing,
+  onDiscount,
   onEdit,
   onDelete
 }: ModelAliasCardProps) {
   const provider = providerName(record);
-  const contextBadge =
-    typeof record.max_context_tokens === 'number'
-      ? formatTokenCount(record.max_context_tokens)
-      : null;
+  const discount = record.discount_bp ?? 10000;
+  const discountLabel = formatDiscountBadge(discount);
   const actions = [];
   if (canManageModel) {
     actions.push(
@@ -245,11 +255,34 @@ export function ModelAliasCard({
               {provider}
             </span>
           </div>
-          {contextBadge && (
-            <span className="model-alias-card__context-badge" title="最大上下文">
-              {contextBadge}
-            </span>
-          )}
+          {canReadDiscount &&
+            (canManageDiscount ? (
+              <Tooltip title="点击设置模型默认折扣">
+                <button
+                  type="button"
+                  className={`model-alias-card__discount-badge${
+                    discount !== 10000
+                      ? ' model-alias-card__discount-badge--active'
+                      : ''
+                  }`}
+                  aria-label={`设置模型折扣 ${record.name}`}
+                  onClick={() => onDiscount(record)}
+                >
+                  {discountLabel}
+                </button>
+              </Tooltip>
+            ) : (
+              <span
+                className={`model-alias-card__discount-badge${
+                  discount !== 10000
+                    ? ' model-alias-card__discount-badge--active'
+                    : ''
+                }`}
+                title="模型默认折扣"
+              >
+                {discountLabel}
+              </span>
+            ))}
         </div>
         <div className="model-alias-card__status-row">
           <Tag color={record.status === 'active' ? 'green' : 'default'}>

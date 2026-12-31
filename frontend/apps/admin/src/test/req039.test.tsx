@@ -782,7 +782,7 @@ it('路由目标抽屉中新增行优先级自动递增超过 1000 会提示校�
   errorSpy.mockRestore();
 }, 120000);
 
-it('模型页 Tabs 仅保留模型别名与分组，不再显示用量映射 Tab', async () => {
+it('模型页不再显示独立模型折扣 Tab 与用量映射入口', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -805,11 +805,10 @@ it('模型页 Tabs 仅保留模型别名与分组，不再显示用量映射 Tab
   expect(
     await screen.findByRole('heading', { name: '模型管理' })
   ).toBeInTheDocument();
-  const tabs = await screen.findAllByRole('tab');
-  expect(tabs.map((tab) => tab.textContent)).toEqual([
-    '模型别名',
-    '模型折扣'
-  ]);
+  expect(screen.queryAllByRole('tab')).toHaveLength(0);
+  expect(
+    screen.queryByRole('tab', { name: '模型折扣' })
+  ).not.toBeInTheDocument();
   expect(
     screen.queryByRole('tab', { name: '租户折扣' })
   ).not.toBeInTheDocument();
