@@ -3,6 +3,7 @@ import { App, Form, Input, Modal, Typography } from 'antd';
 import { adjustWallet } from '../../api/recharge';
 import type { WalletRecord } from '../../api/wallets';
 import { showApiError } from '../../app/feedback';
+import { formHelp } from '../../components/formHelp';
 import { formatMicroCny, parseYuanToMicroCny } from '../../utils/money';
 
 const { Text } = Typography;
@@ -122,7 +123,10 @@ export function AdjustWalletModal({
           label="调账金额（元）"
           name="amountText"
           rules={[{ required: true, validator: validateAmount }]}
-          extra="正数增加余额，负数扣减余额，最多两位小数，最小单位 0.01 元"
+          tooltip={formHelp(
+            '正数增加余额，负数扣减余额，最多两位小数，最小单位 0.01 元',
+            360
+          )}
         >
           <Input
             placeholder="例如 100.00 或 -50.00"
@@ -149,7 +153,10 @@ export function AdjustWalletModal({
           label="幂等键（选填）"
           name="idempotencyKey"
           rules={[{ validator: validateIdempotencyKey }]}
-          extra="8 到 128 个字符且不含空白；相同幂等键重复提交只入账一次"
+          tooltip={formHelp(
+            '8 到 128 个字符且不含空白；相同幂等键重复提交只入账一次',
+            360
+          )}
         >
           <Input
             maxLength={128}

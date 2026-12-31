@@ -1,6 +1,7 @@
 import { Form, InputNumber, Modal } from 'antd';
 import { useEffect } from 'react';
 import type { ChannelSummary } from '../../api/channels';
+import { formHelp } from '../../components/formHelp';
 import { MULTIPLIER_MAX, MULTIPLIER_MIN } from '../models/constants';
 
 export interface ChannelCostDiscountFormValues {
@@ -54,7 +55,10 @@ export function ChannelCostDiscountModal({
         <Form.Item
           label="成本折扣"
           name="cost_discount"
-          extra="渠道采购成本折扣，例如 5 折填 0.5；仅影响上游成本与毛利，不影响租户售价"
+          tooltip={formHelp(
+            '渠道采购成本折扣，例如 5 折填 0.5；仅影响上游成本与毛利，不影响租户售价',
+            320
+          )}
           rules={[
             { required: true, message: '请输入成本折扣' },
             {

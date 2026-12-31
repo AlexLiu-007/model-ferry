@@ -8,6 +8,7 @@ import {
 } from 'antd';
 import { useEffect } from 'react';
 import type { ChannelStatus, ChannelSummary } from '../../api/channels';
+import { formHelp } from '../../components/formHelp';
 import { PROTOCOL_OPTIONS } from '../../utils/protocols';
 import { MULTIPLIER_MAX, MULTIPLIER_MIN } from '../models/constants';
 import {
@@ -25,6 +26,21 @@ export interface ChannelFormValues {
   remark?: string;
   initial_secret?: string;
 }
+
+const BASE_URL_HELP = [
+  'OpenAI/Anthropic：填到版本前缀（如 https://api.openai.com/v1）',
+  'Gemini AI Studio：https://generativelanguage.googleapis.com（或 /v1beta）',
+  'Vertex AI：https://{location}-aiplatform.googleapis.com/v1/projects/{project}/locations/{location}（或 /publishers/google/models）'
+].join('\n');
+
+const PROTOCOL_BASE_URL_HELP = [
+  '默认留空使用 Base URL；可按协议覆盖前缀，例如：',
+  'DeepSeek Anthropic（anthropic_messages）：https://api.deepseek.com/anthropic',
+  'Vertex AI Gemini（gemini_generate_content）：https://us-central1-aiplatform.googleapis.com/v1/projects/{project}/locations/us-central1'
+].join('\n');
+
+const COST_DISCOUNT_HELP =
+  '渠道采购成本折扣，例如 5 折填 0.5；仅影响上游成本与毛利，不影响租户售价';
 
 const uniqueProtocolRule = {
   validator: async (_rule: unknown, rows: ProtocolBaseUrlRow[] | undefined) => {
@@ -120,7 +136,7 @@ export function ChannelFormModal({
         <Form.Item
           label="Base URL"
           name="base_url"
-          extra="OpenAI/Anthropic 填到版本前缀（如 https://api.openai.com/v1）；Gemini AI Studio 填 https://generativelanguage.googleapis.com（或 /v1beta）；Vertex AI 填 https://{location}-aiplatform.googleapis.com/v1/projects/{project}/locations/{location}（或 /publishers/google/models）"
+          tooltip={formHelp(BASE_URL_HELP, 480)}
           rules={[
             { required: true, whitespace: true, message: '请输入 Base URL' },
             { max: 255, message: 'Base URL 不能超过 255 个字符' },
@@ -139,7 +155,7 @@ export function ChannelFormModal({
         </Form.Item>
         <Form.Item
           label="各协议 Base URL（可选覆盖）"
-          extra="默认留空使用 Base URL；可按协议覆盖前缀，例如 DeepSeek Anthropic（anthropic_messages）= https://api.deepseek.com/anthropic，Vertex AI Gemini（gemini_generate_content）= https://us-central1-aiplatform.googleapis.com/v1/projects/{project}/locations/us-central1"
+          tooltip={formHelp(PROTOCOL_BASE_URL_HELP, 480)}
         >
           <Form.List name="protocol_base_urls" rules={[uniqueProtocolRule]}>
             {(fields, { add, remove }, { errors }) => (
@@ -239,7 +255,7 @@ export function ChannelFormModal({
         <Form.Item
           label="成本折扣"
           name="cost_discount"
-          extra="渠道采购成本折扣，例如 5 折填 0.5；仅影响上游成本与毛利，不影响租户售价"
+          tooltip={formHelp(COST_DISCOUNT_HELP, 320)}
           rules={[
             { required: true, message: '请输入成本折扣' },
             {

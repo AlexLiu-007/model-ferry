@@ -556,8 +556,14 @@ it('渠道认证配置支持 Service Account 字段并提交规范化 auth_confi
     'Authorization'
   );
   expect(dialog.getByLabelText('认证值前缀')).toHaveValue('Bearer ');
+  const authTypeField = dialog.getByText('认证类型').closest('.ant-form-item');
+  const authTypeHelp = authTypeField?.querySelector('.ant-form-item-tooltip');
+  if (!authTypeHelp) {
+    throw new Error('认证类型字段说明图标缺失');
+  }
+  fireEvent.mouseEnter(authTypeHelp);
   expect(
-    dialog.getByText(/Service Account 私钥请配置在渠道密钥池中/)
+    await screen.findByText(/Service Account 私钥请配置在渠道密钥池中/)
   ).toBeInTheDocument();
   fireEvent.change(dialog.getByLabelText('Service Account 邮箱'), {
     target: { value: ' bot@example.iam.gserviceaccount.com ' }

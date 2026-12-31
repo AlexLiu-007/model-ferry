@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { listModelAliases } from '../../api/models';
 import { listTenantsRequest } from '../../api/tenants';
 import type { TenantRateLimitRecord } from '../../api/tenant-rate-limits';
+import { formHelp } from '../../components/formHelp';
 
 const RPM_LIMIT_MAX = 1_000_000;
 const TPM_LIMIT_MAX = 1_000_000_000;
@@ -113,7 +114,10 @@ export function TenantRateLimitFormModal({
         <Form.Item
           label="模型（可选）"
           name="alias_id"
-          extra="不选表示租户级限流，对租户下全部模型聚合生效；选择后仅对该租户+模型生效，其他模型走平台统一配置"
+          tooltip={formHelp(
+            '不选表示租户级限流，对租户下全部模型聚合生效；选择后仅对该租户+模型生效，其他模型走平台统一配置',
+            420
+          )}
         >
           <Select
             allowClear

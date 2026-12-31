@@ -8,6 +8,7 @@ import type {
   TenantDiscountGroup,
   TenantDiscountStatus
 } from '../../api/tenant-discounts';
+import { formHelp } from '../../components/formHelp';
 import { MULTIPLIER_MAX, MULTIPLIER_MIN, STATUS_OPTIONS } from './constants';
 
 export interface TenantDiscountFormValues {
@@ -130,11 +131,12 @@ export function TenantDiscountFormModal({
         <Form.Item
           label="模型"
           name="alias_ids"
-          extra={
+          tooltip={formHelp(
             isEdit
               ? '可增删模型；同一批次的模型共享租户、渠道、上游 Key、折扣与状态'
-              : '可多选模型，一次为多个模型创建相同折扣，列表按批次展示为一条记录'
-          }
+              : '可多选模型，一次为多个模型创建相同折扣，列表按批次展示为一条记录',
+            420
+          )}
           rules={[{ required: true, message: '请选择模型' }]}
         >
           <Select
@@ -153,7 +155,10 @@ export function TenantDiscountFormModal({
         <Form.Item
           label="渠道（可选）"
           name="channel_id"
-          extra="不选表示不限渠道；选择后该租户的所选模型只能走该上游渠道"
+          tooltip={formHelp(
+            '不选表示不限渠道；选择后该租户的所选模型只能走该上游渠道',
+            380
+          )}
         >
           <Select
             allowClear
@@ -172,7 +177,10 @@ export function TenantDiscountFormModal({
         <Form.Item
           label="上游 Key（可选）"
           name="channel_key_id"
-          extra="需先选择渠道；选择后只能使用该上游 Key，不选表示该渠道下任意可用 Key"
+          tooltip={formHelp(
+            '需先选择渠道；选择后只能使用该上游 Key，不选表示该渠道下任意可用 Key',
+            380
+          )}
         >
           <Select
             allowClear
@@ -191,7 +199,10 @@ export function TenantDiscountFormModal({
         <Form.Item
           label="折扣倍率"
           name="discount"
-          extra="1.0 表示无折扣；0.85 表示 85 折。命中租户折扣后，不再应用模型默认折扣。"
+          tooltip={formHelp(
+            '1.0 表示无折扣；0.85 表示 85 折。命中租户折扣后，不再应用模型默认折扣。',
+            380
+          )}
           rules={[
             { required: true, message: '请输入折扣' },
             {

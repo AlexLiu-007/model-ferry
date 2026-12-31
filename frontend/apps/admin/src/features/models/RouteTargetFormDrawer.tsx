@@ -18,6 +18,7 @@ import type { ChannelSummary } from '../../api/channels';
 import { listModelVersions } from '../../api/modelVersions';
 import type { EntryProtocol, ModelAliasSummary } from '../../api/models';
 import type { RouteTargetSummary } from '../../api/route-targets';
+import { formHelp } from '../../components/formHelp';
 import {
   DEFAULT_PROTOCOL,
   PROTOCOL_OPTIONS,
@@ -829,7 +830,10 @@ export function RouteTargetFormDrawer({
                   <Form.Item
                     label={fieldLabel('上游协议', index)}
                     required
-                    extra="可多选，保持选择顺序；默认 OpenAI Chat（openai_chat）"
+                    tooltip={formHelp(
+                      '可多选，保持选择顺序；默认 OpenAI Chat（openai_chat）',
+                      360
+                    )}
                     validateStatus={errors.protocols ? 'error' : undefined}
                     help={errors.protocols}
                     style={{ marginBottom: 12 }}
@@ -868,7 +872,10 @@ export function RouteTargetFormDrawer({
                     <Form.Item
                       label={fieldLabel('优先级', index)}
                       required
-                      extra="升序 = 高优先，数值越小越先尝试"
+                      tooltip={formHelp(
+                        '升序 = 高优先，数值越小越先尝试',
+                        300
+                      )}
                       validateStatus={errors.priority ? 'error' : undefined}
                       help={errors.priority}
                       style={{ marginBottom: 12 }}

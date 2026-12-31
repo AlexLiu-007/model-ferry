@@ -20,6 +20,7 @@ import {
   type ModelAliasSummary
 } from '../../api/models';
 import { describeApiError, showApiError } from '../../app/feedback';
+import { formHelp } from '../../components/formHelp';
 import {
   MULTIPLIER_MAX,
   MULTIPLIER_MIN,
@@ -203,7 +204,10 @@ export function ModelDiscountsTab() {
           <Form.Item
             label="默认折扣"
             name="discount"
-            extra="1.0 表示无折扣；0.8 表示 8 折。仅在未命中租户折扣时生效。"
+            tooltip={formHelp(
+              '1.0 表示无折扣；0.8 表示 8 折。仅在未命中租户折扣时生效。',
+              340
+            )}
             rules={[
               { required: true, message: '请输入折扣' },
               {

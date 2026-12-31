@@ -24,6 +24,7 @@ import {
   type SettingsValues
 } from '../../api/settings';
 import { describeApiError, showApiError } from '../../app/feedback';
+import { formHelp } from '../../components/formHelp';
 import { usePermissions } from '../../auth/usePermissions';
 
 interface CurrencyBpRow {
@@ -337,7 +338,10 @@ export function FxSettingsTab() {
         <Card size="small" title="汇率源与刷新" style={{ marginBottom: 16 }}>
           <Form.Item
             label="汇率源 URL"
-            extra={`默认 ${DEFAULT_FX_PROVIDER_URL}（免费 USD 基准 rates JSON）；http(s) URL，留空表示未配置`}
+            tooltip={formHelp(
+              `默认 ${DEFAULT_FX_PROVIDER_URL}（免费 USD 基准 rates JSON）；http(s) URL，留空表示未配置`,
+              460
+            )}
           >
             <Input
               value={providerUrl}

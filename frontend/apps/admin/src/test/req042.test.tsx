@@ -75,6 +75,23 @@ const toggleOption = async (ariaLabel: string, optionTitle: string) => {
   fireEvent.click(option);
 };
 
+const hoverFieldHelp = async (label: string, expected: string | RegExp) => {
+  const modal = document.querySelector('.ant-modal-content');
+  if (!modal) {
+    throw new Error('modal missing');
+  }
+  const labelElement = within(modal as HTMLElement).getByText(label, {
+    selector: 'label'
+  });
+  const field = labelElement.closest('.ant-form-item');
+  const icon = field?.querySelector('.ant-form-item-tooltip');
+  if (!icon) {
+    throw new Error(`${label} 字段说明图标缺失`);
+  }
+  fireEvent.mouseEnter(icon);
+  expect(await screen.findByText(expected)).toBeInTheDocument();
+};
+
 const findModal = async () => {
   await waitFor(() => {
     if (!document.querySelector('.ant-modal-content')) {
@@ -918,18 +935,20 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
   expect(dialog.getByTitle('OpenAI Chat')).toBeInTheDocument();
   expect(dialog.getByTitle('OpenAI Responses')).toBeInTheDocument();
   expect(dialog.getByTitle('Anthropic Messages')).toBeInTheDocument();
-  expect(dialog.getByText(/minimal→low/)).toBeInTheDocument();
+  await hoverFieldHelp('推理强度', /minimal→low/);
   expect(
-    dialog.getByText(/未传 effort 默认 high（若未支持则取所选最高档）/)
+    await screen.findByText(/未传 effort 默认 high（若未支持则取所选最高档）/)
   ).toBeInTheDocument();
   expect(
-    dialog.getByText(/目标档未选中时取 ≤ 目标档的最高所选档，否则取所选最低档/)
+    await screen.findByText(
+      /目标档未选中时取 ≤ 目标档的最高所选档，否则取所选最低档/
+    )
   ).toBeInTheDocument();
   fireEvent.click(thinkingSwitch);
   expect(
     dialog.getByRole('combobox', { name: '推理强度' })
   ).toBeDisabled();
-  expect(dialog.getByText('关闭后不启用推理')).toBeInTheDocument();
+  await hoverFieldHelp('思考模式', '关闭后不启用推理');
   fireEvent.click(thinkingSwitch);
 
   fireEvent.change(dialog.getByLabelText('模型别名'), {
@@ -981,7 +1000,7 @@ it('模型别名创建强提示自动转小写，编辑禁用名称且 PATCH 不
   expect(
     dialog.getByRole('combobox', { name: '推理强度' })
   ).toBeDisabled();
-  expect(dialog.getByText('关闭后不启用推理')).toBeInTheDocument();
+  await hoverFieldHelp('思考模式', '关闭后不启用推理');
   fireEvent.change(dialog.getByLabelText('模型描述'), {
     target: { value: '更新描述' }
   });

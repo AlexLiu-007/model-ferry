@@ -91,8 +91,14 @@ it('同批次多模型折扣聚合为一行并按批次整批删除与多选编�
   expect(await within(dialog).findByText('编辑租户折扣')).toBeInTheDocument();
   expect(within(dialog).getByText('deepseek-flash')).toBeInTheDocument();
   expect(within(dialog).getByText('glm-5.3')).toBeInTheDocument();
+  const modelField = within(dialog).getByText('模型').closest('.ant-form-item');
+  const modelHelp = modelField?.querySelector('.ant-form-item-tooltip');
+  if (!modelHelp) {
+    throw new Error('模型字段说明图标缺失');
+  }
+  fireEvent.mouseEnter(modelHelp);
   expect(
-    within(dialog).getByText(
+    await screen.findByText(
       '可增删模型；同一批次的模型共享租户、渠道、上游 Key、折扣与状态'
     )
   ).toBeInTheDocument();

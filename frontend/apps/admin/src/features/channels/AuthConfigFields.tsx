@@ -1,9 +1,13 @@
 import { Button, Divider, Form, Input, Select } from 'antd';
 import type { AuthType } from '../../api/channels';
+import { formHelp } from '../../components/formHelp';
 import { AUTH_TYPE_OPTIONS, type AuthConfigFormValues } from './constants';
 
 const HTTP_TOKEN_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]*$/;
 const NO_CRLF_PATTERN = /^[^\r\n]*$/;
+
+const SERVICE_ACCOUNT_HELP =
+  'Service Account 私钥请配置在渠道密钥池中：粘贴完整 Service Account JSON（含 client_email/private_key），或粘贴 PEM 私钥并填写下方邮箱。网关将自动签发 JWT 换取 OAuth2 access token 并缓存续期，无需手工填写 Bearer Token。';
 
 const uniqueNameRule = (label: string) => ({
   validator: async (_rule: unknown, items: AuthConfigFormValues['extra_headers']) => {
@@ -130,6 +134,9 @@ export function AuthConfigFields({
         preserve
         label="认证类型"
         name="auth_type"
+        tooltip={
+          isServiceAccount ? formHelp(SERVICE_ACCOUNT_HELP, 460) : undefined
+        }
         rules={[{ required: true, message: '请选择认证类型' }]}
       >
         <Select
@@ -189,20 +196,6 @@ export function AuthConfigFields({
       )}
       {isServiceAccount && (
         <>
-          <div
-            style={{
-              marginBottom: 12,
-              padding: '8px 12px',
-              borderRadius: 6,
-              background: 'rgba(22, 119, 255, 0.06)',
-              fontSize: 12,
-              lineHeight: 1.6
-            }}
-          >
-            Service Account 私钥请配置在渠道密钥池中：粘贴完整 Service Account JSON
-            （含 client_email/private_key），或粘贴 PEM 私钥并填写下方邮箱。网关将自动签发
-            JWT 换取 OAuth2 access token 并缓存续期，无需手工填写 Bearer Token。
-          </div>
           <Form.Item
             preserve
             label="Service Account 邮箱（可选）"
@@ -219,7 +212,10 @@ export function AuthConfigFields({
                 }
               }
             ]}
-            extra="使用完整 Service Account JSON 时可留空（自动取 client_email）；使用 PEM 私钥时必填。"
+            tooltip={formHelp(
+              '使用完整 Service Account JSON 时可留空（自动取 client_email）；使用 PEM 私钥时必填。',
+              420
+            )}
           >
             <Input
               maxLength={320}
@@ -244,7 +240,10 @@ export function AuthConfigFields({
                 }
               }
             ]}
-            extra="留空使用密钥 JSON 的 token_uri 或 https://oauth2.googleapis.com/token。"
+            tooltip={formHelp(
+              '留空使用密钥 JSON 的 token_uri 或 https://oauth2.googleapis.com/token。',
+              420
+            )}
           >
             <Input
               maxLength={255}
@@ -265,7 +264,10 @@ export function AuthConfigFields({
                 message: 'Scope 不能包含换行符'
               }
             ]}
-            extra="留空默认 https://www.googleapis.com/auth/cloud-platform。"
+            tooltip={formHelp(
+              '留空默认 https://www.googleapis.com/auth/cloud-platform。',
+              420
+            )}
           >
             <Input
               maxLength={1000}

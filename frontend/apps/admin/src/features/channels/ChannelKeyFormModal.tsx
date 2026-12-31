@@ -1,6 +1,7 @@
 import { DatePicker, Form, Input, InputNumber, Modal, Select } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import type { ChannelKeySummary, ChannelStatus } from '../../api/channels';
+import { formHelp } from '../../components/formHelp';
 import { STATUS_OPTIONS } from './constants';
 
 export interface ChannelKeyFormValues {
@@ -92,11 +93,12 @@ export function ChannelKeyFormModal({
               }
             }
           ]}
-          extra={
+          tooltip={formHelp(
             isEdit
               ? '留空则保持原密钥不变，填写后立即轮换。Service Account 认证可粘贴完整 Service Account JSON 或 PEM 私钥。'
-              : '密钥仅加密存储，保存后不再回显。Service Account 认证请粘贴完整 Service Account JSON（含 client_email/private_key）或 PEM 私钥。'
-          }
+              : '密钥仅加密存储，保存后不再回显。Service Account 认证请粘贴完整 Service Account JSON（含 client_email/private_key）或 PEM 私钥。',
+            460
+          )}
         >
           <Input.TextArea
             autoComplete="new-password"

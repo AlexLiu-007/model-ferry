@@ -29,6 +29,7 @@ import {
   type UsageMappingSummary
 } from '../../api/usageMappings';
 import { describeApiError, showApiError } from '../../app/feedback';
+import { formHelp } from '../../components/formHelp';
 import { usePermissions } from '../../auth/usePermissions';
 import {
   STANDARD_MAPPING_PROTOCOL_OPTIONS,
@@ -187,7 +188,10 @@ function ProtocolMappingFormModal({
         <Form.Item
           label="映射配置"
           name="configText"
-          extra='支持简写路径（如 usage.prompt_tokens）或 JSON（如 {"sources":[{"paths":["usage.prompt_tokens"],"sign":1}]}）'
+          tooltip={formHelp(
+            '支持简写路径（如 usage.prompt_tokens）或 JSON（如 {"sources":[{"paths":["usage.prompt_tokens"],"sign":1}]}）',
+            460
+          )}
           rules={[
             { required: true, message: '请输入映射配置' },
             {

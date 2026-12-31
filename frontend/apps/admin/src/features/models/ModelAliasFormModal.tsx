@@ -14,6 +14,7 @@ import {
 } from 'antd';
 import { useEffect } from 'react';
 import { listProviders } from '../../api/providers';
+import { formHelp } from '../../components/formHelp';
 import type {
   EntryProtocol,
   ModelAliasStatus,
@@ -240,7 +241,10 @@ export function ModelAliasFormModal({
         <Form.Item
           label="对外协议"
           name="entry_protocols"
-          extra="可多选，至少选择一种；默认四协议全开。未启用的入口协议请求将返回 403 protocol_not_enabled"
+          tooltip={formHelp(
+            '可多选，至少选择一种；默认四协议全开。未启用的入口协议请求将返回 403 protocol_not_enabled',
+            400
+          )}
           rules={[
             {
               validator: (_, value: EntryProtocol[] | undefined) =>
@@ -266,7 +270,7 @@ export function ModelAliasFormModal({
             <Form.Item
               label="输入模态"
               name="input_modalities"
-              extra="可多选，至少选择一种；默认文本"
+              tooltip={formHelp('可多选，至少选择一种；默认文本', 260)}
               rules={[
                 {
                   validator: (_, value: ModelModality[] | undefined) =>
@@ -288,7 +292,7 @@ export function ModelAliasFormModal({
             <Form.Item
               label="输出模态"
               name="output_modalities"
-              extra="可多选，至少选择一种；默认文本"
+              tooltip={formHelp('可多选，至少选择一种；默认文本', 260)}
               rules={[
                 {
                   validator: (_, value: ModelModality[] | undefined) =>
@@ -332,7 +336,10 @@ export function ModelAliasFormModal({
             <Form.Item
               label="最大上下文 tokens"
               name="max_context_tokens"
-              extra={`可选正整数，1 ~ ${MAX_TOKEN_LIMIT.toLocaleString('en-US')}`}
+              tooltip={formHelp(
+                `可选正整数，1 ~ ${MAX_TOKEN_LIMIT.toLocaleString('en-US')}`,
+                260
+              )}
               rules={[
                 {
                   validator: (_, value: number | null | undefined) => {
@@ -370,7 +377,10 @@ export function ModelAliasFormModal({
               label="最大输出 tokens"
               name="max_output_tokens"
               dependencies={['max_context_tokens']}
-              extra={`可选正整数，1 ~ ${MAX_TOKEN_LIMIT.toLocaleString('en-US')}，且不超过最大上下文`}
+              tooltip={formHelp(
+                `可选正整数，1 ~ ${MAX_TOKEN_LIMIT.toLocaleString('en-US')}，且不超过最大上下文`,
+                300
+              )}
               rules={[
                 ({ getFieldValue }) => ({
                   validator: (_, value: number | null | undefined) => {
@@ -437,11 +447,12 @@ export function ModelAliasFormModal({
                     label="思考模式"
                     name="thinking_enabled"
                     valuePropName="checked"
-                    extra={
+                    tooltip={formHelp(
                       thinkingEnabled
                         ? '开启后按推理强度控制思考深度'
-                        : '关闭后不启用推理'
-                    }
+                        : '关闭后不启用推理',
+                      260
+                    )}
                   >
                     <Switch aria-label="思考模式" />
                   </Form.Item>
@@ -450,7 +461,13 @@ export function ModelAliasFormModal({
                   <Form.Item
                     label="推理强度"
                     name="reasoning_efforts"
-                    extra="请求 effort 映射：minimal→low、low→low、medium→high、high→high、xhigh→high、max→max、ultra→max；未传 effort 默认 high（若未支持则取所选最高档）；目标档未选中时取 ≤ 目标档的最高所选档，否则取所选最低档"
+                    tooltip={formHelp(
+                      [
+                        '请求 effort 映射：minimal→low、low→low、medium→high、high→high、xhigh→high、max→max、ultra→max',
+                        '未传 effort 默认 high（若未支持则取所选最高档）；目标档未选中时取 ≤ 目标档的最高所选档，否则取所选最低档'
+                      ].join('\n'),
+                      480
+                    )}
                     rules={[
                       {
                         validator: (_, value: ReasoningEffort[] | undefined) =>

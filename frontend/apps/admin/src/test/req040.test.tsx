@@ -575,8 +575,14 @@ it('汇率设置显示默认汇率源 URL 的 placeholder 与说明', async () =
     'placeholder',
     'https://open.er-api.com/v6/latest/USD'
   );
+  const fxUrlField = screen.getByText('汇率源 URL').closest('.ant-form-item');
+  const fxUrlHelp = fxUrlField?.querySelector('.ant-form-item-tooltip');
+  if (!fxUrlHelp) {
+    throw new Error('汇率源 URL 字段说明图标缺失');
+  }
+  fireEvent.mouseEnter(fxUrlHelp);
   expect(
-    screen.getByText(
+    await screen.findByText(
       /默认 https:\/\/open\.er-api\.com\/v6\/latest\/USD.*留空表示未配置/
     )
   ).toBeInTheDocument();
