@@ -10,6 +10,85 @@ pub fn redact_text(input: &str) -> String {
     redact_excerpt(input)
 }
 
+/// 带显式 query 参数名的脱敏：渠道 `auth_query_name`/`extra_query` 的自定义名称也能覆盖。
+pub fn redact_text_with_params(input: &str, extra_params: &[String]) -> String {
+    redact_excerpt_with_params(input, extra_params)
+}
+
+fn is_sensitive_query_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower == "key"
+        || lower == "sig"
+        || lower == "signature"
+        || lower == "auth"
+        || lower.contains("auth")
+        || lower.contains("sig")
+        || lower.contains("key")
+        || lower.contains("token")
+        || lower.contains("secret")
+        || lower.contains("password")
+        || lower.contains("credential")
+        || lower.contains("signature")
+        || lower.contains("apikey")
+}
+
+/// 脱敏 URL query 中的认证参数值（`?key=...`、`&access_token=...`、渠道自定义 auth 参数等）。
+fn redact_query_parameters(input: &str, extra_params: &[String]) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if (byte == b'?' || byte == b'&') && index + 1 < bytes.len() {
+            let name_start = index + 1;
+            let mut cursor = name_start;
+            while cursor < bytes.len()
+                && bytes[cursor] != b'='
+                && !bytes[cursor].is_ascii_whitespace()
+                && bytes[cursor] != b'&'
+            {
+                cursor += 1;
+            }
+            if cursor < bytes.len() && bytes[cursor] == b'=' {
+                let name = &input[name_start..cursor];
+                let sensitive = is_sensitive_query_name(name)
+                    || extra_params
+                        .iter()
+                        .any(|param| param.eq_ignore_ascii_case(name));
+                out.push(byte as char);
+                out.push_str(name);
+                out.push('=');
+                cursor += 1;
+                if sensitive {
+                    out.push_str("***");
+                    while cursor < bytes.len()
+                        && !bytes[cursor].is_ascii_whitespace()
+                        && !matches!(bytes[cursor], b'&' | b'#' | b'"' | b'\'' | b'}' | b']')
+                    {
+                        cursor += 1;
+                    }
+                } else {
+                    // 非敏感参数原样复制到下一个分隔符。
+                    let value_start = cursor;
+                    while cursor < bytes.len()
+                        && !bytes[cursor].is_ascii_whitespace()
+                        && !matches!(bytes[cursor], b'&' | b'#' | b'"' | b'\'' | b'}' | b']')
+                    {
+                        cursor += 1;
+                    }
+                    out.push_str(&input[value_start..cursor]);
+                }
+                index = cursor;
+                continue;
+            }
+        }
+        let ch = input[index..].chars().next().unwrap();
+        out.push(ch);
+        index += ch.len_utf8();
+    }
+    out
+}
+
 fn redact_excerpt(input: &str) -> String {
     redact_excerpt_with_params(input, &[])
 }
@@ -109,7 +188,10 @@ pub fn build_upstream_error_with_params(
         }
     }
     if message.is_empty() {
-        message = redact_excerpt(&truncate_utf8(body_text, MAX_RAW_EXCERPT_BYTES));
+        message = redact_excerpt_with_params(
+            &truncate_utf8(body_text, MAX_RAW_EXCERPT_BYTES),
+            extra_params,
+        );
     }
     if code.is_null() {
         code = Value::String(
@@ -125,7 +207,10 @@ pub fn build_upstream_error_with_params(
     if error_type.is_null() {
         error_type = Value::String("upstream_error".to_owned());
     }
-    let excerpt = truncate_utf8(&redact_excerpt(body_text), MAX_RAW_EXCERPT_BYTES);
+    let excerpt = truncate_utf8(
+        &redact_excerpt_with_params(body_text, extra_params),
+        MAX_RAW_EXCERPT_BYTES,
+    );
     json!({
         "code": code,
         "type": error_type,
@@ -167,4 +252,53 @@ pub fn upstream_error_summary(error: &Value) -> (String, String) {
         .unwrap_or("Upstream request failed.")
         .to_owned();
     (code, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redact_text_masks_query_credentials_and_custom_auth_params() {
+        let text = "error sending request for url (https://api.example.com/v1/chat?key=sk-secret&api_key=abc&token=tok&access_token=at&auth_sig=sig&alt=sse)";
+        let redacted = redact_text(text);
+        for secret in [
+            "sk-secret",
+            "api_key=abc",
+            "token=tok",
+            "access_token=at",
+            "auth_sig=sig",
+        ] {
+            assert!(!redacted.contains(secret), "redacted={redacted}");
+        }
+        assert!(redacted.contains("key=***"));
+        assert!(
+            redacted.contains("alt=sse"),
+            "non-sensitive params preserved"
+        );
+
+        let extra = vec!["x_custom_auth".to_owned()];
+        let custom = redact_text_with_params(
+            "upstream https://api.example.com/v1?x_custom_auth=verysecret&model=m",
+            &extra,
+        );
+        assert!(!custom.contains("verysecret"), "redacted={custom}");
+        assert!(custom.contains("x_custom_auth=***"));
+        assert!(custom.contains("model=m"));
+    }
+
+    #[test]
+    fn parse_retry_after_accepts_seconds_and_http_date_with_clamp() {
+        let now = DateTime::parse_from_rfc3339("2026-12-31T00:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        assert_eq!(parse_retry_after("5", now), Some(5));
+        assert_eq!(parse_retry_after("0", now), Some(1));
+        assert_eq!(parse_retry_after("999999", now), Some(3600));
+        let date = (now + chrono::Duration::seconds(42)).to_rfc2822();
+        assert_eq!(parse_retry_after(&date, now), Some(42));
+        let past = (now - chrono::Duration::seconds(10)).to_rfc2822();
+        assert_eq!(parse_retry_after(&past, now), Some(1));
+        assert_eq!(parse_retry_after("not-a-date", now), None);
+    }
 }

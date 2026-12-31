@@ -867,4 +867,148 @@ mod tests {
             Some(RouteTransform::Passthrough)
         );
     }
+
+    fn key_cfg(id: &str, weight: i32) -> ChannelKeyCfg {
+        ChannelKeyCfg {
+            id: id.to_owned(),
+            channel_id: "ch".to_owned(),
+            label: id.to_owned(),
+            secret_ciphertext: "v1:abc".to_owned(),
+            status: "active".to_owned(),
+            weight,
+            expires_at: None,
+        }
+    }
+
+    fn channel_with_keys(keys: Vec<ChannelKeyCfg>) -> ChannelCfg {
+        ChannelCfg {
+            id: "ch".to_owned(),
+            name: "chan".to_owned(),
+            base_url: "https://api.example.com".to_owned(),
+            protocol_base_urls: BTreeMap::new(),
+            cost_discount_bp: 10_000,
+            status: "active".to_owned(),
+            auth_type: "bearer".to_owned(),
+            auth_header_name: "Authorization".to_owned(),
+            auth_value_prefix: "Bearer ".to_owned(),
+            auth_query_name: String::new(),
+            extra_headers: Vec::new(),
+            extra_query: Vec::new(),
+            service_account_email: String::new(),
+            service_account_token_uri: String::new(),
+            service_account_scope: String::new(),
+            keys,
+        }
+    }
+
+    #[test]
+    fn ordered_keys_rotate_and_cooled_keys_only_when_all_cooled() {
+        use super::cooldown::{CooldownTracker, FAILURE_THRESHOLD};
+        use std::time::{Duration, Instant};
+        let channel = channel_with_keys(vec![key_cfg("k1", 1), key_cfg("k2", 1)]);
+        let now = DateTime::parse_from_rfc3339("2026-12-31T00:00:00+08:00").unwrap();
+        let at = Instant::now();
+        let cooldown = CooldownTracker::new(Duration::from_secs(30));
+        let mut rng = StdRng::seed_from_u64(1);
+        assert_eq!(
+            ordered_channel_keys_with_binding(&channel, None, now, &mut rng, &cooldown, at).len(),
+            2
+        );
+        for _ in 0..FAILURE_THRESHOLD {
+            cooldown.record_failure("key:k1", at, None);
+        }
+        let keys = ordered_channel_keys_with_binding(&channel, None, now, &mut rng, &cooldown, at);
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].id, "k2");
+        for _ in 0..FAILURE_THRESHOLD {
+            cooldown.record_failure("key:k2", at, None);
+        }
+        let fallback =
+            ordered_channel_keys_with_binding(&channel, None, now, &mut rng, &cooldown, at);
+        assert_eq!(fallback.len(), 2, "all cooled keys are used as fallback");
+    }
+
+    #[test]
+    fn prefer_non_cooling_channels_filters_only_when_some_ready() {
+        use super::cooldown::{CooldownTracker, FAILURE_THRESHOLD};
+        use std::time::{Duration, Instant};
+        let route = route_with_protocols(&["openai_chat"]);
+        let ch1 = channel_with_keys(vec![key_cfg("k1", 1)]);
+        let mut ch2 = channel_with_keys(vec![key_cfg("k2", 1)]);
+        ch2.id = "ch2".to_owned();
+        let candidates = vec![
+            RouteCandidate {
+                route: &route,
+                channel: &ch1,
+                transform: RouteTransform::Passthrough,
+            },
+            RouteCandidate {
+                route: &route,
+                channel: &ch2,
+                transform: RouteTransform::Passthrough,
+            },
+        ];
+        let cooldown = CooldownTracker::new(Duration::from_secs(30));
+        let at = Instant::now();
+        for _ in 0..FAILURE_THRESHOLD {
+            cooldown.record_failure("channel:ch", at, None);
+        }
+        let filtered = prefer_non_cooling_channels(candidates, &cooldown, at);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].channel.id, "ch2");
+        for _ in 0..FAILURE_THRESHOLD {
+            cooldown.record_failure("channel:ch2", at, None);
+        }
+        let fallback = prefer_non_cooling_channels(
+            vec![RouteCandidate {
+                route: &route,
+                channel: &ch1,
+                transform: RouteTransform::Passthrough,
+            }],
+            &cooldown,
+            at,
+        );
+        assert_eq!(fallback.len(), 1, "all cooled fallback keeps channels");
+    }
+
+    #[test]
+    fn secret_cache_is_capacity_bounded() {
+        use crate::infra::crypto::decrypt_secret;
+        use base64::engine::general_purpose::STANDARD;
+        use base64::Engine;
+        use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
+        use ring::rand::{SecureRandom, SystemRandom};
+        let key = [3u8; 32];
+        let encrypt = |plain: &str| {
+            let unbound = UnboundKey::new(&AES_256_GCM, &key).unwrap();
+            let sealing = LessSafeKey::new(unbound);
+            let mut nonce_bytes = [0u8; 12];
+            SystemRandom::new().fill(&mut nonce_bytes).unwrap();
+            let nonce = Nonce::assume_unique_for_key(nonce_bytes);
+            let mut out = plain.as_bytes().to_vec();
+            sealing
+                .seal_in_place_append_tag(nonce, Aad::empty(), &mut out)
+                .unwrap();
+            let mut payload = nonce_bytes.to_vec();
+            payload.extend_from_slice(&out);
+            format!("v1:{}", STANDARD.encode(payload))
+        };
+        let cache = SecretCache::default();
+        for index in 0..(MAX_SECRET_CACHE_ENTRIES + 5) {
+            let ciphertext = encrypt("secret");
+            assert_eq!(decrypt_secret(&key, &ciphertext).unwrap(), "secret");
+            let key_cfg = ChannelKeyCfg {
+                id: format!("k-{index}"),
+                channel_id: "ch".to_owned(),
+                label: "l".to_owned(),
+                secret_ciphertext: ciphertext,
+                status: "active".to_owned(),
+                weight: 1,
+                expires_at: None,
+            };
+            assert_eq!(cache.decrypt(&key_cfg, &key).unwrap(), "secret");
+            assert!(cache.len() <= MAX_SECRET_CACHE_ENTRIES);
+        }
+        assert!(!cache.is_empty());
+    }
 }

@@ -1,5 +1,6 @@
 use crate::api::middleware::request_id::RequestId;
 use crate::api::routes::portal::auth::PortalAuth;
+use crate::api::routes::{csv_attachment_response, parse_i64};
 use crate::modules::portal_auth::error::PortalError;
 use crate::modules::usage::dto::{
     PortalUsageReportQuery, PortalUsageRequestsQuery, UsageOverviewQuery,

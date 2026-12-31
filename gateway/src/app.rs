@@ -156,4 +156,12 @@ mod tests {
             Some("public, max-age=60")
         );
     }
+
+    #[tokio::test]
+    async fn router_builds_with_all_compat_routes() {
+        let config =
+            crate::config::GatewayConfig::for_tests("redis://127.0.0.1:1/0".to_owned(), [5u8; 32]);
+        let state = AppState::new(config).await.expect("state");
+        let _router = build_app(state);
+    }
 }

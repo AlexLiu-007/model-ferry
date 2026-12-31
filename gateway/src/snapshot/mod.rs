@@ -201,4 +201,40 @@ mod tests {
         assert!(compile_snapshot(&payload).is_err());
         assert!(serde_json::from_value::<SnapshotPayload>(json!({"schema_version": 2})).is_ok());
     }
+
+    #[test]
+    fn rejects_duplicate_alias_name_id_and_key_hash() {
+        let mut value = admin_shaped_snapshot();
+        let mut duplicate_alias = value["aliases"][0].clone();
+        duplicate_alias["alias_id"] = json!("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        value["aliases"]
+            .as_array_mut()
+            .unwrap()
+            .push(duplicate_alias);
+        let payload: SnapshotPayload = serde_json::from_value(value).expect("deserialize");
+        assert!(compile_snapshot(&payload)
+            .unwrap_err()
+            .contains("duplicate alias"));
+
+        let mut value = admin_shaped_snapshot();
+        let mut duplicate_id = value["aliases"][0].clone();
+        duplicate_id["name"] = json!("other-model");
+        value["aliases"].as_array_mut().unwrap().push(duplicate_id);
+        let payload: SnapshotPayload = serde_json::from_value(value).expect("deserialize");
+        assert!(compile_snapshot(&payload)
+            .unwrap_err()
+            .contains("duplicate alias id"));
+
+        let mut value = admin_shaped_snapshot();
+        let mut duplicate_key = value["virtual_keys"][0].clone();
+        duplicate_key["id"] = json!("77777777-7777-7777-7777-777777777778");
+        value["virtual_keys"]
+            .as_array_mut()
+            .unwrap()
+            .push(duplicate_key);
+        let payload: SnapshotPayload = serde_json::from_value(value).expect("deserialize");
+        assert!(compile_snapshot(&payload)
+            .unwrap_err()
+            .contains("duplicate virtual key_hash"));
+    }
 }

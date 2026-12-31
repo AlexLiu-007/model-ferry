@@ -92,3 +92,36 @@ impl RedisHandle {
         &self.client
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn timeout_helper_reports_timeout_and_zero_disables() {
+        let pending = || async {
+            let result: Result<(), redis::RedisError> = std::future::pending().await;
+            result
+        };
+        let err = redis_command_timeout(10, pending()).await.unwrap_err();
+        assert!(err.contains("timed out"), "err={err}");
+        let immediate: Result<i32, redis::RedisError> = Ok(7);
+        assert_eq!(
+            redis_command_timeout(0, std::future::ready(immediate))
+                .await
+                .unwrap(),
+            7
+        );
+        let zero_pending = async {
+            tokio::time::timeout(
+                Duration::from_millis(10),
+                redis_command_timeout(0, async {
+                    let result: Result<(), redis::RedisError> = std::future::pending().await;
+                    result
+                }),
+            )
+            .await
+        };
+        assert!(zero_pending.await.is_err(), "0 disables timeout");
+    }
+}

@@ -647,6 +647,86 @@ mod tests {
             vec![(KEY_FX_MANUAL_RATES, SettingValue::Json(json!({})))]
         );
 
+        // 充值收款信息：允许空串、按字段上限校验、两端去空白。
+        let empty_recharge = validate_patch(&patch(json!({
+            "recharge_account_name": "",
+            "recharge_bank_name": "   ",
+            "recharge_account_number": "",
+            "recharge_instructions": ""
+        })))
+        .unwrap();
+        assert_eq!(
+            empty_recharge,
+            vec![
+                (KEY_RECHARGE_ACCOUNT_NAME, SettingValue::Text(String::new())),
+                (KEY_RECHARGE_BANK_NAME, SettingValue::Text(String::new())),
+                (
+                    KEY_RECHARGE_ACCOUNT_NUMBER,
+                    SettingValue::Text(String::new())
+                ),
+                (KEY_RECHARGE_INSTRUCTIONS, SettingValue::Text(String::new())),
+            ]
+        );
+        assert!(
+            validate_patch(&patch(json!({"recharge_account_name": "名".repeat(65)}))).is_none()
+        );
+        assert!(validate_patch(&patch(json!({"recharge_bank_name": "行".repeat(129)}))).is_none());
+        assert!(
+            validate_patch(&patch(json!({"recharge_account_number": "1".repeat(65)}))).is_none()
+        );
+        assert!(
+            validate_patch(&patch(json!({"recharge_instructions": "说".repeat(501)}))).is_none()
+        );
+        assert!(validate_patch(&patch(json!({
+            "recharge_account_name": "  模渡科技  ",
+            "recharge_bank_name": " 招商银行  ",
+            "recharge_account_number": "6225 0000 0000 0000",
+            "recharge_instructions": "请转账后上传凭证"
+        })))
+        .is_some());
+        assert_eq!(
+            validate_patch(&patch(json!({
+                "recharge_bank_name": "招商银行".to_owned() + &"行".repeat(124)
+            })))
+            .unwrap(),
+            vec![(
+                KEY_RECHARGE_BANK_NAME,
+                SettingValue::Text(format!("招商银行{}", "行".repeat(124)))
+            )]
+        );
+        assert!(validate_patch(&patch(json!({
+            "recharge_bank_name": "招商银行".to_owned() + &"行".repeat(125)
+        })))
+        .is_none());
+        let recharge = validate_patch(&patch(json!({
+            "recharge_account_name": "  模渡科技  ",
+            "recharge_bank_name": "招商银行",
+            "recharge_account_number": "6225 0000 0000 0000",
+            "recharge_instructions": "请转账后上传凭证"
+        })))
+        .unwrap();
+        assert_eq!(
+            recharge,
+            vec![
+                (
+                    KEY_RECHARGE_ACCOUNT_NAME,
+                    SettingValue::Text("模渡科技".to_owned())
+                ),
+                (
+                    KEY_RECHARGE_BANK_NAME,
+                    SettingValue::Text("招商银行".to_owned())
+                ),
+                (
+                    KEY_RECHARGE_ACCOUNT_NUMBER,
+                    SettingValue::Text("6225 0000 0000 0000".to_owned())
+                ),
+                (
+                    KEY_RECHARGE_INSTRUCTIONS,
+                    SettingValue::Text("请转账后上传凭证".to_owned())
+                ),
+            ]
+        );
+
         let valid = patch(json!({
             "platform_name": "  模渡测试  ",
             "portal_invite_enabled": false,

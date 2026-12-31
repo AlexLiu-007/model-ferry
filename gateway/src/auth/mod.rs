@@ -70,6 +70,25 @@ pub fn authenticate_key<'a>(
     authenticate_key_for_protocol(snapshot, headers, now, "openai_chat")
 }
 
+/// 通用 Key 提取（`/v1/models` 等兼容端点）：Bearer → `x-api-key` → `x-goog-api-key` → `?key=`。
+pub fn extract_any_key<'a>(headers: &'a HeaderMap, query_key: Option<&'a str>) -> Option<&'a str> {
+    if let Some(token) = extract_bearer(headers) {
+        return Some(token);
+    }
+    if let Some(token) = extract_x_api_key(headers) {
+        return Some(token);
+    }
+    if let Some(token) = headers
+        .get("x-goog-api-key")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+    {
+        return Some(token);
+    }
+    query_key.map(str::trim).filter(|token| !token.is_empty())
+}
+
 /// 按入口协议提取 Key 并鉴权（Anthropic 支持 `x-api-key` / `Authorization: Bearer`）。
 pub fn authenticate_key_for_protocol<'a>(
     snapshot: &'a CompiledSnapshot,
@@ -421,5 +440,20 @@ mod tests {
         let b64 = base64::engine::general_purpose::STANDARD.encode(raw);
         let snap = snapshot_with_keys(vec![key_json(TOKEN, json!({"key_hash": b64}))]);
         assert!(authenticate_key(&snap, &headers(TOKEN), now()).is_ok());
+    }
+
+    #[test]
+    fn extract_any_key_supports_models_compat_sources() {
+        let mut map = HeaderMap::new();
+        assert_eq!(extract_any_key(&map, Some("sk-query")), Some("sk-query"));
+        map.insert("x-goog-api-key", "sk-goog".parse().unwrap());
+        assert_eq!(extract_any_key(&map, Some("sk-query")), Some("sk-goog"));
+        map.insert("x-api-key", "sk-anthropic".parse().unwrap());
+        assert_eq!(
+            extract_any_key(&map, Some("sk-query")),
+            Some("sk-anthropic")
+        );
+        map.insert(header::AUTHORIZATION, "Bearer sk-bearer".parse().unwrap());
+        assert_eq!(extract_any_key(&map, Some("sk-query")), Some("sk-bearer"));
     }
 }

@@ -240,3 +240,56 @@ impl AppState {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn state_with_limits(max_concurrent: usize, queue_timeout_ms: u64) -> Arc<AppState> {
+        let mut config = GatewayConfig::for_tests("redis://127.0.0.1:1/0".to_owned(), [7u8; 32]);
+        config.max_concurrent_requests = max_concurrent;
+        config.queue_timeout_ms = queue_timeout_ms;
+        // AppState::new 不实际连接 Redis（无 DATABASE_URL），可直接构造。
+        AppState::new(config).await.expect("state")
+    }
+
+    #[tokio::test]
+    async fn admission_rejects_with_server_busy_after_queue_timeout() {
+        let state = state_with_limits(1, 30).await;
+        let first = state.acquire_admission().await.expect("first permit");
+        assert!(matches!(first, AdmissionPermit::Limited(_)));
+        let error = state
+            .acquire_admission()
+            .await
+            .err()
+            .expect("second request rejected");
+        assert_eq!(error.status.as_u16(), 503);
+        assert_eq!(error.code, "server_busy");
+        assert_eq!(error.retry_after, Some(1));
+        assert_eq!(state.metrics.current_queue_depth(), 0);
+        drop(first);
+    }
+
+    #[tokio::test]
+    async fn admission_waits_for_release_and_zero_is_unlimited() {
+        let state = state_with_limits(1, 500).await;
+        let first = state.acquire_admission().await.expect("first permit");
+        let state_clone = Arc::clone(&state);
+        let waiter = tokio::spawn(async move { state_clone.acquire_admission().await });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(state.metrics.current_queue_depth(), 1);
+        drop(first);
+        let second = waiter.await.expect("join").expect("acquired after release");
+        assert!(matches!(second, AdmissionPermit::Limited(_)));
+        assert_eq!(state.metrics.current_queue_depth(), 0);
+
+        let unlimited = state_with_limits(0, 10).await;
+        let permits: Vec<_> = (0..8).map(|_| unlimited.acquire_admission()).collect();
+        for permit in permits {
+            assert!(matches!(
+                permit.await.expect("unlimited admission"),
+                AdmissionPermit::Unlimited
+            ));
+        }
+    }
+}

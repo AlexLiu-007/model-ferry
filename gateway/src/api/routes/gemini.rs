@@ -26,6 +26,86 @@ fn endpoint_not_found() -> Response {
     .into_protocol_response(GEMINI_GENERATE_CONTENT)
 }
 
+fn snapshot_or_unavailable(
+    state: &AppState,
+) -> Result<Arc<crate::snapshot::CompiledSnapshot>, ApiError> {
+    state.snapshot().ok_or_else(|| {
+        ApiError::unavailable("gateway_unavailable", "Gateway snapshot is not loaded.")
+    })
+}
+
+pub(crate) async fn list_models(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let snapshot = match snapshot_or_unavailable(&state) {
+        Ok(snapshot) => snapshot,
+        Err(error) => return error.into_protocol_response(GEMINI_GENERATE_CONTENT),
+    };
+    let trace_id = trace_id_from_headers(&headers);
+    match authenticate_key_flexible(
+        &snapshot,
+        &headers,
+        query.get("key").map(String::as_str),
+        Utc::now().fixed_offset(),
+    ) {
+        Ok((key, _tenant)) => pipeline::gemini_models_response(&snapshot, key, &trace_id),
+        Err(error) => {
+            state
+                .metrics
+                .record_request("auth_error", "models", Some(&error.code));
+            error.into_protocol_response(GEMINI_GENERATE_CONTENT)
+        }
+    }
+}
+
+pub(crate) async fn get_model(
+    State(state): State<Arc<AppState>>,
+    Path(model): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let snapshot = match snapshot_or_unavailable(&state) {
+        Ok(snapshot) => snapshot,
+        Err(error) => return error.into_protocol_response(GEMINI_GENERATE_CONTENT),
+    };
+    let trace_id = trace_id_from_headers(&headers);
+    match authenticate_key_flexible(
+        &snapshot,
+        &headers,
+        query.get("key").map(String::as_str),
+        Utc::now().fixed_offset(),
+    ) {
+        Ok((key, _tenant)) => {
+            match pipeline::gemini_model_response(&snapshot, key, &model, &trace_id) {
+                Ok(response) => response,
+                Err(error) => error.into_protocol_response(GEMINI_GENERATE_CONTENT),
+            }
+        }
+        Err(error) => {
+            state
+                .metrics
+                .record_request("auth_error", "models", Some(&error.code));
+            error.into_protocol_response(GEMINI_GENERATE_CONTENT)
+        }
+    }
+}
+
+fn validate_stream_alt(stream: bool, query: &HashMap<String, String>) -> Result<(), ApiError> {
+    if !stream {
+        return Ok(());
+    }
+    if let Some(alt) = query.get("alt").map(|alt| alt.trim()) {
+        if !alt.is_empty() && alt != "sse" {
+            return Err(ApiError::bad_request(format!(
+                "Unsupported alt parameter `{alt}`; only `alt=sse` is supported."
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) async fn generate_content(
     State(state): State<Arc<AppState>>,
     Extension(meta): Extension<RequestMeta>,

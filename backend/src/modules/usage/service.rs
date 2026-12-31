@@ -3,10 +3,13 @@ use crate::modules::portal_auth::dto::AuthenticatedPortalUser;
 use crate::modules::portal_auth::error::PortalError;
 use crate::modules::portal_auth::service::ROLE_OWNER;
 use crate::modules::usage::dto::{
-    AdminUsageReportQuery, AdminUsageRequestsQuery, PortalUsageReportQuery,
-    PortalUsageRequestsQuery, UsageOverview, UsageOverviewQuery, UsageReportResponse,
-    UsageRequestDetail, UsageRequestListResponse,
+    AdminUsageReportQuery, AdminUsageRequestsQuery, PortalUsageOverview, PortalUsageReportQuery,
+    PortalUsageReportResponse, PortalUsageRequestDetail, PortalUsageRequestListResponse,
+    PortalUsageRequestsQuery, UsageModelListResponse, UsageOverview, UsageOverviewQuery,
+    UsageReportResponse, UsageRequestDetail, UsageRequestListResponse,
 };
+use crate::modules::usage::dto::{PortalUsageReportItem, UsageReportItem};
+use crate::modules::usage::export;
 use crate::modules::usage::repository::{self, RequestFilter};
 use crate::modules::usage::validation::{self, DefaultRange, GroupBySurface, TimeRange};
 use crate::state::AppState;
@@ -337,7 +340,86 @@ impl UsageService {
             page,
             page_size,
         };
-        Ok(self.report_inner(portal_scope(actor), params).await?)
+        Ok(self.report_inner(portal_scope(actor), params).await?.into())
+    }
+
+    pub async fn admin_report_export(
+        &self,
+        query: AdminUsageReportQuery,
+    ) -> Result<String, DomainError> {
+        let tenant_id = optional_uuid(query.tenant_id)?;
+        let (group_by, rows) = self
+            .report_export_rows(
+                Scope::Admin { tenant_id },
+                query.from,
+                query.to,
+                query.model,
+                query.group_by,
+                GroupBySurface::Admin,
+            )
+            .await?;
+        Ok(export::admin_report_csv(&rows, group_by))
+    }
+
+    pub async fn portal_report_export(
+        &self,
+        actor: &AuthenticatedPortalUser,
+        query: PortalUsageReportQuery,
+    ) -> Result<String, PortalError> {
+        let (group_by, rows) = self
+            .report_export_rows(
+                portal_scope(actor),
+                query.from,
+                query.to,
+                query.model,
+                query.group_by,
+                GroupBySurface::Portal,
+            )
+            .await?;
+        let items: Vec<PortalUsageReportItem> = rows.into_iter().map(Into::into).collect();
+        Ok(export::portal_report_csv(&items, group_by))
+    }
+
+    async fn report_export_rows(
+        &self,
+        scope: Scope,
+        from: Option<String>,
+        to: Option<String>,
+        model: Option<String>,
+        group_by: Option<String>,
+        surface: GroupBySurface,
+    ) -> Result<
+        (
+            crate::modules::usage::validation::GroupBy,
+            Vec<UsageReportItem>,
+        ),
+        DomainError,
+    > {
+        let group_by = validation::parse_group_by(group_by.as_deref(), surface)
+            .ok_or(DomainError::InvalidRequest)?;
+        let range = validation::parse_time_range(
+            from.as_deref(),
+            to.as_deref(),
+            DefaultRange::Days(validation::DEFAULT_REPORT_DAYS),
+            Utc::now(),
+        )
+        .ok_or(DomainError::InvalidRequest)?;
+        let (tenant_id, viewer) = scope.parts();
+        let model = optional_text(model);
+        let filter = RequestFilter {
+            tenant_id,
+            viewer,
+            keyword_pattern: None,
+            model: model.as_deref(),
+            status: None,
+            key_prefix: None,
+            from: range.from,
+            to: range.to,
+        };
+        let rows = repository::report_rows(&self.pool, &filter, group_by, i64::MAX, 0)
+            .await
+            .map_err(DomainError::internal)?;
+        Ok((group_by, rows.into_iter().map(Into::into).collect()))
     }
 
     async fn report_inner(

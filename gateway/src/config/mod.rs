@@ -204,6 +204,25 @@ impl GatewayConfig {
                 name: "TRUSTED_PROXIES",
                 reason: "expected comma-separated IP addresses or CIDR ranges",
             })?;
+        let metrics_token = env_opt("GATEWAY_METRICS_TOKEN");
+        let stream_idle_timeout = Duration::from_secs(parse_u64(
+            "GATEWAY_STREAM_IDLE_TIMEOUT_SECONDS",
+            DEFAULT_STREAM_IDLE_TIMEOUT_SECS,
+        )?);
+        let stream_max_duration = Duration::from_secs(parse_u64(
+            "GATEWAY_STREAM_MAX_DURATION_SECONDS",
+            DEFAULT_STREAM_MAX_DURATION_SECS,
+        )?);
+        let redis_timeout_ms = parse_u64("GATEWAY_REDIS_TIMEOUT_MS", DEFAULT_REDIS_TIMEOUT_MS)?;
+        let max_concurrent_requests = parse_u64(
+            "GATEWAY_MAX_CONCURRENT_REQUESTS",
+            DEFAULT_MAX_CONCURRENT_REQUESTS,
+        )?;
+        let queue_timeout_ms = parse_u64("GATEWAY_QUEUE_TIMEOUT_MS", DEFAULT_QUEUE_TIMEOUT_MS)?;
+        let channel_cooldown = Duration::from_secs(parse_u64(
+            "GATEWAY_CHANNEL_COOLDOWN_SECONDS",
+            DEFAULT_CHANNEL_COOLDOWN_SECS,
+        )?);
         Ok(Self {
             bind_addr,
             database_url,

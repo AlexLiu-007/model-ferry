@@ -9,6 +9,7 @@ use super::telemetry::{
     EventFields,
 };
 use crate::api::error::ApiError;
+use crate::api::meta::trace_id_from_headers;
 use crate::api::meta::RequestMeta;
 use crate::auth::{authenticate_key_for_protocol, check_model_allowed};
 use crate::billing;
@@ -22,8 +23,9 @@ use crate::routing::{
 use crate::snapshot::{ChannelCfg, ChannelKeyCfg, CompiledAlias, CompiledSnapshot};
 use crate::state::AppState;
 use crate::upstream::{
-    build_upstream_error, estimate_prompt_tokens, estimate_tokens_for_text,
-    extract_non_stream_response, is_stream_request, redact_text, resolve_usage_for_protocol,
+    build_upstream_error, build_upstream_error_with_params, chat_response_output_with_tools,
+    estimate_prompt_tokens, extract_non_stream_response, is_stream_request,
+    parse_retry_after_header, redact_text, redact_text_with_params, resolve_usage_for_protocol,
     rewrite_passthrough_request, DEFAULT_MAX_TOKENS,
 };
 use axum::body::Body;
@@ -983,7 +985,9 @@ async fn handle_entry(
                 status: "error".to_owned(),
                 error_class: Some(error_class.to_owned()),
                 http_status,
-                error_message: message.map(|m| crate::upstream::truncate_utf8(&m, 512)),
+                error_message: message.map(|m| {
+                    crate::upstream::truncate_utf8(&redact_text_with_params(&m, &query_params), 512)
+                }),
                 ttft_ms: upstream_ttft_ms,
                 upstream_ttft_ms,
                 duration_ms,
@@ -1161,7 +1165,8 @@ async fn handle_entry(
                     None,
                     duration_ms,
                 );
-                last_error = build_upstream_error(None, "", Some(message));
+                last_error =
+                    build_upstream_error_with_params(None, "", Some(message), &query_params);
                 last_status = None;
                 last_body = None;
                 last_error_class = "timeout_phase".to_owned();
@@ -1190,7 +1195,8 @@ async fn handle_entry(
                     None,
                     duration_ms,
                 );
-                last_error = build_upstream_error(None, "", Some(&message));
+                last_error =
+                    build_upstream_error_with_params(None, "", Some(&message), &query_params);
                 last_status = None;
                 last_body = None;
                 last_error_class = class.to_owned();
@@ -1258,7 +1264,8 @@ async fn handle_entry(
                     mf_proto::upstream::map_error(&upstream_protocol, status.as_u16(), &body_text);
                 let mut error = api_error_from_protocol_error(mapped);
                 error.status = status;
-                error.retry_after = (status.as_u16() == 429).then_some(60);
+                error.message = redact_text_with_params(&error.message, &query_params);
+                error.retry_after = retry_after_secs.or((status.as_u16() == 429).then_some(60));
                 error
             });
             if status.as_u16() == 429 || status.is_server_error() {
@@ -1369,6 +1376,11 @@ async fn handle_entry(
             );
             if let Ok(value) = HeaderValue::from_str(&trace_id) {
                 response_headers.insert(header::HeaderName::from_static("x-trace-id"), value);
+            }
+            if !upstream_request_id.is_empty() {
+                if let Ok(value) = HeaderValue::from_str(&upstream_request_id) {
+                    response_headers.insert(header::HeaderName::from_static("x-request-id"), value);
+                }
             }
             let mut response = Response::new(Body::from_stream(stream));
             *response.status_mut() = StatusCode::OK;
@@ -1964,7 +1976,7 @@ async fn handle_entry(
         }
     }
     if let Some(error) = last_api_error {
-        return Err(error);
+        return Err(attach_upstream_request_id(error, &last_upstream_request_id));
     }
     Err(attach_upstream_request_id(
         upstream_failure_error(last_status, &last_error, last_body, last_retry_after),

@@ -1,6 +1,6 @@
 //! 流式 SSE 响应任务：逐事件转换/转发、客户端断开取消上游、idle/总时长超时、usage/性能采集、结算与事件。
 
-use super::chat::{compute_and_commit_success, elapsed_ms, since_ms};
+use super::chat::{compute_and_commit_success, elapsed_ms, observe_charge_flags, since_ms};
 use super::guards::{InFlightGuard, ReservationGuard};
 use super::telemetry::{
     attach_dropped_fields, build_perf_json, build_response_facts, compute_output_tps,
@@ -390,31 +390,43 @@ impl StreamTask {
         let output_text = aggregate.output_text.clone();
         let raw_usage = aggregate.merged_raw_usage();
         let (_, raw_completion, _) = usage_token_counts(&raw_usage);
-        let has_output = !output_text.is_empty() || raw_completion > 0;
+        let has_output = !output_text.is_empty() || raw_completion > 0 || aggregate.has_tool_use;
         let chunk_count = aggregate.chunk_count.max(raw_chunks);
 
-        let (outcome, error_class, upstream_error): (&'static str, Option<String>, Value) =
-            if client_abort {
-                (
-                    "canceled",
-                    Some("client_canceled".to_owned()),
-                    build_upstream_error(None, "", Some("client disconnected")),
-                )
-            } else if let Some(error) = &stream_event_error {
-                (
-                    "error",
-                    Some("upstream_stream_error".to_owned()),
-                    stream_event_upstream_error(self.upstream_status, error),
-                )
-            } else if let Some(err) = &stream_error {
-                (
-                    "error",
-                    Some("stream_broken".to_owned()),
-                    build_upstream_error(Some(self.upstream_status), "", Some(err)),
-                )
-            } else {
-                ("success", None, json!({}))
-            };
+        let (mut outcome, mut error_class) = classify_stream_outcome(
+            timeout_hit,
+            stream_event_error.as_ref(),
+            stream_error.as_ref(),
+            client_abort,
+        );
+        let mut http_status = self.upstream_status;
+        let mut upstream_error: Value = if let Some(timeout) = timeout_hit {
+            json!({
+                "code": timeout.error_class(),
+                "type": "stream_timeout",
+                "message": timeout.message(),
+                "raw_excerpt": "",
+                "http_status": Value::Null
+            })
+        } else if let Some(error) = &stream_event_error {
+            stream_event_upstream_error(self.upstream_status, error, &self.sensitive_query_params)
+        } else if let Some(err) = &stream_error {
+            build_upstream_error_with_params(
+                Some(self.upstream_status),
+                "",
+                Some(err),
+                &self.sensitive_query_params,
+            )
+        } else if client_abort {
+            build_upstream_error_with_params(
+                None,
+                "",
+                Some("client disconnected"),
+                &self.sensitive_query_params,
+            )
+        } else {
+            json!({})
+        };
 
         let billable = outcome == "success" || has_output;
         let mut effective_usage = json!({});
@@ -713,5 +725,158 @@ impl StreamTask {
         );
         drop(self.admission_permit);
         drop(self.inflight_guard);
+    }
+}
+
+/// 收尾帧：正常结束输出 decoder finish + encoder finish；超时/断流翻译路径输出入口协议错误帧。
+#[allow(clippy::too_many_arguments)]
+async fn finalize_frames(
+    tx: &mpsc::Sender<Result<Bytes, std::io::Error>>,
+    parser: &mut SseParser,
+    decoder: &mut Box<dyn mf_proto::upstream::StreamDecoder>,
+    mut encoder: Option<&mut Box<dyn mf_proto::entry::SseEncoder>>,
+    aggregate: &mut StreamAggregate,
+    raw_chunks: &mut u64,
+    bytes_out: &mut u64,
+    last_chunk_at: &mut Option<Instant>,
+    max_chunk_gap_ms: &mut i64,
+    first_forward_at: &mut Option<Instant>,
+    terminal_forwarded: &mut bool,
+    timeout_hit: Option<StreamTimeout>,
+    stream_error: &Option<String>,
+    stream_event_error: &mut Option<ProtocolError>,
+    client_abort: bool,
+) {
+    if client_abort {
+        return;
+    }
+    let error_frame: Option<ProtocolError> = if let Some(timeout) = timeout_hit {
+        Some(timeout_protocol_error(
+            timeout.error_class(),
+            timeout.message(),
+        ))
+    } else if let Some(error) = stream_event_error {
+        Some(error.clone())
+    } else if stream_error.is_some() {
+        Some(timeout_protocol_error(
+            "stream_broken",
+            "Upstream stream ended unexpectedly.",
+        ))
+    } else {
+        None
+    };
+    if let Some(error) = error_frame {
+        // 翻译路径：输出入口协议错误帧；passthrough 交由上游原帧/直接结束。
+        if let Some(encoder) = encoder.as_deref_mut() {
+            let mut rendered = String::new();
+            rendered.push_str(&encoder.encode(&StreamEvent::Error(error)));
+            rendered.push_str(&encoder.finish());
+            if !rendered.is_empty() {
+                let bytes = Bytes::from(rendered);
+                if tx.send(Ok(bytes.clone())).await.is_ok() {
+                    let forward_now = Instant::now();
+                    record_gap(last_chunk_at, max_chunk_gap_ms, forward_now);
+                    *raw_chunks += 1;
+                    *bytes_out += bytes.len() as u64;
+                    if first_forward_at.is_none() {
+                        *first_forward_at = Some(Instant::now());
+                    }
+                    *terminal_forwarded = true;
+                }
+            }
+        }
+        return;
+    }
+    let mut final_events = Vec::new();
+    for sse_event in parser.finish() {
+        if serde_json::from_str::<Value>(&sse_event.data).is_ok() {
+            aggregate.chunk_count += 1;
+        }
+        final_events.extend(decoder.decode(&sse_event.data));
+    }
+    final_events.extend(decoder.finish());
+    if let Some(encoder) = encoder.as_deref_mut() {
+        let mut rendered = String::new();
+        for ir_event in &final_events {
+            if let StreamEvent::Error(error) = ir_event {
+                if stream_event_error.is_none() {
+                    *stream_event_error = Some(error.clone());
+                }
+            }
+            if matches!(ir_event, StreamEvent::MessageStop { .. }) {
+                *terminal_forwarded = true;
+            }
+            aggregate.ingest_ir_event(ir_event);
+            rendered.push_str(&encoder.encode(ir_event));
+        }
+        rendered.push_str(&encoder.finish());
+        if !rendered.is_empty() {
+            let bytes = Bytes::from(rendered);
+            if tx.send(Ok(bytes.clone())).await.is_ok() {
+                let forward_now = Instant::now();
+                record_gap(last_chunk_at, max_chunk_gap_ms, forward_now);
+                *raw_chunks += 1;
+                *bytes_out += bytes.len() as u64;
+                if first_forward_at.is_none() {
+                    *first_forward_at = Some(Instant::now());
+                }
+                *terminal_forwarded = true;
+            }
+        }
+    } else {
+        for ir_event in &final_events {
+            if let StreamEvent::Error(error) = ir_event {
+                if stream_event_error.is_none() {
+                    *stream_event_error = Some(error.clone());
+                }
+            }
+            if matches!(ir_event, StreamEvent::MessageStop { .. }) {
+                *terminal_forwarded = true;
+            }
+            aggregate.ingest_ir_event(ir_event);
+        }
+    }
+}
+
+fn zero_charge_for(snapshot: &CompiledSnapshot, alias_name: &str) -> Value {
+    snapshot
+        .aliases
+        .get(&alias_name.to_ascii_lowercase())
+        .map(|alias| billing::zero_charge_json(alias, snapshot, false))
+        .unwrap_or(Value::Null)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stream_outcome_priority_error_over_cancel() {
+        assert_eq!(
+            classify_stream_outcome(None, None, None, false),
+            ("success", None)
+        );
+        assert_eq!(
+            classify_stream_outcome(None, None, None, true),
+            ("canceled", Some("client_canceled".to_owned()))
+        );
+        let error = ProtocolError::new(502, "overloaded", "server_error", "busy");
+        assert_eq!(
+            classify_stream_outcome(None, Some(&error), None, true),
+            ("error", Some("upstream_stream_error".to_owned()))
+        );
+        let broken = "connection reset".to_owned();
+        assert_eq!(
+            classify_stream_outcome(None, Some(&error), Some(&broken), true),
+            ("error", Some("upstream_stream_error".to_owned()))
+        );
+        assert_eq!(
+            classify_stream_outcome(Some(StreamTimeout::Idle), Some(&error), None, true),
+            ("error", Some("stream_idle_timeout".to_owned()))
+        );
+        assert_eq!(
+            classify_stream_outcome(Some(StreamTimeout::MaxDuration), None, None, true),
+            ("error", Some("stream_max_duration".to_owned()))
+        );
     }
 }

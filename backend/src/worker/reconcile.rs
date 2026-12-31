@@ -264,6 +264,129 @@ return 1
     Ok(())
 }
 
+/// 热键修复前置安全门：存在在途 `mf-rsv:*` 预留，或 usage stream 有 pending/lag 时禁止修复。
+async fn hot_repair_block_reason(conn: &mut MultiplexedConnection) -> Result<Option<String>> {
+    if inflight_reservation_exists(conn).await? {
+        return Ok(Some("in-flight mf-rsv:* reservation exists".to_owned()));
+    }
+    stream_inflight_reason(conn).await
+}
+
+async fn inflight_reservation_exists(conn: &mut MultiplexedConnection) -> Result<bool> {
+    let mut cursor: u64 = 0;
+    loop {
+        let reply: redis::Value = redis::cmd("SCAN")
+            .arg(cursor)
+            .arg("MATCH")
+            .arg("mf-rsv:*")
+            .arg("COUNT")
+            .arg(200)
+            .query_async(conn)
+            .await
+            .map_err(|err| anyhow!("redis SCAN mf-rsv:*: {err}"))?;
+        let parts = redis_util::value_as_array(&reply);
+        let next_cursor = parts
+            .first()
+            .and_then(redis_util::value_to_u64)
+            .unwrap_or(0);
+        let keys = parts.get(1).map(redis_util::value_as_array).unwrap_or(&[]);
+        if keys
+            .iter()
+            .any(|key| redis_util::value_to_string(key).is_some())
+        {
+            return Ok(true);
+        }
+        cursor = next_cursor;
+        if cursor == 0 {
+            return Ok(false);
+        }
+    }
+}
+
+fn stream_id_before(left: &str, right: &str) -> bool {
+    let parse = |raw: &str| {
+        raw.split_once('-')
+            .and_then(|(millis, seq)| Some((millis.parse::<u64>().ok()?, seq.parse::<u64>().ok()?)))
+    };
+    match (parse(left), parse(right)) {
+        (Some(left), Some(right)) => left < right,
+        _ => left < right,
+    }
+}
+
+async fn stream_last_generated_id(
+    conn: &mut MultiplexedConnection,
+    stream: &str,
+) -> Result<Option<String>> {
+    let reply: redis::RedisResult<redis::Value> = redis::cmd("XINFO")
+        .arg("STREAM")
+        .arg(stream)
+        .query_async(conn)
+        .await;
+    match reply {
+        Ok(value) => Ok(parse_hash(&value).remove("last-generated-id")),
+        Err(err) if err.to_string().to_lowercase().contains("no such key") => Ok(None),
+        Err(err) => Err(anyhow!("redis XINFO STREAM {stream}: {err}")),
+    }
+}
+
+async fn stream_inflight_reason(conn: &mut MultiplexedConnection) -> Result<Option<String>> {
+    let stream = crate::worker::consumer::USAGE_STREAM;
+    let groups_reply: redis::RedisResult<redis::Value> = redis::cmd("XINFO")
+        .arg("GROUPS")
+        .arg(stream)
+        .query_async(conn)
+        .await;
+    let groups = match groups_reply {
+        Ok(value) => value,
+        Err(err) if err.to_string().to_lowercase().contains("no such key") => return Ok(None),
+        Err(err) => return Err(anyhow!("redis XINFO GROUPS {stream}: {err}")),
+    };
+    let groups = redis_util::value_as_array(&groups);
+    if groups.is_empty() {
+        let len: i64 = redis::cmd("XLEN")
+            .arg(stream)
+            .query_async(conn)
+            .await
+            .map_err(|err| anyhow!("redis XLEN {stream}: {err}"))?;
+        return Ok((len > 0)
+            .then(|| format!("usage stream {stream} has {len} entries without consumer group")));
+    }
+    let last_generated = stream_last_generated_id(conn, stream).await?;
+    let mut details = Vec::new();
+    for group_value in groups {
+        let fields = parse_hash(group_value);
+        let name = fields.get("name").cloned().unwrap_or_default();
+        let pending = fields
+            .get("pending")
+            .and_then(|raw| raw.trim().parse::<i64>().ok())
+            .unwrap_or(0);
+        let lag = fields
+            .get("lag")
+            .and_then(|raw| raw.trim().parse::<i64>().ok())
+            .or_else(|| {
+                let delivered = fields.get("last-delivered-id")?;
+                let generated = last_generated.as_deref()?;
+                Some(i64::from(stream_id_before(delivered, generated)))
+            })
+            .unwrap_or(0);
+        if pending > 0 {
+            details.push(format!("{name}:pending={pending}"));
+        }
+        if lag > 0 {
+            details.push(format!("{name}:lag={lag}"));
+        }
+    }
+    if details.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(format!(
+            "usage stream {stream} has pending/lag ({})",
+            details.join(", ")
+        )))
+    }
+}
+
 async fn reclaim_orphan_reservations(
     pool: &PgPool,
     conn: &mut MultiplexedConnection,

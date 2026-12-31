@@ -276,6 +276,57 @@ fn assert_field(body: &Value, field: &str, expected: i64) {
     );
 }
 
+fn assert_portal_forbidden_absent(body: &Value) {
+    for key in [
+        "upstream_cost_micro",
+        "profit_micro",
+        "channel_discount_bp",
+        "sale_discount_bp",
+        "sale_discount_bp_min",
+        "sale_discount_bp_max",
+        "sale_discount_source",
+        "fx_markup_bp",
+        "fx_market_rate",
+        "fx_source",
+        "fx_fetched_at",
+        "group_multiplier_bp",
+        "price_snapshot",
+        "attempts",
+        "channel_id",
+        "channel_name",
+        "upstream_model",
+        "provider_id",
+        "provider_code",
+        "upstream_request_id",
+        "inflight_at_start",
+        "gateway_node",
+        "perf",
+        "raw_usage",
+        "version_id",
+        "protocol",
+        "alias_name",
+        "provider_name",
+        "channel_key_id",
+        "channel_key_label",
+        "level_key",
+        "amount_pricing_micro",
+        "fx_rate_id",
+        "amount_market_cny_micro",
+        "amount_cny_micro",
+        "fx_cost_cny_micro",
+        "cost_amount_pricing_micro",
+        "cost_fx_rate",
+        "cost_amount_cny_micro",
+        "mapping_miss",
+        "snapshot",
+    ] {
+        assert!(
+            body.get(key).is_none(),
+            "portal body leaked `{key}`: {body}"
+        );
+    }
+}
+
 fn item_names(body: &Value) -> Vec<String> {
     body["items"]
         .as_array()
@@ -860,6 +911,95 @@ async fn req043_portal_scope_overview_list_report_and_detail() {
         assert!(row.get("upstream_cost_micro").is_none());
         assert!(row.get("cost_micro").is_some(), "{row}");
     }
+
+    cleanup(&maintenance, pool, &db_name).await;
+}
+
+#[tokio::test]
+async fn req043_usage_model_options_scope_distinct_and_sorted() {
+    if maintenance_url().is_none() {
+        eprintln!("skipping REQ-043 model options test: MF_TEST_DATABASE_URL not set");
+        return;
+    }
+    let (pool, app, maintenance, db_name) = setup().await;
+    let tenant = create_tenant(&pool, "req043-models").await;
+    let other_tenant = create_tenant(&pool, "req043-models-other").await;
+    let (owner_id, owner_token) =
+        create_portal_user(&pool, tenant, "models-owner@example.local", "owner").await;
+    let (a_id, a_token) =
+        create_portal_user(&pool, tenant, "models-a@example.local", "member").await;
+    let (b_id, b_token) =
+        create_portal_user(&pool, tenant, "models-b@example.local", "member").await;
+    let (other_owner_id, _other_owner_token) =
+        create_portal_user(&pool, other_tenant, "models-other@example.local", "owner").await;
+    let admin_token = issue_admin_token(&pool, "admin043models").await;
+
+    let k1 = create_key(&pool, tenant, a_id, None, "K1", "sk-m1").await;
+    let k2 = create_key(&pool, tenant, owner_id, Some(b_id), "K2", "sk-m2").await;
+    let other_key = create_key(&pool, other_tenant, other_owner_id, None, "K3", "sk-m3").await;
+
+    let now = Utc::now();
+    let seed = |request_id: &'static str, tenant_id: Uuid, key_id: Option<Uuid>| SeedRequest {
+        request_id,
+        tenant_id,
+        key_id,
+        key_prefix: "",
+        key_name: "",
+        status: "success",
+        prompt_tokens: 1,
+        completion_tokens: 0,
+        cache_write_tokens: 0,
+        cached_input_tokens: 0,
+        total_tokens: 1,
+        cost_micro: 1,
+        upstream_cost_micro: 0,
+        ttft_ms: None,
+        duration_ms: 1,
+        created_at: now,
+    };
+    for (request_id, tenant_id, key_id, model) in [
+        ("req-m1", tenant, Some(k1), "zeta-model"),
+        ("req-m2", tenant, Some(k2), "alpha-model"),
+        ("req-m3", tenant, Some(k2), "alpha-model"),
+        ("req-m4", tenant, None, ""),
+        ("req-m5", other_tenant, Some(other_key), "beta-model"),
+    ] {
+        seed_request(&pool, seed(request_id, tenant_id, key_id)).await;
+        sqlx::query("UPDATE usage_requests SET model = $1 WHERE request_id = $2")
+            .bind(model)
+            .bind(request_id)
+            .execute(&pool)
+            .await
+            .expect("update model");
+    }
+
+    let (status, body) = get(&app, "/api/portal/v1/usage/models", Some(&a_token)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, serde_json::json!({"items": ["zeta-model"]}));
+
+    let (status, body) = get(&app, "/api/portal/v1/usage/models", Some(&b_token)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, serde_json::json!({"items": ["alpha-model"]}));
+
+    let (status, body) = get(&app, "/api/portal/v1/usage/models", Some(&owner_token)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        serde_json::json!({"items": ["alpha-model", "zeta-model"]})
+    );
+
+    let (status, body) = get(&app, "/api/portal/v1/usage/models", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+
+    let (status, body) = get(&app, "/api/admin/v1/usage/models", Some(&admin_token)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        serde_json::json!({"items": ["alpha-model", "beta-model", "zeta-model"]})
+    );
+
+    let (status, body) = get(&app, "/api/admin/v1/usage/models", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
 
     cleanup(&maintenance, pool, &db_name).await;
 }

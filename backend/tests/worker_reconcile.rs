@@ -437,6 +437,25 @@ async fn orphan_reservation_reclaimed_idempotently_and_live_rsv_kept() {
         (400_000, 50_000, 2)
     );
 
+    // 在途预留结束后（热键为无过期/缺失态），下次对账按 PG 重建热账本并恢复 TTL。
+    let _: i64 = redis::cmd("DEL")
+        .arg("mf-rsv:req-live")
+        .query_async(&mut conn)
+        .await
+        .expect("DEL live rsv");
+    let recovered = reconcile_once(pool, redis)
+        .await
+        .expect("recover reconcile");
+    assert_eq!(
+        recovered.redis_repaired, 2,
+        "warnings={:?}",
+        recovered.warnings
+    );
+    assert_eq!(get_value(&mut conn, &bal_key).await, Some(350_000));
+    assert_eq!(get_value(&mut conn, &frozen_key).await, Some(50_000));
+    assert!(ttl(&mut conn, &bal_key).await > 0);
+    assert!(ttl(&mut conn, &frozen_key).await > 0);
+
     redis_lease.cleanup().await;
     fixture.cleanup().await;
 }
@@ -687,6 +706,86 @@ async fn repair_rotates_generation_so_inflight_strict_commit_and_refund_match_pg
     assert!(!exists(&mut conn, &format!("mf-rsv:{req_refund}")).await);
     assert!(ttl(&mut conn, &format!("mf-bal:{tenant_refund}")).await > 0);
     assert!(ttl(&mut conn, &format!("mf-frozen:{tenant_refund}")).await > 0);
+
+    redis_lease.cleanup().await;
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+async fn stream_pending_or_lag_blocks_hot_key_repair() {
+    let Some(fixture) = support::setup_pg("reconcile_stream").await else {
+        eprintln!("skipping worker_reconcile stream test: MF_TEST_DATABASE_URL not set");
+        return;
+    };
+    let Some(redis_lease) = support::acquire_redis().await else {
+        fixture.cleanup().await;
+        eprintln!("skipping worker_reconcile stream test: Redis unreachable");
+        return;
+    };
+    let pool = &fixture.pool;
+    let redis = redis_lease.client();
+    let mut conn = redis_util::connect(redis).await.expect("redis conn");
+    let seed = support::seed_tenant(pool, "reconcile-stream", 500_000, 0, 0).await;
+    let tenant = seed.tenant_id.to_string();
+    let bal_key = format!("mf-bal:{tenant}");
+    let frozen_key = format!("mf-frozen:{tenant}");
+
+    let stream = "mf-usage:stream";
+    let _: String = redis::cmd("XGROUP")
+        .arg("CREATE")
+        .arg(stream)
+        .arg("mf-worker")
+        .arg("$")
+        .arg("MKSTREAM")
+        .query_async(&mut conn)
+        .await
+        .expect("XGROUP CREATE");
+    let _: String = redis::cmd("XADD")
+        .arg(stream)
+        .arg("*")
+        .arg("request_id")
+        .arg("pending-1")
+        .query_async(&mut conn)
+        .await
+        .expect("XADD pending");
+
+    let blocked = reconcile_once(pool, redis)
+        .await
+        .expect("reconcile with stream lag");
+    assert_eq!(blocked.redis_repaired, 0, "warnings={:?}", blocked.warnings);
+    assert!(
+        blocked.redis_skipped >= 2,
+        "warnings={:?}",
+        blocked.warnings
+    );
+    assert!(
+        blocked
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("pending/lag")),
+        "warnings={:?}",
+        blocked.warnings
+    );
+    assert_eq!(get_value(&mut conn, &bal_key).await, None);
+    assert_eq!(get_value(&mut conn, &frozen_key).await, None);
+
+    let _: i64 = redis::cmd("DEL")
+        .arg(stream)
+        .query_async(&mut conn)
+        .await
+        .expect("DEL stream");
+    let repaired = reconcile_once(pool, redis)
+        .await
+        .expect("reconcile after stream drain");
+    assert_eq!(
+        repaired.redis_repaired, 2,
+        "warnings={:?}",
+        repaired.warnings
+    );
+    assert_eq!(get_value(&mut conn, &bal_key).await, Some(500_000));
+    assert_eq!(get_value(&mut conn, &frozen_key).await, Some(0));
+    assert!(ttl(&mut conn, &bal_key).await > 0);
+    assert!(ttl(&mut conn, &frozen_key).await > 0);
 
     redis_lease.cleanup().await;
     fixture.cleanup().await;

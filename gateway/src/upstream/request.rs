@@ -223,7 +223,7 @@ fn media_input_tokens(value: &Value) -> i64 {
 }
 
 pub fn estimate_prompt_tokens(body: &Value) -> i64 {
-    estimate_tokens_for_text(&request_prompt_text(body))
+    estimate_tokens_for_text(&request_prompt_text(body)).saturating_add(media_input_tokens(body))
 }
 
 /// 非流式输出估算文本：可见文本 + 工具调用名称与参数（计入 output/has_output）。

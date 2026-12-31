@@ -469,8 +469,120 @@ async fn req038_admin_usage_detail_returns_items_and_extended_fields() {
         portal_body["dropped_fields"],
         serde_json::json!(["stop", "top_k"])
     );
-    assert_eq!(portal_body["attempts"].as_array().map(Vec::len), Some(1));
-    assert_eq!(portal_body["items"].as_array().map(Vec::len), Some(2));
+    assert!(portal_body.get("attempts").is_none(), "{portal_body}");
+    assert!(portal_body.get("price_snapshot").is_none(), "{portal_body}");
+    for field in [
+        "upstream_cost_micro",
+        "profit_micro",
+        "channel_discount_bp",
+        "sale_discount_bp",
+        "sale_discount_source",
+        "fx_markup_bp",
+        "fx_market_rate",
+        "fx_source",
+        "fx_fetched_at",
+        "channel_id",
+        "channel_name",
+        "upstream_model",
+        "provider_id",
+        "provider_code",
+        "upstream_request_id",
+        "inflight_at_start",
+        "gateway_node",
+        "perf",
+        "raw_usage",
+        "version_id",
+        "protocol",
+    ] {
+        assert!(
+            portal_body.get(field).is_none(),
+            "portal detail leaked `{field}`: {portal_body}"
+        );
+    }
+    assert_eq!(portal_body["cost_micro"], 7_242_000);
+    assert_eq!(portal_body["fx_effective_rate"], 7.242);
+    let portal_items = portal_body["items"].as_array().expect("portal items");
+    assert_eq!(portal_items.len(), 2);
+    for item in portal_items {
+        for field in [
+            "fx_markup_bp",
+            "fx_market_rate",
+            "fx_source",
+            "sale_discount_source",
+            "group_multiplier_bp",
+            "channel_discount_bp",
+            "fx_fetched_at",
+            "alias_name",
+            "upstream_model",
+            "model_version",
+            "entry_protocol",
+            "protocol",
+            "provider_id",
+            "provider_code",
+            "provider_name",
+            "channel_id",
+            "channel_name",
+            "channel_key_id",
+            "channel_key_label",
+            "trace_id",
+            "upstream_request_id",
+            "error_class",
+            "http_status",
+            "upstream_error",
+            "requested_at",
+            "completed_at",
+            "attempt_count",
+            "queue_ms",
+            "ttft_ms",
+            "upstream_ttft_ms",
+            "duration_ms",
+            "upstream_duration_ms",
+            "gateway_node",
+            "inflight_at_start",
+            "perf",
+            "level_key",
+            "amount_pricing_micro",
+            "fx_rate_id",
+            "amount_market_cny_micro",
+            "amount_cny_micro",
+            "fx_cost_cny_micro",
+            "cost_amount_pricing_micro",
+            "cost_fx_rate",
+            "cost_amount_cny_micro",
+            "mapping_miss",
+            "snapshot",
+            "created_at",
+        ] {
+            assert!(
+                item.get(field).is_none(),
+                "portal item leaked `{field}`: {item}"
+            );
+        }
+        let mut keys: Vec<&str> = item
+            .as_object()
+            .expect("portal item object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            vec![
+                "fx_effective_rate",
+                "item_code",
+                "output_tps",
+                "per_units",
+                "pricing_currency",
+                "quantity_micro",
+                "stream",
+                "time_multiplier_bp",
+                "time_rule_key",
+                "unit",
+                "unit_price_micro",
+            ],
+            "portal item must only expose whitelisted fields: {item}"
+        );
+    }
 
     // 不存在的请求保持 404。
     let (status, body) = get(

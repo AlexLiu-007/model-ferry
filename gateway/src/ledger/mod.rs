@@ -535,20 +535,23 @@ pub async fn commit(
             return Err(err.to_string());
         }
     };
-    let result: (i64, i64, String) = match Script::new(COMMIT_LUA)
-        .key(bal_key(tenant_id))
-        .key(frozen_key(tenant_id))
-        .key(rsv_key(request_id))
-        .key(gen_key(tenant_id))
-        .key(gen_seq_key(tenant_id))
-        .arg(base_avail)
-        .arg(base_frozen)
-        .arg(reserve)
-        .arg(actual)
-        .arg(receipt_gen)
-        .arg(ledger.hot_ttl_secs)
-        .invoke_async(&mut conn)
-        .await
+    let result: (i64, i64, String) = match redis_command_timeout(
+        ledger.redis_timeout_ms,
+        Script::new(COMMIT_LUA)
+            .key(bal_key(tenant_id))
+            .key(frozen_key(tenant_id))
+            .key(rsv_key(request_id))
+            .key(gen_key(tenant_id))
+            .key(gen_seq_key(tenant_id))
+            .arg(base_avail)
+            .arg(base_frozen)
+            .arg(reserve)
+            .arg(actual)
+            .arg(receipt_gen)
+            .arg(ledger.hot_ttl_secs)
+            .invoke_async(&mut conn),
+    )
+    .await
     {
         Ok(result) => result,
         Err(err) => {
@@ -587,19 +590,22 @@ pub async fn refund(
             return Err(err.to_string());
         }
     };
-    match Script::new(REFUND_LUA)
-        .key(bal_key(tenant_id))
-        .key(frozen_key(tenant_id))
-        .key(rsv_key(request_id))
-        .key(gen_key(tenant_id))
-        .key(gen_seq_key(tenant_id))
-        .arg(base_avail)
-        .arg(base_frozen)
-        .arg(reserve)
-        .arg(receipt_gen)
-        .arg(ledger.hot_ttl_secs)
-        .invoke_async::<(i64, i64, String)>(&mut conn)
-        .await
+    match redis_command_timeout(
+        ledger.redis_timeout_ms,
+        Script::new(REFUND_LUA)
+            .key(bal_key(tenant_id))
+            .key(frozen_key(tenant_id))
+            .key(rsv_key(request_id))
+            .key(gen_key(tenant_id))
+            .key(gen_seq_key(tenant_id))
+            .arg(base_avail)
+            .arg(base_frozen)
+            .arg(reserve)
+            .arg(receipt_gen)
+            .arg(ledger.hot_ttl_secs)
+            .invoke_async::<(i64, i64, String)>(&mut conn),
+    )
+    .await
     {
         Ok(_) => Ok(()),
         Err(err) => {

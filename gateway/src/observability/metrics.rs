@@ -117,8 +117,9 @@ impl Metrics {
 
     pub fn record_request(&self, status: &str, model: &str, error_class: Option<&str>) {
         if let Ok(mut map) = self.requests_total.lock() {
-            *map.entry((status.to_owned(), model.to_owned()))
-                .or_insert(0) += 1;
+            inc_bounded(&mut map, (status.to_owned(), model.to_owned()), || {
+                (OVERFLOW_LABEL.to_owned(), OVERFLOW_LABEL.to_owned())
+            });
         }
         if let Some(class) = error_class {
             self.record_error(class);
@@ -127,7 +128,9 @@ impl Metrics {
 
     pub fn record_error(&self, error_class: &str) {
         if let Ok(mut map) = self.errors_total.lock() {
-            *map.entry(error_class.to_owned()).or_insert(0) += 1;
+            inc_bounded(&mut map, error_class.to_owned(), || {
+                OVERFLOW_LABEL.to_owned()
+            });
         }
     }
 
@@ -141,6 +144,23 @@ impl Metrics {
             } else {
                 *map.entry(OVERFLOW_LABEL.to_owned()).or_insert(0) += tokens as u64;
             }
+        }
+    }
+
+    /// 计费/收费标志（mapping_miss / warnings / overdraft）；标签仅使用快照内 alias/protocol。
+    pub fn record_charge_flag(&self, flag: &str, alias: &str, protocol: &str) {
+        if let Ok(mut map) = self.charge_flags_total.lock() {
+            inc_bounded(
+                &mut map,
+                (flag.to_owned(), alias.to_owned(), protocol.to_owned()),
+                || {
+                    (
+                        OVERFLOW_LABEL.to_owned(),
+                        OVERFLOW_LABEL.to_owned(),
+                        OVERFLOW_LABEL.to_owned(),
+                    )
+                },
+            );
         }
     }
 
