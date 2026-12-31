@@ -204,22 +204,23 @@ export function ModelAliasCard({
         onClick={() => onEdit(record)}
       >
         编辑
-      </Button>,
-      <Popconfirm
-        key="delete"
-        title="确认删除该模型别名？"
-        description="存在模型路由或价格时无法删除"
-        okText="删除"
-        cancelText="取消"
-        okButtonProps={{ danger: true }}
-        onConfirm={() => onDelete(record)}
-      >
-        <Button type="link" size="small" danger>
-          删除
-        </Button>
-      </Popconfirm>
+      </Button>
     );
   }
+  const deleteAction = canManageModel ? (
+    <Popconfirm
+      title="确认删除该模型别名？"
+      description="存在模型路由或价格时无法删除"
+      okText="删除"
+      cancelText="取消"
+      okButtonProps={{ danger: true }}
+      onConfirm={() => onDelete(record)}
+    >
+      <Button type="link" size="small" danger>
+        删除
+      </Button>
+    </Popconfirm>
+  ) : null;
 
   return (
     <Card className="model-alias-card">
@@ -288,10 +289,19 @@ export function ModelAliasCard({
           </span>
         </div>
         <div className="model-alias-card__actions">
-          {actions.length > 0 ? (
-            <Space size={2} wrap className="model-alias-actions">
-              {actions}
-            </Space>
+          {actions.length > 0 || deleteAction ? (
+            <>
+              {actions.length > 0 && (
+                <Space size={2} wrap className="model-alias-actions">
+                  {actions}
+                </Space>
+              )}
+              {deleteAction && (
+                <div className="model-alias-card__danger-action">
+                  {deleteAction}
+                </div>
+              )}
+            </>
           ) : (
             <span className="model-alias-card__actions-empty">—</span>
           )}

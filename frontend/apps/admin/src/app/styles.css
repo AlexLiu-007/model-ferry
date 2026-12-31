@@ -2183,8 +2183,15 @@ input {
 
 .model-alias-card__actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 4px 8px;
   min-height: 26px;
+}
+
+.model-alias-card__danger-action {
+  flex: none;
+  margin-left: auto;
 }
 
 .model-alias-card__actions-empty {
@@ -2241,7 +2248,7 @@ input {
   flex-wrap: wrap;
 }
 
-.model-alias-actions .ant-btn-link {
+.model-alias-card__actions .ant-btn-link {
   height: 24px;
   padding-inline: 3px;
   font-size: 12px;
