@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient
+} from '@tanstack/react-query';
 import {
   Alert,
   App,
@@ -12,8 +17,9 @@ import {
   Tooltip,
   type TableProps
 } from 'antd';
-import dayjs from 'dayjs';
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { formatDateTimeShanghai } from '@model-ferry/shared-utils';
 import {
   createModelAlias,
   deleteModelAlias,
@@ -134,9 +140,11 @@ function CapabilitySummary({ record }: { record: ModelAliasSummary }) {
 export function ModelAliasesTab() {
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const { can } = usePermissions();
   const canManageModel = can('model:manage');
   const canManagePrice = can('model_price:manage');
+  const canReadRouteTargets = can('route_target:read');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [searchText, setSearchText] = useState('');
@@ -153,7 +161,8 @@ export function ModelAliasesTab() {
 
   const listQuery = useQuery({
     queryKey: ['model-aliases', page, pageSize, keyword, status],
-    queryFn: () => listModelAliases({ page, pageSize, keyword, status })
+    queryFn: () => listModelAliases({ page, pageSize, keyword, status }),
+    placeholderData: keepPreviousData
   });
 
   const saveMutation = useMutation({
@@ -298,17 +307,31 @@ export function ModelAliasesTab() {
       width: 116,
       render: (value: string) => (
         <span className="model-alias-updated">
-          {dayjs(value).format('YYYY-MM-DD HH:mm')}
+          {formatDateTimeShanghai(value, '—').slice(0, 16)}
         </span>
       )
     },
     {
       title: '操作',
       key: 'actions',
-      width: 200,
+      width: 264,
       fixed: 'right',
       render: (_, record) => {
         const actions = [];
+        if (canReadRouteTargets) {
+          actions.push(
+            <Button
+              key="routes"
+              type="link"
+              size="small"
+              onClick={() =>
+                navigate(`/route-targets?alias_id=${encodeURIComponent(record.id)}`)
+              }
+            >
+              路由配置
+            </Button>
+          );
+        }
         if (canManageModel) {
           actions.push(
             <Button
@@ -400,6 +423,7 @@ export function ModelAliasesTab() {
           options={STATUS_OPTIONS}
           onChange={(value) => {
             setStatus(value);
+            setKeyword(searchText.trim());
             setPage(1);
           }}
         />
@@ -431,7 +455,7 @@ export function ModelAliasesTab() {
         dataSource={listQuery.data?.items ?? []}
         loading={listQuery.isFetching}
         locale={{ emptyText: '暂无模型别名' }}
-        scroll={{ x: 1052 }}
+        scroll={{ x: 1120 }}
         tableLayout="fixed"
         pagination={{
           current: page,

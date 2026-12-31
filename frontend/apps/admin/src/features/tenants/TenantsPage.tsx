@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient
+} from '@tanstack/react-query';
 import {
   Alert,
   App,
@@ -12,9 +17,12 @@ import {
   Tag,
   type TableProps
 } from 'antd';
-import dayjs from 'dayjs';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PageContainer } from '@model-ferry/shared-ui';
+import {
+  formatDateTimeShanghai,
+  formatMoney
+} from '@model-ferry/shared-utils';
 import {
   deleteTenantRequest,
   listTenantTreeRequest,
@@ -31,7 +39,6 @@ import {
 } from '../../api/users';
 import { describeApiError, showApiError } from '../../app/feedback';
 import { usePermissions } from '../../auth/usePermissions';
-import { formatMicroCny } from '../../utils/money';
 import { tenantDisplayName } from '../../utils/tenant';
 import {
   USER_ROLE_LABELS,
@@ -58,7 +65,7 @@ interface UserNode {
 type TenantTreeRow = TenantNode | UserNode;
 
 const formatTime = (value: string | null | undefined): string =>
-  value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--';
+  value ? formatDateTimeShanghai(value, '--') : '--';
 
 export function TenantsPage() {
   const { modal, notification } = App.useApp();
@@ -80,21 +87,28 @@ export function TenantsPage() {
     null
   );
   const [expandedRowKeys, setExpandedRowKeys] = useState<string[]>([]);
+  const lastExpandFilterKeyRef = useRef<string | null>(null);
+  const filterKey = `${page}|${pageSize}|${keyword}|${status ?? ''}`;
 
   const listQuery = useQuery({
     queryKey: ['tenants', 'tree', page, pageSize, keyword, status],
     queryFn: () =>
-      listTenantTreeRequest({ page, pageSize, keyword, status })
+      listTenantTreeRequest({ page, pageSize, keyword, status }),
+    placeholderData: keepPreviousData
   });
 
   useEffect(() => {
-    if (!listQuery.data) {
+    if (!listQuery.data || listQuery.isPlaceholderData) {
       return;
     }
+    if (lastExpandFilterKeyRef.current === filterKey) {
+      return;
+    }
+    lastExpandFilterKeyRef.current = filterKey;
     setExpandedRowKeys(
       listQuery.data.items.map((tenant) => `tenant-${tenant.id}`)
     );
-  }, [listQuery.data]);
+  }, [filterKey, listQuery.data, listQuery.isPlaceholderData]);
 
   const editMutation = useMutation({
     mutationFn: ({ id, input }: { id: string; input: UpdateTenantInput }) =>
@@ -327,7 +341,7 @@ export function TenantsPage() {
               record: TenantTreeRow
             ) =>
               record.rowType === 'tenant'
-                ? formatMicroCny(record.tenant.balance)
+                ? formatMoney(record.tenant.balance, 'CNY')
                 : '—'
           }
         ]
@@ -503,6 +517,7 @@ export function TenantsPage() {
           ]}
           onChange={(value) => {
             setStatus(value);
+            setKeyword(searchText.trim());
             setPage(1);
           }}
         />

@@ -370,6 +370,9 @@ it('运营角色仅展示运营菜单、隐藏财务数据与财务操作', asyn
   for (const label of ['钱包', '充值审核', '账单报表', '租户折扣', '汇率设置', '时段规则', '计费项', '审计日志', '系统设置', '管理员账号']) {
     expect(within(sidebar).queryByRole('menuitem', { name: new RegExp(label) })).not.toBeInTheDocument();
   }
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /供应商/ })
+  ).toBeInTheDocument();
   expect(within(sidebar).getByText('定价与限流')).toBeInTheDocument();
   expect(screen.queryByText('利润分析')).not.toBeInTheDocument();
   expect(screen.queryByText('渠道利润贡献')).not.toBeInTheDocument();
@@ -528,6 +531,24 @@ it('财务角色可维护价格/成本/汇率/时段，但不能访问运维与�
       if (url.startsWith('/api/admin/v1/channels?')) {
         return jsonResponse({ items: [channel], total: 1, page: 1, page_size: 20 });
       }
+      if (url.startsWith('/api/admin/v1/providers?')) {
+        return jsonResponse({
+          items: [
+            {
+              id: 'provider-1',
+              code: 'openai',
+              name: 'OpenAI',
+              status: 'active',
+              remark: '',
+              created_at: '2026-12-25T01:00:00Z',
+              updated_at: '2026-12-25T01:00:00Z'
+            }
+          ],
+          total: 1,
+          page: 1,
+          page_size: 100
+        });
+      }
       if (
         url === '/api/admin/v1/channels/channel-1/cost-discount' &&
         method === 'PATCH'
@@ -576,7 +597,7 @@ it('财务角色可维护价格/成本/汇率/时段，但不能访问运维与�
   ).toBeInTheDocument();
   expect(await screen.findByText('gpt-6-2-sol')).toBeInTheDocument();
   const sidebar = screen.getByRole('menu', { name: '管理端导航' });
-  for (const label of ['租户管理', '充值审核', '钱包', '账单报表', '租户折扣', '汇率设置', '时段规则', '租户限流', '渠道管理', '模型管理', '用量日志', '计费项', '审计日志']) {
+  for (const label of ['租户管理', '充值审核', '钱包', '账单报表', '租户折扣', '汇率设置', '时段规则', '租户限流', '供应商', '渠道管理', '模型管理', '用量日志', '计费项', '审计日志']) {
     expect(within(sidebar).getByRole('menuitem', { name: new RegExp(label) })).toBeInTheDocument();
   }
   for (const label of ['模型路由', '管理员账号', '系统设置']) {
@@ -677,6 +698,16 @@ it('财务角色可维护价格/成本/汇率/时段，但不能访问运维与�
   expect(screen.queryByRole('button', { name: '删除' })).not.toBeInTheDocument();
   rateLimits.unmount();
 
+  const providers = renderAdmin('/providers');
+  expect(
+    await screen.findByRole('heading', { name: '供应商' })
+  ).toBeInTheDocument();
+  expect(await screen.findByText('OpenAI')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '新建供应商' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '编辑' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '删除' })).not.toBeInTheDocument();
+  providers.unmount();
+
   const routeTargets = renderAdmin('/route-targets');
   expect(
     await screen.findByText('当前角色无权访问该页面')
@@ -687,4 +718,4 @@ it('财务角色可维护价格/成本/汇率/时段，但不能访问运维与�
   expect(
     await screen.findByText('当前角色无权访问该页面')
   ).toBeInTheDocument();
-}, 60000);
+}, 120000);

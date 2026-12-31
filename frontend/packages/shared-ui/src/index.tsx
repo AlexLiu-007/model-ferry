@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 export * from './changePassword';
 export * from './chrome';
+export * from './clipboard';
 export * from './feedback';
 export * from './query';
 export * from './theme';

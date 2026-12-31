@@ -22,6 +22,14 @@ import {
   PLATFORM_RATE_LIMIT_ENABLED_KEY,
   PORTAL_INVITE_KEY,
   PORTAL_REGISTRATION_KEY,
+  RECHARGE_ACCOUNT_NAME_KEY,
+  RECHARGE_ACCOUNT_NAME_MAX,
+  RECHARGE_ACCOUNT_NUMBER_KEY,
+  RECHARGE_ACCOUNT_NUMBER_MAX,
+  RECHARGE_BANK_NAME_KEY,
+  RECHARGE_BANK_NAME_MAX,
+  RECHARGE_INSTRUCTIONS_KEY,
+  RECHARGE_INSTRUCTIONS_MAX,
   getSettings,
   patchSettings,
   type SettingsValues
@@ -46,6 +54,10 @@ export function BasicSettingsTab() {
   const [platformDefaultTpm, setPlatformDefaultTpm] = useState<number | null>(
     DEFAULT_PLATFORM_TPM_LIMIT
   );
+  const [rechargeAccountName, setRechargeAccountName] = useState('');
+  const [rechargeBankName, setRechargeBankName] = useState('');
+  const [rechargeAccountNumber, setRechargeAccountNumber] = useState('');
+  const [rechargeInstructions, setRechargeInstructions] = useState('');
 
   const settingsQuery = useQuery({
     queryKey: ['settings'],
@@ -85,6 +97,26 @@ export function BasicSettingsTab() {
         typeof item.value === 'number'
       ) {
         setPlatformDefaultTpm(item.value);
+      } else if (
+        item.key === RECHARGE_ACCOUNT_NAME_KEY &&
+        typeof item.value === 'string'
+      ) {
+        setRechargeAccountName(item.value);
+      } else if (
+        item.key === RECHARGE_BANK_NAME_KEY &&
+        typeof item.value === 'string'
+      ) {
+        setRechargeBankName(item.value);
+      } else if (
+        item.key === RECHARGE_ACCOUNT_NUMBER_KEY &&
+        typeof item.value === 'string'
+      ) {
+        setRechargeAccountNumber(item.value);
+      } else if (
+        item.key === RECHARGE_INSTRUCTIONS_KEY &&
+        typeof item.value === 'string'
+      ) {
+        setRechargeInstructions(item.value);
       }
     }
   }, [settingsQuery.data]);
@@ -102,6 +134,15 @@ export function BasicSettingsTab() {
     ) {
       return;
     }
+    if (
+      rechargeAccountName.trim().length > RECHARGE_ACCOUNT_NAME_MAX ||
+      rechargeBankName.trim().length > RECHARGE_BANK_NAME_MAX ||
+      rechargeAccountNumber.trim().length > RECHARGE_ACCOUNT_NUMBER_MAX ||
+      rechargeInstructions.trim().length > RECHARGE_INSTRUCTIONS_MAX
+    ) {
+      notification.error({ message: '充值收款信息超出长度限制' });
+      return;
+    }
     try {
       await mutation.mutateAsync({
         [PLATFORM_NAME_KEY]: platformName.trim(),
@@ -109,7 +150,11 @@ export function BasicSettingsTab() {
         [PORTAL_INVITE_KEY]: inviteEnabled,
         [PLATFORM_RATE_LIMIT_ENABLED_KEY]: platformRateLimitEnabled,
         [PLATFORM_DEFAULT_RPM_LIMIT_KEY]: platformDefaultRpm,
-        [PLATFORM_DEFAULT_TPM_LIMIT_KEY]: platformDefaultTpm
+        [PLATFORM_DEFAULT_TPM_LIMIT_KEY]: platformDefaultTpm,
+        [RECHARGE_ACCOUNT_NAME_KEY]: rechargeAccountName.trim(),
+        [RECHARGE_BANK_NAME_KEY]: rechargeBankName.trim(),
+        [RECHARGE_ACCOUNT_NUMBER_KEY]: rechargeAccountNumber.trim(),
+        [RECHARGE_INSTRUCTIONS_KEY]: rechargeInstructions.trim()
       });
       notification.success({ message: '系统设置已保存' });
       await queryClient.invalidateQueries({ queryKey: ['settings'] });
@@ -229,6 +274,55 @@ export function BasicSettingsTab() {
               </Form.Item>
             </Col>
           </Row>
+        </div>
+        <div className="settings-recharge">
+          <Typography.Title level={5} className="settings-section-title">
+            充值收款信息
+          </Typography.Title>
+          <Typography.Paragraph type="secondary" className="settings-section-note">
+            展示在门户充值页面，供租户线下转账时参考。
+          </Typography.Paragraph>
+          <Form.Item label="收款户名" htmlFor="settings-recharge-account-name">
+            <Input
+              id="settings-recharge-account-name"
+              maxLength={RECHARGE_ACCOUNT_NAME_MAX}
+              showCount
+              value={rechargeAccountName}
+              disabled={!canManage}
+              onChange={(event) => setRechargeAccountName(event.target.value)}
+            />
+          </Form.Item>
+          <Form.Item label="开户行" htmlFor="settings-recharge-bank-name">
+            <Input
+              id="settings-recharge-bank-name"
+              maxLength={RECHARGE_BANK_NAME_MAX}
+              showCount
+              value={rechargeBankName}
+              disabled={!canManage}
+              onChange={(event) => setRechargeBankName(event.target.value)}
+            />
+          </Form.Item>
+          <Form.Item label="收款账号" htmlFor="settings-recharge-account-number">
+            <Input
+              id="settings-recharge-account-number"
+              maxLength={RECHARGE_ACCOUNT_NUMBER_MAX}
+              showCount
+              value={rechargeAccountNumber}
+              disabled={!canManage}
+              onChange={(event) => setRechargeAccountNumber(event.target.value)}
+            />
+          </Form.Item>
+          <Form.Item label="充值说明" htmlFor="settings-recharge-instructions">
+            <Input.TextArea
+              id="settings-recharge-instructions"
+              maxLength={RECHARGE_INSTRUCTIONS_MAX}
+              showCount
+              rows={3}
+              value={rechargeInstructions}
+              disabled={!canManage}
+              onChange={(event) => setRechargeInstructions(event.target.value)}
+            />
+          </Form.Item>
         </div>
         {canManage && (
           <Button

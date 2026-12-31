@@ -235,19 +235,13 @@ it('路由目标支持上游协议多选（默认 openai_chat）并在列表展�
           page_size: 20
         });
       }
-      if (url === '/api/admin/v1/models/alias-1/targets' && method === 'POST') {
+      if (
+        url === '/api/admin/v1/models/alias-1/targets/batch' &&
+        method === 'PUT'
+      ) {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         createBodies.push(body);
-        return jsonResponse(
-          {
-            ...target,
-            id: 'target-created',
-            version_id: String(body.version_id),
-            upstream_model: body.upstream_model,
-            protocols: body.protocols
-          },
-          201
-        );
+        return jsonResponse({ items: [target] });
       }
       throw new Error(`unexpected fetch ${method} ${url}`);
     })
@@ -290,10 +284,14 @@ it('路由目标支持上游协议多选（默认 openai_chat）并在列表展�
   await waitFor(() => expect(createBodies).toHaveLength(1));
   expect(createBodies[0]).toMatchObject({
     version_id: 'ver-1',
-    channel_id: 'channel-a',
-    upstream_model: 'deepseek-chat',
-    protocols: ['openai_chat', 'anthropic_messages'],
-    normalize_targets: { openai_responses: 'openai_chat' }
+    targets: [
+      {
+        channel_id: 'channel-a',
+        upstream_model: 'deepseek-chat',
+        protocols: ['openai_chat', 'anthropic_messages'],
+        normalize_targets: { openai_responses: 'openai_chat' }
+      }
+    ]
   });
   expect(createBodies[0]).not.toHaveProperty('transform');
   expect(createBodies[0]).not.toHaveProperty('capabilities');
@@ -548,7 +546,11 @@ it('基础设置门户开放注册与门户成员邀请两个开关位于同一�
       portal_invite_enabled: false,
       platform_rate_limit_enabled: true,
       platform_default_rpm_limit: 100,
-      platform_default_tpm_limit: 1000000
+      platform_default_tpm_limit: 1000000,
+      recharge_account_name: '',
+      recharge_bank_name: '',
+      recharge_account_number: '',
+      recharge_instructions: ''
     }
   });
 }, 60000);

@@ -11,33 +11,35 @@ import {
   Tag,
   type TableProps
 } from 'antd';
-import dayjs from 'dayjs';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PageContainer } from '@model-ferry/shared-ui';
-import { listChannels } from '../../api/channels';
+import { fetchAllPages } from '@model-ferry/shared-http';
+import { formatDateTimeShanghai } from '@model-ferry/shared-utils';
 import { listModelVersions } from '../../api/modelVersions';
-import { listModelAliases } from '../../api/models';
 import {
-  createRouteTarget,
-  deleteRouteTarget,
+  fetchAllChannels,
+  fetchAllModelAliases,
+  FULL_OPTIONS_MAX_ITEMS,
+  FULL_OPTIONS_PAGE_SIZE
+} from '../../api/options';
+import {
+  batchReplaceRouteTargets,
   listRouteTargets,
   listRouteTargetsGlobal,
-  updateRouteTarget,
   type RouteTargetListItem,
   type RouteTargetSummary
 } from '../../api/route-targets';
 import { describeApiError, showApiError } from '../../app/feedback';
+import { usePermissions } from '../../auth/usePermissions';
+import { OptionsTruncatedHint } from '../../components/OptionsTruncatedHint';
 import { PROTOCOL_OPTIONS, protocolLabel } from '../../utils/protocols';
 import {
   RouteTargetFormDrawer,
-  normalizeTargetsForRow,
   type RouteTargetFormRecord,
   type RouteTargetFormValues
 } from '../models/RouteTargetFormDrawer';
-import { DEFAULT_ENTRY_PROTOCOLS, PAGE_SIZE_OPTIONS } from '../models/constants';
-
-const MAX_GLOBAL_PAGE_SIZE = 100;
+import { PAGE_SIZE_OPTIONS } from '../models/constants';
 
 const PROTOCOL_ORDER = new Map(
   PROTOCOL_OPTIONS.map((option, index) => [option.value, index])
@@ -118,50 +120,11 @@ const groupRouteTargets = (
   });
 };
 
-const sameNormalizeTargets = (
-  left: Record<string, string>,
-  right: Record<string, string>
-): boolean => {
-  const leftKeys = Object.keys(left);
-  const rightKeys = Object.keys(right);
-  return (
-    leftKeys.length === rightKeys.length &&
-    leftKeys.every((key) => left[key] === right[key])
-  );
-};
-
-const targetChanged = (
-  original: RouteTargetSummary,
-  next: {
-    channel_id?: string;
-    upstream_model: string;
-    priority: number;
-    weight: number;
-    protocols: string[];
-    normalize_targets: Record<string, string>;
-  },
-  entryProtocols: readonly string[]
-): boolean =>
-  original.channel_id !== next.channel_id ||
-  original.upstream_model !== next.upstream_model ||
-  original.priority !== next.priority ||
-  original.weight !== next.weight ||
-  original.protocols.length !== next.protocols.length ||
-  original.protocols.some(
-    (protocol, index) => protocol !== next.protocols[index]
-  ) ||
-  !sameNormalizeTargets(
-    normalizeTargetsForRow(
-      original.protocols,
-      entryProtocols,
-      original.normalize_targets
-    ),
-    next.normalize_targets
-  );
-
 export function RouteTargetsPage() {
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
+  const { can } = usePermissions();
+  const canManage = can('route_target:manage');
   const [searchParams, setSearchParams] = useSearchParams();
   const queryAliasId = searchParams.get('alias_id') ?? undefined;
   const [aliasId, setAliasId] = useState<string | undefined>(queryAliasId);
@@ -182,12 +145,12 @@ export function RouteTargetsPage() {
 
   const aliasesQuery = useQuery({
     queryKey: ['model-aliases', 'options'],
-    queryFn: () => listModelAliases({ page: 1, pageSize: 100 })
+    queryFn: fetchAllModelAliases
   });
 
   const channelsQuery = useQuery({
     queryKey: ['channels', 'options'],
-    queryFn: () => listChannels({ page: 1, pageSize: 100 })
+    queryFn: fetchAllChannels
   });
 
   const versionsQuery = useQuery({
@@ -207,13 +170,20 @@ export function RouteTargetsPage() {
   const targetsQuery = useQuery({
     queryKey: ['route-targets-global', aliasId, versionId, keyword],
     queryFn: () =>
-      listRouteTargetsGlobal({
-        aliasId,
-        versionId,
-        keyword: keyword || undefined,
-        page: 1,
-        pageSize: MAX_GLOBAL_PAGE_SIZE
-      })
+      fetchAllPages(
+        (page, pageSize) =>
+          listRouteTargetsGlobal({
+            aliasId,
+            versionId,
+            keyword: keyword || undefined,
+            page,
+            pageSize
+          }),
+        {
+          pageSize: FULL_OPTIONS_PAGE_SIZE,
+          maxItems: FULL_OPTIONS_MAX_ITEMS
+        }
+      )
   });
 
   const editTargetsQuery = useQuery({
@@ -235,92 +205,27 @@ export function RouteTargetsPage() {
   const saveMutation = useMutation({
     mutationFn: async ({
       record,
-      values,
-      initialTargets
+      values
     }: {
       record: RouteTargetFormRecord | null;
       values: RouteTargetFormValues;
       initialTargets: RouteTargetSummary[];
     }) => {
-      if (record) {
-        const aliasId = record.alias_id;
-        const alias = aliasesQuery.data?.items.find(
-          (item) => item.id === record.alias_id
-        );
-        const entryProtocols =
-          alias && alias.entry_protocols.length > 0
-            ? alias.entry_protocols
-            : DEFAULT_ENTRY_PROTOCOLS;
-        const initialById = new Map(
-          initialTargets.map((target) => [target.id, target])
-        );
-        const keptIds = new Set(
-          values.channels
-            .map((row) => row.existing_id)
-            .filter((id): id is string => Boolean(id))
-        );
-        for (const target of initialTargets) {
-          if (!keptIds.has(target.id)) {
-            await deleteRouteTarget(aliasId, target.id);
-          }
-        }
-        for (const row of values.channels) {
-          if (!row.existing_id) {
-            continue;
-          }
-          const next = {
-            channel_id: row.channel_id,
-            upstream_model: row.upstream_model.trim(),
-            priority: row.priority,
-            weight: row.weight,
-            protocols: row.protocols,
-            normalize_targets: row.normalize_targets
-          };
-          const original = initialById.get(row.existing_id);
-          if (original && !targetChanged(original, next, entryProtocols)) {
-            continue;
-          }
-          await updateRouteTarget(aliasId, row.existing_id, next);
-        }
-        for (const row of values.channels) {
-          if (row.existing_id) {
-            continue;
-          }
-          await createRouteTarget(aliasId, {
-            version_id: record.version_id,
-            channel_id: row.channel_id as string,
-            upstream_model: row.upstream_model.trim(),
-            priority: row.priority,
-            weight: row.weight,
-            protocols: row.protocols,
-            normalize_targets: row.normalize_targets
-          });
-        }
-        return undefined;
-      }
-      for (const row of values.channels) {
-        await createRouteTarget(values.alias_id, {
-          version_id: values.version_id,
+      const targetAliasId = record ? record.alias_id : values.alias_id;
+      const versionId = record ? record.version_id : values.version_id;
+      return batchReplaceRouteTargets(targetAliasId, {
+        ...(versionId ? { version_id: versionId } : {}),
+        targets: values.channels.map((row) => ({
+          ...(row.existing_id ? { id: row.existing_id } : {}),
           channel_id: row.channel_id as string,
           upstream_model: row.upstream_model.trim(),
           priority: row.priority,
           weight: row.weight,
           protocols: row.protocols,
           normalize_targets: row.normalize_targets
-        });
-      }
-      return undefined;
+        }))
+      });
     }
-  });
-
-  const deleteMutation = useMutation({
-    mutationFn: ({
-      aliasId: targetAliasId,
-      targetId
-    }: {
-      aliasId: string;
-      targetId: string;
-    }) => deleteRouteTarget(targetAliasId, targetId)
   });
 
   const invalidate = async () => {
@@ -361,12 +266,10 @@ export function RouteTargetsPage() {
 
   const handleDeleteGroup = async (group: RouteTargetGroupRow) => {
     try {
-      for (const target of group.targets) {
-        await deleteMutation.mutateAsync({
-          aliasId: target.alias_id,
-          targetId: target.id
-        });
-      }
+      await batchReplaceRouteTargets(group.alias_id, {
+        version_id: group.version_id,
+        targets: []
+      });
       notification.success({ message: '模型路由已删除' });
     } catch (error) {
       showApiError(notification, error, '删除模型路由失败');
@@ -452,39 +355,42 @@ export function RouteTargetsPage() {
       title: '更新时间',
       dataIndex: 'updated_at',
       key: 'updated_at',
-      render: (value: string) =>
-        value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--'
+      render: (value: string) => formatDateTimeShanghai(value, '--')
     },
-    {
-      title: '操作',
-      key: 'actions',
-      render: (_, record) => (
-        <Space size="small">
-          <Button
-            type="link"
-            size="small"
-            onClick={() => {
-              setEditing(record.targets[0]);
-              setEditSession((session) => session + 1);
-              setFormOpen(true);
-            }}
-          >
-            编辑
-          </Button>
-          <Popconfirm
-            title={`将删除该模型版本下 ${record.targets.length} 条模型路由，是否继续？`}
-            okText="删除"
-            cancelText="取消"
-            okButtonProps={{ danger: true }}
-            onConfirm={() => handleDeleteGroup(record)}
-          >
-            <Button type="link" size="small" danger>
-              删除
-            </Button>
-          </Popconfirm>
-        </Space>
-      )
-    }
+    ...(canManage
+      ? [
+          {
+            title: '操作',
+            key: 'actions',
+            render: (_: unknown, record: RouteTargetGroupRow) => (
+              <Space size="small">
+                <Button
+                  type="link"
+                  size="small"
+                  onClick={() => {
+                    setEditing(record.targets[0]);
+                    setEditSession((session) => session + 1);
+                    setFormOpen(true);
+                  }}
+                >
+                  编辑
+                </Button>
+                <Popconfirm
+                  title={`将删除该模型版本下 ${record.targets.length} 条模型路由，是否继续？`}
+                  okText="删除"
+                  cancelText="取消"
+                  okButtonProps={{ danger: true }}
+                  onConfirm={() => handleDeleteGroup(record)}
+                >
+                  <Button type="link" size="small" danger>
+                    删除
+                  </Button>
+                </Popconfirm>
+              </Space>
+            )
+          }
+        ]
+      : [])
   ];
 
   const listError = targetsQuery.isError
@@ -492,8 +398,10 @@ export function RouteTargetsPage() {
     : null;
 
   const groupedRows = groupRouteTargets(targetsQuery.data?.items ?? []);
-  const truncatedGlobalList =
-    (targetsQuery.data?.total ?? 0) > (targetsQuery.data?.items.length ?? 0);
+  const truncatedGlobalList = targetsQuery.data?.truncated ?? false;
+  const optionsTruncated =
+    (aliasesQuery.data?.truncated ?? false) ||
+    (channelsQuery.data?.truncated ?? false);
 
   const aliasOptions = (aliasesQuery.data?.items ?? []).map((alias) => ({
     label: alias.owned_by ? `${alias.name}（${alias.owned_by}）` : alias.name,
@@ -555,17 +463,20 @@ export function RouteTargetsPage() {
           aria-label="搜索模型路由"
           enterButton="搜索"
         />
-        <Button
-          type="primary"
-          disabled={selectedAliasHasNoVersions}
-          onClick={() => {
-            setEditing(null);
-            setFormOpen(true);
-          }}
-        >
-          新建模型路由
-        </Button>
+        {canManage && (
+          <Button
+            type="primary"
+            disabled={selectedAliasHasNoVersions}
+            onClick={() => {
+              setEditing(null);
+              setFormOpen(true);
+            }}
+          >
+            新建模型路由
+          </Button>
+        )}
       </div>
+      <OptionsTruncatedHint truncated={optionsTruncated} />
       {selectedAliasHasNoVersions && (
         <Alert
           type="warning"
@@ -588,7 +499,7 @@ export function RouteTargetsPage() {
           type="warning"
           showIcon
           style={{ marginBottom: 12 }}
-          message="模型路由数量超过 100 条，当前仅基于前 100 条路由聚合展示，请使用模型/版本或关键字筛选缩小范围"
+          message={`模型路由数量超过 ${FULL_OPTIONS_MAX_ITEMS} 条，当前仅基于前 ${FULL_OPTIONS_MAX_ITEMS} 条路由聚合展示，请使用模型/版本或关键字筛选缩小范围`}
         />
       )}
       <Table<RouteTargetGroupRow>

@@ -47,6 +47,17 @@ export interface RegistrationInfo {
   tenant_name: string;
   email: string;
   expires_at: string;
+  registration_enabled?: boolean;
+}
+
+export interface PortalPublicConfig {
+  platform_name: string;
+  registration_enabled: boolean;
+  invite_enabled: boolean;
+  recharge_account_name: string;
+  recharge_bank_name: string;
+  recharge_account_number: string;
+  recharge_instructions: string;
 }
 
 export interface RegisterResult {
@@ -138,6 +149,9 @@ export const changePasswordRequest = async (
     body: { credential }
   });
 };
+
+export const getPublicConfigRequest = (): Promise<PortalPublicConfig> =>
+  httpClient.request<PortalPublicConfig>(`${AUTH_PATH}/public-config`);
 
 export const getRegistrationInfoRequest = (
   token: string

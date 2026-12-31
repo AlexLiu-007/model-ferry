@@ -1,5 +1,5 @@
 import { Descriptions, Drawer } from 'antd';
-import dayjs from 'dayjs';
+import { formatDateTimeShanghai } from '@model-ferry/shared-utils';
 import type { AuditLogItem } from '../../api/audit';
 
 interface AuditLogDetailDrawerProps {
@@ -22,7 +22,7 @@ export function AuditLogDetailDrawer({
       {item && (
         <Descriptions bordered size="small" column={2}>
           <Descriptions.Item label="时间" span={2}>
-            {dayjs(item.created_at).format('YYYY-MM-DD HH:mm:ss')}
+            {formatDateTimeShanghai(item.created_at)}
           </Descriptions.Item>
           <Descriptions.Item label="操作者">
             {item.actor_name || item.actor_type || '—'}

@@ -262,7 +262,12 @@ it('模型别名表单使用供应商下拉并提交 provider_id，编辑回显�
     max_output_tokens: 128000,
     thinking_enabled: true,
     reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-    entry_protocols: ['openai_chat', 'openai_responses', 'anthropic_messages']
+    entry_protocols: [
+      'openai_chat',
+      'openai_responses',
+      'anthropic_messages',
+      'gemini_generate_content'
+    ]
   });
   expect(createBodies[0]).not.toHaveProperty('owned_by');
   await waitFor(() =>
@@ -418,8 +423,10 @@ it('供应商表单无认证配置且提交不含 auth_config', async () => {
   );
   window.localStorage.setItem('mf_admin_token', 'admin-token');
 
-  renderAdmin('/settings');
-  fireEvent.click(await screen.findByRole('tab', { name: '供应商' }));
+  renderAdmin('/providers');
+  expect(
+    await screen.findByRole('heading', { name: '供应商' })
+  ).toBeInTheDocument();
   fireEvent.click(await screen.findByRole('button', { name: '新建供应商' }));
   expect(await screen.findByLabelText('供应商标识')).toBeInTheDocument();
   expect(screen.queryByText('认证配置')).not.toBeInTheDocument();
@@ -501,26 +508,30 @@ it('路由目标渠道下拉列出全部 active 渠道且不显示供应商', as
           page_size: 20
         });
       }
-      if (url === '/api/admin/v1/models/alias-1/targets' && method === 'POST') {
+      if (
+        url === '/api/admin/v1/models/alias-1/targets/batch' &&
+        method === 'PUT'
+      ) {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         createBodies.push(body);
-        return jsonResponse(
-          {
-            id: 'target-created',
+        const targets = (body.targets ?? []) as Array<Record<string, unknown>>;
+        return jsonResponse({
+          items: targets.map((target, index) => ({
+            id: `target-${index + 1}`,
             alias_id: 'alias-1',
-            channel_id: body.channel_id,
+            version_id: body.version_id,
+            channel_id: target.channel_id,
             channel_name: 'channel-b',
             provider_code: 'openai',
             channel_status: 'active',
-            upstream_model: body.upstream_model,
-            protocols: body.protocols,
-            priority: body.priority,
-            weight: body.weight,
+            upstream_model: target.upstream_model,
+            protocols: target.protocols,
+            priority: target.priority,
+            weight: target.weight,
             created_at: '2026-12-25T01:00:00Z',
             updated_at: '2026-12-25T01:00:00Z'
-          },
-          201
-        );
+          }))
+        });
       }
       throw new Error(`unexpected fetch ${method} ${url}`);
     })
@@ -563,15 +574,19 @@ it('路由目标渠道下拉列出全部 active 渠道且不显示供应商', as
   await waitFor(() => expect(createBodies).toHaveLength(1));
   expect(createBodies[0]).toEqual({
     version_id: 'ver-1',
-    channel_id: 'channel-b',
-    upstream_model: 'gpt-4o-2024-08-06',
-    priority: 100,
-    weight: 1,
-    protocols: ['openai_chat'],
-    normalize_targets: {
-      openai_responses: 'openai_chat',
-      anthropic_messages: 'openai_chat'
-    }
+    targets: [
+      {
+        channel_id: 'channel-b',
+        upstream_model: 'gpt-4o-2024-08-06',
+        priority: 100,
+        weight: 1,
+        protocols: ['openai_chat'],
+        normalize_targets: {
+          openai_responses: 'openai_chat',
+          anthropic_messages: 'openai_chat'
+        }
+      }
+    ]
   });
   expect(createBodies[0]).not.toHaveProperty('transform');
   expect(createBodies[0]).not.toHaveProperty('capabilities');
@@ -623,27 +638,30 @@ const stubRouteTargetsFetch = (
     if (url.startsWith('/api/admin/v1/route-targets?')) {
       return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
     }
-    if (url === '/api/admin/v1/models/alias-1/targets' && method === 'POST') {
+    if (
+      url === '/api/admin/v1/models/alias-1/targets/batch' &&
+      method === 'PUT'
+    ) {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
       createBodies.push(body);
-      return jsonResponse(
-        {
-          id: `target-${createBodies.length}`,
+      const targets = (body.targets ?? []) as Array<Record<string, unknown>>;
+      return jsonResponse({
+        items: targets.map((target, index) => ({
+          id: `target-${index + 1}`,
           alias_id: 'alias-1',
           version_id: body.version_id,
-          channel_id: body.channel_id,
+          channel_id: target.channel_id,
           channel_name: 'channel',
           provider_code: 'openai',
           channel_status: 'active',
-          upstream_model: body.upstream_model,
-          protocols: body.protocols,
-          priority: body.priority,
-          weight: body.weight,
+          upstream_model: target.upstream_model,
+          protocols: target.protocols,
+          priority: target.priority,
+          weight: target.weight,
           created_at: '2026-12-25T01:00:00Z',
           updated_at: '2026-12-25T01:00:00Z'
-        },
-        201
-      );
+        }))
+      });
     }
     throw new Error(`unexpected fetch ${method} ${url}`);
   });
@@ -692,30 +710,33 @@ it('路由目标抽屉按渠道行依次创建多条路由目标', async () => {
   await chooseOption('路由渠道 2', 'channel-a（a.example.com）');
   fireEvent.click(dialog.getByRole('button', { name: /^创\s*建$/ }));
 
-  await waitFor(() => expect(createBodies).toHaveLength(2));
+  await waitFor(() => expect(createBodies).toHaveLength(1));
   expect(createBodies[0]).toEqual({
     version_id: 'ver-1',
-    channel_id: 'channel-b',
-    upstream_model: 'gpt-4o-2024-08-06',
-    priority: 10,
-    weight: 7,
-    protocols: ['openai_chat'],
-    normalize_targets: {
-      openai_responses: 'openai_chat',
-      anthropic_messages: 'openai_chat'
-    }
-  });
-  expect(createBodies[1]).toEqual({
-    version_id: 'ver-1',
-    channel_id: 'channel-a',
-    upstream_model: 'gpt-4o-2024-08-06',
-    priority: 11,
-    weight: 1,
-    protocols: ['openai_chat'],
-    normalize_targets: {
-      openai_responses: 'openai_chat',
-      anthropic_messages: 'openai_chat'
-    }
+    targets: [
+      {
+        channel_id: 'channel-b',
+        upstream_model: 'gpt-4o-2024-08-06',
+        priority: 10,
+        weight: 7,
+        protocols: ['openai_chat'],
+        normalize_targets: {
+          openai_responses: 'openai_chat',
+          anthropic_messages: 'openai_chat'
+        }
+      },
+      {
+        channel_id: 'channel-a',
+        upstream_model: 'gpt-4o-2024-08-06',
+        priority: 11,
+        weight: 1,
+        protocols: ['openai_chat'],
+        normalize_targets: {
+          openai_responses: 'openai_chat',
+          anthropic_messages: 'openai_chat'
+        }
+      }
+    ]
   });
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -829,9 +850,14 @@ it('系统设置 Tabs 无计费项且含供应商，渠道页无供应商 Tab', 
   const tabs = await screen.findAllByRole('tab');
   expect(tabs.map((tab) => tab.textContent)).toEqual([
     '基础设置',
-    '供应商',
     '配置版本'
   ]);
+  expect(
+    within(screen.getByRole('menu', { name: '管理端导航' })).getByRole(
+      'menuitem',
+      { name: /供应商/ }
+    )
+  ).toBeInTheDocument();
   const settingsSidebar = screen.getByRole('menu', { name: '管理端导航' });
   expect(
     within(settingsSidebar).getByText('租户')

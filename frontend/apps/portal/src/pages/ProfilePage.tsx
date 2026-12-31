@@ -136,6 +136,7 @@ export function ProfilePage() {
   const walletQuery = useQuery({
     queryKey: WALLET_QUERY_KEY,
     queryFn: getWallet,
+    staleTime: 0,
     refetchOnWindowFocus: true
   });
 

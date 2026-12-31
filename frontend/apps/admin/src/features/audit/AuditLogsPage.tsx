@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   Alert,
   Button,
@@ -8,15 +8,16 @@ import {
   Table,
   type TableProps
 } from 'antd';
-import dayjs, { type Dayjs } from 'dayjs';
-import utc from 'dayjs/plugin/utc';
+import type { Dayjs } from 'dayjs';
 import { useState } from 'react';
 import { PageContainer } from '@model-ferry/shared-ui';
+import {
+  formatDateTimeShanghai,
+  shanghaiDayRange
+} from '@model-ferry/shared-utils';
 import { getAuditLogs, type AuditLogItem } from '../../api/audit';
 import { describeApiError } from '../../app/feedback';
 import { AuditLogDetailDrawer } from './AuditLogDetailDrawer';
-
-dayjs.extend(utc);
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 
@@ -38,10 +39,18 @@ export function AuditLogsPage() {
   const [selected, setSelected] = useState<AuditLogItem | null>(null);
 
   const from = range
-    ? dayjs.utc(range[0].format('YYYY-MM-DD')).startOf('day').toISOString()
+    ? shanghaiDayRange({
+        year: range[0].year(),
+        month: range[0].month() + 1,
+        day: range[0].date()
+      }).from
     : undefined;
   const to = range
-    ? dayjs.utc(range[1].format('YYYY-MM-DD')).endOf('day').toISOString()
+    ? shanghaiDayRange({
+        year: range[1].year(),
+        month: range[1].month() + 1,
+        day: range[1].date()
+      }).to
     : undefined;
 
   const applyFilters = () => {
@@ -70,7 +79,8 @@ export function AuditLogsPage() {
         to,
         page,
         pageSize
-      })
+      }),
+    placeholderData: keepPreviousData
   });
 
   const columns: TableProps<AuditLogItem>['columns'] = [
@@ -79,8 +89,7 @@ export function AuditLogsPage() {
       dataIndex: 'created_at',
       key: 'created_at',
       width: 180,
-      render: (value: string) =>
-        value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '—'
+      render: (value: string) => formatDateTimeShanghai(value, '—')
     },
     {
       title: '操作者',
@@ -109,6 +118,23 @@ export function AuditLogsPage() {
       key: 'ip_address',
       width: 160,
       render: (value: string | null) => value ?? '—'
+    },
+    {
+      title: '操作',
+      key: 'actions',
+      width: 88,
+      render: (_, record) => (
+        <Button
+          type="link"
+          size="small"
+          onClick={(event) => {
+            event.stopPropagation();
+            setSelected(record);
+          }}
+        >
+          详情
+        </Button>
+      )
     }
   ];
 

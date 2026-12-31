@@ -1,17 +1,23 @@
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Alert, Drawer } from 'antd';
-import { UsageDroppedFields, UsageErrorPanel } from '@model-ferry/shared-ui';
+import { Alert, App, Drawer } from 'antd';
+import {
+  UsageDroppedFields,
+  UsageErrorPanel,
+  useCopyToClipboard
+} from '@model-ferry/shared-ui';
+import {
+  formatDateTimeShanghai,
+  formatMoney,
+  formatMoneyExact
+} from '@model-ferry/shared-utils';
 import { getUsageRequest, type UsageRequestDetail } from '../../api/usage';
 import { describeApiError } from '../../app/feedback';
 import { KeyLabel } from './KeyLabel';
 import {
-  formatDateTime,
   formatInteger,
-  formatMicroAmount,
   formatMultiplierBp,
   formatRate,
-  formatSaleDiscount,
   STATUS_META
 } from './format';
 
@@ -46,20 +52,6 @@ const formatDuration = (ms: number | null | undefined): string => {
     .toFixed(2)
     .replace(/0+$/, '')
     .replace(/\.$/, '')}s`;
-};
-
-const formatMoney = (
-  micro: number,
-  currency: string | null | undefined
-): string => {
-  const amount = formatMicroAmount(micro);
-  if (currency === 'CNY') {
-    return `¥${amount}`;
-  }
-  if (currency === 'USD') {
-    return `$${amount}`;
-  }
-  return currency ? `${currency} ${amount}` : amount;
 };
 
 const formatTps = (value: number | null | undefined): string => {
@@ -159,32 +151,28 @@ const PairedDetailSection = ({
 );
 
 const CopyButton = ({ value }: { value: string }) => {
-  const [copied, setCopied] = useState(false);
-  const copy = () => {
-    if (!value) {
-      return;
+  const { notification } = App.useApp();
+  const { copy, copied, error } = useCopyToClipboard({
+    onResult: (result) => {
+      if (!result.ok) {
+        notification.error({
+          message: '复制失败，请手动复制',
+          description: `${result.error ?? '剪贴板不可用'}；请手动选中文本后复制。`
+        });
+      }
     }
-    const finish = () => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    };
-    if (navigator.clipboard?.writeText) {
-      void navigator.clipboard
-        .writeText(value)
-        .then(finish)
-        .catch(() => undefined);
-    }
-  };
+  });
+  const label = copied ? '已复制' : error ? '复制失败' : '复制';
   return (
     <button
       type="button"
       className="usage-detail-copy"
-      onClick={copy}
+      onClick={() => void copy(value)}
       disabled={!value}
-      aria-label={copied ? '已复制' : '复制'}
-      title={copied ? '已复制' : '复制'}
+      aria-label={label}
+      title={label}
     >
-      {copied ? '已复制' : '复制'}
+      {label}
     </button>
   );
 };
@@ -411,12 +399,8 @@ const DetailBody = ({ detail }: { detail: UsageRequestDetail }) => {
     fxItem?.pricing_currency ?? detail.pricing_currency ?? 'USD';
   const fxEffective =
     fxItem?.fx_effective_rate ?? detail.fx_effective_rate ?? null;
-  const fxMarket = fxItem?.fx_market_rate ?? detail.fx_market_rate ?? null;
-  const fxMarkup = fxItem?.fx_markup_bp ?? detail.fx_markup_bp ?? null;
   const fxRateText = hasFxRate
-    ? `${fxCurrency}→CNY 生效 ${formatRate(fxEffective)}（市场 ${formatRate(
-        fxMarket
-      )}，加价 ${fxMarkup ?? 0} bp）`
+    ? `${fxCurrency}→CNY 结算汇率 ${formatRate(fxEffective)}`
     : '';
   const renderPricingValues = (groupKey: string): ReactNode => {
     const group = pricingGroups.find((candidate) => candidate.key === groupKey);
@@ -427,11 +411,11 @@ const DetailBody = ({ detail }: { detail: UsageRequestDetail }) => {
       <span className="usage-detail-price-stack">
         {group.items.map((item, index) => (
           <span key={`${item.item_code}-${index}`}>
-            {item.pricing_currency
-              ? `${item.pricing_currency} `
-              : ''}
-            {formatMicroAmount(item.unit_price_micro)} /{' '}
-            {formatInteger(item.per_units)} {item.unit}
+            {formatMoneyExact(
+              item.unit_price_micro,
+              item.pricing_currency ?? detail.currency ?? 'CNY'
+            )}{' '}
+            / {formatInteger(item.per_units)} {item.unit}
           </span>
         ))}
       </span>
@@ -483,7 +467,7 @@ const DetailBody = ({ detail }: { detail: UsageRequestDetail }) => {
     {
       key: 'cost',
       label: '消费金额',
-      value: formatMoney(detail.cost_micro, detail.currency)
+      value: formatMoney(detail.cost_micro, detail.currency || 'CNY')
     }
   ];
   const rightPostRows = [
@@ -491,14 +475,6 @@ const DetailBody = ({ detail }: { detail: UsageRequestDetail }) => {
       key: 'currency',
       label: '定价币种',
       value: pricingCurrencyText
-    },
-    {
-      key: 'sale_discount',
-      label: '生效折扣',
-      value: formatSaleDiscount(
-        detail.sale_discount_bp,
-        detail.sale_discount_source
-      )
     },
     ...(hasTimeRule
       ? [
@@ -572,7 +548,7 @@ const DetailBody = ({ detail }: { detail: UsageRequestDetail }) => {
           </span>
         </div>
         <span className="usage-detail-status__time">
-          {formatDateTime(detail.created_at)}
+          {formatDateTimeShanghai(detail.created_at)}
         </span>
         <div className="usage-detail-status__tags">
           {protocolTag ? (
@@ -616,11 +592,7 @@ const DetailBody = ({ detail }: { detail: UsageRequestDetail }) => {
         <MetricCard
           wide
           label="消费金额"
-          value={formatMoney(detail.cost_micro, detail.currency)}
-          hint={`生效折扣 ${formatSaleDiscount(
-            detail.sale_discount_bp,
-            detail.sale_discount_source
-          )}`}
+          value={formatMoney(detail.cost_micro, detail.currency || 'CNY')}
         />
       </section>
 

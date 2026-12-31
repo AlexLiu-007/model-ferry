@@ -1,5 +1,10 @@
 import { DownloadOutlined } from '@ant-design/icons';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient
+} from '@tanstack/react-query';
 import {
   Alert,
   App,
@@ -16,9 +21,9 @@ import {
   Typography,
   type TableProps
 } from 'antd';
-import dayjs from 'dayjs';
 import { useMemo, useState } from 'react';
 import { PageContainer } from '@model-ferry/shared-ui';
+import { formatDateTimeShanghai } from '@model-ferry/shared-utils';
 import {
   approveRechargeOrder,
   downloadAttachment,
@@ -28,11 +33,13 @@ import {
   type AdminRechargeOrder,
   type RechargeStatus
 } from '../../api/recharge';
-import { listTenantsRequest } from '../../api/tenants';
+import { fetchAllTenants } from '../../api/options';
 import { describeApiError, showApiError } from '../../app/feedback';
+import { usePermissions } from '../../auth/usePermissions';
+import { OptionsTruncatedHint } from '../../components/OptionsTruncatedHint';
 import { tenantOptionLabel } from '../../utils/tenant';
 import { PAGE_SIZE_OPTIONS } from '../wallets/constants';
-import { formatMicroCny } from '../../utils/money';
+import { formatMoney } from '../../utils/money';
 
 const { Text } = Typography;
 
@@ -47,7 +54,7 @@ const STATUS_OPTIONS = (
 ).map((value) => ({ label: STATUS_META[value].label, value }));
 
 const formatTime = (value: string | null | undefined): string =>
-  value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--';
+  value ? formatDateTimeShanghai(value, '--') : '--';
 
 interface RejectFormValues {
   reviewRemark: string;
@@ -132,6 +139,8 @@ function RejectModal({
 export function RechargesPage() {
   const { notification, modal } = App.useApp();
   const queryClient = useQueryClient();
+  const { can } = usePermissions();
+  const canReview = can('recharge:review');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [status, setStatus] = useState<RechargeStatus | undefined>(undefined);
@@ -144,7 +153,7 @@ export function RechargesPage() {
 
   const tenantsQuery = useQuery({
     queryKey: ['tenants', 'options'],
-    queryFn: () => listTenantsRequest({ page: 1, pageSize: 100 })
+    queryFn: fetchAllTenants
   });
 
   const tenantOptions = useMemo(
@@ -165,7 +174,8 @@ export function RechargesPage() {
         status,
         tenant_id: tenantId,
         keyword
-      })
+      }),
+    placeholderData: keepPreviousData
   });
 
   const detailQuery = useQuery({
@@ -181,7 +191,7 @@ export function RechargesPage() {
   const handleApprove = (order: AdminRechargeOrder) => {
     modal.confirm({
       title: '确认通过该充值申请？',
-      content: `租户「${order.tenant_name}」充值 ${formatMicroCny(order.amount)} 元，流水号 ${order.transfer_ref}。通过后将立即记入钱包余额。`,
+      content: `租户「${order.tenant_name}」充值 ${formatMoney(order.amount, order.currency || 'CNY')}，流水号 ${order.transfer_ref}。通过后将立即记入钱包余额。`,
       okText: '确认通过',
       cancelText: '取消',
       onOk: async () => {
@@ -227,7 +237,8 @@ export function RechargesPage() {
       title: '金额（元）',
       dataIndex: 'amount',
       key: 'amount',
-      render: (value: number) => formatMicroCny(value)
+      render: (value: number, record: AdminRechargeOrder) =>
+        formatMoney(value, record.currency || 'CNY')
     },
     { title: '流水号', dataIndex: 'transfer_ref', key: 'transfer_ref' },
     {
@@ -283,6 +294,7 @@ export function RechargesPage() {
           style={{ width: 140 }}
           onChange={(value) => {
             setStatus(value);
+            setKeyword(keywordText.trim());
             setPage(1);
           }}
         />
@@ -314,6 +326,7 @@ export function RechargesPage() {
           style={{ width: 320 }}
         />
       </div>
+      <OptionsTruncatedHint truncated={tenantsQuery.data?.truncated} />
       {listError && (
         <Alert
           className="admin-users-error"
@@ -353,7 +366,7 @@ export function RechargesPage() {
         onClose={() => setDetailId(null)}
         destroyOnHidden
         extra={
-          detail?.order.status === 'pending' ? (
+          canReview && detail?.order.status === 'pending' ? (
             <Space>
               <Button
                 type="primary"
@@ -391,7 +404,10 @@ export function RechargesPage() {
                 {detail.order.submitted_by_email}
               </Descriptions.Item>
               <Descriptions.Item label="金额（元）">
-                {formatMicroCny(detail.order.amount)}
+                {formatMoney(
+                  detail.order.amount,
+                  detail.order.currency || 'CNY'
+                )}
               </Descriptions.Item>
               <Descriptions.Item label="流水号">
                 {detail.order.transfer_ref}

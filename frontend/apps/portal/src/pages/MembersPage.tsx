@@ -21,9 +21,9 @@ import {
   Typography,
   type TableProps
 } from 'antd';
-import dayjs from 'dayjs';
 import { useState } from 'react';
-import { PageContainer } from '@model-ferry/shared-ui';
+import { PageContainer, copyText } from '@model-ferry/shared-ui';
+import { formatDateTimeShanghai } from '@model-ferry/shared-utils';
 import {
   createInviteRequest,
   listInvitesRequest,
@@ -62,18 +62,11 @@ const ROLE_LABELS: Record<string, string> = {
 };
 
 const formatTime = (value: string | null | undefined): string =>
-  value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--';
+  formatDateTimeShanghai(value, '--');
 
 interface InviteFormValues {
   email: string;
 }
-
-const copyLink = async (url: string): Promise<void> => {
-  if (!navigator.clipboard?.writeText) {
-    throw new Error('当前环境不支持自动复制，请手动复制邀请链接');
-  }
-  await navigator.clipboard.writeText(url);
-};
 
 function InviteModal({
   open,
@@ -111,15 +104,15 @@ function InviteModal({
     if (!created) {
       return;
     }
-    try {
-      await copyLink(created.url);
-      notification.success({ message: '邀请链接已复制' });
-    } catch (error) {
+    const result = await copyText(created.url);
+    if (!result.ok) {
       notification.error({
-        message: '复制失败',
-        description: error instanceof Error ? error.message : undefined
+        message: '复制失败，请手动复制邀请链接',
+        description: `${result.error ?? '剪贴板不可用'}；请手动选中输入框中的邀请链接并复制。`
       });
+      return;
     }
+    notification.success({ message: '邀请链接已复制' });
   };
 
   return (

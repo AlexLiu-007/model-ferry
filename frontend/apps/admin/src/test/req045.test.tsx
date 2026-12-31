@@ -547,7 +547,12 @@ it('模型能力表单回显、校验并提交默认与完整能力字段', asyn
     max_output_tokens: 128000,
     thinking_enabled: true,
     reasoning_efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-    entry_protocols: ['openai_chat', 'openai_responses', 'anthropic_messages']
+    entry_protocols: [
+      'openai_chat',
+      'openai_responses',
+      'anthropic_messages',
+      'gemini_generate_content'
+    ]
   });
 }, 60000);
 
@@ -707,9 +712,10 @@ it('价格配置抽屉空态新建、币种仅 CNY/USD、保存并打开试算',
 }, 60000);
 
 it('路由目标独立页预选、筛选、新建、编辑与删除', async () => {
-  const postBodies: unknown[] = [];
-  const patchBodies: unknown[] = [];
-  const deleteUrls: string[] = [];
+  const batchBodies: Array<{
+    version_id?: string;
+    targets: Array<Record<string, unknown>>;
+  }> = [];
   const listUrls: string[] = [];
   let targets: RouteTargetListItem[] = [baseTarget];
   let modelsListFetches = 0;
@@ -788,51 +794,35 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
           }));
         return jsonResponse({ items });
       }
-      if (url === '/api/admin/v1/models/alias-1/targets' && method === 'POST') {
-        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-        postBodies.push(body);
-        const created: RouteTargetListItem = {
-          ...baseTarget,
-          id: 'target-2',
-          version_id: String(body.version_id),
-          channel_id: String(body.channel_id),
-          channel_name: 'openai-main',
-          upstream_model: String(body.upstream_model),
-          protocols: body.protocols as string[],
-          priority: Number(body.priority),
-          weight: Number(body.weight)
+      if (
+        url === '/api/admin/v1/models/alias-1/targets/batch' &&
+        method === 'PUT'
+      ) {
+        const body = JSON.parse(String(init?.body)) as {
+          version_id?: string;
+          targets: Array<Record<string, unknown>>;
         };
-        targets = [...targets, created];
-        return jsonResponse(created, 201);
-      }
-      if (
-        url.startsWith('/api/admin/v1/models/alias-1/targets/') &&
-        method === 'PATCH'
-      ) {
-        const targetId = url.split('/').pop() as string;
-        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-        patchBodies.push(body);
-        targets = targets.map((target) =>
-          target.id === targetId
-            ? {
-                ...target,
-                upstream_model: String(body.upstream_model),
-                priority: Number(body.priority),
-                weight: Number(body.weight),
-                channel_id: String(body.channel_id ?? target.channel_id)
-              }
-            : target
-        );
-        return jsonResponse(targets.find((target) => target.id === targetId));
-      }
-      if (
-        url.startsWith('/api/admin/v1/models/alias-1/targets/') &&
-        method === 'DELETE'
-      ) {
-        deleteUrls.push(url);
-        const targetId = url.split('/').pop() as string;
-        targets = targets.filter((target) => target.id !== targetId);
-        return new Response(null, { status: 204 });
+        batchBodies.push(body);
+        targets = body.targets.map((item, index) => {
+          const existing = item.id
+            ? targets.find((target) => target.id === item.id)
+            : undefined;
+          const base = existing ?? {
+            ...baseTarget,
+            id: `target-${batchBodies.length + index + 1}`
+          };
+          return {
+            ...base,
+            version_id: body.version_id ?? base.version_id,
+            channel_id: String(item.channel_id),
+            channel_name: 'openai-main',
+            upstream_model: String(item.upstream_model),
+            protocols: item.protocols as string[],
+            priority: Number(item.priority),
+            weight: Number(item.weight)
+          } as RouteTargetListItem;
+        });
+        return jsonResponse({ items: targets });
       }
       throw new Error(`unexpected fetch ${method} ${url}`);
     })
@@ -895,19 +885,23 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
   });
   const listCallsBeforeCreate = listUrls.length;
   fireEvent.click(createDialog.getByRole('button', { name: /^创\s*建$/ }));
-  await waitFor(() => expect(postBodies).toHaveLength(1));
-  expect(postBodies[0]).toMatchObject({
+  await waitFor(() => expect(batchBodies).toHaveLength(1));
+  expect(batchBodies[0]).toMatchObject({
     version_id: 'ver-1',
-    channel_id: 'channel-1',
-    upstream_model: 'gpt-4o-mini',
-    priority: 100,
-    weight: 1,
-    protocols: ['openai_chat'],
-    normalize_targets: { anthropic_messages: 'openai_chat' }
+    targets: [
+      {
+        channel_id: 'channel-1',
+        upstream_model: 'gpt-4o-mini',
+        priority: 100,
+        weight: 1,
+        protocols: ['openai_chat'],
+        normalize_targets: { anthropic_messages: 'openai_chat' }
+      }
+    ]
   });
-  expect(postBodies[0]).not.toHaveProperty('alias_id');
-  expect(postBodies[0]).not.toHaveProperty('transform');
-  expect(postBodies[0]).not.toHaveProperty('capabilities');
+  expect(batchBodies[0]).not.toHaveProperty('alias_id');
+  expect(batchBodies[0]).not.toHaveProperty('transform');
+  expect(batchBodies[0]).not.toHaveProperty('capabilities');
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   );
@@ -937,21 +931,19 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
       editDialog.getByTestId('route-target-channel-row-1')
     ).toBeInTheDocument()
   );
-  await waitFor(() =>
-    expect(
-      editDialog.getByTestId('route-target-channel-row-2')
-    ).toBeInTheDocument()
-  );
+  expect(
+    editDialog.queryByTestId('route-target-channel-row-2')
+  ).not.toBeInTheDocument();
   await waitFor(() =>
     expect(
       editDialog.getAllByTitle('openai-main（api.openai.com）').length
-    ).toBeGreaterThanOrEqual(2)
+    ).toBeGreaterThanOrEqual(1)
   );
   expect(editDialog.queryByText('变换方式')).not.toBeInTheDocument();
   expect(editDialog.queryByText('能力覆盖（可选）')).not.toBeInTheDocument();
   await waitFor(() =>
     expect(editDialog.getByLabelText('上游模型名')).toHaveValue(
-      'gpt-4o-2024-08-06'
+      'gpt-4o-mini'
     )
   );
   fireEvent.change(editDialog.getByLabelText('上游模型名'), {
@@ -959,18 +951,24 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
   });
   const listCallsBeforeEditSave = listUrls.length;
   fireEvent.click(editDialog.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
-  await waitFor(() => expect(patchBodies).toHaveLength(1));
-  expect(patchBodies[0]).toMatchObject({
-    channel_id: 'channel-1',
-    upstream_model: 'gpt-4o-edited',
-    priority: 100,
-    weight: 1,
-    protocols: ['openai_chat'],
-    normalize_targets: { anthropic_messages: 'openai_chat' }
+  await waitFor(() => expect(batchBodies).toHaveLength(2));
+  expect(batchBodies[1]).toMatchObject({
+    version_id: 'ver-1',
+    targets: [
+      {
+        id: 'target-2',
+        channel_id: 'channel-1',
+        upstream_model: 'gpt-4o-edited',
+        priority: 100,
+        weight: 1,
+        protocols: ['openai_chat'],
+        normalize_targets: { anthropic_messages: 'openai_chat' }
+      }
+    ]
   });
-  expect(patchBodies[0]).not.toHaveProperty('alias_id');
-  expect(patchBodies[0]).not.toHaveProperty('transform');
-  expect(patchBodies[0]).not.toHaveProperty('capabilities');
+  expect(batchBodies[1]).not.toHaveProperty('alias_id');
+  expect(batchBodies[1]).not.toHaveProperty('transform');
+  expect(batchBodies[1]).not.toHaveProperty('capabilities');
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   );
@@ -980,13 +978,9 @@ it('路由目标独立页预选、筛选、新建、编辑与删除', async () =
 
   const editedRow = getTargetRows()[0];
   fireEvent.click(within(editedRow).getByRole('button', { name: '删除' }));
-  await confirmPopover('将删除该模型版本下 2 条模型路由，是否继续？');
-  await waitFor(() =>
-    expect(deleteUrls).toEqual([
-      '/api/admin/v1/models/alias-1/targets/target-1',
-      '/api/admin/v1/models/alias-1/targets/target-2'
-    ])
-  );
+  await confirmPopover('将删除该模型版本下 1 条模型路由，是否继续？');
+  await waitFor(() => expect(batchBodies).toHaveLength(3));
+  expect(batchBodies[2]).toEqual({ version_id: 'ver-1', targets: [] });
   await waitFor(() =>
     expect(screen.getByText('暂无模型路由')).toBeInTheDocument()
   );

@@ -16,13 +16,13 @@ import {
   Typography,
   type TableProps
 } from 'antd';
-import dayjs from 'dayjs';
 import { useEffect, useState } from 'react';
+import { formatDateTimeShanghai } from '@model-ferry/shared-utils';
 import type { BillingItemSummary } from '../../api/billingItems';
+import { fetchAllUsageMappings } from '../../api/options';
 import {
   deleteUsageMapping,
   getUsageMappingTemplates,
-  listUsageMappings,
   updateUsageMapping,
   upsertUsageMapping,
   type UsageMappingStatus,
@@ -30,6 +30,7 @@ import {
 } from '../../api/usageMappings';
 import { describeApiError, showApiError } from '../../app/feedback';
 import { formHelp } from '../../components/formHelp';
+import { OptionsTruncatedHint } from '../../components/OptionsTruncatedHint';
 import { usePermissions } from '../../auth/usePermissions';
 import {
   STANDARD_MAPPING_PROTOCOL_OPTIONS,
@@ -238,8 +239,7 @@ export function BillingItemMappingDrawer({
 
   const listQuery = useQuery({
     queryKey: ['usage-mappings', 'billing-item', itemCode],
-    queryFn: () =>
-      listUsageMappings({ itemCode, page: 1, pageSize: 100 }),
+    queryFn: () => fetchAllUsageMappings(itemCode),
     enabled: item !== null
   });
 
@@ -491,8 +491,7 @@ export function BillingItemMappingDrawer({
       title: '更新时间',
       dataIndex: 'updated_at',
       key: 'updated_at',
-      render: (value: string) =>
-        value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--'
+      render: (value: string) => formatDateTimeShanghai(value, '--')
     }
   ];
 
@@ -524,6 +523,10 @@ export function BillingItemMappingDrawer({
             style={{ marginBottom: 12 }}
           />
         )}
+        <OptionsTruncatedHint
+          truncated={listQuery.data?.truncated}
+          message="用量映射数量超过 2000 条，仅加载前 2000 条"
+        />
         {listError && (
           <Alert
             type="error"

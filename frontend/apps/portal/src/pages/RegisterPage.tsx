@@ -5,13 +5,17 @@ import {
   Form,
   Input,
   Result,
+  Space,
   Spin,
   Typography
 } from 'antd';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { ApiError } from '@model-ferry/shared-http';
 import { AppLogo } from '@model-ferry/shared-ui';
 import {
+  getPublicConfigRequest,
   getRegistrationInfoRequest,
   registerMemberRequest,
   registerTenantRequest,
@@ -277,7 +281,10 @@ function MemberRegisterForm({
 
 function InviteRegister({ token }: { token: string }) {
   const [info, setInfo] = useState<RegistrationInfo | null>(null);
-  const [state, setState] = useState<'loading' | 'valid' | 'invalid'>('loading');
+  const [state, setState] = useState<
+    'loading' | 'valid' | 'invalid' | 'error'
+  >('loading');
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -290,15 +297,23 @@ function InviteRegister({ token }: { token: string }) {
           setState('valid');
         }
       })
-      .catch(() => {
-        if (active) {
+      .catch((error: unknown) => {
+        if (!active) {
+          return;
+        }
+        if (
+          error instanceof ApiError &&
+          (error.status === 0 || error.status >= 500)
+        ) {
+          setState('error');
+        } else {
           setState('invalid');
         }
       });
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, attempt]);
 
   if (state === 'loading') {
     return (
@@ -306,6 +321,27 @@ function InviteRegister({ token }: { token: string }) {
         <Spin />
         <span>正在校验邀请链接...</span>
       </div>
+    );
+  }
+
+  if (state === 'error') {
+    return (
+      <Result
+        status="error"
+        title="校验失败，请重试"
+        subTitle="网络或服务异常，暂时无法校验邀请链接，请稍后重试。"
+        extra={
+          <Space>
+            <Button
+              type="primary"
+              onClick={() => setAttempt((value) => value + 1)}
+            >
+              重试
+            </Button>
+            <Link to="/login">返回登录</Link>
+          </Space>
+        }
+      />
     );
   }
 
@@ -320,12 +356,28 @@ function InviteRegister({ token }: { token: string }) {
     );
   }
 
+  if (info.registration_enabled === false) {
+    return (
+      <Result
+        status="warning"
+        title="邀请注册暂未开放"
+        subTitle="当前平台暂未开放邀请注册，请联系租户管理员或平台管理员"
+        extra={<Link to="/login">返回登录</Link>}
+      />
+    );
+  }
+
   return <MemberRegisterForm token={token} info={info} />;
 }
 
 export function RegisterPage() {
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token')?.trim() ?? '';
+  const publicConfigQuery = useQuery({
+    queryKey: ['portal-public-config'],
+    queryFn: () => getPublicConfigRequest(),
+    enabled: !token
+  });
 
   if (token) {
     return (
@@ -340,7 +392,20 @@ export function RegisterPage() {
       title="注册租户"
       subtitle="创建租户并成为管理员，开始使用 Model Ferry 模渡"
     >
-      <TenantRegisterForm />
+      {publicConfigQuery.isLoading ? (
+        <div className="register-loading" role="status" aria-label="正在加载注册配置">
+          <Spin />
+          <span>正在加载注册配置...</span>
+        </div>
+      ) : publicConfigQuery.data?.registration_enabled === false ? (
+        <Result
+          status="warning"
+          title="自助注册暂未开放，请联系平台管理员"
+          extra={<Link to="/login">返回登录</Link>}
+        />
+      ) : (
+        <TenantRegisterForm />
+      )}
     </RegisterShell>
   );
 }

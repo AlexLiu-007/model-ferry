@@ -1,6 +1,5 @@
 import { Tabs } from 'antd';
 import { PageContainer } from '@model-ferry/shared-ui';
-import { ProvidersTab } from '../channels/ProvidersTab';
 import { BasicSettingsTab } from './BasicSettingsTab';
 import { ConfigRevisionsTab } from './ConfigRevisionsTab';
 
@@ -8,16 +7,11 @@ export function SettingsPage() {
   return (
     <PageContainer
       title="系统设置"
-      subtitle="维护平台基础设置、供应商及配置版本记录"
+      subtitle="维护平台基础设置与配置版本记录"
     >
       <Tabs
         items={[
           { key: 'basic', label: '基础设置', children: <BasicSettingsTab /> },
-          {
-            key: 'providers',
-            label: '供应商',
-            children: <ProvidersTab />
-          },
           {
             key: 'revisions',
             label: '配置版本',

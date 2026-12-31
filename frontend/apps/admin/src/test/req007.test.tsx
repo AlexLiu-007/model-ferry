@@ -101,7 +101,7 @@ it('账本抽屉只读展示流水与分页', async () => {
 
   expect(await screen.findByText('测试入账')).toBeInTheDocument();
   expect(screen.getByText('充值入账')).toBeInTheDocument();
-  expect(screen.getAllByText('100.50')).toHaveLength(2);
+  expect(screen.getAllByText('¥100.50')).toHaveLength(2);
   expect(
     screen.getByText('账本只追加不可修改，余额仅能通过账本流水变动')
   ).toBeInTheDocument();
@@ -175,7 +175,7 @@ it('钱包页面为真实页面且普通管理员可访问', async () => {
 
   expect(await screen.findByText('Acme')).toBeInTheDocument();
   expect(screen.getByRole('heading', { name: '钱包' })).toBeInTheDocument();
-  expect(screen.getByText('100.50')).toBeInTheDocument();
+  expect(screen.getAllByText('¥100.50').length).toBeGreaterThanOrEqual(1);
   expect(screen.queryByText('开发中')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /新建钱包|修改余额/ })).not.toBeInTheDocument();
   window.localStorage.clear();

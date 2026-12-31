@@ -31,6 +31,7 @@ import {
   useDocumentTitle
 } from '@model-ferry/shared-ui';
 import { formatDisplayName } from '@model-ferry/shared-utils';
+import { listRechargeOrders } from '../api/recharge';
 import {
   DEFAULT_PLATFORM_NAME,
   PLATFORM_NAME_KEY,
@@ -80,6 +81,7 @@ function AdminShell() {
   const [loggingOut, setLoggingOut] = useState(false);
   const [searchValue, setSearchValue] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [notificationOpen, setNotificationOpen] = useState(false);
   const activeNavItem = NAV_ITEMS.find(
     (item) => item.path === location.pathname
   );
@@ -103,6 +105,20 @@ function AdminShell() {
     queryKey: ['settings'],
     queryFn: getSettings
   });
+  const canReadRecharge = getPermissionsForUser(user).has('recharge:read');
+  const pendingRechargesQuery = useQuery({
+    queryKey: ['recharges', 'notification-pending'],
+    queryFn: () =>
+      listRechargeOrders({
+        status: 'pending',
+        page: 1,
+        page_size: 1
+      }),
+    enabled: canReadRecharge
+  });
+  const pendingRechargeCount = pendingRechargesQuery.isSuccess
+    ? pendingRechargesQuery.data.total
+    : 0;
   const platformNameSetting = settingsQuery.data?.items.find(
     (item) => item.key === PLATFORM_NAME_KEY
   );
@@ -359,10 +375,28 @@ function AdminShell() {
               trigger="click"
               placement="bottomRight"
               arrow={false}
+              open={notificationOpen}
+              onOpenChange={setNotificationOpen}
               content={
-                <div className="notification-empty" role="status">
-                  暂无通知
-                </div>
+                pendingRechargeCount > 0 ? (
+                  <div className="notification-pending" role="status">
+                    <span>待审核充值 {pendingRechargeCount} 笔</span>
+                    <Button
+                      type="link"
+                      size="small"
+                      onClick={() => {
+                        setNotificationOpen(false);
+                        navigate('/recharges');
+                      }}
+                    >
+                      前往审核
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="notification-empty" role="status">
+                    暂无通知
+                  </div>
+                )
               }
             >
               <Button

@@ -11,9 +11,9 @@ import {
   Tag,
   type TableProps
 } from 'antd';
-import dayjs from 'dayjs';
 import { useState } from 'react';
 import { PageContainer } from '@model-ferry/shared-ui';
+import { formatDateTimeShanghai } from '@model-ferry/shared-utils';
 import {
   createAdminUserRequest,
   listAdminUsersRequest,
@@ -228,15 +228,13 @@ export function AdminUsersPage() {
       title: '创建时间',
       dataIndex: 'created_at',
       key: 'created_at',
-      render: (value: string) =>
-        value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--'
+      render: (value: string) => formatDateTimeShanghai(value, '--')
     },
     {
       title: '更新时间',
       dataIndex: 'updated_at',
       key: 'updated_at',
-      render: (value: string) =>
-        value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--'
+      render: (value: string) => formatDateTimeShanghai(value, '--')
     },
     {
       title: '操作',

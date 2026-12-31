@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   Alert,
   Button,
@@ -8,22 +8,26 @@ import {
   Tag,
   type TableProps
 } from 'antd';
-import dayjs from 'dayjs';
 import { useMemo, useState } from 'react';
 import { PageContainer } from '@model-ferry/shared-ui';
-import { listTenantsRequest } from '../../api/tenants';
+import { formatDateTimeShanghai } from '@model-ferry/shared-utils';
+import { fetchAllTenants } from '../../api/options';
 import {
   listWalletsRequest,
   type WalletRecord
 } from '../../api/wallets';
 import { describeApiError } from '../../app/feedback';
-import { formatMicroCny } from '../../utils/money';
+import { usePermissions } from '../../auth/usePermissions';
+import { OptionsTruncatedHint } from '../../components/OptionsTruncatedHint';
+import { formatMoney } from '../../utils/money';
 import { tenantOptionLabel } from '../../utils/tenant';
 import { AdjustWalletModal } from './AdjustWalletModal';
 import { LedgerDrawer } from './LedgerDrawer';
 import { CURRENCY_OPTIONS, PAGE_SIZE_OPTIONS } from './constants';
 
 export function WalletsPage() {
+  const { can } = usePermissions();
+  const canAdjust = can('wallet:adjust');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [tenantId, setTenantId] = useState<string | undefined>(undefined);
@@ -33,7 +37,7 @@ export function WalletsPage() {
 
   const tenantsQuery = useQuery({
     queryKey: ['tenants', 'options'],
-    queryFn: () => listTenantsRequest({ page: 1, pageSize: 100 })
+    queryFn: fetchAllTenants
   });
 
   const tenantOptions = useMemo(
@@ -47,7 +51,8 @@ export function WalletsPage() {
 
   const listQuery = useQuery({
     queryKey: ['wallets', page, pageSize, tenantId, currency],
-    queryFn: () => listWalletsRequest({ page, pageSize, tenantId, currency })
+    queryFn: () => listWalletsRequest({ page, pageSize, tenantId, currency }),
+    placeholderData: keepPreviousData
   });
 
   const columns: TableProps<WalletRecord>['columns'] = [
@@ -57,19 +62,22 @@ export function WalletsPage() {
       title: '余额（元）',
       dataIndex: 'balance',
       key: 'balance',
-      render: (value: number) => formatMicroCny(value)
+      render: (value: number, record: WalletRecord) =>
+        formatMoney(value, record.currency || 'CNY')
     },
     {
       title: '冻结（元）',
       dataIndex: 'frozen',
       key: 'frozen',
-      render: (value: number) => formatMicroCny(value)
+      render: (value: number, record: WalletRecord) =>
+        formatMoney(value, record.currency || 'CNY')
     },
     {
       title: '信用额度（元）',
       dataIndex: 'credit_limit',
       key: 'credit_limit',
-      render: (value: number) => formatMicroCny(value)
+      render: (value: number, record: WalletRecord) =>
+        formatMoney(value, record.currency || 'CNY')
     },
     {
       title: '版本',
@@ -81,8 +89,7 @@ export function WalletsPage() {
       title: '更新时间',
       dataIndex: 'updated_at',
       key: 'updated_at',
-      render: (value: string) =>
-        value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--'
+      render: (value: string) => formatDateTimeShanghai(value, '--')
     },
     {
       title: '操作',
@@ -96,13 +103,15 @@ export function WalletsPage() {
           >
             查看账本
           </Button>
-          <Button
-            type="link"
-            size="small"
-            onClick={() => setAdjustTarget(record)}
-          >
-            调账
-          </Button>
+          {canAdjust && (
+            <Button
+              type="link"
+              size="small"
+              onClick={() => setAdjustTarget(record)}
+            >
+              调账
+            </Button>
+          )}
         </>
       )
     }
@@ -150,6 +159,7 @@ export function WalletsPage() {
           disabled
         />
       </div>
+      <OptionsTruncatedHint truncated={tenantsQuery.data?.truncated} />
       {listError && (
         <Alert
           className="admin-users-error"

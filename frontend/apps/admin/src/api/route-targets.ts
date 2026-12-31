@@ -78,6 +78,25 @@ export interface UpdateRouteTargetInput {
   normalize_targets?: Record<string, string>;
 }
 
+export interface BatchRouteTargetItem {
+  id?: string;
+  channel_id: string;
+  upstream_model: string;
+  priority: number;
+  weight: number;
+  protocols: string[];
+  normalize_targets: Record<string, string>;
+}
+
+export interface BatchReplaceRouteTargetsInput {
+  version_id?: string;
+  targets: BatchRouteTargetItem[];
+}
+
+export interface BatchReplaceRouteTargetsResponse {
+  items: RouteTargetSummary[];
+}
+
 const targetsPath = (aliasId: string): string =>
   `${MODELS_PATH}/${encodeURIComponent(aliasId)}/targets`;
 
@@ -153,3 +172,15 @@ export const deleteRouteTarget = (
   httpClient.request<void>(targetPath(aliasId, targetId), {
     method: 'DELETE'
   });
+
+export const batchReplaceRouteTargets = (
+  aliasId: string,
+  input: BatchReplaceRouteTargetsInput
+): Promise<BatchReplaceRouteTargetsResponse> =>
+  httpClient.request<BatchReplaceRouteTargetsResponse>(
+    `${targetsPath(aliasId)}/batch`,
+    {
+      method: 'PUT',
+      body: input
+    }
+  );

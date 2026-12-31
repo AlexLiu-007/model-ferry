@@ -267,6 +267,15 @@ portal 视觉（REQ-034）：主题完全取自 LOGO 色板（主蓝 `#1677E8`�
 - 门户视觉修复：`.ant-btn-primary` 渐变规则排除 `.ant-btn-background-ghost`，并为「快速开始」引导卡片 ghost 按钮补充白底、`--mf-primary-strong` 文字/描边与 hover 主色填充，修复「去创建 API Key」「浏览模型广场」按钮文字与背景对比度不足；门户成员 Key 操作列对非本人创建的 Key 渲染禁用态按钮与只读 Tooltip。
 - 管理端信息架构：新增「财务与账单」一级分组，收纳「充值审核」与从用量日志迁出的独立「账单报表」页（`/billing-reports`）；「租户管理」与「用户管理」合并为「租户管理」树状列表（`/tenants` 自动展开用户子行、`/users` 重定向），支持租户/用户联合搜索、租户状态筛选与用户启停。
 
+## 共享基础设施与一致性修复（2026-12-31）
+
+- 共享金额与时区：`@model-ferry/shared-utils` 新增 `formatMoney(micro, currency, {precision=2, trim, symbol, rounding})`、`formatMoneyExact`、`currencySymbol` 与 Asia/Shanghai 日期区间/展示函数（`shanghaiTodayRange`/`shanghaiRecentRange`/`shanghaiDayRange`/`formatDateTimeShanghai`）；admin 与 portal 的成本/费用汇总统一带币种符号、2 位四舍五入，单价/精确值最多 6 位，日期筛选与列表时间统一 UTC+8；旧 `formatMicroCny`/`parseYuanToMicroCny` 保留兼容。
+- 共享 HTTP/凭证：`@model-ferry/shared-http` 增加默认 30s 超时（`timeoutMs` 可覆盖）、`httpClient.download`（blob 下载 + 统一 401/ApiError）、`fetchAllPages`（最多 2000 项截断提示）与 `createCredentialCrypto`（admin/portal WebCrypto 凭证信封收敛为薄封装）；两端充值凭证/附件下载不再绕过统一客户端，全量选项使用分页拉取。
+- 复制与 Query：`@model-ferry/shared-ui` 新增 `copyText`/`useCopyToClipboard`/`CopyButton`（Clipboard API 失败降级 `execCommand` 并返回可见失败提示）；Query 默认 `staleTime: 30s`，主要分页列表使用 `keepPreviousData`。
+- 管理端：新增独立 `/providers` 页面（`渠道与模型` 分组，`provider:read`，财务角色可达），设置页只保留基础设置/配置版本；权限门控统一读取 `*:read`/`*:manage`（空权限数组不回退角色矩阵）；调账会话自动 UUID 幂等键；路由目标批量保存/删除调用 `PUT /models/{alias_id}/targets/batch`；通知中心展示待审核充值；渠道行支持真实连通性测试；模型别名行提供「路由配置」跳转；报表支持 CSV 导出；基础设置增加充值收款信息；仪表盘/报表错误态与北京时间统计、金额格式统一；深链登录回跳、抽屉分页重置、审计详情按钮、租户树展开保持与筛选状态同步。
+- 门户端：登录/注册/充值读取 `public-config`（注册关闭直接提示、充值展示收款账户与说明）；邀请校验区分 4xx 无效与网络/5xx 重试；用量类型按后端脱敏 DTO 收敛（无内部成本/折扣/渠道/上游字段，详情仅展示结算汇率）；仪表盘三路查询有错误/重试/`—` 失败态，引导按 `tenantId:userId` 存储且仅在无 Key、今日 0 请求时展示；模型广场补 Gemini curl、协议/能力筛选、原币价格/上下文排序、键盘可达与审批 Key 过滤；API Key 列表按需复制完整 Key、创建必选模型、成员下拉全量加载；充值展示用户备注并导出账单 CSV；移动端仅隐藏账号文案保留头像菜单。
+- 历史模型筛选：admin/portal 请求日志与账单的模型选项改由 `GET /api/{admin,portal}/v1/usage/models` 提供，不再依赖已上架模型或当前页。
+
 ## 构建与部署
 
 ```powershell

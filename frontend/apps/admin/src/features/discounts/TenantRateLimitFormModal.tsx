@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { Form, InputNumber, Modal, Select } from 'antd';
 import { useEffect } from 'react';
-import { listModelAliases } from '../../api/models';
-import { listTenantsRequest } from '../../api/tenants';
+import { fetchAllModelAliases, fetchAllTenants } from '../../api/options';
 import type { TenantRateLimitRecord } from '../../api/tenant-rate-limits';
 import { formHelp } from '../../components/formHelp';
+import { OptionsTruncatedHint } from '../../components/OptionsTruncatedHint';
 
 const RPM_LIMIT_MAX = 1_000_000;
 const TPM_LIMIT_MAX = 1_000_000_000;
@@ -36,12 +36,12 @@ export function TenantRateLimitFormModal({
 
   const tenantsQuery = useQuery({
     queryKey: ['tenants', 'rate-limit-options'],
-    queryFn: () => listTenantsRequest({ page: 1, pageSize: 100 }),
+    queryFn: fetchAllTenants,
     enabled: open
   });
   const modelsQuery = useQuery({
     queryKey: ['model-aliases', 'rate-limit-options'],
-    queryFn: () => listModelAliases({ page: 1, pageSize: 100 }),
+    queryFn: fetchAllModelAliases,
     enabled: open
   });
 
@@ -69,6 +69,12 @@ export function TenantRateLimitFormModal({
       onCancel={onCancel}
       destroyOnHidden
     >
+      <OptionsTruncatedHint
+        truncated={
+          (tenantsQuery.data?.truncated ?? false) ||
+          (modelsQuery.data?.truncated ?? false)
+        }
+      />
       <Form
         key={record?.id ?? 'create-tenant-rate-limit'}
         form={form}

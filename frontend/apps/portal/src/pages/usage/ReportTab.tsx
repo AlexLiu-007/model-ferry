@@ -1,19 +1,28 @@
-import { ReloadOutlined } from '@ant-design/icons';
+import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
-import { Alert, Button, DatePicker, Select, Table, type TableProps } from 'antd';
+import {
+  Alert,
+  App,
+  Button,
+  DatePicker,
+  Select,
+  Table,
+  type TableProps
+} from 'antd';
 import type { Dayjs } from 'dayjs';
 import { useState } from 'react';
-import { listPortalModels } from '../../api/models';
 import {
+  exportUsageReport,
   getUsageReport,
+  listUsageModels,
   type UsageGroupBy,
   type UsageReportItem
 } from '../../api/usage';
-import { describeApiError } from '../../app/feedback';
+import { formatMoney } from '@model-ferry/shared-utils';
+import { describeApiError, showApiError } from '../../app/feedback';
 import { KeyLabel } from './KeyLabel';
 import {
   formatInteger,
-  formatMicroAmount,
   GROUP_BY_OPTIONS,
   initialUsageRange,
   PAGE_SIZE_OPTIONS,
@@ -45,6 +54,7 @@ const dimensionColumn = (groupBy: UsageGroupBy): ReportColumn => {
 };
 
 export function ReportTab() {
+  const { notification } = App.useApp();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [groupBy, setGroupBy] = useState<UsageGroupBy>('key');
@@ -53,17 +63,26 @@ export function ReportTab() {
     initialUsageRange()
   );
   const [refreshKey, setRefreshKey] = useState(0);
+  const [exporting, setExporting] = useState(false);
 
   const from = range ? toShanghaiStart(range[0]) : undefined;
   const to = range ? toShanghaiEnd(range[1]) : undefined;
 
   const modelsQuery = useQuery({
-    queryKey: ['portal-models'],
-    queryFn: () => listPortalModels()
+    queryKey: ['portal-usage-models'],
+    queryFn: () => listUsageModels()
   });
-  const modelOptions = (modelsQuery.data?.items ?? [])
-    .map((item) => item.name)
-    .filter((name) => name.length > 0)
+  const modelNames = Array.from(
+    new Set(
+      (modelsQuery.data?.items ?? []).filter(
+        (name): name is string => typeof name === 'string' && name.length > 0
+      )
+    )
+  );
+  if (model && !modelNames.includes(model)) {
+    modelNames.push(model);
+  }
+  const modelOptions = modelNames
     .sort((left, right) => left.localeCompare(right))
     .map((name) => ({ value: name, label: name }));
 
@@ -128,17 +147,46 @@ export function ReportTab() {
       render: (value: number) => formatInteger(value)
     },
     {
-      title: '消费金额',
+      title: '消费金额（元）',
       dataIndex: 'cost_micro',
       key: 'cost_micro',
       align: 'right',
-      render: (value: number) => formatMicroAmount(value)
+      render: (value: number) => formatMoney(value, 'CNY')
     }
   ];
 
   const reportError = reportQuery.isError
     ? describeApiError(reportQuery.error, '加载账单数据失败')
     : null;
+
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      const result = await exportUsageReport({
+        from,
+        to,
+        model,
+        groupBy
+      });
+      const url = URL.createObjectURL(result.blob);
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download =
+          result.fileName || `usage-report-${groupBy}-${Date.now()}.csv`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      notification.success({ message: '账单 CSV 已开始下载' });
+    } catch (error) {
+      showApiError(notification, error, '导出账单 CSV 失败');
+    } finally {
+      setExporting(false);
+    }
+  };
 
   return (
     <div>
@@ -211,6 +259,13 @@ export function ReportTab() {
             </span>
           </div>
           <div className="usage-filter-actions usage-filter-actions--report">
+            <Button
+              icon={<DownloadOutlined aria-hidden="true" />}
+              loading={exporting}
+              onClick={() => void handleExport()}
+            >
+              导出 CSV
+            </Button>
             <Button onClick={resetFilters}>重置</Button>
             <Button
               icon={<ReloadOutlined aria-hidden="true" />}

@@ -28,32 +28,6 @@ export const GROUP_BY_OPTIONS = [
   { value: 'model', label: '按模型' }
 ] as const;
 
-export const formatMicroAmount = (micro: number): string => {
-  if (!Number.isFinite(micro)) {
-    return '—';
-  }
-  const sign = micro < 0 ? '-' : '';
-  const absolute = Math.abs(Math.trunc(micro));
-  const whole = Math.floor(absolute / 1_000_000);
-  const fraction = String(absolute % 1_000_000)
-    .padStart(6, '0')
-    .replace(/0+$/, '');
-  const grouped = String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return fraction ? `${sign}${grouped}.${fraction}` : `${sign}${grouped}`;
-};
-
-export const formatCnyDisplay = (micro: number): string => {
-  if (!Number.isFinite(micro)) {
-    return '—';
-  }
-  const sign = micro < 0 ? '-' : '';
-  const cents = Math.round(Math.abs(micro) / 10_000);
-  const whole = Math.floor(cents / 100);
-  const fraction = String(cents % 100).padStart(2, '0');
-  const grouped = String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return `${sign}¥${grouped}.${fraction}`;
-};
-
 export const formatRate = (value: number | null | undefined): string => {
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return '—';
@@ -104,22 +78,6 @@ export const formatSuccessRate = (rate: number): string => {
   return `${(rate * 100).toFixed(2)}%`;
 };
 
-export const formatDateTime = (value: string): string =>
-  value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '—';
-
-export const formatSaleDiscountSource = (
-  source: string | null | undefined
-): string => {
-  switch (source) {
-    case 'tenant_discount':
-      return '租户折扣';
-    case 'model_discount':
-      return '模型折扣';
-    default:
-      return '无';
-  }
-};
-
 export const formatMultiplierBp = (bp: number | null | undefined): string => {
   if (bp === null || bp === undefined || !Number.isFinite(bp)) {
     return '—';
@@ -129,31 +87,6 @@ export const formatMultiplierBp = (bp: number | null | undefined): string => {
     .replace(/0+$/, '')
     .replace(/\.$/, '');
   return `${value}×`;
-};
-
-const saleDiscountSourceLabel = (
-  source: string | null | undefined
-): string => {
-  if (!source || source === 'none') {
-    return '';
-  }
-  if (source === 'mixed') {
-    return '多来源';
-  }
-  return formatSaleDiscountSource(source);
-};
-
-export const formatSaleDiscount = (
-  bp: number | null | undefined,
-  source?: string | null
-): string => {
-  if (bp === null || bp === undefined || !Number.isFinite(bp)) {
-    return '—';
-  }
-  const label = saleDiscountSourceLabel(source);
-  return label
-    ? `${formatMultiplierBp(bp)}（${label}）`
-    : formatMultiplierBp(bp);
 };
 
 export const requestKeyLabel = (item: {

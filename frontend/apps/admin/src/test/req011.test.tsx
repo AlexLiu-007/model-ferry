@@ -225,7 +225,9 @@ it('仪表盘用量 KPI 空数据展示零值与空态文案', async () => {
     await screen.findByText('用量概览（近 7 天）')
   ).toBeInTheDocument();
   expect(await screen.findByText('暂无用量数据')).toBeInTheDocument();
-  expect(screen.getByText('UTC 日界')).toBeInTheDocument();
+  expect(
+    screen.getAllByText('按北京时间（UTC+8）统计').length
+  ).toBeGreaterThanOrEqual(1);
   expect(screen.getByText('请求数')).toBeInTheDocument();
   expect(screen.getByText('总 Token')).toBeInTheDocument();
   expect(screen.getByText('成功率')).toBeInTheDocument();
@@ -238,8 +240,8 @@ it('仪表盘用量 KPI 空数据展示零值与空态文案', async () => {
     overviewUrl as string,
     'http://localhost'
   ).searchParams;
-  expect(params.get('from')).toBe('2026-12-21T00:00:00.000Z');
-  expect(params.get('to')).toBe('2026-12-27T23:59:59.999999Z');
+  expect(params.get('from')).toBe('2026-12-20T16:00:00.000Z');
+  expect(params.get('to')).toBe('2026-12-27T15:59:59.999999Z');
   expect(params.get('from')).not.toBe('2026-12-27T00:00:00.000Z');
   expect(errorSpy).not.toHaveBeenCalled();
   errorSpy.mockRestore();
@@ -328,7 +330,7 @@ it('仪表盘展示利润与渠道图表，切换周期后重新查询', async (
   expect(initialOverview).toBeDefined();
   expect(
     new URL(initialOverview as string, 'http://localhost').searchParams.get('from')
-  ).toBe('2026-12-21T00:00:00.000Z');
+  ).toBe('2026-12-20T16:00:00.000Z');
 
   fireEvent.click(screen.getByText('今日'));
   expect(await screen.findByText('用量概览（今日）')).toBeInTheDocument();
@@ -338,11 +340,56 @@ it('仪表盘展示利润与渠道图表，切换周期后重新查询', async (
       .find(
         (url) =>
           new URL(url, 'http://localhost').searchParams.get('from') ===
-          '2026-12-27T00:00:00.000Z'
+          '2026-12-26T16:00:00.000Z'
       );
     expect(todayOverview).toBeDefined();
   });
 });
+
+it('仪表盘接口失败展示错误与重试、KPI 为占位符且不渲染图表', async () => {
+  let overviewCalls = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/admin/v1/auth/me') {
+        return jsonResponse(adminUser);
+      }
+      if (url.startsWith('/api/admin/v1/usage/overview')) {
+        overviewCalls += 1;
+        if (overviewCalls === 1) {
+          return jsonResponse(
+            { error: { code: 'overview_failed', message: '统计服务不可用' } },
+            500
+          );
+        }
+        return jsonResponse({ ...emptyOverview, requests: 5 });
+      }
+      if (url.startsWith('/api/admin/v1/recharge-orders')) {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 1 });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    })
+  );
+  window.localStorage.setItem('mf_admin_token', 'admin-token');
+
+  renderAdmin('/');
+  expect(
+    await screen.findByText('统计服务不可用')
+  ).toBeInTheDocument();
+  expect(screen.getByText(/错误码：overview_failed/)).toBeInTheDocument();
+  expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+  expect(screen.queryByText('暂无用量数据')).not.toBeInTheDocument();
+  expect(screen.queryByText('利润分析')).not.toBeInTheDocument();
+  expect(screen.getByText('请求数')).toBeInTheDocument();
+
+  fireEvent.click(
+    screen.getAllByRole('button', { name: /重\s*试/ })[0]
+  );
+  await waitFor(() => expect(overviewCalls).toBe(2));
+  expect(await screen.findByText('利润分析')).toBeInTheDocument();
+  expect(screen.queryByText('统计服务不可用')).not.toBeInTheDocument();
+}, 60000);
 
 it('用量日志页仅展示请求日志，筛选发送查询参数并展示空态', async () => {
   const requestsUrls: string[] = [];

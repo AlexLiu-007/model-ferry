@@ -141,18 +141,22 @@ it('已登录访问 / 重定向仪表盘，个人中心菜单进入 /profile', a
           cached_input_tokens: 0,
           total_tokens: 0,
           cost_micro: 0,
-          upstream_cost_micro: 0,
-          profit_micro: 0,
           avg_ttft_ms: 0,
           avg_duration_ms: 0,
           days: []
         });
+      }
+      if (url === '/api/portal/v1/usage/models') {
+        return jsonResponse({ items: [] });
       }
       if (url.startsWith('/api/portal/v1/usage/requests?')) {
         return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
       }
       if (url.startsWith('/api/portal/v1/usage/report?')) {
         return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+      }
+      if (url.startsWith('/api/portal/v1/keys?')) {
+        return jsonResponse({ items: [], total: 1, page: 1, page_size: 1 });
       }
       throw new Error(`unexpected fetch ${url}`);
     })

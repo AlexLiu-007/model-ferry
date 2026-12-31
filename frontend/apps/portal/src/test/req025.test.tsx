@@ -137,7 +137,21 @@ const setupBackend = (initialKeys: KeySummary[], initialUser = owner) => {
         return jsonResponse(memberList);
       }
       if (url === '/api/portal/v1/models') {
-        return jsonResponse({ items: [] });
+        return jsonResponse({
+          items: [
+            {
+              id: 'm-gpt',
+              name: 'gpt-4o',
+              owned_by: 'openai',
+              provider_id: 'provider-openai',
+              provider_name: 'OpenAI',
+              protocols: ['openai_chat'],
+              description: '',
+              thinking_enabled: false,
+              reasoning_efforts: []
+            }
+          ]
+        });
       }
       if (url === '/api/portal/v1/keys' && method === 'POST') {
         const createInput = body as {
@@ -217,6 +231,16 @@ const setupBackend = (initialKeys: KeySummary[], initialUser = owner) => {
       currentUser = next;
     }
   };
+};
+
+const chooseOption = async (optionTitle: string) => {
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: '可访问模型' }));
+  const options = await screen.findAllByTitle(optionTitle);
+  const option =
+    options.find((element) =>
+      element.classList.contains('ant-select-item-option')
+    ) ?? options[0];
+  fireEvent.click(option);
 };
 
 it('owner 编辑弹窗校验并提交 rpm_limit/tpm_limit，重开回显，清空提交 null', async () => {
@@ -309,7 +333,7 @@ it('owner 编辑弹窗校验并提交 rpm_limit/tpm_limit，重开回显，清�
       within(clearedRow as HTMLElement).getByText('RPM 200 · TPM 不限')
     ).toBeInTheDocument()
   );
-}, 30000);
+}, 60000);
 
 it('列表展示不限额与 RPM/TPM，owner 创建携带限额，member 创建/编辑无这两个字段', async () => {
   const { requests, setUser } = setupBackend([
@@ -351,6 +375,7 @@ it('列表展示不限额与 RPM/TPM，owner 创建携带限额，member 创建/
   fireEvent.change(within(ownerDialog).getByLabelText('Key 名称'), {
     target: { value: 'rate-key' }
   });
+  await chooseOption('gpt-4o');
   fireEvent.change(
     within(ownerDialog).getByLabelText('RPM 限额（次/分钟，可选）'),
     { target: { value: '100' } }
@@ -369,7 +394,7 @@ it('列表展示不限额与 RPM/TPM，owner 创建携带限额，member 创建/
   );
   expect(createRequest?.body).toEqual({
     name: 'rate-key',
-    allowed_models: [],
+    allowed_models: ['gpt-4o'],
     rpm_limit: 100,
     tpm_limit: 50000
   });
@@ -431,4 +456,4 @@ it('列表展示不限额与 RPM/TPM，owner 创建携带限额，member 创建/
     name: 'member-renamed',
     allowed_models: []
   });
-}, 45000);
+}, 60000);

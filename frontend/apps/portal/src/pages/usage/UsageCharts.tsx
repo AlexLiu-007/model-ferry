@@ -1,5 +1,6 @@
+import { formatMoney } from '@model-ferry/shared-utils';
 import type { UsageDay, UsageHour } from '../../api/usage';
-import { formatCompactNumber, formatInteger, formatMicroAmount } from './format';
+import { formatCompactNumber, formatInteger } from './format';
 
 export type UsageTrendMetric = 'requests' | 'tokens' | 'cost_micro';
 export type UsageChartMode = 'daily7' | 'direct';
@@ -83,9 +84,7 @@ const metricValue = (day: UsageDay, metric: UsageTrendMetric): number => {
 };
 
 const formatValue = (value: number, metric: UsageTrendMetric): string =>
-  metric === 'cost_micro'
-    ? `¥${formatMicroAmount(value)}`
-    : formatInteger(value);
+  metric === 'cost_micro' ? formatMoney(value, 'CNY') : formatInteger(value);
 
 const compactNumber = (value: number): string => {
   const absolute = Math.abs(value);
@@ -139,7 +138,7 @@ const ChartGrid = ({
             textAnchor="end"
           >
             {metric === 'cost_micro'
-              ? `¥${compactNumber(tick / 1_000_000)}`
+              ? formatMoney(tick, 'CNY')
               : compactNumber(tick)}
           </text>
         </g>

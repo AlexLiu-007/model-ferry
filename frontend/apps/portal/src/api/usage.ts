@@ -1,3 +1,4 @@
+import type { DownloadResponse } from '@model-ferry/shared-http';
 import { httpClient } from './http';
 
 export type UsageStatus = 'success' | 'error' | 'canceled';
@@ -13,8 +14,6 @@ export interface UsageRequestItem {
   key_deleted?: boolean;
   user_id: string | null;
   model: string;
-  channel_id: string | null;
-  channel_name: string;
   status: UsageStatus;
   error_class: string | null;
   http_status: number | null;
@@ -25,39 +24,12 @@ export interface UsageRequestItem {
   reasoning_tokens: number;
   total_tokens: number;
   cost_micro: number;
-  upstream_cost_micro: number;
   currency: string;
   estimated: boolean;
   ttft_ms: number | null;
   duration_ms: number;
   attempt_count: number;
   error_message: string;
-  created_at: string;
-  sale_discount_bp?: number | null;
-  sale_discount_source?: string | null;
-  channel_discount_bp?: number | null;
-}
-
-export interface UsageAttemptItem {
-  attempt_index: number;
-  channel_id: string | null;
-  channel_name: string;
-  upstream_model: string;
-  status: 'success' | 'error';
-  error_class: string | null;
-  http_status: number | null;
-  prompt_tokens: number;
-  completion_tokens: number;
-  cached_input_tokens: number;
-  cache_write_tokens: number;
-  reasoning_tokens: number;
-  total_tokens: number;
-  cost_micro: number;
-  upstream_cost_micro: number;
-  ttft_ms: number | null;
-  duration_ms: number;
-  error_message: string;
-  raw_usage: unknown;
   created_at: string;
 }
 
@@ -68,37 +40,26 @@ export interface UsageRequestPricingItem {
   per_units: number;
   unit: string;
   pricing_currency?: string;
-  fx_market_rate?: number;
   fx_effective_rate?: number;
-  fx_markup_bp?: number;
-  fx_source?: string;
   time_rule_key?: string | null;
   time_multiplier_bp?: number;
-  group_multiplier_bp?: number;
-  sale_discount_source?: string;
   stream?: boolean;
   output_tps?: number | null;
 }
 
 export interface UsageRequestDetail extends UsageRequestItem {
-  price_snapshot: unknown;
-  raw_usage: unknown;
   client_ip: string;
   user_agent: string;
   queue_ms?: number;
   entry_protocol?: string;
-  protocol?: string;
   dropped_fields: string[];
   trace_id?: string;
   model_version?: string;
   config_revision?: number | null;
   pricing_currency?: string | null;
-  fx_market_rate?: number | null;
   fx_effective_rate?: number | null;
-  fx_markup_bp?: number | null;
   has_time_schedule?: boolean;
   items?: UsageRequestPricingItem[];
-  attempts: UsageAttemptItem[];
 }
 
 export interface UsageRequestListResponse {
@@ -135,8 +96,6 @@ export interface UsageOverview {
   cache_hit_rate: number;
   total_tokens: number;
   cost_micro: number;
-  upstream_cost_micro: number;
-  profit_micro: number;
   avg_ttft_ms: number;
   avg_duration_ms: number;
   days: UsageDay[];
@@ -154,11 +113,6 @@ export interface UsageReportItem {
   completion_tokens: number;
   total_tokens: number;
   cost_micro: number;
-  upstream_cost_micro: number;
-  profit_micro: number;
-  sale_discount_bp_min?: number | null;
-  sale_discount_bp_max?: number | null;
-  sale_discount_source?: string | null;
 }
 
 export interface UsageReportResponse {
@@ -191,6 +145,17 @@ export interface UsageReportParams {
   groupBy?: UsageGroupBy;
   page: number;
   pageSize: number;
+}
+
+export interface UsageModelsResponse {
+  items: string[];
+}
+
+export interface UsageReportExportParams {
+  from?: string;
+  to?: string;
+  model?: string;
+  groupBy?: UsageGroupBy;
 }
 
 export const USAGE_PATH = '/api/portal/v1/usage';
@@ -241,6 +206,9 @@ export const getUsageRequest = (
     `${USAGE_PATH}/requests/${encodeURIComponent(requestId)}`
   );
 
+export const listUsageModels = (): Promise<UsageModelsResponse> =>
+  httpClient.request<UsageModelsResponse>(`${USAGE_PATH}/models`);
+
 export const getUsageOverview = ({
   from,
   to
@@ -271,4 +239,19 @@ export const getUsageReport = ({
   return httpClient.request<UsageReportResponse>(
     `${USAGE_PATH}/report${query}`
   );
+};
+
+export const exportUsageReport = ({
+  from,
+  to,
+  model,
+  groupBy
+}: UsageReportExportParams = {}): Promise<DownloadResponse> => {
+  const query = buildQuery([
+    ['from', from],
+    ['to', to],
+    ['model', model],
+    ['group_by', groupBy]
+  ]);
+  return httpClient.download(`${USAGE_PATH}/report/export${query}`);
 };

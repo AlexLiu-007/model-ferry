@@ -11,17 +11,20 @@ import {
   Typography
 } from 'antd';
 import { useEffect, useState } from 'react';
-import { listBillingItems } from '../../api/billingItems';
 import { listBillingSchedules } from '../../api/billingSchedules';
 import { listModelVersions } from '../../api/modelVersions';
 import type { ModelAliasSummary } from '../../api/models';
 import {
+  fetchAllBillingItems,
+  fetchAllPrices
+} from '../../api/options';
+import {
   createPrice,
-  listPrices,
   updatePrice,
   type ModelPriceSummary
 } from '../../api/prices';
 import { describeApiError, showApiError } from '../../app/feedback';
+import { OptionsTruncatedHint } from '../../components/OptionsTruncatedHint';
 import { BillingPreviewDrawer } from './BillingPreviewDrawer';
 import { PriceForm, type PriceFormValues } from './PriceForm';
 
@@ -90,19 +93,16 @@ export function PriceConfigDrawer({
   const pricesQuery = useQuery({
     queryKey: ['model-prices', 'alias', aliasId, effectiveVersionId],
     queryFn: () =>
-      listPrices({
+      fetchAllPrices({
         aliasId,
-        versionId: effectiveVersionId,
-        page: 1,
-        pageSize: 100
+        versionId: effectiveVersionId
       }),
     enabled: alias !== null && Boolean(effectiveVersionId)
   });
 
   const billingItemsQuery = useQuery({
     queryKey: ['billing-items', 'active-options'],
-    queryFn: () =>
-      listBillingItems({ page: 1, pageSize: 100, status: 'active' }),
+    queryFn: () => fetchAllBillingItems('active'),
     enabled: alias !== null
   });
 
@@ -181,6 +181,12 @@ export function PriceConfigDrawer({
           </Button>
         }
       >
+        <OptionsTruncatedHint
+          truncated={
+            (pricesQuery.data?.truncated ?? false) ||
+            (billingItemsQuery.data?.truncated ?? false)
+          }
+        />
         {versionsError && (
           <Alert
             type="error"

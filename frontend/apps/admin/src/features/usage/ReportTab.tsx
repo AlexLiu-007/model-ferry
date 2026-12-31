@@ -1,18 +1,22 @@
-import { useQuery } from '@tanstack/react-query';
-import { Alert, DatePicker, Select, Table, type TableProps } from 'antd';
-import type { Dayjs } from 'dayjs';
+import { DownloadOutlined } from '@ant-design/icons';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { Alert, App, Button, DatePicker, Select, Table, type TableProps } from 'antd';
+import dayjs, { type Dayjs } from 'dayjs';
 import { useState } from 'react';
-import { listModelAliases } from '../../api/models';
-import { listTenantsRequest } from '../../api/tenants';
 import {
+  exportUsageReport,
+  getUsageModels,
   getUsageReport,
   type UsageGroupBy,
   type UsageReportItem
 } from '../../api/usage';
-import { describeApiError } from '../../app/feedback';
+import { fetchAllModelAliases, fetchAllTenants } from '../../api/options';
+import { describeApiError, showApiError } from '../../app/feedback';
+import { usePermissions } from '../../auth/usePermissions';
+import { OptionsTruncatedHint } from '../../components/OptionsTruncatedHint';
+import { formatMoney } from '../../utils/money';
 import { KeyLabel } from './KeyLabel';
 import {
-  formatMicroAmount,
   GROUP_BY_OPTIONS,
   PAGE_SIZE_OPTIONS,
   reportRowKey,
@@ -57,6 +61,10 @@ const dimensionColumn = (groupBy: UsageGroupBy): ReportColumn => {
 };
 
 export function ReportTab() {
+  const { notification } = App.useApp();
+  const { can } = usePermissions();
+  const canFinancial = can('usage:financial');
+  const [exporting, setExporting] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [groupBy, setGroupBy] = useState<UsageGroupBy>('tenant');
@@ -69,12 +77,23 @@ export function ReportTab() {
 
   const tenantsQuery = useQuery({
     queryKey: ['tenants', 'usage-options'],
-    queryFn: () => listTenantsRequest({ page: 1, pageSize: 100 })
+    queryFn: fetchAllTenants
   });
 
   const modelsQuery = useQuery({
     queryKey: ['models', 'usage-options'],
-    queryFn: () => listModelAliases({ page: 1, pageSize: 100 })
+    queryFn: async () => {
+      try {
+        const response = await getUsageModels();
+        return {
+          items: response.items.map((name) => ({ name })),
+          total: response.items.length,
+          truncated: false
+        };
+      } catch {
+        return fetchAllModelAliases();
+      }
+    }
   });
 
   const reportQuery = useQuery({
@@ -97,8 +116,37 @@ export function ReportTab() {
         model,
         from,
         to
-      })
+      }),
+    placeholderData: keepPreviousData
   });
+
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      const response = await exportUsageReport({
+        from,
+        to,
+        tenant_id: tenantId,
+        model,
+        groupBy
+      });
+      const fileName =
+        response.fileName || `usage-report-${dayjs().format('YYYYMMDD')}.csv`;
+      const url = URL.createObjectURL(response.blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      notification.success({ message: '报表已导出', description: fileName });
+    } catch (error) {
+      showApiError(notification, error, '导出报表失败');
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const tenantOptions =
     tenantsQuery.data?.items.map((tenant) => ({
@@ -141,27 +189,31 @@ export function ReportTab() {
       key: 'total_tokens',
       align: 'right'
     },
-    {
-      title: '成本',
-      dataIndex: 'cost_micro',
-      key: 'cost_micro',
-      align: 'right',
-      render: (value: number) => formatMicroAmount(value)
-    },
-    {
-      title: '上游成本',
-      dataIndex: 'upstream_cost_micro',
-      key: 'upstream_cost_micro',
-      align: 'right',
-      render: (value: number) => formatMicroAmount(value)
-    },
-    {
-      title: '毛利',
-      dataIndex: 'profit_micro',
-      key: 'profit_micro',
-      align: 'right',
-      render: (value: number) => formatMicroAmount(value)
-    }
+    ...(canFinancial
+      ? [
+          {
+            title: '成本（CNY）',
+            dataIndex: 'cost_micro',
+            key: 'cost_micro',
+            align: 'right' as const,
+            render: (value: number) => formatMoney(value, 'CNY')
+          },
+          {
+            title: '上游成本（CNY）',
+            dataIndex: 'upstream_cost_micro',
+            key: 'upstream_cost_micro',
+            align: 'right' as const,
+            render: (value: number) => formatMoney(value, 'CNY')
+          },
+          {
+            title: '毛利（CNY）',
+            dataIndex: 'profit_micro',
+            key: 'profit_micro',
+            align: 'right' as const,
+            render: (value: number) => formatMoney(value, 'CNY')
+          }
+        ]
+      : [])
   ];
 
   const reportError = reportQuery.isError
@@ -226,7 +278,20 @@ export function ReportTab() {
             setPage(1);
           }}
         />
+        <Button
+          icon={<DownloadOutlined aria-hidden="true" />}
+          loading={exporting}
+          onClick={() => void handleExport()}
+        >
+          导出 CSV
+        </Button>
       </div>
+      <OptionsTruncatedHint
+        truncated={
+          (tenantsQuery.data?.truncated ?? false) ||
+          (modelsQuery.data?.truncated ?? false)
+        }
+      />
       {reportError && (
         <Alert
           className="admin-users-error"

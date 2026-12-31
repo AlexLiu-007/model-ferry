@@ -32,6 +32,17 @@ const group = {
 it('同批次多模型折扣聚合为一行并按批次整批删除与多选编辑', async () => {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
+    if (url === '/api/admin/v1/auth/me') {
+      return jsonResponse({
+        id: 'admin-1',
+        username: 'admin',
+        email: 'admin@example.com',
+        display_name: '平台管理员',
+        role: 'super_admin',
+        status: 'active',
+        created_at: '2026-12-28T09:00:00Z'
+      });
+    }
     if (url.startsWith('/api/admin/v1/tenant-discounts?')) {
       return jsonResponse({ items: [group], total: 1, page: 1, page_size: 20 });
     }
@@ -73,6 +84,7 @@ it('同批次多模型折扣聚合为一行并按批次整批删除与多选编�
     throw new Error(`unexpected fetch ${url}`);
   });
   vi.stubGlobal('fetch', fetchMock);
+  window.localStorage.setItem('mf_admin_token', 'tenant-discounts-token');
 
   render(
     <AppProviders>

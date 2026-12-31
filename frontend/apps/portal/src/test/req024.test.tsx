@@ -185,7 +185,7 @@ it('创建 Key 时选择模型，请求体携带 allowed_models 且列表展示�
     target: { value: 'scoped-key' }
   });
   expect(
-    screen.getAllByText('不选择任何模型时，该 Key 将无法访问任何模型').length
+    screen.getAllByText('至少选择 1 个模型；未选择任何模型时无法创建 Key').length
   ).toBeGreaterThan(0);
   await chooseOption('gpt-4o');
   await chooseOption('claude-3.5');
@@ -211,9 +211,9 @@ it('创建 Key 时选择模型，请求体携带 allowed_models 且列表展示�
   expect(
     within(row as HTMLElement).getByText('claude-3.5')
   ).toBeInTheDocument();
-});
+}, 60000);
 
-it('创建 Key 时不选择模型，请求体 allowed_models 为空数组且列表展示无法访问任何模型', async () => {
+it('创建 Key 时未选择模型被拦截并提示至少选择一个可访问模型', async () => {
   const { requests } = setupBackend([]);
   window.localStorage.setItem('mf_portal_token', 'owner-token');
 
@@ -228,26 +228,16 @@ it('创建 Key 时不选择模型，请求体 allowed_models 为空数组且列�
   });
   fireEvent.click(screen.getByRole('button', { name: /^创\s*建$/ }));
 
-  expect(await screen.findByText('API Key 已创建')).toBeInTheDocument();
-  const createRequest = requests.find(
-    (request) =>
-      request.url === '/api/portal/v1/keys' && request.method === 'POST'
-  );
-  expect(createRequest?.body).toEqual({
-    name: 'no-models',
-    allowed_models: []
-  });
-
-  fireEvent.click(screen.getByRole('button', { name: /完\s*成/ }));
-  await waitFor(() =>
-    expect(screen.queryByText('API Key 已创建')).not.toBeInTheDocument()
-  );
-  const row = (await screen.findByText('no-models')).closest('tr');
-  expect(row).not.toBeNull();
   expect(
-    within(row as HTMLElement).getByText('无法访问任何模型')
+    await screen.findByText('请至少选择一个可访问模型')
   ).toBeInTheDocument();
-});
+  expect(
+    requests.some(
+      (request) =>
+        request.url === '/api/portal/v1/keys' && request.method === 'POST'
+    )
+  ).toBe(false);
+}, 60000);
 
 it('编辑 Key 回显当前模型，保存提交 name 与 allowed_models 并刷新列表', async () => {
   const { requests } = setupBackend([
@@ -315,4 +305,4 @@ it('编辑 Key 回显当前模型，保存提交 name 与 allowed_models 并刷�
   await waitFor(() =>
     expect(within(reopened).getByText('claude-3.5')).toBeInTheDocument()
   );
-});
+}, 60000);

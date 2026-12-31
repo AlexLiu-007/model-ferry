@@ -22,7 +22,9 @@ import {
   Typography
 } from 'antd';
 import { useEffect, useRef, useState } from 'react';
-import { PageContainer } from '@model-ferry/shared-ui';
+import { fetchAllPages } from '@model-ferry/shared-http';
+import { PageContainer, copyText } from '@model-ferry/shared-ui';
+import { formatMoneyExact } from '@model-ferry/shared-utils';
 import { getKeySecret, listKeys, type KeySummary } from '../api/keys';
 import {
   listPortalModels,
@@ -162,6 +164,51 @@ const CONTEXT_FILTERS: ReadonlyArray<{
   { value: 1000000, label: '≥1M' }
 ];
 
+type CapabilityFilter = 'tools' | 'structured_output' | 'thinking';
+
+const CAPABILITY_FILTERS: ReadonlyArray<{
+  value: CapabilityFilter;
+  label: string;
+}> = [
+  { value: 'tools', label: '支持工具' },
+  { value: 'structured_output', label: '支持结构化输出' },
+  { value: 'thinking', label: '支持思考' }
+];
+
+type ModelSortMode =
+  | 'default'
+  | 'context_desc'
+  | 'input_price_asc'
+  | 'output_price_asc';
+
+const SORT_OPTIONS: ReadonlyArray<{ value: ModelSortMode; label: string }> = [
+  { value: 'default', label: '默认排序' },
+  { value: 'context_desc', label: '上下文从大到小' },
+  { value: 'input_price_asc', label: '输入价格从低到高（原币）' },
+  { value: 'output_price_asc', label: '输出价格从低到高（原币）' }
+];
+
+const modelSupportsCapability = (
+  model: PortalModel,
+  capability: CapabilityFilter
+): boolean => {
+  if (capability === 'tools') {
+    return model.supports_tools === true;
+  }
+  if (capability === 'structured_output') {
+    return model.supports_structured_output === true;
+  }
+  return model.thinking_enabled === true;
+};
+
+const modelPriceValue = (
+  model: PortalModel,
+  field: 'input_per_million_micro' | 'output_per_million_micro'
+): number | null => {
+  const value = model.pricing?.[field];
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+};
+
 function protocolLabel(code: string): string {
   return PROTOCOL_LABELS[code] ?? code;
 }
@@ -222,28 +269,6 @@ function formatTokenCount(value: number | null | undefined): string {
   return String(value);
 }
 
-function currencySymbol(currency: string): string {
-  if (currency === 'CNY') {
-    return '¥';
-  }
-  if (currency === 'USD') {
-    return '$';
-  }
-  return `${currency} `;
-}
-
-function formatMicroAmount(micro: number): string {
-  return (micro / 1_000_000).toLocaleString('en-US', {
-    maximumFractionDigits: 4,
-    minimumFractionDigits: 0,
-    useGrouping: true
-  });
-}
-
-function formatPriceValue(micro: number, currency: string): string {
-  return `${currencySymbol(currency)}${formatMicroAmount(micro)}`;
-}
-
 function hasCardPricing(
   pricing: PortalModelPricing | null | undefined
 ): pricing is PortalModelPricing {
@@ -263,7 +288,7 @@ function formatCardPriceLine(
   if (micro === null) {
     return `${label}：待配置`;
   }
-  return `${label}：${formatPriceValue(micro, pricing.currency)} / M Tokens`;
+  return `${label}：${formatMoneyExact(micro, pricing.currency)} / M Tokens`;
 }
 
 function formatScheduleDayToken(token: string): string {
@@ -446,6 +471,13 @@ function buildCurlExample(
         '"messages":[{"role":"user","content":"Hello"}]}'
     });
   }
+  if (protocol === 'gemini_generate_content') {
+    return curl({
+      path: `/v1beta/models/${encodeURIComponent(modelName)}:generateContent`,
+      headers: [`x-goog-api-key: ${PLACEHOLDER_API_KEY}`],
+      body: '{"contents":[{"parts":[{"text":"Hello"}]}]}'
+    });
+  }
   return null;
 }
 
@@ -607,7 +639,7 @@ function ModelPricingSection({
                         <td key={level.key}>
                           {micro === undefined
                             ? '—'
-                            : formatPriceValue(micro, pricing.currency)}
+                            : formatMoneyExact(micro, pricing.currency)}
                         </td>
                       );
                     })}
@@ -694,7 +726,10 @@ function ModelRestExample({
   };
 
   const fetchSecret = (key: KeySummary): Promise<string | null> => {
-    if (key.secret_available === false) {
+    if (
+      key.secret_available === false ||
+      key.approval_status !== 'approved'
+    ) {
       return Promise.resolve(null);
     }
     const cached = secretCacheRef.current.get(key.id);
@@ -757,12 +792,14 @@ function ModelRestExample({
     }
     setApiKeysLoading(true);
     try {
-      const response = await listKeys({
-        page: 1,
-        page_size: 100,
-        status: 'active'
-      });
-      setApiKeys(response.items);
+      const result = await fetchAllPages(
+        (page, pageSize) =>
+          listKeys({ page, page_size: pageSize, status: 'active' }),
+        { pageSize: 100, maxItems: 2000 }
+      );
+      setApiKeys(
+        result.items.filter((key) => key.approval_status === 'approved')
+      );
     } catch {
       setApiKeys([]);
     } finally {
@@ -1000,6 +1037,11 @@ export function ModelPlazaPage() {
     null
   );
   const [minContextTokens, setMinContextTokens] = useState<number | null>(null);
+  const [selectedProtocol, setSelectedProtocol] = useState<string | null>(null);
+  const [selectedCapabilities, setSelectedCapabilities] = useState<
+    CapabilityFilter[]
+  >([]);
+  const [sortMode, setSortMode] = useState<ModelSortMode>('default');
   const [searchText, setSearchText] = useState('');
   const [selectedModel, setSelectedModel] = useState<PortalModel | null>(null);
   const keyword = searchText.trim().toLowerCase();
@@ -1020,11 +1062,21 @@ export function ModelPlazaPage() {
     CONTEXT_FILTERS.find((option) => option.value === minContextTokens) ??
     CONTEXT_FILTERS[0];
   const activeContextTokens = activeContextOption.value;
+  const protocolOptions = Array.from(
+    new Set(allModels.flatMap((model) => model.protocols ?? []))
+  ).sort(
+    (left, right) =>
+      protocolLabel(left).localeCompare(protocolLabel(right), 'zh-CN') ||
+      left.localeCompare(right)
+  );
   const hasFilters =
     selectedProvider !== null ||
     activeContextTokens !== null ||
+    selectedProtocol !== null ||
+    selectedCapabilities.length > 0 ||
+    sortMode !== 'default' ||
     keyword.length > 0;
-  const models = allModels.filter((model) => {
+  const filteredModels = allModels.filter((model) => {
     if (
       selectedProvider &&
       model.provider_id !== selectedProvider.provider_id
@@ -1038,6 +1090,20 @@ export function ModelPlazaPage() {
       ) {
         return false;
       }
+    }
+    if (
+      selectedProtocol !== null &&
+      !(model.protocols ?? []).includes(selectedProtocol)
+    ) {
+      return false;
+    }
+    if (
+      selectedCapabilities.length > 0 &&
+      !selectedCapabilities.every((capability) =>
+        modelSupportsCapability(model, capability)
+      )
+    ) {
+      return false;
     }
     if (keyword.length > 0) {
       const haystack = [
@@ -1053,6 +1119,48 @@ export function ModelPlazaPage() {
     }
     return true;
   });
+  const models = [...filteredModels];
+  if (sortMode === 'context_desc') {
+    models.sort((left, right) => {
+      const leftValue =
+        typeof left.max_context_tokens === 'number'
+          ? left.max_context_tokens
+          : null;
+      const rightValue =
+        typeof right.max_context_tokens === 'number'
+          ? right.max_context_tokens
+          : null;
+      if (leftValue === null && rightValue === null) {
+        return 0;
+      }
+      if (leftValue === null) {
+        return 1;
+      }
+      if (rightValue === null) {
+        return -1;
+      }
+      return rightValue - leftValue;
+    });
+  } else if (sortMode === 'input_price_asc' || sortMode === 'output_price_asc') {
+    const field =
+      sortMode === 'input_price_asc'
+        ? 'input_per_million_micro'
+        : 'output_per_million_micro';
+    models.sort((left, right) => {
+      const leftValue = modelPriceValue(left, field);
+      const rightValue = modelPriceValue(right, field);
+      if (leftValue === null && rightValue === null) {
+        return 0;
+      }
+      if (leftValue === null) {
+        return 1;
+      }
+      if (rightValue === null) {
+        return -1;
+      }
+      return leftValue - rightValue;
+    });
+  }
   const loadError = modelsQuery.isError
     ? describeApiError(modelsQuery.error, '加载模型广场失败')
     : null;
@@ -1060,7 +1168,18 @@ export function ModelPlazaPage() {
   const clearFilters = () => {
     setSelectedProviderId(null);
     setMinContextTokens(null);
+    setSelectedProtocol(null);
+    setSelectedCapabilities([]);
+    setSortMode('default');
     setSearchText('');
+  };
+
+  const toggleCapability = (capability: CapabilityFilter) => {
+    setSelectedCapabilities((current) =>
+      current.includes(capability)
+        ? current.filter((item) => item !== capability)
+        : [...current, capability]
+    );
   };
 
   const handleProviderClick = (model: PortalModel) => {
@@ -1073,19 +1192,21 @@ export function ModelPlazaPage() {
   };
 
   const handleCopyModelName = async (modelName: string) => {
-    if (!navigator.clipboard?.writeText) {
+    const result = await copyText(modelName);
+    if (!result.ok) {
+      notification.error({
+        message: '复制失败，请手动复制模型名称',
+        description: `${result.error ?? '剪贴板不可用'}；请手动选中模型名称后复制。`,
+        placement: 'bottomRight',
+        duration: 4
+      });
       return;
     }
-    try {
-      await navigator.clipboard.writeText(modelName);
-      notification.success({
-        message: '已复制模型名称',
-        placement: 'bottomRight',
-        duration: 2
-      });
-    } catch {
-      // 复制失败时静默降级，用户可手动选择模型名称复制。
-    }
+    notification.success({
+      message: '已复制模型名称',
+      placement: 'bottomRight',
+      duration: 2
+    });
   };
 
   const handleCopyCurl = async (
@@ -1093,32 +1214,34 @@ export function ModelPlazaPage() {
     curl: string,
     mode: CurlCopyMode
   ) => {
-    if (!navigator.clipboard?.writeText) {
+    const result = await copyText(curl);
+    if (!result.ok) {
+      notification.error({
+        message: '复制失败，请手动复制 curl 示例',
+        description: `${result.error ?? '剪贴板不可用'}；请手动选中代码块内容后复制。`,
+        placement: 'bottomRight',
+        duration: 4
+      });
       return;
     }
-    try {
-      await navigator.clipboard.writeText(curl);
-      if (mode === 'no-key') {
-        notification.warning({
-          message: NO_KEY_COPY_WARNING,
-          placement: 'bottomRight',
-          duration: 3
-        });
-      } else if (mode === 'unavailable') {
-        notification.warning({
-          message: SECRET_UNAVAILABLE_COPY_WARNING,
-          placement: 'bottomRight',
-          duration: 3
-        });
-      } else {
-        notification.success({
-          message: `已复制 ${protocolLabel(protocol)} curl 示例`,
-          placement: 'bottomRight',
-          duration: 2
-        });
-      }
-    } catch {
-      // 复制失败时静默降级，用户可手动选择代码块复制。
+    if (mode === 'no-key') {
+      notification.warning({
+        message: NO_KEY_COPY_WARNING,
+        placement: 'bottomRight',
+        duration: 3
+      });
+    } else if (mode === 'unavailable') {
+      notification.warning({
+        message: SECRET_UNAVAILABLE_COPY_WARNING,
+        placement: 'bottomRight',
+        duration: 3
+      });
+    } else {
+      notification.success({
+        message: `已复制 ${protocolLabel(protocol)} curl 示例`,
+        placement: 'bottomRight',
+        duration: 2
+      });
     }
   };
 
@@ -1148,6 +1271,25 @@ export function ModelPlazaPage() {
             )}
             {activeContextTokens !== null && (
               <Tag color="blue">{`上下文：${activeContextOption.label}`}</Tag>
+            )}
+            {selectedProtocol !== null && (
+              <Tag color="blue">{`协议：${protocolLabel(selectedProtocol)}`}</Tag>
+            )}
+            {selectedCapabilities.map((capability) => (
+              <Tag key={capability} color="blue">
+                {`能力：${
+                  CAPABILITY_FILTERS.find((item) => item.value === capability)
+                    ?.label ?? capability
+                }`}
+              </Tag>
+            ))}
+            {sortMode !== 'default' && (
+              <Tag color="blue">
+                {`排序：${
+                  SORT_OPTIONS.find((item) => item.value === sortMode)?.label ??
+                  sortMode
+                }`}
+              </Tag>
             )}
             {keyword.length > 0 && (
               <Tag color="blue">{`关键词：${searchText.trim()}`}</Tag>
@@ -1232,6 +1374,65 @@ export function ModelPlazaPage() {
                 ))}
               </div>
             </div>
+            <div
+              className="model-plaza-filter-group"
+              role="group"
+              aria-label="协议"
+            >
+              <div className="model-plaza-filter-group__title">协议</div>
+              <div className="model-plaza-filter-group__options">
+                <button
+                  type="button"
+                  className="model-plaza-pill"
+                  aria-pressed={selectedProtocol === null}
+                  onClick={() => setSelectedProtocol(null)}
+                >
+                  全部
+                </button>
+                {protocolOptions.map((protocol) => (
+                  <button
+                    key={protocol}
+                    type="button"
+                    className="model-plaza-pill"
+                    aria-pressed={selectedProtocol === protocol}
+                    title={protocol}
+                    onClick={() => setSelectedProtocol(protocol)}
+                  >
+                    {protocolLabel(protocol)}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div
+              className="model-plaza-filter-group"
+              role="group"
+              aria-label="能力"
+            >
+              <div className="model-plaza-filter-group__title">能力</div>
+              <div className="model-plaza-filter-group__options">
+                {CAPABILITY_FILTERS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    className="model-plaza-pill"
+                    aria-pressed={selectedCapabilities.includes(option.value)}
+                    onClick={() => toggleCapability(option.value)}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="model-plaza-filter-group">
+              <div className="model-plaza-filter-group__title">排序</div>
+              <Select
+                aria-label="排序"
+                value={sortMode}
+                options={SORT_OPTIONS.map((option) => ({ ...option }))}
+                style={{ width: '100%' }}
+                onChange={(value) => setSortMode(value)}
+              />
+            </div>
           </aside>
           <div className="model-plaza-content">
             {!modelsQuery.isLoading &&
@@ -1269,7 +1470,19 @@ export function ModelPlazaPage() {
                     <Card
                       className="portal-card model-plaza-card"
                       hoverable
+                      tabIndex={0}
+                      role="button"
+                      aria-label={`查看模型详情 ${model.name}`}
                       onClick={() => setSelectedModel(model)}
+                      onKeyDown={(event) => {
+                        if (event.target !== event.currentTarget) {
+                          return;
+                        }
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          setSelectedModel(model);
+                        }
+                      }}
                     >
                       <div className="model-plaza-card__body">
                         <div className="model-plaza-card__header">

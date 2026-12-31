@@ -70,7 +70,7 @@ it('owner 与 member 登录后顶栏与个人中心均展示 ¥123.45', async ()
         return jsonResponse({
           balance: 123_450_000,
           currency: 'CNY',
-          updated_at: '2026-12-25T06:00:00'
+          updated_at: '2026-12-25T06:00:00Z'
         });
       }
       throw new Error(`unexpected fetch ${url}`);
@@ -103,7 +103,7 @@ it('零余额显示 ¥0.00 且个人中心展示格式化后的更新时间', as
         return jsonResponse({
           balance: 0,
           currency: 'CNY',
-          updated_at: '2026-12-25T06:00:00'
+          updated_at: '2026-12-25T06:00:00Z'
         });
       }
       throw new Error(`unexpected fetch ${url}`);
@@ -114,7 +114,7 @@ it('零余额显示 ¥0.00 且个人中心展示格式化后的更新时间', as
   renderPortal('/profile');
   expect(await screen.findByText('钱包余额')).toBeInTheDocument();
   await waitFor(() => expect(screen.getAllByText('¥0.00')).toHaveLength(2));
-  expect(screen.getByText('2026-12-25 06:00:00')).toBeInTheDocument();
+  expect(screen.getByText('2026-12-25 14:00:00')).toBeInTheDocument();
 });
 
 it('窗口重新聚焦时重新请求钱包并更新顶栏与个人中心余额', async () => {
@@ -132,7 +132,7 @@ it('窗口重新聚焦时重新请求钱包并更新顶栏与个人中心余额'
         return jsonResponse({
           balance,
           currency: 'CNY',
-          updated_at: '2026-12-25T06:00:00'
+          updated_at: '2026-12-25T06:00:00Z'
         });
       }
       throw new Error(`unexpected fetch ${url}`);

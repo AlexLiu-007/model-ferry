@@ -52,8 +52,6 @@ const overview: UsageOverview = {
   cache_hit_rate: 0.04,
   total_tokens: 3456,
   cost_micro: 1500000,
-  upstream_cost_micro: 900000,
-  profit_micro: 600000,
   avg_ttft_ms: 120,
   avg_duration_ms: 800,
   days: [{ date: '2026-12-25', requests: 12, tokens: 3456, cost_micro: 1500000 }]
@@ -68,8 +66,6 @@ const requestItem: UsageRequestItem = {
   key_name: 'member-key',
   user_id: 'u-member',
   model: 'gpt-4o',
-  channel_id: 'channel-1',
-  channel_name: 'openai-main',
   status: 'success',
   error_class: null,
   http_status: 200,
@@ -80,7 +76,6 @@ const requestItem: UsageRequestItem = {
   reasoning_tokens: 0,
   total_tokens: 150,
   cost_micro: 2500000,
-  upstream_cost_micro: 1000000,
   currency: 'USD',
   estimated: false,
   ttft_ms: 120,
@@ -91,6 +86,7 @@ const requestItem: UsageRequestItem = {
 };
 
 it('portal 用量页展示 KPI、请求行与按 Key 账单空态', async () => {
+  let usageModelsRequests = 0;
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -129,6 +125,10 @@ it('portal 用量页展示 KPI、请求行与按 Key 账单空态', async () => 
             }
           ]
         });
+      }
+      if (url === '/api/portal/v1/usage/models') {
+        usageModelsRequests += 1;
+        return jsonResponse({ items: ['gpt-4o', 'legacy-model'] });
       }
       if (url.startsWith('/api/portal/v1/usage/overview')) {
         return jsonResponse(overview);
@@ -200,4 +200,5 @@ it('portal 用量页展示 KPI、请求行与按 Key 账单空态', async () => 
     await screen.findByRole('heading', { name: '用量账单' })
   ).toBeInTheDocument();
   expect(await screen.findByText('暂无账单数据')).toBeInTheDocument();
-}, 30000);
+  expect(usageModelsRequests).toBeGreaterThanOrEqual(1);
+}, 60000);

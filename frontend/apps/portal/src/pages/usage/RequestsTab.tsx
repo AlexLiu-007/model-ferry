@@ -12,15 +12,15 @@ import {
 } from 'antd';
 import type { Dayjs } from 'dayjs';
 import { useState } from 'react';
-import { listPortalModels } from '../../api/models';
 import {
+  listUsageModels,
   listUsageRequests,
   type UsageRequestItem,
   type UsageStatus
 } from '../../api/usage';
+import { formatDateTimeShanghai } from '@model-ferry/shared-utils';
 import { describeApiError } from '../../app/feedback';
 import {
-  formatDateTime,
   formatInteger,
   initialUsageRange,
   PAGE_SIZE_OPTIONS,
@@ -83,17 +83,20 @@ export function RequestsTab() {
   });
 
   const modelsQuery = useQuery({
-    queryKey: ['portal-models'],
-    queryFn: () => listPortalModels()
+    queryKey: ['portal-usage-models'],
+    queryFn: () => listUsageModels()
   });
   const modelNames = Array.from(
-    new Set([
-      ...(modelsQuery.data?.items ?? []).map((item) => item.name),
-      ...(listQuery.data?.items ?? []).map((item) => item.model)
-    ])
-  ).filter((name) => name.length > 0);
-  if (draftModel && !modelNames.includes(draftModel)) {
-    modelNames.push(draftModel);
+    new Set(
+      (modelsQuery.data?.items ?? []).filter(
+        (name): name is string => typeof name === 'string' && name.length > 0
+      )
+    )
+  );
+  for (const selected of [draftModel, model]) {
+    if (selected && !modelNames.includes(selected)) {
+      modelNames.push(selected);
+    }
   }
   modelNames.sort((left, right) => left.localeCompare(right));
   const modelOptions = modelNames.map((name) => ({
@@ -192,7 +195,7 @@ export function RequestsTab() {
       title: '创建时间',
       dataIndex: 'created_at',
       key: 'created_at',
-      render: (value: string) => formatDateTime(value)
+      render: (value: string) => formatDateTimeShanghai(value)
     },
     {
       title: '操作',

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, App, Drawer, Select, Space, Switch, Table, Tag, type TableProps } from 'antd';
-import dayjs from 'dayjs';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { formatDateTimeShanghai } from '@model-ferry/shared-utils';
 import {
   listTenantKeys,
   updateTenantKey,
@@ -10,6 +10,7 @@ import {
 } from '../../api/keys';
 import type { TenantRecord } from '../../api/tenants';
 import { describeApiError, showApiError } from '../../app/feedback';
+import { usePermissions } from '../../auth/usePermissions';
 import { tenantDisplayName } from '../../utils/tenant';
 
 interface TenantKeysDrawerProps {
@@ -18,14 +19,21 @@ interface TenantKeysDrawerProps {
 }
 
 const formatTime = (value: string | null | undefined): string =>
-  value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--';
+  value ? formatDateTimeShanghai(value, '--') : '--';
 
 export function TenantKeysDrawer({ tenant, onClose }: TenantKeysDrawerProps) {
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
+  const { can } = usePermissions();
+  const canManage = can('tenant_key:manage');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [status, setStatus] = useState<VirtualKeyStatus | undefined>(undefined);
+
+  useEffect(() => {
+    setPage(1);
+    setStatus(undefined);
+  }, [tenant?.id]);
 
   const keysQuery = useQuery({
     queryKey: ['tenants', 'keys', tenant?.id, page, pageSize, status],
@@ -65,16 +73,18 @@ export function TenantKeysDrawer({ tenant, onClose }: TenantKeysDrawerProps) {
       key: 'status',
       render: (value: VirtualKeyStatus, record) => (
         <Space size="small">
-          <Switch
-            size="small"
-            checked={value === 'active'}
-            loading={
-              statusMutation.isPending &&
-              statusMutation.variables?.keyId === record.id
-            }
-            onChange={() => void handleToggle(record)}
-            aria-label={`${record.name} 启停开关`}
-          />
+          {canManage && (
+            <Switch
+              size="small"
+              checked={value === 'active'}
+              loading={
+                statusMutation.isPending &&
+                statusMutation.variables?.keyId === record.id
+              }
+              onChange={() => void handleToggle(record)}
+              aria-label={`${record.name} 启停开关`}
+            />
+          )}
           <Tag color={value === 'active' ? 'green' : 'default'}>
             {value === 'active' ? '启用' : '停用'}
           </Tag>

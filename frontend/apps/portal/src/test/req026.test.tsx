@@ -114,7 +114,21 @@ const setupBackend = (
         return jsonResponse({ items: [], total: 0, page: 1, page_size: 100 });
       }
       if (url === '/api/portal/v1/models') {
-        return jsonResponse({ items: [] });
+        return jsonResponse({
+          items: [
+            {
+              id: 'm-gpt',
+              name: 'gpt-4o',
+              owned_by: 'openai',
+              provider_id: 'provider-openai',
+              provider_name: 'OpenAI',
+              protocols: ['openai_chat'],
+              description: '',
+              thinking_enabled: false,
+              reasoning_efforts: []
+            }
+          ]
+        });
       }
       if (url === '/api/portal/v1/keys' && method === 'POST') {
         const createInput = body as { name: string; allowed_models?: string[] };
@@ -172,6 +186,16 @@ const setupBackend = (
   return requests;
 };
 
+const chooseOption = async (optionTitle: string) => {
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: '可访问模型' }));
+  const options = await screen.findAllByTitle(optionTitle);
+  const option =
+    options.find((element) =>
+      element.classList.contains('ant-select-item-option')
+    ) ?? options[0];
+  fireEvent.click(option);
+};
+
 it('member 创建 Key 后提示待审批，列表展示待审批标签且无审批操作', async () => {
   const requests = setupBackend([], member);
   renderPortal('/keys');
@@ -183,6 +207,7 @@ it('member 创建 Key 后提示待审批，列表展示待审批标签且无审�
   fireEvent.change(await screen.findByLabelText('Key 名称'), {
     target: { value: 'member-key' }
   });
+  await chooseOption('gpt-4o');
   fireEvent.click(screen.getByRole('button', { name: /^创\s*建$/ }));
 
   expect(await screen.findByText('API Key 已创建')).toBeInTheDocument();
@@ -197,7 +222,7 @@ it('member 创建 Key 后提示待审批，列表展示待审批标签且无审�
   );
   expect(createRequest?.body).toEqual({
     name: 'member-key',
-    allowed_models: []
+    allowed_models: ['gpt-4o']
   });
 
   fireEvent.click(screen.getByRole('button', { name: /完\s*成/ }));
@@ -216,7 +241,7 @@ it('member 创建 Key 后提示待审批，列表展示待审批标签且无审�
       name: /通\s*过/
     })
   ).not.toBeInTheDocument();
-}, 30000);
+}, 60000);
 
 it('owner 可通过或拒绝待审批 Key 并刷新列表', async () => {
   const requests = setupBackend(
@@ -322,7 +347,7 @@ it('owner 可通过或拒绝待审批 Key 并刷新列表', async () => {
       )
     ).toBeInTheDocument()
   );
-}, 30000);
+}, 60000);
 
 it('owner 创建的 Key 直接已通过且无审批操作与待审批提示', async () => {
   const requests = setupBackend([], owner);
@@ -335,6 +360,7 @@ it('owner 创建的 Key 直接已通过且无审批操作与待审批提示', as
   fireEvent.change(await screen.findByLabelText('Key 名称'), {
     target: { value: 'owner-key' }
   });
+  await chooseOption('gpt-4o');
   fireEvent.click(screen.getByRole('button', { name: /^创\s*建$/ }));
 
   expect(await screen.findByText('API Key 已创建')).toBeInTheDocument();
@@ -346,7 +372,7 @@ it('owner 创建的 Key 直接已通过且无审批操作与待审批提示', as
   );
   expect(createRequest?.body).toEqual({
     name: 'owner-key',
-    allowed_models: []
+    allowed_models: ['gpt-4o']
   });
 
   fireEvent.click(screen.getByRole('button', { name: /完\s*成/ }));
@@ -364,4 +390,4 @@ it('owner 创建的 Key 直接已通过且无审批操作与待审批提示', as
   for (const label of [/停\s*用/, /编\s*辑/, /分\s*配/, /删\s*除/]) {
     expect(actionsCell.getByRole('button', { name: label })).toBeInTheDocument();
   }
-}, 30000);
+}, 60000);

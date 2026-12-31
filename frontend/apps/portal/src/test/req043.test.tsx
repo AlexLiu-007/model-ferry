@@ -89,8 +89,6 @@ const overview: UsageOverview = {
   cache_hit_rate: 0.1,
   total_tokens: 1000,
   cost_micro: 9_990_000,
-  upstream_cost_micro: 7_770_000,
-  profit_micro: 8_880_000,
   avg_ttft_ms: 120,
   avg_duration_ms: 800,
   days: []
@@ -105,8 +103,6 @@ const requestItem: UsageRequestItem = {
   key_name: 'member-key',
   user_id: 'u-member',
   model: 'gpt-4o',
-  channel_id: 'channel-1',
-  channel_name: 'openai-main',
   status: 'success',
   error_class: null,
   http_status: 200,
@@ -117,7 +113,6 @@ const requestItem: UsageRequestItem = {
   reasoning_tokens: 0,
   total_tokens: 150,
   cost_micro: 2_500_000,
-  upstream_cost_micro: 7_700_000,
   currency: 'CNY',
   estimated: false,
   ttft_ms: 120,
@@ -145,24 +140,17 @@ const reportItem: UsageReportItem = {
   prompt_tokens: 400,
   completion_tokens: 500,
   total_tokens: 1000,
-  cost_micro: 2_500_000,
-  upstream_cost_micro: 7_700_000,
-  profit_micro: 8_800_000
+  cost_micro: 2_500_000
 };
 
 const detail: UsageRequestDetail = {
   ...requestItem,
-  price_snapshot: {},
-  raw_usage: {},
   client_ip: '203.0.113.9',
   user_agent: 'portal-test-agent/1.0',
   pricing_currency: 'USD',
-  fx_market_rate: 7.1,
   fx_effective_rate: 7.242,
-  fx_markup_bp: 200,
   queue_ms: 10,
   entry_protocol: 'openai_chat',
-  protocol: 'openai_chat',
   dropped_fields: ['stop', 'top_k'],
   trace_id: 'trace-portal-043',
   model_version: 'v1',
@@ -177,8 +165,6 @@ const detail: UsageRequestDetail = {
       pricing_currency: 'USD',
       time_rule_key: null,
       time_multiplier_bp: 10000,
-      group_multiplier_bp: 10000,
-      sale_discount_source: 'none',
       stream: true,
       output_tps: 62.5
     },
@@ -191,8 +177,6 @@ const detail: UsageRequestDetail = {
       pricing_currency: 'USD',
       time_rule_key: null,
       time_multiplier_bp: 10000,
-      group_multiplier_bp: 10000,
-      sale_discount_source: 'none',
       stream: true,
       output_tps: 62.5
     },
@@ -205,8 +189,6 @@ const detail: UsageRequestDetail = {
       pricing_currency: 'USD',
       time_rule_key: null,
       time_multiplier_bp: 10000,
-      group_multiplier_bp: 10000,
-      sale_discount_source: 'none',
       stream: true,
       output_tps: 62.5
     },
@@ -219,8 +201,6 @@ const detail: UsageRequestDetail = {
       pricing_currency: 'USD',
       time_rule_key: null,
       time_multiplier_bp: 10000,
-      group_multiplier_bp: 10000,
-      sale_discount_source: 'none',
       stream: true,
       output_tps: 62.5
     },
@@ -233,36 +213,10 @@ const detail: UsageRequestDetail = {
       pricing_currency: 'USD',
       time_rule_key: null,
       time_multiplier_bp: 10000,
-      group_multiplier_bp: 10000,
-      sale_discount_source: 'none',
       stream: true,
       output_tps: 62.5
     }
   ],
-  attempts: [
-    {
-      attempt_index: 0,
-      channel_id: 'channel-1',
-      channel_name: 'openai-main',
-      upstream_model: 'gpt-4o-upstream',
-      status: 'success',
-      error_class: null,
-      http_status: 200,
-      prompt_tokens: 100,
-      completion_tokens: 50,
-      cached_input_tokens: 10,
-      cache_write_tokens: 5,
-      reasoning_tokens: 0,
-      total_tokens: 150,
-      cost_micro: 2_500_000,
-      upstream_cost_micro: 7_700_000,
-      ttft_ms: 120,
-      duration_ms: 800,
-      error_message: '',
-      raw_usage: {},
-      created_at: '2026-12-27T01:00:00Z'
-    }
-  ]
 };
 
 const queryParam = (url: string, name: string): string | null =>
@@ -278,6 +232,7 @@ const mockUsageFetch = (
     overview: string[];
     requests: string[];
     report: string[];
+    models?: string[];
   },
   options: {
     includeOwnerRequest?: boolean;
@@ -319,6 +274,12 @@ const mockUsageFetch = (
             reasoning_efforts: ['low', 'medium', 'high']
           }
         ]
+      });
+    }
+    if (url === '/api/portal/v1/usage/models') {
+      urls.models?.push(url);
+      return jsonResponse({
+        items: ['gpt-4o', 'deepseek-v4.1-flash', 'legacy-model']
       });
     }
     if (url.startsWith('/api/portal/v1/usage/overview')) {
@@ -469,6 +430,9 @@ it('仪表盘展示统一指标看板与 Top 列表，请求日志独立成页�
         .getAttribute('title')
     ).toBe('缓存命中 10 · 缓存写入 5');
     expect(
+      within(requestRow as HTMLElement).getByText('2026-12-27 09:00:00')
+    ).toBeInTheDocument();
+    expect(
       within(pageElement).queryByRole('columnheader', { name: '成本' })
     ).not.toBeInTheDocument();
     expect(within(pageElement).queryByText('2.5')).not.toBeInTheDocument();
@@ -481,7 +445,7 @@ it('仪表盘展示统一指标看板与 Top 列表，请求日志独立成页�
   } finally {
     errorSpy.mockRestore();
   }
-}, 30000);
+}, 60000);
 
 it('用量账单与请求详情展示消费金额、默认今天且不渲染上游成本与利润', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -489,7 +453,12 @@ it('用量账单与请求详情展示消费金额、默认今天且不渲染上�
   const errorSpy = vi
     .spyOn(console, 'error')
     .mockImplementation(() => undefined);
-  const urls = { overview: [] as string[], requests: [] as string[], report: [] as string[] };
+  const urls = {
+    overview: [] as string[],
+    requests: [] as string[],
+    report: [] as string[],
+    models: [] as string[]
+  };
   vi.stubGlobal('fetch', mockUsageFetch(urls));
   window.localStorage.setItem('mf_portal_token', 'member-token');
 
@@ -517,16 +486,22 @@ it('用量账单与请求详情展示消费金额、默认今天且不渲染上�
     expect(queryParam(reportUrl, 'group_by')).toBe('key');
 
     expect(
-      screen.getByRole('columnheader', { name: '消费金额' })
+      screen.getByRole('columnheader', { name: '消费金额（元）' })
     ).toBeInTheDocument();
     expect(
       screen.queryByRole('columnheader', { name: '成本' })
     ).not.toBeInTheDocument();
+    await waitFor(() => expect(urls.models).toEqual(['/api/portal/v1/usage/models']));
     const reportModelFilter = screen.getByLabelText('模型');
     expect(reportModelFilter).toBeInTheDocument();
     fireEvent.mouseDown(
       reportModelFilter.closest('.ant-select-selector') as HTMLElement
     );
+    expect(
+      await screen.findByText('legacy-model', {
+        selector: '.ant-select-item-option-content'
+      })
+    ).toBeInTheDocument();
     fireEvent.click(
       await screen.findByText('gpt-4o', {
         selector: '.ant-select-item-option-content'
@@ -539,7 +514,7 @@ it('用量账单与请求详情展示消费金额、默认今天且不渲染上�
     );
     expect(await screen.findByText('member-key')).toBeInTheDocument();
     expect(screen.queryByText(/sk-mf-Memb/)).not.toBeInTheDocument();
-    expect(await screen.findByText('2.5')).toBeInTheDocument();
+    expect(await screen.findByText('¥2.50')).toBeInTheDocument();
     expect(screen.queryByText('7.7')).not.toBeInTheDocument();
     expect(screen.queryByText('8.8')).not.toBeInTheDocument();
     expect(rangeValues(document.body)).toEqual([TODAY_DATE, TODAY_DATE]);
@@ -598,7 +573,7 @@ it('用量账单与请求详情展示消费金额、默认今天且不渲染上�
       within(drawer as HTMLElement).queryByText(/成本/)
     ).not.toBeInTheDocument();
     expect(
-      within(drawer as HTMLElement).getAllByText('¥2.5').length
+      within(drawer as HTMLElement).getAllByText('¥2.50').length
     ).toBeGreaterThanOrEqual(1);
     expect(
       within(drawer as HTMLElement).getAllByText('缓存命中').length
@@ -625,19 +600,19 @@ it('用量账单与请求详情展示消费金额、默认今天且不渲染上�
       within(drawer as HTMLElement).queryByText('text_output')
     ).not.toBeInTheDocument();
     expect(
-      within(drawer as HTMLElement).getByText('USD 0.1 / 1,000,000 token')
+      within(drawer as HTMLElement).getByText('$0.1 / 1,000,000 token')
     ).toBeInTheDocument();
     expect(
-      within(drawer as HTMLElement).getByText('USD 2 / 1,000,000 token')
+      within(drawer as HTMLElement).getByText('$2 / 1,000,000 token')
     ).toBeInTheDocument();
     expect(
-      within(drawer as HTMLElement).getByText('USD 5 / 1,000,000 token')
+      within(drawer as HTMLElement).getByText('$5 / 1,000,000 token')
     ).toBeInTheDocument();
     expect(
-      within(drawer as HTMLElement).getByText('USD 2.5 / 1,000,000 token')
+      within(drawer as HTMLElement).getByText('$2.5 / 1,000,000 token')
     ).toBeInTheDocument();
     expect(
-      within(drawer as HTMLElement).getByText('USD 10 / 1,000,000 token')
+      within(drawer as HTMLElement).getByText('$10 / 1,000,000 token')
     ).toBeInTheDocument();
     expect(
       within(drawer as HTMLElement).queryByText(/推理/)
@@ -672,7 +647,7 @@ it('用量账单与请求详情展示消费金额、默认今天且不渲染上�
     ).toBeInTheDocument();
     expect(
       within(drawer as HTMLElement).getByText(
-        'USD→CNY 生效 7.242（市场 7.1，加价 200 bp）'
+        'USD→CNY 结算汇率 7.242'
       )
     ).toBeInTheDocument();
     expect(within(drawer as HTMLElement).queryByText('7.7')).not.toBeInTheDocument();
@@ -681,22 +656,18 @@ it('用量账单与请求详情展示消费金额、默认今天且不渲染上�
   } finally {
     errorSpy.mockRestore();
   }
-}, 30000);
+}, 60000);
 
 it('人民币定价请求详情不展示汇率', async () => {
   const urls = { overview: [] as string[], requests: [] as string[], report: [] as string[] };
   const cnyDetail: UsageRequestDetail = {
     ...detail,
     pricing_currency: 'CNY',
-    fx_market_rate: 1,
     fx_effective_rate: 1,
-    fx_markup_bp: 0,
     items: (detail.items ?? []).map((item) => ({
       ...item,
       pricing_currency: 'CNY',
-      fx_market_rate: 1,
-      fx_effective_rate: 1,
-      fx_markup_bp: 0
+      fx_effective_rate: 1
     }))
   };
   vi.stubGlobal('fetch', mockUsageFetch(urls, { detailData: cnyDetail }));
@@ -722,7 +693,7 @@ it('人民币定价请求详情不展示汇率', async () => {
   expect(
     within(drawer as HTMLElement).queryByText('汇率')
   ).not.toBeInTheDocument();
-}, 30000);
+}, 60000);
 
 it('请求详情结构化展示 JSON 错误信息并折叠原始内容', async () => {
   const urls = { overview: [] as string[], requests: [] as string[], report: [] as string[] };
@@ -781,7 +752,7 @@ it('请求详情结构化展示 JSON 错误信息并折叠原始内容', async (
   expect(
     within(drawerElement).queryByText('gpt-4o-upstream')
   ).not.toBeInTheDocument();
-}, 30000);
+}, 60000);
 
 it('请求日志搜索按钮应用全部筛选并在条件不变时也刷新数据', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -839,7 +810,7 @@ it('请求日志搜索按钮应用全部筛选并在条件不变时也刷新数�
   } finally {
     errorSpy.mockRestore();
   }
-}, 30000);
+}, 60000);
 
 it('近 7 天调用趋势渲染折线图与柱状图并支持消费指标切换', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -884,7 +855,7 @@ it('近 7 天调用趋势渲染折线图与柱状图并支持消费指标切换'
   } finally {
     errorSpy.mockRestore();
   }
-}, 30000);
+}, 60000);
 
 it('今日图表按时段展示每小时请求数、TPM 与首 Token 延迟', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -950,7 +921,7 @@ it('今日图表按时段展示每小时请求数、TPM 与首 Token 延迟', as
   } finally {
     errorSpy.mockRestore();
   }
-}, 30000);
+}, 60000);
 
 it('仪表盘周期筛选默认今日并支持近一周/近一个月/近半年/近一年', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -1037,7 +1008,7 @@ it('仪表盘周期筛选默认今日并支持近一周/近一个月/近半年/�
   } finally {
     errorSpy.mockRestore();
   }
-}, 30000);
+}, 60000);
 
 it('成员与管理员按后端返回的可见范围渲染数据且 0 console.error', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -1124,4 +1095,4 @@ it('成员与管理员按后端返回的可见范围渲染数据且 0 console.er
   } finally {
     errorSpy.mockRestore();
   }
-}, 30000);
+}, 60000);

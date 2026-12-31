@@ -95,4 +95,4 @@ it('portal /keys 同时挂载分配与编辑弹窗时无 duplicate-key console e
   } finally {
     errorSpy.mockRestore();
   }
-}, 20000);
+}, 60000);

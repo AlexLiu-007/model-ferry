@@ -144,10 +144,12 @@ it('渠道与供应商表单拦截越界权重、非法 base_url 与非法 code'
 
   fireEvent.click(
     within(screen.getByRole('menu', { name: '管理端导航' })).getByRole('menuitem', {
-      name: /系统设置/
+      name: /供应商/
     })
   );
-  fireEvent.click(await screen.findByRole('tab', { name: '供应商' }));
+  expect(
+    await screen.findByRole('heading', { name: '供应商' })
+  ).toBeInTheDocument();
   fireEvent.click(await screen.findByRole('button', { name: '新建供应商' }));
   fireEvent.change(await screen.findByLabelText('供应商标识'), {
     target: { value: 'Bad_Code' }
@@ -164,7 +166,7 @@ it('渠道与供应商表单拦截越界权重、非法 base_url 与非法 code'
   ).toBeInTheDocument();
 }, 60000);
 
-it('密钥池只展示末 4 位、创建提交 secret 且连通性测试返回占位提示', async () => {
+it('密钥池只展示末 4 位、创建提交 secret 且连通性测试展示真实结果', async () => {
   const keys: (ChannelKeySummary & { secret?: string })[] = [
     { ...baseKey, secret: 'sk-hidden-on-list-should-not-render' }
   ];
@@ -244,8 +246,10 @@ it('密钥池只展示末 4 位、创建提交 secret 且连通性测试返回�
       ) {
         return jsonResponse({
           channel_id: 'channel-1',
-          status: 'not_implemented',
-          message: '连通性测试占位：网关数据面接入后启用'
+          status: 'auth_failed',
+          http_status: 401,
+          latency_ms: 321,
+          message: '上游返回 401 Unauthorized'
         });
       }
       throw new Error(`unexpected fetch ${method} ${url}`);
@@ -289,7 +293,18 @@ it('密钥池只展示末 4 位、创建提交 secret 且连通性测试返回�
     throw new Error('drawer close button missing');
   }
   fireEvent.click(drawerClose);
+  const testButton = await screen.findByRole('button', {
+    name: '连通性测试'
+  });
+  fireEvent.click(testButton);
   expect(
-    screen.queryByRole('button', { name: '连通性测试' })
+    await screen.findByText('连通性测试 · openai-main')
+  ).toBeInTheDocument();
+  expect(screen.getByText('认证失败')).toBeInTheDocument();
+  expect(screen.getByText('401')).toBeInTheDocument();
+  expect(screen.getByText('321 ms')).toBeInTheDocument();
+  expect(screen.getByText('上游返回 401 Unauthorized')).toBeInTheDocument();
+  expect(
+    screen.queryByText(/连通性测试占位/)
   ).not.toBeInTheDocument();
 }, 60000);

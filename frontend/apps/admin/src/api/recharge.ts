@@ -1,5 +1,3 @@
-import { ApiError } from '@model-ferry/shared-http';
-import { getStoredToken } from '../auth/auth-storage';
 import { httpClient } from './http';
 
 export type RechargeStatus = 'pending' | 'approved' | 'rejected';
@@ -164,51 +162,13 @@ const triggerDownload = (blob: Blob, fileName: string): void => {
   URL.revokeObjectURL(url);
 };
 
-const parseErrorBody = (
-  raw: string
-): { code?: string; message?: string; request_id?: string } => {
-  try {
-    const payload = JSON.parse(raw) as {
-      error?: { code?: string; message?: string; request_id?: string };
-    };
-    return payload.error ?? {};
-  } catch {
-    return {};
-  }
-};
-
 export const downloadAttachment = async (
   orderId: string,
   attachmentId: string,
   fileName: string
 ): Promise<void> => {
-  const baseUrl = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
-  const token = getStoredToken();
-  const headers = new Headers();
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
-  }
-  let response: Response;
-  try {
-    response = await fetch(
-      `${baseUrl}${RECHARGE_PATH}/${encodeURIComponent(orderId)}/attachments/${encodeURIComponent(attachmentId)}`,
-      { headers }
-    );
-  } catch {
-    throw new ApiError({
-      status: 0,
-      code: 'network_error',
-      message: '网络连接失败，请检查网络或服务状态后重试'
-    });
-  }
-  if (!response.ok) {
-    const errorBody = parseErrorBody(await response.text());
-    throw new ApiError({
-      status: response.status,
-      code: errorBody.code ?? `http_${response.status}`,
-      message: errorBody.message ?? `下载失败（HTTP ${response.status}）`,
-      requestId: errorBody.request_id ?? response.headers.get('x-request-id') ?? undefined
-    });
-  }
-  triggerDownload(await response.blob(), fileName);
+  const { blob } = await httpClient.download(
+    `${RECHARGE_PATH}/${encodeURIComponent(orderId)}/attachments/${encodeURIComponent(attachmentId)}`
+  );
+  triggerDownload(blob, fileName);
 };

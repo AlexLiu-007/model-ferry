@@ -70,9 +70,17 @@ export interface UpdateChannelInput {
   auth_config?: AuthConfig;
 }
 
+export type ChannelTestStatus =
+  | 'ok'
+  | 'auth_failed'
+  | 'unreachable'
+  | 'no_key';
+
 export interface ChannelTestResponse {
   channel_id: string;
-  status: string;
+  status: ChannelTestStatus;
+  http_status: number | null;
+  latency_ms: number;
   message: string;
 }
 

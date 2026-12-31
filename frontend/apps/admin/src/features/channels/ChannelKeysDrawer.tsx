@@ -13,8 +13,8 @@ import {
   Typography,
   type TableProps
 } from 'antd';
-import dayjs from 'dayjs';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { formatDateTimeShanghai } from '@model-ferry/shared-utils';
 import {
   createChannelKey,
   deleteChannelKey,
@@ -36,7 +36,7 @@ interface ChannelKeysDrawerProps {
 }
 
 const formatTime = (value: string | null | undefined): string =>
-  value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '—';
+  value ? formatDateTimeShanghai(value, '—') : '—';
 
 export function ChannelKeysDrawer({ channel, onClose }: ChannelKeysDrawerProps) {
   const { notification } = App.useApp();
@@ -48,6 +48,11 @@ export function ChannelKeysDrawer({ channel, onClose }: ChannelKeysDrawerProps) 
   const [editing, setEditing] = useState<ChannelKeySummary | null>(null);
 
   const channelId = channel?.id ?? '';
+
+  useEffect(() => {
+    setPage(1);
+    setStatus(undefined);
+  }, [channel?.id]);
 
   const keysQuery = useQuery({
     queryKey: ['channel-keys', channelId, page, pageSize, status],

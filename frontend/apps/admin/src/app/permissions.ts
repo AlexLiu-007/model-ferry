@@ -169,7 +169,7 @@ export const getPermissionsForUser = (
   if (!user) {
     return new Set();
   }
-  if (Array.isArray(user.permissions) && user.permissions.length > 0) {
+  if (Array.isArray(user.permissions)) {
     return new Set(user.permissions);
   }
   return new Set(ROLE_PERMISSIONS[user.role as AdminRole] ?? []);

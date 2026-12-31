@@ -7,8 +7,9 @@ import {
 import { App, Button, Form, Input, Segmented, Typography } from 'antd';
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { AppLogo } from '@model-ferry/shared-ui';
-import { sendEmailCodeRequest } from '../api/auth';
+import { getPublicConfigRequest, sendEmailCodeRequest } from '../api/auth';
 import { showApiError } from '../app/feedback';
 import { useAuth } from '../auth/useAuth';
 import { EmailCodeField } from '../components/EmailCodeField';
@@ -31,6 +32,12 @@ export function LoginPage() {
   const [form] = Form.useForm<LoginFormValues>();
   const [mode, setMode] = useState<LoginMode>('password');
   const [submitting, setSubmitting] = useState(false);
+  const publicConfigQuery = useQuery({
+    queryKey: ['portal-public-config'],
+    queryFn: () => getPublicConfigRequest()
+  });
+  const registrationEnabled =
+    publicConfigQuery.data?.registration_enabled !== false;
 
   const handleModeChange = (next: LoginMode) => {
     const email = form.getFieldValue('email');
@@ -168,7 +175,11 @@ export function LoginPage() {
             </Form>
             <Text type="secondary" className="login-footnote">
               还没有租户账号？
-              <Link to="/register">立即注册</Link>
+              {registrationEnabled ? (
+                <Link to="/register">立即注册</Link>
+              ) : (
+                <span>暂未开放自助注册</span>
+              )}
             </Text>
           </div>
         </div>

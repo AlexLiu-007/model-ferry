@@ -10,18 +10,30 @@ import {
   WalletOutlined
 } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
-import { Button, Card, Col, Row, Segmented, Space } from 'antd';
-import dayjs from 'dayjs';
-import utc from 'dayjs/plugin/utc';
+import {
+  Alert,
+  Button,
+  Card,
+  Col,
+  Row,
+  Segmented,
+  Skeleton,
+  Space
+} from 'antd';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import {
+  formatMoney,
+  shanghaiRecentRange,
+  shanghaiTodayRange
+} from '@model-ferry/shared-utils';
 import { getUsageOverview } from '../../api/usage';
 import { useAuth } from '../../auth/useAuth';
 import { usePermissions } from '../../auth/usePermissions';
+import { describeApiError } from '../../app/feedback';
 import { useChangePassword } from '../auth/ChangePasswordProvider';
 import {
   formatInteger,
-  formatMicroAmount,
   formatSuccessRate
 } from '../usage/format';
 import {
@@ -33,8 +45,6 @@ import {
   type DashboardPeriod
 } from './DashboardCharts';
 import { RecentActivityCard } from './RecentActivityCard';
-
-dayjs.extend(utc);
 
 const PERIOD_OPTIONS: Array<{ label: string; value: DashboardPeriod }> = [
   { label: '今日', value: 'today' },
@@ -61,42 +71,66 @@ export function DashboardOverview() {
   const canFinancial = can('usage:financial');
   const accountStatus = user?.status === 'disabled' ? '已停用' : '正常';
 
-  const overviewEnd = dayjs.utc().endOf('day');
-  const overviewFrom = overviewEnd
-    .subtract(periodDayCount(period) - 1, 'day')
-    .startOf('day')
-    .toISOString();
-  const overviewTo = `${overviewEnd.toISOString().slice(0, -1)}999Z`;
+  const overviewRange =
+    period === 'today'
+      ? shanghaiTodayRange()
+      : shanghaiRecentRange(periodDayCount(period));
+  const overviewFrom = overviewRange.from;
+  const overviewTo = overviewRange.to;
   const usageQuery = useQuery({
     queryKey: ['usage-overview', overviewFrom, overviewTo],
     queryFn: () => getUsageOverview({ from: overviewFrom, to: overviewTo })
   });
-  const overview = usageQuery.data;
+  const overview = usageQuery.isSuccess ? usageQuery.data : undefined;
   const hasUsage = (overview?.requests ?? 0) > 0;
   const costMicro = overview?.cost_micro ?? 0;
   const upstreamCostMicro = overview?.upstream_cost_micro ?? 0;
   const profitMicro = overview?.profit_micro ?? 0;
   const profitRate = costMicro > 0 ? profitMicro / costMicro : null;
+  const overviewError = usageQuery.isError
+    ? describeApiError(usageQuery.error, '加载用量概览失败')
+    : null;
   const usageItems = [
-    { label: '请求数', value: formatInteger(overview?.requests ?? 0) },
-    { label: '总 Token', value: formatInteger(overview?.total_tokens ?? 0) },
+    {
+      label: '请求数',
+      value: overview ? formatInteger(overview.requests) : '—'
+    },
+    {
+      label: '总 Token',
+      value: overview ? formatInteger(overview.total_tokens) : '—'
+    },
     ...(canFinancial
       ? [
-          { label: '成本', value: formatMicroAmount(costMicro) },
-          { label: '上游成本', value: formatMicroAmount(upstreamCostMicro) },
-          { label: '毛利', value: formatMicroAmount(profitMicro) },
+          {
+            label: '成本',
+            value: overview ? formatMoney(costMicro, 'CNY') : '—'
+          },
+          {
+            label: '上游成本',
+            value: overview ? formatMoney(upstreamCostMicro, 'CNY') : '—'
+          },
+          {
+            label: '毛利',
+            value: overview ? formatMoney(profitMicro, 'CNY') : '—'
+          },
           {
             label: '毛利率',
-            value:
-              profitRate === null ? '—' : `${(profitRate * 100).toFixed(1)}%`
+            value: !overview
+              ? '—'
+              : profitRate === null
+                ? '—'
+                : `${(profitRate * 100).toFixed(1)}%`
           }
         ]
       : []),
     {
       label: '成功率',
-      value: formatSuccessRate(overview?.success_rate ?? 0)
+      value: overview ? formatSuccessRate(overview.success_rate) : '—'
     },
-    { label: '平均首包', value: `${overview?.avg_ttft_ms ?? 0} ms` }
+    {
+      label: '平均首包',
+      value: overview ? `${overview.avg_ttft_ms} ms` : '—'
+    }
   ];
   const periodDays = buildDashboardDays(period, overview?.days ?? []);
   const channels = overview?.channels ?? [];
@@ -108,7 +142,9 @@ export function DashboardOverview() {
         title={`用量概览（${periodLabel(period)}）`}
         extra={
           <Space size={10} wrap>
-            <span className="dashboard-usage__range">UTC 日界</span>
+            <span className="dashboard-usage__range">
+              按北京时间（UTC+8）统计
+            </span>
             <Segmented
               size="small"
               value={period}
@@ -119,18 +155,45 @@ export function DashboardOverview() {
           </Space>
         }
       >
-        <Row gutter={[16, 16]} className="usage-kpi-grid">
-          {usageItems.map((item) => (
-            <Col xs={12} sm={8} xl={6} key={item.label}>
-              <div className="usage-kpi-item">
-                <span className="usage-kpi-label">{item.label}</span>
-                <strong className="usage-kpi-value">{item.value}</strong>
-              </div>
-            </Col>
-          ))}
-        </Row>
-        {!hasUsage && (
-          <p className="dashboard-card__hint usage-kpi-hint">暂无用量数据</p>
+        {overviewError && (
+          <Alert
+            className="dashboard-usage__error"
+            type="error"
+            showIcon
+            message={overviewError.message}
+            description={overviewError.description}
+            action={
+              <Button
+                size="small"
+                loading={usageQuery.isFetching}
+                onClick={() => void usageQuery.refetch()}
+              >
+                重试
+              </Button>
+            }
+            style={{ marginBottom: 12 }}
+          />
+        )}
+        {usageQuery.isLoading ? (
+          <Skeleton active paragraph={{ rows: 2 }} />
+        ) : (
+          <>
+            <Row gutter={[16, 16]} className="usage-kpi-grid">
+              {usageItems.map((item) => (
+                <Col xs={12} sm={8} xl={6} key={item.label}>
+                  <div className="usage-kpi-item">
+                    <span className="usage-kpi-label">{item.label}</span>
+                    <strong className="usage-kpi-value">{item.value}</strong>
+                  </div>
+                </Col>
+              ))}
+            </Row>
+            {usageQuery.isSuccess && !hasUsage && (
+              <p className="dashboard-card__hint usage-kpi-hint">
+                暂无用量数据
+              </p>
+            )}
+          </>
         )}
       </Card>
       {overview && (
@@ -155,11 +218,11 @@ export function DashboardOverview() {
               <Card
                 className="dashboard-card dashboard-chart-card"
                 title="每日请求数"
-                extra={
-                  <span className="dashboard-chart-card__hint">
-                    按 UTC 日统计
-                  </span>
-                }
+                  extra={
+                    <span className="dashboard-chart-card__hint">
+                      按北京时间（UTC+8）统计
+                    </span>
+                  }
               >
                 <RequestTrendChart points={periodDays} />
               </Card>

@@ -220,20 +220,24 @@ it('创建多渠道路由抽屉实时展示透传/归一化预览并按行提交
       if (url.startsWith('/api/admin/v1/route-targets?')) {
         return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
       }
-      if (url === '/api/admin/v1/models/alias-1/targets' && method === 'POST') {
+      if (
+        url === '/api/admin/v1/models/alias-1/targets/batch' &&
+        method === 'PUT'
+      ) {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         postBodies.push(body);
-        return jsonResponse(
-          makeTarget({
-            id: `target-${postBodies.length}`,
-            channel_id: String(body.channel_id),
-            upstream_model: String(body.upstream_model),
-            priority: Number(body.priority),
-            weight: Number(body.weight),
-            protocols: body.protocols as string[]
-          }),
-          201
+        const items = ((body.targets ?? []) as Array<Record<string, unknown>>).map(
+          (target, index) =>
+            makeTarget({
+              id: String(target.id ?? `target-${index + 1}`),
+              channel_id: String(target.channel_id),
+              upstream_model: String(target.upstream_model),
+              priority: Number(target.priority),
+              weight: Number(target.weight),
+              protocols: target.protocols as string[]
+            })
         );
+        return jsonResponse({ items });
       }
       return undefined;
     })
@@ -290,24 +294,27 @@ it('创建多渠道路由抽屉实时展示透传/归一化预览并按行提交
   ).not.toBeInTheDocument();
 
   fireEvent.click(dialog.getByRole('button', { name: /^创\s*建$/ }));
-  await waitFor(() => expect(postBodies).toHaveLength(2));
+  await waitFor(() => expect(postBodies).toHaveLength(1));
   expect(postBodies[0]).toEqual({
     version_id: 'ver-1',
-    channel_id: 'channel-a',
-    upstream_model: 'gpt-4o',
-    priority: 100,
-    weight: 1,
-    protocols: ['openai_chat', 'openai_responses'],
-    normalize_targets: { anthropic_messages: 'openai_chat' }
-  });
-  expect(postBodies[1]).toEqual({
-    version_id: 'ver-1',
-    channel_id: 'channel-b',
-    upstream_model: 'gpt-4o',
-    priority: 101,
-    weight: 1,
-    protocols: ['openai_chat', 'openai_responses', 'anthropic_messages'],
-    normalize_targets: {}
+    targets: [
+      {
+        channel_id: 'channel-a',
+        upstream_model: 'gpt-4o',
+        priority: 100,
+        weight: 1,
+        protocols: ['openai_chat', 'openai_responses'],
+        normalize_targets: { anthropic_messages: 'openai_chat' }
+      },
+      {
+        channel_id: 'channel-b',
+        upstream_model: 'gpt-4o',
+        priority: 101,
+        weight: 1,
+        protocols: ['openai_chat', 'openai_responses', 'anthropic_messages'],
+        normalize_targets: {}
+      }
+    ]
   });
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -359,16 +366,15 @@ it('模型 entry_protocols 为子集时协议预览仅展示对应对外协议',
   errorSpy.mockRestore();
 }, 60000);
 
-it('编辑加载该版本全部路由目标：DELETE 先行并复用被删行渠道模型、仅 PATCH 变更行', async () => {
+it('编辑加载该版本全部路由目标并一次性 batch 保存全部目标', async () => {
   const errorSpy = vi
     .spyOn(console, 'error')
     .mockImplementation(() => undefined);
-  const patchBodies: Record<string, unknown>[] = [];
-  const postBodies: Record<string, unknown>[] = [];
-  const deleteUrls: string[] = [];
+  const batchBodies: Array<{
+    version_id?: string;
+    targets: Array<Record<string, unknown>>;
+  }> = [];
   const targetListUrls: string[] = [];
-  const requestOrder: string[] = [];
-  let postConflictCount = 0;
   let targets: RouteTargetListItem[] = [
     makeTarget({
       id: 'target-1',
@@ -422,71 +428,41 @@ it('编辑加载该版本全部路由目标：DELETE 先行并复用被删行渠
         }));
         return jsonResponse({ items });
       }
-      if (url === '/api/admin/v1/models/alias-1/targets' && method === 'POST') {
-        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-        const duplicate = targets.some(
-          (target) =>
-            target.version_id === String(body.version_id) &&
-            target.channel_id === String(body.channel_id) &&
-            target.upstream_model.toLowerCase() ===
-              String(body.upstream_model).toLowerCase()
-        );
-        if (duplicate) {
-          postConflictCount += 1;
-          return jsonResponse(
-            {
-              error: {
-                code: 'conflict',
-                message: '同一版本内已存在相同渠道与上游模型的路由目标'
-              }
-            },
-            409
-          );
-        }
-        postBodies.push(body);
-        requestOrder.push(`POST ${String(body.channel_id)}`);
-        const created = makeTarget({
-          id: `target-new-${postBodies.length}`,
-          version_id: String(body.version_id),
-          channel_id: String(body.channel_id),
-          channel_name: String(body.channel_id),
-          upstream_model: String(body.upstream_model),
-          priority: Number(body.priority),
-          weight: Number(body.weight),
-          protocols: body.protocols as string[]
+      if (
+        url === '/api/admin/v1/models/alias-1/targets/batch' &&
+        method === 'PUT'
+      ) {
+        const body = JSON.parse(String(init?.body)) as {
+          version_id?: string;
+          targets: Array<Record<string, unknown>>;
+        };
+        batchBodies.push(body);
+        targets = body.targets.map((item, index) => {
+          const existing = item.id
+            ? targets.find((target) => target.id === item.id)
+            : undefined;
+          const base = existing ?? {
+            ...targets[2],
+            id: `target-new-${index + 1}`
+          };
+          return {
+            ...base,
+            version_id: body.version_id ?? base.version_id,
+            channel_id: String(item.channel_id),
+            channel_name: String(item.channel_id),
+            upstream_model: String(item.upstream_model),
+            priority: Number(item.priority),
+            weight: Number(item.weight),
+            protocols: item.protocols as string[]
+          } as RouteTargetListItem;
         });
-        targets = [...targets, created];
-        return jsonResponse(created, 201);
-      }
-      if (
-        url === '/api/admin/v1/models/alias-1/targets/target-1' &&
-        method === 'PATCH'
-      ) {
-        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-        patchBodies.push(body);
-        requestOrder.push('PATCH target-1');
-        targets = targets.map((target) =>
-          target.id === 'target-1'
-            ? {
-                ...target,
-                channel_id: String(body.channel_id ?? target.channel_id),
-                upstream_model: String(body.upstream_model),
-                priority: Number(body.priority),
-                weight: Number(body.weight),
-                protocols: body.protocols as string[]
-              }
-            : target
-        );
-        return jsonResponse(targets.find((target) => target.id === 'target-1'));
-      }
-      if (
-        url === '/api/admin/v1/models/alias-1/targets/target-2' &&
-        method === 'DELETE'
-      ) {
-        deleteUrls.push(url);
-        requestOrder.push('DELETE target-2');
-        targets = targets.filter((target) => target.id !== 'target-2');
-        return new Response(null, { status: 204 });
+        return jsonResponse({
+          items: targets.map((target) => ({
+            ...target,
+            provider_code: 'openai',
+            channel_status: 'active'
+          }))
+        });
       }
       return undefined;
     })
@@ -546,10 +522,11 @@ it('编辑加载该版本全部路由目标：DELETE 先行并复用被删行渠
   });
   fireEvent.click(dialog.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
 
-  await waitFor(() => expect(patchBodies).toHaveLength(1));
-  await waitFor(() => expect(postBodies).toHaveLength(1));
-  await waitFor(() => expect(deleteUrls).toHaveLength(1));
-  expect(patchBodies[0]).toEqual({
+  await waitFor(() => expect(batchBodies).toHaveLength(1));
+  expect(batchBodies[0].version_id).toBe('ver-1');
+  expect(batchBodies[0].targets).toHaveLength(3);
+  expect(batchBodies[0].targets[0]).toEqual({
+    id: 'target-1',
     channel_id: 'channel-a',
     upstream_model: 'gpt-4o-a-new',
     priority: 10,
@@ -557,25 +534,31 @@ it('编辑加载该版本全部路由目标：DELETE 先行并复用被删行渠
     protocols: ['openai_chat', 'openai_responses'],
     normalize_targets: { anthropic_messages: 'openai_chat' }
   });
-  expect(postBodies[0]).toEqual({
-    version_id: 'ver-1',
-    channel_id: 'channel-b',
-    upstream_model: 'gpt-4o-b',
-    priority: 31,
-    weight: 1,
-    protocols: ['openai_chat'],
-    normalize_targets: {
-      openai_responses: 'openai_chat',
-      anthropic_messages: 'openai_chat'
-    }
-  });
-  expect(deleteUrls).toEqual(['/api/admin/v1/models/alias-1/targets/target-2']);
-  expect(postConflictCount).toBe(0);
-  expect(requestOrder).toEqual([
-    'DELETE target-2',
-    'PATCH target-1',
-    'POST channel-b'
-  ]);
+  expect(batchBodies[0].targets).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        id: 'target-3',
+        channel_id: 'channel-a',
+        upstream_model: 'gpt-4o-d',
+        priority: 30,
+        weight: 1
+      }),
+      expect.objectContaining({
+        channel_id: 'channel-b',
+        upstream_model: 'gpt-4o-b',
+        priority: 31,
+        weight: 1,
+        protocols: ['openai_chat'],
+        normalize_targets: {
+          openai_responses: 'openai_chat',
+          anthropic_messages: 'openai_chat'
+        }
+      })
+    ])
+  );
+  expect(
+    batchBodies[0].targets.filter((target) => target.channel_id === 'channel-b')
+  ).toHaveLength(1);
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   );
@@ -594,9 +577,12 @@ it('抽屉校验至少一行、至少一个上游协议与重复渠道+上游模
       if (url.startsWith('/api/admin/v1/route-targets?')) {
         return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
       }
-      if (url === '/api/admin/v1/models/alias-1/targets' && method === 'POST') {
+      if (
+        url === '/api/admin/v1/models/alias-1/targets/batch' &&
+        method === 'PUT'
+      ) {
         postBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
-        return jsonResponse(makeTarget({ id: 'target-created' }), 201);
+        return jsonResponse({ items: [] });
       }
       return undefined;
     })
@@ -655,12 +641,13 @@ it('编辑加载失败时禁用保存与添加，点击重试成功后可保存'
   const errorSpy = vi
     .spyOn(console, 'error')
     .mockImplementation(() => undefined);
-  const patchBodies: Record<string, unknown>[] = [];
-  const postBodies: Record<string, unknown>[] = [];
-  const deleteUrls: string[] = [];
+  const batchBodies: Array<{
+    version_id?: string;
+    targets: Array<Record<string, unknown>>;
+  }> = [];
   let loadFails = true;
   let getTargetCalls = 0;
-  let targets: RouteTargetListItem[] = [
+  const targets: RouteTargetListItem[] = [
     makeTarget({
       id: 'target-1',
       channel_id: 'channel-a',
@@ -707,25 +694,15 @@ it('编辑加载失败时禁用保存与添加，点击重试成功后可保存'
         });
       }
       if (
-        url === '/api/admin/v1/models/alias-1/targets/target-1' &&
-        method === 'PATCH'
+        url === '/api/admin/v1/models/alias-1/targets/batch' &&
+        method === 'PUT'
       ) {
-        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-        patchBodies.push(body);
-        targets = targets.map((target) =>
-          target.id === 'target-1'
-            ? { ...target, upstream_model: String(body.upstream_model) }
-            : target
-        );
-        return jsonResponse(targets[0]);
-      }
-      if (url === '/api/admin/v1/models/alias-1/targets' && method === 'POST') {
-        postBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
-        return jsonResponse(makeTarget({ id: 'target-created' }), 201);
-      }
-      if (method === 'DELETE') {
-        deleteUrls.push(url);
-        return new Response(null, { status: 204 });
+        const body = JSON.parse(String(init?.body)) as {
+          version_id?: string;
+          targets: Array<Record<string, unknown>>;
+        };
+        batchBodies.push(body);
+        return jsonResponse({ items: targets });
       }
       return undefined;
     })
@@ -753,9 +730,7 @@ it('编辑加载失败时禁用保存与添加，点击重试成功后可保存'
   ).not.toBeInTheDocument();
   fireEvent.click(dialog.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
   fireEvent.click(dialog.getByRole('button', { name: '添加渠道' }));
-  expect(patchBodies).toHaveLength(0);
-  expect(postBodies).toHaveLength(0);
-  expect(deleteUrls).toHaveLength(0);
+  expect(batchBodies).toHaveLength(0);
   expect(getTargetCalls).toBe(1);
 
   loadFails = false;
@@ -773,19 +748,23 @@ it('编辑加载失败时禁用保存与添加，点击重试成功后可保存'
     target: { value: 'gpt-4o-a-retried' }
   });
   fireEvent.click(dialog.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
-  await waitFor(() => expect(patchBodies).toHaveLength(1));
-  expect(patchBodies[0]).toMatchObject({
-    channel_id: 'channel-a',
-    upstream_model: 'gpt-4o-a-retried',
-    priority: 10,
-    weight: 1,
-    normalize_targets: {
-      openai_responses: 'openai_chat',
-      anthropic_messages: 'openai_chat'
-    }
+  await waitFor(() => expect(batchBodies).toHaveLength(1));
+  expect(batchBodies[0]).toMatchObject({
+    version_id: 'ver-1',
+    targets: [
+      {
+        id: 'target-1',
+        channel_id: 'channel-a',
+        upstream_model: 'gpt-4o-a-retried',
+        priority: 10,
+        weight: 1,
+        normalize_targets: {
+          openai_responses: 'openai_chat',
+          anthropic_messages: 'openai_chat'
+        }
+      }
+    ]
   });
-  expect(postBodies).toHaveLength(0);
-  expect(deleteUrls).toHaveLength(0);
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   );
@@ -867,19 +846,27 @@ it('归一化目标协议可选：Chat+Responses 渠道 Messages 默认 Chat，�
       if (url.startsWith('/api/admin/v1/route-targets?')) {
         return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
       }
-      if (url === '/api/admin/v1/models/alias-1/targets' && method === 'POST') {
+      if (
+        url === '/api/admin/v1/models/alias-1/targets/batch' &&
+        method === 'PUT'
+      ) {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         postBodies.push(body);
-        return jsonResponse(
+        const targets = (
+          (body.targets ?? []) as Array<Record<string, unknown>>
+        ).map((target, index) =>
           makeTarget({
-            id: 'target-created',
-            channel_id: String(body.channel_id),
-            upstream_model: String(body.upstream_model),
-            protocols: body.protocols as string[],
-            normalize_targets: body.normalize_targets as Record<string, string>
-          }),
-          201
+            id: `target-${index + 1}`,
+            channel_id: String(target.channel_id),
+            upstream_model: String(target.upstream_model),
+            protocols: target.protocols as string[],
+            normalize_targets: target.normalize_targets as Record<
+              string,
+              string
+            >
+          })
         );
+        return jsonResponse({ items: targets });
       }
       return undefined;
     })
@@ -913,12 +900,16 @@ it('归一化目标协议可选：Chat+Responses 渠道 Messages 默认 Chat，�
   await waitFor(() => expect(postBodies).toHaveLength(1));
   expect(postBodies[0]).toEqual({
     version_id: 'ver-1',
-    channel_id: 'channel-a',
-    upstream_model: 'gpt-4o',
-    priority: 100,
-    weight: 1,
-    protocols: ['openai_chat', 'openai_responses'],
-    normalize_targets: { anthropic_messages: 'openai_responses' }
+    targets: [
+      {
+        channel_id: 'channel-a',
+        upstream_model: 'gpt-4o',
+        priority: 100,
+        weight: 1,
+        protocols: ['openai_chat', 'openai_responses'],
+        normalize_targets: { anthropic_messages: 'openai_responses' }
+      }
+    ]
   });
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -938,17 +929,13 @@ it('行上游协议变更时清理失效归一化映射并回退首个协议', a
       if (url.startsWith('/api/admin/v1/route-targets?')) {
         return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
       }
-      if (url === '/api/admin/v1/models/alias-1/targets' && method === 'POST') {
+      if (
+        url === '/api/admin/v1/models/alias-1/targets/batch' &&
+        method === 'PUT'
+      ) {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         postBodies.push(body);
-        return jsonResponse(
-          makeTarget({
-            id: 'target-created',
-            protocols: body.protocols as string[],
-            normalize_targets: body.normalize_targets as Record<string, string>
-          }),
-          201
-        );
+        return jsonResponse({ items: [makeTarget({ id: 'target-created' })] });
       }
       return undefined;
     })
@@ -981,15 +968,19 @@ it('行上游协议变更时清理失效归一化映射并回退首个协议', a
   await waitFor(() => expect(postBodies).toHaveLength(1));
   expect(postBodies[0]).toEqual({
     version_id: 'ver-1',
-    channel_id: 'channel-a',
-    upstream_model: 'gpt-4o',
-    priority: 100,
-    weight: 1,
-    protocols: ['openai_chat'],
-    normalize_targets: {
-      openai_responses: 'openai_chat',
-      anthropic_messages: 'openai_chat'
-    }
+    targets: [
+      {
+        channel_id: 'channel-a',
+        upstream_model: 'gpt-4o',
+        priority: 100,
+        weight: 1,
+        protocols: ['openai_chat'],
+        normalize_targets: {
+          openai_responses: 'openai_chat',
+          anthropic_messages: 'openai_chat'
+        }
+      }
+    ]
   });
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -998,12 +989,15 @@ it('行上游协议变更时清理失效归一化映射并回退首个协议', a
   errorSpy.mockRestore();
 }, 120000);
 
-it('编辑回显 normalize_targets，改选后仅对变化行 PATCH 携带归一化映射', async () => {
+it('编辑回显 normalize_targets，保存时批量携带各行归一化映射', async () => {
   const errorSpy = vi
     .spyOn(console, 'error')
     .mockImplementation(() => undefined);
-  const patchBodies: Record<string, unknown>[] = [];
-  let targets: RouteTargetListItem[] = [
+  const batchBodies: Array<{
+    version_id?: string;
+    targets: Array<Record<string, unknown>>;
+  }> = [];
+  const targets: RouteTargetListItem[] = [
     makeTarget({
       id: 'target-1',
       channel_id: 'channel-a',
@@ -1050,24 +1044,15 @@ it('编辑回显 normalize_targets，改选后仅对变化行 PATCH 携带归一
         });
       }
       if (
-        url === '/api/admin/v1/models/alias-1/targets/target-1' &&
-        method === 'PATCH'
+        url === '/api/admin/v1/models/alias-1/targets/batch' &&
+        method === 'PUT'
       ) {
-        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-        patchBodies.push(body);
-        targets = targets.map((target) =>
-          target.id === 'target-1'
-            ? {
-                ...target,
-                protocols: body.protocols as string[],
-                normalize_targets: body.normalize_targets as Record<
-                  string,
-                  string
-                >
-              }
-            : target
-        );
-        return jsonResponse(targets.find((target) => target.id === 'target-1'));
+        const body = JSON.parse(String(init?.body)) as {
+          version_id?: string;
+          targets: Array<Record<string, unknown>>;
+        };
+        batchBodies.push(body);
+        return jsonResponse({ items: targets });
       }
       return undefined;
     })
@@ -1102,15 +1087,27 @@ it('编辑回显 normalize_targets，改选后仅对变化行 PATCH 携带归一
 
   await chooseOption('Anthropic Messages 归一化目标协议', 'OpenAI Chat');
   fireEvent.click(dialog.getByRole('button', { name: /^保\s*存\s*修\s*改$/ }));
-  await waitFor(() => expect(patchBodies).toHaveLength(1));
-  expect(patchBodies[0]).toEqual({
-    channel_id: 'channel-a',
-    upstream_model: 'gpt-4o-a',
-    priority: 10,
-    weight: 1,
-    protocols: ['openai_chat', 'openai_responses'],
-    normalize_targets: { anthropic_messages: 'openai_chat' }
-  });
+  await waitFor(() => expect(batchBodies).toHaveLength(1));
+  expect(batchBodies[0].targets).toEqual([
+    {
+      id: 'target-1',
+      channel_id: 'channel-a',
+      upstream_model: 'gpt-4o-a',
+      priority: 10,
+      weight: 1,
+      protocols: ['openai_chat', 'openai_responses'],
+      normalize_targets: { anthropic_messages: 'openai_chat' }
+    },
+    {
+      id: 'target-2',
+      channel_id: 'channel-b',
+      upstream_model: 'gpt-4o-b',
+      priority: 20,
+      weight: 1,
+      protocols: ['openai_chat', 'openai_responses'],
+      normalize_targets: { anthropic_messages: 'openai_responses' }
+    }
+  ]);
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   );

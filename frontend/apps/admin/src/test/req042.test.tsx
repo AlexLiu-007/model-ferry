@@ -721,19 +721,25 @@ it('路由目标列表展示版本列与版本筛选，新建路由目标默认�
           page_size: 20
         });
       }
-      if (url === '/api/admin/v1/models/alias-1/targets' && method === 'POST') {
+      if (
+        url === '/api/admin/v1/models/alias-1/targets/batch' &&
+        method === 'PUT'
+      ) {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         postBodies.push(body);
+        const firstTarget = (
+          (body.targets ?? []) as Array<Record<string, unknown>>
+        )[0] ?? {};
         const created: RouteTargetListItem = {
           ...targets[0],
           id: 'target-3',
           version_id: String(body.version_id),
           version: body.version_id === 'ver-2' ? 'v2' : 'v1',
           is_active_version: body.version_id === 'ver-1',
-          upstream_model: String(body.upstream_model),
-          protocols: body.protocols as string[]
+          upstream_model: String(firstTarget.upstream_model),
+          protocols: firstTarget.protocols as string[]
         };
-        return jsonResponse(created, 201);
+        return jsonResponse({ items: [created] });
       }
       throw new Error(`unexpected fetch ${method} ${url}`);
     })
@@ -786,10 +792,14 @@ it('路由目标列表展示版本列与版本筛选，新建路由目标默认�
   await waitFor(() => expect(postBodies).toHaveLength(1));
   expect(postBodies[0]).toMatchObject({
     version_id: 'ver-2',
-    channel_id: 'channel-1',
-    upstream_model: 'gpt-4o-v2-new',
-    protocols: ['openai_chat'],
-    normalize_targets: { anthropic_messages: 'openai_chat' }
+    targets: [
+      {
+        channel_id: 'channel-1',
+        upstream_model: 'gpt-4o-v2-new',
+        protocols: ['openai_chat'],
+        normalize_targets: { anthropic_messages: 'openai_chat' }
+      }
+    ]
   });
   expect(postBodies[0]).not.toHaveProperty('alias_id');
   expect(postBodies[0]).not.toHaveProperty('transform');
@@ -1086,7 +1096,6 @@ it('菜单分组调整为租户与财务与用量计费，计费项独立页可�
   const tabs = await screen.findAllByRole('tab');
   expect(tabs.map((tab) => tab.textContent)).toEqual([
     '基础设置',
-    '供应商',
     '配置版本'
   ]);
   expect(screen.queryByRole('tab', { name: '计费项' })).not.toBeInTheDocument();

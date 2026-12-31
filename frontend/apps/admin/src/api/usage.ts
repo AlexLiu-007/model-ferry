@@ -1,3 +1,4 @@
+import type { DownloadResponse } from '@model-ferry/shared-http';
 import { httpClient } from './http';
 
 export type UsageStatus = 'success' | 'error' | 'canceled';
@@ -304,6 +305,13 @@ export const listUsageRequests = ({
   );
 };
 
+export interface UsageModelsResponse {
+  items: string[];
+}
+
+export const getUsageModels = (): Promise<UsageModelsResponse> =>
+  httpClient.request<UsageModelsResponse>(`${USAGE_PATH}/models`);
+
 export const getUsageRequest = (
   requestId: string
 ): Promise<UsageRequestDetail> =>
@@ -343,4 +351,29 @@ export const getUsageReport = ({
   return httpClient.request<UsageReportResponse>(
     `${USAGE_PATH}/report${query}`
   );
+};
+
+export interface UsageReportExportParams {
+  from?: string;
+  to?: string;
+  tenant_id?: string;
+  model?: string;
+  groupBy?: UsageGroupBy;
+}
+
+export const exportUsageReport = ({
+  from,
+  to,
+  tenant_id,
+  model,
+  groupBy
+}: UsageReportExportParams): Promise<DownloadResponse> => {
+  const query = buildQuery([
+    ['from', from],
+    ['to', to],
+    ['tenant_id', tenant_id],
+    ['model', model],
+    ['group_by', groupBy]
+  ]);
+  return httpClient.download(`${USAGE_PATH}/report/export${query}`);
 };

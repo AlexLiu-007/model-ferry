@@ -1,5 +1,5 @@
 import { SearchOutlined } from '@ant-design/icons';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   Alert,
   Button,
@@ -12,19 +12,20 @@ import {
 } from 'antd';
 import type { Dayjs } from 'dayjs';
 import { useState } from 'react';
-import { listModelAliases } from '../../api/models';
-import { listTenantsRequest } from '../../api/tenants';
+import { fetchAllModelAliases, fetchAllTenants } from '../../api/options';
 import {
+  getUsageModels,
   listUsageRequests,
   type UsageRequestItem,
   type UsageStatus
 } from '../../api/usage';
 import { describeApiError } from '../../app/feedback';
 import { usePermissions } from '../../auth/usePermissions';
+import { OptionsTruncatedHint } from '../../components/OptionsTruncatedHint';
+import { formatMoney } from '../../utils/money';
 import {
   defaultUsageDateRange,
   formatDateTime,
-  formatMicroAmount,
   PAGE_SIZE_OPTIONS,
   STATUS_META,
   STATUS_OPTIONS,
@@ -67,12 +68,23 @@ export function RequestsTab() {
 
   const tenantsQuery = useQuery({
     queryKey: ['tenants', 'usage-options'],
-    queryFn: () => listTenantsRequest({ page: 1, pageSize: 100 })
+    queryFn: fetchAllTenants
   });
 
   const modelsQuery = useQuery({
     queryKey: ['models', 'usage-options'],
-    queryFn: () => listModelAliases({ page: 1, pageSize: 100 })
+    queryFn: async () => {
+      try {
+        const response = await getUsageModels();
+        return {
+          items: response.items.map((name) => ({ name })),
+          total: response.items.length,
+          truncated: false
+        };
+      } catch {
+        return fetchAllModelAliases();
+      }
+    }
   });
 
   const listQuery = useQuery({
@@ -98,7 +110,8 @@ export function RequestsTab() {
         tenant_id: tenantId,
         from,
         to
-      })
+      }),
+    placeholderData: keepPreviousData
   });
 
   const tenantOptions =
@@ -186,12 +199,14 @@ export function RequestsTab() {
     ...(canFinancial
       ? [
           {
-            title: '成本',
+            title: '成本（元）',
             dataIndex: 'cost_micro',
             key: 'cost_micro',
             align: 'right' as const,
             render: (value: number, record: UsageRequestItem) => (
-              <span title={record.currency}>{formatMicroAmount(value)}</span>
+              <span title={record.currency}>
+                {formatMoney(value, record.currency || 'CNY')}
+              </span>
             )
           }
         ]
@@ -348,6 +363,12 @@ export function RequestsTab() {
           </div>
         </div>
       </form>
+      <OptionsTruncatedHint
+        truncated={
+          (tenantsQuery.data?.truncated ?? false) ||
+          (modelsQuery.data?.truncated ?? false)
+        }
+      />
       {listError && (
         <Alert
           className="admin-users-error"

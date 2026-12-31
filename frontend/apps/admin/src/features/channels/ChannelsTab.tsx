@@ -3,7 +3,9 @@ import {
   Alert,
   App,
   Button,
+  Descriptions,
   Input,
+  Modal,
   Popconfirm,
   Select,
   Space,
@@ -16,10 +18,13 @@ import {
   createChannel,
   deleteChannel,
   listChannels,
+  testChannel,
   updateChannel,
   updateChannelCostDiscount,
   type ChannelStatus,
-  type ChannelSummary
+  type ChannelSummary,
+  type ChannelTestResponse,
+  type ChannelTestStatus
 } from '../../api/channels';
 import { usePermissions } from '../../auth/usePermissions';
 import { describeApiError, showApiError } from '../../app/feedback';
@@ -40,6 +45,16 @@ import {
   type AuthConfigFormValues
 } from './constants';
 
+const CHANNEL_TEST_STATUS_META: Record<
+  ChannelTestStatus,
+  { label: string; color: string }
+> = {
+  ok: { label: '连接正常', color: 'green' },
+  auth_failed: { label: '认证失败', color: 'red' },
+  unreachable: { label: '无法连通', color: 'orange' },
+  no_key: { label: '未配置密钥', color: 'default' }
+};
+
 export function ChannelsTab() {
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
@@ -58,6 +73,13 @@ export function ChannelsTab() {
   const [viewingKeys, setViewingKeys] = useState<ChannelSummary | null>(null);
   const [editingCostChannel, setEditingCostChannel] =
     useState<ChannelSummary | null>(null);
+  const [testingChannelId, setTestingChannelId] = useState<string | null>(
+    null
+  );
+  const [testResult, setTestResult] = useState<{
+    channel: ChannelSummary;
+    result: ChannelTestResponse;
+  } | null>(null);
 
   const listQuery = useQuery({
     queryKey: ['channels', page, pageSize, keyword, status],
@@ -121,6 +143,21 @@ export function ChannelsTab() {
       costDiscountBp: number;
     }) => updateChannelCostDiscount(channelId, costDiscountBp)
   });
+  const testMutation = useMutation({
+    mutationFn: (channelId: string) => testChannel(channelId)
+  });
+
+  const handleTest = async (record: ChannelSummary) => {
+    setTestingChannelId(record.id);
+    try {
+      const result = await testMutation.mutateAsync(record.id);
+      setTestResult({ channel: record, result });
+    } catch (error) {
+      showApiError(notification, error, '渠道连通性测试失败');
+    } finally {
+      setTestingChannelId(null);
+    }
+  };
 
   const invalidate = async () => {
     await queryClient.invalidateQueries({ queryKey: ['channels'] });
@@ -248,7 +285,7 @@ export function ChannelsTab() {
           {
             title: '操作',
             key: 'actions',
-            width: 210,
+            width: 290,
             fixed: 'right' as const,
             render: (_: unknown, record: ChannelSummary) => (
               <Space size="small" className="channel-actions">
@@ -267,6 +304,14 @@ export function ChannelsTab() {
                       onClick={() => setAuthConfigChannel(record)}
                     >
                       认证配置
+                    </Button>
+                    <Button
+                      type="link"
+                      size="small"
+                      loading={testingChannelId === record.id}
+                      onClick={() => void handleTest(record)}
+                    >
+                      连通性测试
                     </Button>
                     <Button
                       type="link"
@@ -337,6 +382,7 @@ export function ChannelsTab() {
           options={STATUS_OPTIONS}
           onChange={(value) => {
             setStatus(value);
+            setKeyword(searchText.trim());
             setPage(1);
           }}
         />
@@ -413,6 +459,43 @@ export function ChannelsTab() {
         channel={viewingKeys}
         onClose={() => setViewingKeys(null)}
       />
+      <Modal
+        open={testResult !== null}
+        title={
+          testResult ? `连通性测试 · ${testResult.channel.name}` : '连通性测试'
+        }
+        footer={[
+          <Button
+            key="close"
+            type="primary"
+            onClick={() => setTestResult(null)}
+          >
+            关闭
+          </Button>
+        ]}
+        onCancel={() => setTestResult(null)}
+        destroyOnHidden
+      >
+        {testResult && (
+          <Descriptions column={1} bordered size="small">
+            <Descriptions.Item label="状态">
+              <Tag color={CHANNEL_TEST_STATUS_META[testResult.result.status]?.color}>
+                {CHANNEL_TEST_STATUS_META[testResult.result.status]?.label ??
+                  testResult.result.status}
+              </Tag>
+            </Descriptions.Item>
+            <Descriptions.Item label="HTTP 状态码">
+              {testResult.result.http_status ?? '—'}
+            </Descriptions.Item>
+            <Descriptions.Item label="耗时">
+              {testResult.result.latency_ms} ms
+            </Descriptions.Item>
+            <Descriptions.Item label="消息">
+              {testResult.result.message || '—'}
+            </Descriptions.Item>
+          </Descriptions>
+        )}
+      </Modal>
     </div>
   );
 }

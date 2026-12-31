@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient
+} from '@tanstack/react-query';
 import {
   Alert,
   App,
@@ -22,6 +27,7 @@ import {
   type TenantDiscountStatus
 } from '../../api/tenant-discounts';
 import { describeApiError, showApiError } from '../../app/feedback';
+import { usePermissions } from '../../auth/usePermissions';
 import {
   PAGE_SIZE_OPTIONS,
   STATUS_LABELS,
@@ -38,6 +44,8 @@ const MAX_VISIBLE_MODELS = 2;
 export function TenantDiscountsTab() {
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
+  const { can } = usePermissions();
+  const canManage = can('tenant_discount:manage');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [searchText, setSearchText] = useState('');
@@ -50,7 +58,8 @@ export function TenantDiscountsTab() {
 
   const listQuery = useQuery({
     queryKey: ['tenant-discounts', page, pageSize, keyword, status],
-    queryFn: () => listTenantDiscounts({ page, pageSize, keyword, status })
+    queryFn: () => listTenantDiscounts({ page, pageSize, keyword, status }),
+    placeholderData: keepPreviousData
   });
 
   const saveMutation = useMutation({
@@ -175,35 +184,39 @@ export function TenantDiscountsTab() {
         </Tag>
       )
     },
-    {
-      title: '操作',
-      key: 'actions',
-      render: (_, record) => (
-        <Space size="small">
-          <Button
-            type="link"
-            size="small"
-            onClick={() => {
-              setEditing(record);
-              setFormOpen(true);
-            }}
-          >
-            编辑
-          </Button>
-          <Popconfirm
-            title={`确认删除该租户折扣（含 ${record.models.length} 个模型）？`}
-            okText="删除"
-            cancelText="取消"
-            okButtonProps={{ danger: true }}
-            onConfirm={() => handleDelete(record)}
-          >
-            <Button type="link" size="small" danger>
-              删除
-            </Button>
-          </Popconfirm>
-        </Space>
-      )
-    }
+    ...(canManage
+      ? [
+          {
+            title: '操作',
+            key: 'actions',
+            render: (_: unknown, record: TenantDiscountGroup) => (
+              <Space size="small">
+                <Button
+                  type="link"
+                  size="small"
+                  onClick={() => {
+                    setEditing(record);
+                    setFormOpen(true);
+                  }}
+                >
+                  编辑
+                </Button>
+                <Popconfirm
+                  title={`确认删除该租户折扣（含 ${record.models.length} 个模型）？`}
+                  okText="删除"
+                  cancelText="取消"
+                  okButtonProps={{ danger: true }}
+                  onConfirm={() => handleDelete(record)}
+                >
+                  <Button type="link" size="small" danger>
+                    删除
+                  </Button>
+                </Popconfirm>
+              </Space>
+            )
+          }
+        ]
+      : [])
   ];
 
   const listError = listQuery.isError
@@ -233,18 +246,21 @@ export function TenantDiscountsTab() {
           options={STATUS_OPTIONS}
           onChange={(value) => {
             setStatus(value);
+            setKeyword(searchText.trim());
             setPage(1);
           }}
         />
-        <Button
-          type="primary"
-          onClick={() => {
-            setEditing(null);
-            setFormOpen(true);
-          }}
-        >
-          新建租户折扣
-        </Button>
+        {canManage && (
+          <Button
+            type="primary"
+            onClick={() => {
+              setEditing(null);
+              setFormOpen(true);
+            }}
+          >
+            新建租户折扣
+          </Button>
+        )}
       </div>
       {listError && (
         <Alert
@@ -279,16 +295,18 @@ export function TenantDiscountsTab() {
           }
         }}
       />
-      <TenantDiscountFormModal
-        open={formOpen}
-        record={editing}
-        submitting={saveMutation.isPending}
-        onCancel={() => {
-          setFormOpen(false);
-          setEditing(null);
-        }}
-        onSubmit={handleSubmit}
-      />
+      {canManage && (
+        <TenantDiscountFormModal
+          open={formOpen}
+          record={editing}
+          submitting={saveMutation.isPending}
+          onCancel={() => {
+            setFormOpen(false);
+            setEditing(null);
+          }}
+          onSubmit={handleSubmit}
+        />
+      )}
     </div>
   );
 }

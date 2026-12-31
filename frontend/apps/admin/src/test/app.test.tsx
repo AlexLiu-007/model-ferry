@@ -258,6 +258,9 @@ it('登录失败提示后端错误，随后成功写入 token 并进入仪表盘
         page_size: 6
       });
     }
+    if (url.startsWith('/api/admin/v1/recharge-orders')) {
+      return jsonResponse({ items: [], total: 0, page: 1, page_size: 1 });
+    }
     throw new Error(`unexpected fetch ${method} ${url}`);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -285,7 +288,7 @@ it('登录失败提示后端错误，随后成功写入 token 并进入仪表盘
     'token-login-success'
   );
   expect(await screen.findByText('管理员登录成功')).toBeInTheDocument();
-  expect(fetchMock).toHaveBeenCalledTimes(7);
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(8));
   const calledUrls = fetchMock.mock.calls.map(([url]) => String(url));
   expect(calledUrls.slice(0, 4)).toEqual([
     '/api/admin/v1/auth/credential-challenge?purpose=login',
@@ -353,6 +356,9 @@ it('未登录守卫重定向登录页，已有 token 时通过 /auth/me 恢复�
     if (url.startsWith('/api/admin/v1/audit-logs?')) {
       return jsonResponse({ items: [], total: 0, page: 1, page_size: 6 });
     }
+    if (url.startsWith('/api/admin/v1/recharge-orders')) {
+      return jsonResponse({ items: [], total: 0, page: 1, page_size: 1 });
+    }
     throw new Error(`unexpected fetch ${url}`);
   });
   renderApp('/login');
@@ -362,7 +368,7 @@ it('未登录守卫重定向登录页，已有 token 时通过 /auth/me 恢复�
   ).toBeInTheDocument();
   expect(screen.getByText('Admin@Example.com')).toBeInTheDocument();
   expect(await screen.findByText('暂无操作记录')).toBeInTheDocument();
-  expect(fetchMock).toHaveBeenCalledTimes(4);
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(5));
   const [url, init] = fetchMock.mock.calls[0];
   expect(url).toBe('/api/admin/v1/auth/me');
   expect(init?.method).toBe('GET');
@@ -393,6 +399,9 @@ it('退出登录携带 Bearer 并清理 token、用户与查询缓存后回到�
     if (url === '/api/admin/v1/auth/logout' && method === 'POST') {
       return new Response(null, { status: 204 });
     }
+    if (url.startsWith('/api/admin/v1/recharge-orders')) {
+      return jsonResponse({ items: [], total: 0, page: 1, page_size: 1 });
+    }
     throw new Error(`unexpected fetch ${method} ${url}`);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -414,7 +423,7 @@ it('退出登录携带 Bearer 并清理 token、用户与查询缓存后回到�
   expect(window.localStorage.getItem('mf_admin_token')).toBeNull();
   expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
   expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
-  expect(fetchMock).toHaveBeenCalledTimes(5);
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(6));
 
   const logoutCall = fetchMock.mock.calls.find(
     ([url]) => String(url) === '/api/admin/v1/auth/logout'
@@ -641,7 +650,7 @@ it('超级管理员可搜索分页并查看空态', async () => {
       '/api/admin/v1/admin-users?page=1&page_size=10&keyword=ali'
     )
   );
-  expect(screen.getByText('alice')).toBeInTheDocument();
+  expect(await screen.findByText('alice')).toBeInTheDocument();
   expect(screen.queryByText('bob')).not.toBeInTheDocument();
 
   fireEvent.change(searchInput, { target: { value: 'zzz' } });

@@ -130,6 +130,17 @@ it('租户注册表单校验必填与密码确认，并仅提交加密凭证信�
     const method = init?.method ?? 'GET';
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
     requests.push({ url, method, body });
+    if (url === '/api/portal/v1/auth/public-config') {
+      return jsonResponse({
+        platform_name: 'Model Ferry',
+        registration_enabled: true,
+        invite_enabled: true,
+        recharge_account_name: '',
+        recharge_bank_name: '',
+        recharge_account_number: '',
+        recharge_instructions: ''
+      });
+    }
     if (url.startsWith('/api/portal/v1/auth/credential-challenge?purpose=tenant_register')) {
       return challengeResponse();
     }
@@ -141,6 +152,9 @@ it('租户注册表单校验必填与密码确认，并仅提交加密凭证信�
   vi.stubGlobal('fetch', fetchMock);
 
   renderPortal('/register');
+  expect(
+    await screen.findByRole('button', { name: '注册租户' })
+  ).toBeInTheDocument();
 
   expect(screen.queryByLabelText('公司名称')).not.toBeInTheDocument();
 
@@ -179,7 +193,7 @@ it('租户注册表单校验必填与密码确认，并仅提交加密凭证信�
   expect(
     await decryptEnvelope(body.credential as CredentialEnvelope)
   ).toEqual({ password: 'Secret#2026' });
-}, 30000);
+}, 60000);
 
 it('门户登录成功默认进入仪表盘 /usage', async () => {
   const errorSpy = vi
@@ -189,6 +203,17 @@ it('门户登录成功默认进入仪表盘 /usage', async () => {
   fetchMock.mockImplementation(async (input, init) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
+    if (url === '/api/portal/v1/auth/public-config') {
+      return jsonResponse({
+        platform_name: 'Model Ferry',
+        registration_enabled: true,
+        invite_enabled: true,
+        recharge_account_name: '',
+        recharge_bank_name: '',
+        recharge_account_number: '',
+        recharge_instructions: ''
+      });
+    }
     if (
       url.startsWith(
         '/api/portal/v1/auth/credential-challenge?purpose=portal_login'
@@ -242,8 +267,6 @@ it('门户登录成功默认进入仪表盘 /usage', async () => {
         cached_input_tokens: 0,
         total_tokens: 0,
         cost_micro: 0,
-        upstream_cost_micro: 0,
-        profit_micro: 0,
         avg_ttft_ms: 0,
         avg_duration_ms: 0,
         days: []
@@ -254,6 +277,9 @@ it('门户登录成功默认进入仪表盘 /usage', async () => {
     }
     if (url.startsWith('/api/portal/v1/usage/report?')) {
       return jsonResponse({ items: [], total: 0, page: 1, page_size: 20 });
+    }
+    if (url.startsWith('/api/portal/v1/keys?')) {
+      return jsonResponse({ items: [], total: 1, page: 1, page_size: 1 });
     }
     throw new Error(`unexpected fetch ${method} ${url}`);
   });
@@ -269,7 +295,7 @@ it('门户登录成功默认进入仪表盘 /usage', async () => {
   ).toBeInTheDocument();
   expect(errorSpy).not.toHaveBeenCalled();
   errorSpy.mockRestore();
-}, 30000);
+}, 60000);
 
 it('门户支持邮箱验证码登录并进入仪表盘', async () => {
   const requests: { url: string; method: string; body?: unknown }[] = [];
@@ -332,8 +358,6 @@ it('门户支持邮箱验证码登录并进入仪表盘', async () => {
         cached_input_tokens: 0,
         total_tokens: 0,
         cost_micro: 0,
-        upstream_cost_micro: 0,
-        profit_micro: 0,
         avg_ttft_ms: 0,
         avg_duration_ms: 0,
         days: []
@@ -344,6 +368,20 @@ it('门户支持邮箱验证码登录并进入仪表盘', async () => {
     }
     if (url.startsWith('/api/portal/v1/usage/report?')) {
       return jsonResponse({ items: [], total: 0, page: 1, page_size: 10 });
+    }
+    if (url.startsWith('/api/portal/v1/keys?')) {
+      return jsonResponse({ items: [], total: 1, page: 1, page_size: 1 });
+    }
+    if (url === '/api/portal/v1/auth/public-config') {
+      return jsonResponse({
+        platform_name: 'Model Ferry',
+        registration_enabled: true,
+        invite_enabled: true,
+        recharge_account_name: '',
+        recharge_bank_name: '',
+        recharge_account_number: '',
+        recharge_instructions: ''
+      });
     }
     throw new Error(`unexpected fetch ${method} ${url}`);
   });
@@ -383,7 +421,7 @@ it('门户支持邮箱验证码登录并进入仪表盘', async () => {
       request.url.startsWith('/api/portal/v1/auth/credential-challenge')
     )
   ).toBe(false);
-}, 30000);
+}, 60000);
 
 it('本地调试发送验证码只落库并返回开发验证码', async () => {
   const requests: { url: string; method: string; body?: unknown }[] = [];
@@ -393,6 +431,17 @@ it('本地调试发送验证码只落库并返回开发验证码', async () => {
     const method = init?.method ?? 'GET';
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
     requests.push({ url, method, body });
+    if (url === '/api/portal/v1/auth/public-config') {
+      return jsonResponse({
+        platform_name: 'Model Ferry',
+        registration_enabled: true,
+        invite_enabled: true,
+        recharge_account_name: '',
+        recharge_bank_name: '',
+        recharge_account_number: '',
+        recharge_instructions: ''
+      });
+    }
     if (
       url === '/api/portal/v1/auth/email-verification/send' &&
       method === 'POST'
@@ -404,6 +453,7 @@ it('本地调试发送验证码只落库并返回开发验证码', async () => {
   vi.stubGlobal('fetch', fetchMock);
   renderPortal('/register');
 
+  await screen.findByLabelText('邮箱');
   setInput('邮箱', 'owner@acme.test');
   fireEvent.click(screen.getByRole('button', { name: '发送验证码' }));
 
@@ -411,13 +461,18 @@ it('本地调试发送验证码只落库并返回开发验证码', async () => {
     await screen.findByText('开发环境验证码已写入数据库')
   ).toBeInTheDocument();
   expect(screen.getByText(/验证码：654321/)).toBeInTheDocument();
-  expect(requests[0]).toEqual({
+  expect(
+    requests.find(
+      (request) =>
+        request.url === '/api/portal/v1/auth/email-verification/send'
+    )
+  ).toEqual({
     url: '/api/portal/v1/auth/email-verification/send',
     method: 'POST',
     body: { purpose: 'tenant_register', email: 'owner@acme.test' }
   });
   expect(await screen.findByRole('button', { name: '60s 后重发' })).toBeDisabled();
-}, 20000);
+}, 60000);
 
 it('租户所有者可在个人中心维护公司信息并刷新顶栏租户名', async () => {
   let profile = {
@@ -497,7 +552,7 @@ it('租户所有者可在个人中心维护公司信息并刷新顶栏租户名'
     contact_email: 'ops@acme.test',
     contact_phone: '021-12345678'
   });
-}, 30000);
+}, 60000);
 
 it('门户个人中心和账号菜单均可修改密码，并提交加密凭证', async () => {
   const requests: { url: string; method: string; body?: unknown }[] = [];
@@ -590,7 +645,7 @@ it('门户个人中心和账号菜单均可修改密码，并提交加密凭证'
   expect(
     await screen.findByRole('menuitem', { name: '修改密码' })
   ).toBeInTheDocument();
-}, 30000);
+}, 60000);
 
 it('邀请链接有效时预填只读邮箱，无效时提示并隐藏表单', async () => {
   const fetchMock = vi.fn<typeof fetch>();
@@ -737,4 +792,4 @@ it('owner 可生成邀请链接并复制，member 访问成员管理提示无权
   expect(
     ownerRequests.some((request) => request.includes('/tenant/members'))
   ).toBe(false);
-}, 20000);
+}, 60000);

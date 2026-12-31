@@ -1,14 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
 import { Alert, Drawer, Table, Tag, type TableProps } from 'antd';
-import dayjs from 'dayjs';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { formatDateTimeShanghai } from '@model-ferry/shared-utils';
 import {
   listTenantLedgerRequest,
   type LedgerEntryRecord,
   type LedgerKind
 } from '../../api/wallets';
 import { describeApiError } from '../../app/feedback';
-import { formatMicroCny } from '../../utils/money';
+import { formatMoney } from '../../utils/money';
 import {
   LEDGER_KIND_COLORS,
   LEDGER_KIND_LABELS,
@@ -31,6 +31,10 @@ export function LedgerDrawer({
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
+  useEffect(() => {
+    setPage(1);
+  }, [tenantId, open]);
+
   const ledgerQuery = useQuery({
     queryKey: ['wallet-ledger', tenantId, page, pageSize],
     queryFn: () =>
@@ -44,8 +48,7 @@ export function LedgerDrawer({
       dataIndex: 'created_at',
       key: 'created_at',
       width: 170,
-      render: (value: string) =>
-        value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--'
+      render: (value: string) => formatDateTimeShanghai(value, '--')
     },
     {
       title: '类型',
@@ -63,14 +66,14 @@ export function LedgerDrawer({
       dataIndex: 'amount',
       key: 'amount',
       width: 110,
-      render: (value: number) => formatMicroCny(value)
+      render: (value: number) => formatMoney(value, 'CNY')
     },
     {
       title: '变动后余额（元）',
       dataIndex: 'balance_after',
       key: 'balance_after',
       width: 140,
-      render: (value: number) => formatMicroCny(value)
+      render: (value: number) => formatMoney(value, 'CNY')
     },
     {
       title: '幂等键',

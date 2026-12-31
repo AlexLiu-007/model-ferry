@@ -26,9 +26,12 @@ import {
   type UploadFile,
   type UploadProps
 } from 'antd';
-import dayjs from 'dayjs';
 import { useState } from 'react';
-import { PageContainer } from '@model-ferry/shared-ui';
+import { CopyButton, PageContainer } from '@model-ferry/shared-ui';
+import {
+  formatDateTimeShanghai,
+  formatMoney
+} from '@model-ferry/shared-utils';
 import {
   createRechargeOrder,
   downloadAttachment,
@@ -39,8 +42,9 @@ import {
   type RechargeStatus
 } from '../api/recharge';
 import { describeApiError, showApiError } from '../app/feedback';
+import { getPublicConfigRequest } from '../api/auth';
 import { useAuth } from '../auth/useAuth';
-import { formatMicroCny, parseYuanToMicroCny } from '../utils/money';
+import { parseYuanToMicroCny } from '../utils/money';
 
 const { Text } = Typography;
 
@@ -61,7 +65,7 @@ const STATUS_OPTIONS = (
 ).map((value) => ({ label: STATUS_META[value].label, value }));
 
 const formatTime = (value: string | null | undefined): string =>
-  value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--';
+  formatDateTimeShanghai(value, '--');
 
 interface RechargeFormValues {
   amountText: string;
@@ -121,6 +125,11 @@ function RechargeContent() {
     queryKey: ['portal-recharge-order', detailId],
     queryFn: () => getRechargeOrder(detailId ?? ''),
     enabled: detailId !== null
+  });
+
+  const publicConfigQuery = useQuery({
+    queryKey: ['portal-public-config'],
+    queryFn: () => getPublicConfigRequest()
   });
 
   const createMutation = useMutation({
@@ -190,7 +199,10 @@ function RechargeContent() {
         ...(remark ? { remark } : {}),
         attachments
       });
-      notification.success({ message: '充值申请已提交' });
+      notification.success({
+        message: '充值申请已提交',
+        description: `申请金额 ${formatMoney(micro, 'CNY')}，请等待审核。`
+      });
       form.resetFields();
       setFileList([]);
       setPage(1);
@@ -219,7 +231,7 @@ function RechargeContent() {
       title: '金额（元）',
       dataIndex: 'amount',
       key: 'amount',
-      render: (value: number) => formatMicroCny(value)
+      render: (value: number) => formatMoney(value, 'CNY')
     },
     { title: '流水号', dataIndex: 'transfer_ref', key: 'transfer_ref' },
     {
@@ -270,6 +282,23 @@ function RechargeContent() {
     ? describeApiError(detailQuery.error, '加载订单详情失败')
     : null;
   const detail = detailQuery.data;
+  const publicConfig = publicConfigQuery.data;
+  const rechargeInfoItems = publicConfig
+    ? [
+        { key: 'name', label: '户名', value: publicConfig.recharge_account_name },
+        { key: 'bank', label: '开户行', value: publicConfig.recharge_bank_name },
+        {
+          key: 'number',
+          label: '账号',
+          value: publicConfig.recharge_account_number
+        },
+        {
+          key: 'instructions',
+          label: '充值说明',
+          value: publicConfig.recharge_instructions
+        }
+      ].filter((item) => Boolean(item.value?.trim()))
+    : [];
 
   return (
     <PageContainer
@@ -396,6 +425,30 @@ function RechargeContent() {
               message="提示"
               description="请确保金额、流水号与银行回单一致；审核结果与备注可在右侧订单详情中查看。"
             />
+            {publicConfigQuery.isLoading ? (
+              <Text type="secondary">正在加载收款信息…</Text>
+            ) : rechargeInfoItems.length > 0 ? (
+              <Descriptions
+                column={1}
+                bordered
+                size="small"
+                title="收款账户信息"
+                className="recharge-guide-account"
+              >
+                {rechargeInfoItems.map((item) => (
+                  <Descriptions.Item key={item.key} label={item.label}>
+                    <Space size={8} align="start">
+                      <span>{item.value}</span>
+                      <CopyButton value={item.value ?? ''} />
+                    </Space>
+                  </Descriptions.Item>
+                ))}
+              </Descriptions>
+            ) : (
+              <Text type="secondary">
+                暂未配置收款账户信息，请联系平台运营获取。
+              </Text>
+            )}
           </Card>
         </Col>
       </Row>
@@ -403,7 +456,7 @@ function RechargeContent() {
         <div className="portal-scope-note">
           <SafetyCertificateOutlined aria-hidden="true" />
           <Text type="secondary">
-            租户管理员可查看本租户全部订单，成员仅可查看本人提交的订单。
+            仅租户管理员可提交并查看本租户全部充值订单；成员账号无法访问充值页面。
           </Text>
         </div>
         <div className="portal-filter-bar" role="search" aria-label="充值订单筛选">
@@ -482,7 +535,7 @@ function RechargeContent() {
                 {detail.order.id}
               </Descriptions.Item>
               <Descriptions.Item label="金额（元）">
-                {formatMicroCny(detail.order.amount)}
+                {formatMoney(detail.order.amount, 'CNY')}
               </Descriptions.Item>
               <Descriptions.Item label="流水号">
                 {detail.order.transfer_ref}
@@ -501,6 +554,9 @@ function RechargeContent() {
               </Descriptions.Item>
               <Descriptions.Item label="审核时间">
                 {formatTime(detail.order.reviewed_at)}
+              </Descriptions.Item>
+              <Descriptions.Item label="用户备注">
+                {detail.order.remark || '--'}
               </Descriptions.Item>
               <Descriptions.Item label="审核备注">
                 {detail.order.review_remark || '--'}

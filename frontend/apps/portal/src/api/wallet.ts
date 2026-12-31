@@ -1,5 +1,5 @@
-import dayjs from 'dayjs';
-import { formatMicroCny } from '../utils/money';
+import { formatDateTimeShanghai } from '@model-ferry/shared-utils';
+import { formatMoney } from '../utils/money';
 import { httpClient } from './http';
 
 export interface WalletSummary {
@@ -17,17 +17,8 @@ export const getWallet = ({
 }: { signal?: AbortSignal } = {}): Promise<WalletSummary> =>
   httpClient.request<WalletSummary>(WALLET_PATH, { signal });
 
-export const formatWalletBalance = (wallet: WalletSummary): string => {
-  const amount = formatMicroCny(wallet.balance);
-  return wallet.currency === 'CNY'
-    ? `¥${amount}`
-    : `${wallet.currency} ${amount}`;
-};
+export const formatWalletBalance = (wallet: WalletSummary): string =>
+  formatMoney(wallet.balance, wallet.currency || 'CNY', { precision: 2 });
 
-export const formatWalletUpdatedAt = (updatedAt: string): string => {
-  if (!updatedAt) {
-    return '—';
-  }
-  const parsed = dayjs(updatedAt);
-  return parsed.isValid() ? parsed.format('YYYY-MM-DD HH:mm:ss') : '—';
-};
+export const formatWalletUpdatedAt = (updatedAt: string): string =>
+  formatDateTimeShanghai(updatedAt);

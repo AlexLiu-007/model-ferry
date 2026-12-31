@@ -1,9 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { Form, InputNumber, Modal, Select } from 'antd';
 import { useEffect } from 'react';
-import { listChannelKeys, listChannels } from '../../api/channels';
-import { listModelAliases } from '../../api/models';
-import { listTenantsRequest } from '../../api/tenants';
+import {
+  fetchAllChannelKeys,
+  fetchAllChannels,
+  fetchAllModelAliases,
+  fetchAllTenants
+} from '../../api/options';
+import { OptionsTruncatedHint } from '../../components/OptionsTruncatedHint';
 import type {
   TenantDiscountGroup,
   TenantDiscountStatus
@@ -41,25 +45,29 @@ export function TenantDiscountFormModal({
 
   const tenantsQuery = useQuery({
     queryKey: ['tenants', 'discount-options'],
-    queryFn: () => listTenantsRequest({ page: 1, pageSize: 100 }),
+    queryFn: fetchAllTenants,
     enabled: open
   });
   const modelsQuery = useQuery({
     queryKey: ['model-aliases', 'discount-options'],
-    queryFn: () => listModelAliases({ page: 1, pageSize: 100 }),
+    queryFn: fetchAllModelAliases,
     enabled: open
   });
   const channelsQuery = useQuery({
     queryKey: ['channels', 'discount-options'],
-    queryFn: () => listChannels({ page: 1, pageSize: 100 }),
+    queryFn: fetchAllChannels,
     enabled: open
   });
   const keysQuery = useQuery({
     queryKey: ['channel-keys', 'discount-options', channelId],
-    queryFn: () =>
-      listChannelKeys(channelId as string, { page: 1, pageSize: 100 }),
+    queryFn: () => fetchAllChannelKeys(channelId as string),
     enabled: open && Boolean(channelId)
   });
+  const optionsTruncated =
+    (tenantsQuery.data?.truncated ?? false) ||
+    (modelsQuery.data?.truncated ?? false) ||
+    (channelsQuery.data?.truncated ?? false) ||
+    (keysQuery.data?.truncated ?? false);
 
   useEffect(() => {
     if (!open) {
@@ -93,6 +101,7 @@ export function TenantDiscountFormModal({
       onCancel={onCancel}
       destroyOnHidden
     >
+      <OptionsTruncatedHint truncated={optionsTruncated} />
       <Form
         key={record?.batch_id ?? 'create-tenant-discount'}
         form={form}

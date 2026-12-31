@@ -8,12 +8,26 @@ import { Button, Card, Col, Row } from 'antd';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
-const ONBOARDING_DISMISSED_KEY = 'mf_portal_onboarding_dismissed';
+const ONBOARDING_DISMISSED_KEY_PREFIX = 'mf_portal_onboarding_dismissed';
 
-export function OnboardingCard({ isOwner }: { isOwner: boolean }) {
+export const onboardingDismissedKey = (
+  tenantId: string,
+  userId: string
+): string => `${ONBOARDING_DISMISSED_KEY_PREFIX}:${tenantId}:${userId}`;
+
+export function OnboardingCard({
+  isOwner,
+  tenantId,
+  userId
+}: {
+  isOwner: boolean;
+  tenantId: string;
+  userId: string;
+}) {
   const navigate = useNavigate();
+  const storageKey = onboardingDismissedKey(tenantId, userId);
   const [dismissed, setDismissed] = useState(
-    () => window.localStorage.getItem(ONBOARDING_DISMISSED_KEY) === '1'
+    () => window.localStorage.getItem(storageKey) === '1'
   );
 
   if (dismissed) {
@@ -21,7 +35,7 @@ export function OnboardingCard({ isOwner }: { isOwner: boolean }) {
   }
 
   const dismiss = () => {
-    window.localStorage.setItem(ONBOARDING_DISMISSED_KEY, '1');
+    window.localStorage.setItem(storageKey, '1');
     setDismissed(true);
   };
 

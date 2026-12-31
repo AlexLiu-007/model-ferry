@@ -131,8 +131,10 @@ it('供应商表单无认证配置，新建仅提交目录字段', async () => {
   );
   window.localStorage.setItem('mf_admin_token', 'admin-token');
 
-  renderAdmin('/settings');
-  fireEvent.click(await screen.findByRole('tab', { name: '供应商' }));
+  renderAdmin('/providers');
+  expect(
+    await screen.findByRole('heading', { name: '供应商' })
+  ).toBeInTheDocument();
   fireEvent.click(await screen.findByRole('button', { name: '新建供应商' }));
 
   expect(await screen.findByLabelText('供应商标识')).toBeInTheDocument();

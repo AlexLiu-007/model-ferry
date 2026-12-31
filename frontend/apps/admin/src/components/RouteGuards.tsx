@@ -42,7 +42,13 @@ export function RequireAuth() {
     return <FullPageLoader />;
   }
   if (!user) {
-    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+    return (
+      <Navigate
+        to="/login"
+        replace
+        state={{ from: `${location.pathname}${location.search}` }}
+      />
+    );
   }
   return <Outlet />;
 }
@@ -50,12 +56,19 @@ export function RequireAuth() {
 export function RequireSuperAdmin({ children }: { children: ReactNode }) {
   const { user, initializing } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
 
   if (initializing) {
     return <FullPageLoader />;
   }
   if (!user) {
-    return <Navigate to="/login" replace />;
+    return (
+      <Navigate
+        to="/login"
+        replace
+        state={{ from: `${location.pathname}${location.search}` }}
+      />
+    );
   }
   if (user.role !== 'super_admin') {
     return (
@@ -77,12 +90,19 @@ export function RequirePermission({
 }) {
   const { user, initializing } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
 
   if (initializing) {
     return <FullPageLoader />;
   }
   if (!user) {
-    return <Navigate to="/login" replace />;
+    return (
+      <Navigate
+        to="/login"
+        replace
+        state={{ from: `${location.pathname}${location.search}` }}
+      />
+    );
   }
   if (!getPermissionsForUser(user).has(permission)) {
     return (

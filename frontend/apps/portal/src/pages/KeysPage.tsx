@@ -21,9 +21,14 @@ import {
   Typography,
   type TableProps
 } from 'antd';
-import dayjs from 'dayjs';
 import { useState } from 'react';
-import { PageContainer } from '@model-ferry/shared-ui';
+import { fetchAllPages } from '@model-ferry/shared-http';
+import {
+  PageContainer,
+  copyText,
+  useCopyToClipboard
+} from '@model-ferry/shared-ui';
+import { formatDateTimeShanghai } from '@model-ferry/shared-utils';
 import {
   listMembersRequest,
   type TenantMemberRecord
@@ -32,6 +37,7 @@ import {
   approveKey,
   createKey,
   deleteKey,
+  getKeySecret,
   listKeys,
   rejectKey,
   updateKey,
@@ -67,7 +73,7 @@ const STATUS_OPTIONS = (
 ).map((value) => ({ label: STATUS_META[value].label, value }));
 
 const formatTime = (value: string | null | undefined): string =>
-  value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '—';
+  formatDateTimeShanghai(value, '—');
 
 const ellipsisText = (value: string) => (
   <span className="keys-table__ellipsis" title={value}>
@@ -80,13 +86,6 @@ const memberOptions = (members: TenantMemberRecord[]) =>
     label: `${member.display_name}（${member.email}）`,
     value: member.id
   }));
-
-const copySecret = async (secret: string): Promise<void> => {
-  if (!navigator.clipboard?.writeText) {
-    throw new Error('当前环境不支持自动复制，请手动复制密钥');
-  }
-  await navigator.clipboard.writeText(secret);
-};
 
 const RPM_LIMIT_MAX = 1_000_000;
 const TPM_LIMIT_MAX = 1_000_000_000;
@@ -200,16 +199,16 @@ function CreateKeyModal({
     if (!created) {
       return;
     }
-    try {
-      await copySecret(created.key);
-      setCopied(true);
-      notification.success({ message: '密钥已复制' });
-    } catch (error) {
+    const result = await copyText(created.key);
+    if (!result.ok) {
       notification.error({
-        message: '复制失败',
-        description: error instanceof Error ? error.message : undefined
+        message: '复制失败，请手动复制',
+        description: `${result.error ?? '剪贴板不可用'}；请手动选中上方密钥并复制。`
       });
+      return;
     }
+    setCopied(true);
+    notification.success({ message: '密钥已复制' });
   };
 
   return (
@@ -241,7 +240,7 @@ function CreateKeyModal({
           <Alert
             type="warning"
             showIcon
-            message="该密钥仅显示一次，关闭后将无法再次查看，请立即保存。"
+            message="请妥善保存；后续可在列表复制完整 Key，请勿泄露"
           />
           <Space.Compact style={{ width: '100%' }}>
             <Input
@@ -284,14 +283,22 @@ function CreateKeyModal({
           <Form.Item
             label="可访问模型"
             name="allowed_models"
-            extra="不选择任何模型时，该 Key 将无法访问任何模型"
+            extra="至少选择 1 个模型；未选择任何模型时无法创建 Key"
+            rules={[
+              {
+                validator: (_rule: unknown, value: string[] | undefined) =>
+                  Array.isArray(value) && value.length > 0
+                    ? Promise.resolve()
+                    : Promise.reject(new Error('请至少选择一个可访问模型'))
+              }
+            ]}
           >
             <Select
               mode="multiple"
               allowClear
               showSearch
               optionFilterProp="label"
-              placeholder="不选择任何模型时，该 Key 将无法访问任何模型"
+              placeholder="请选择至少一个模型"
               aria-label="可访问模型"
               options={(modelsQuery.data?.items ?? []).map((model) => ({
                 label: model.name,
@@ -590,6 +597,78 @@ function EditKeyModal({
   );
 }
 
+function KeySecretCopyButton({ record }: { record: KeySummary }) {
+  const { notification } = App.useApp();
+  const [loading, setLoading] = useState(false);
+  const { copy, copied, error } = useCopyToClipboard({
+    onResult: (result) => {
+      if (!result.ok) {
+        notification.error({
+          message: '复制失败，请手动复制',
+          description: `${result.error ?? '剪贴板不可用'}；请重试或重新创建该 Key 后再复制。`
+        });
+      }
+    }
+  });
+  const unavailable = record.secret_available === false;
+
+  const handleCopy = async () => {
+    if (unavailable || loading) {
+      return;
+    }
+    setLoading(true);
+    try {
+      const response = await getKeySecret(record.id);
+      const secret = typeof response?.key === 'string' ? response.key : '';
+      if (!secret) {
+        notification.error({
+          message: '获取完整 Key 失败',
+          description: '未返回完整 Key，请稍后重试或删除后重新创建该 Key。'
+        });
+        return;
+      }
+      const result = await copy(secret);
+      if (result.ok) {
+        notification.success({
+          message: '完整 Key 已复制',
+          description: '请妥善保管，切勿泄露。'
+        });
+      }
+    } catch (requestError) {
+      const details = describeApiError(requestError, '获取完整 Key 失败');
+      notification.error({
+        message: details.message,
+        description: [details.description, '请稍后重试；若该 Key 已不可复制，请删除后重新创建。']
+          .filter(Boolean)
+          .join(' · ')
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const button = (
+    <Button
+      type="link"
+      size="small"
+      loading={loading}
+      disabled={unavailable}
+      onClick={() => void handleCopy()}
+    >
+      {copied ? '已复制' : error ? '复制失败' : '复制'}
+    </Button>
+  );
+
+  if (unavailable) {
+    return (
+      <Tooltip title="该 Key 需重新创建后才能复制">
+        <span>{button}</span>
+      </Tooltip>
+    );
+  }
+  return button;
+}
+
 export function KeysPage() {
   const { notification } = App.useApp();
   const { user, tenant } = useAuth();
@@ -614,7 +693,13 @@ export function KeysPage() {
 
   const membersQuery = useQuery({
     queryKey: ['portal-members', 'all'],
-    queryFn: () => listMembersRequest({ page: 1, pageSize: 100 }),
+    queryFn: async () => {
+      const result = await fetchAllPages(
+        (page, pageSize) => listMembersRequest({ page, pageSize }),
+        { pageSize: 100, maxItems: 2000 }
+      );
+      return result.items;
+    },
     enabled: isOwner
   });
 
@@ -852,11 +937,12 @@ export function KeysPage() {
     {
       title: '操作',
       key: 'actions',
-      width: 170,
+      width: 208,
       render: (_, record) => {
         const manageable = isOwner || record.created_by === user.id;
         const actions = (
           <div className="keys-table__actions">
+            <KeySecretCopyButton record={record} />
             <Button
               type="link"
               size="small"
@@ -927,12 +1013,12 @@ export function KeysPage() {
     ? describeApiError(listQuery.error, '加载 API Key 列表失败')
     : null;
 
-  const members = membersQuery.data?.items ?? [];
+  const members = membersQuery.data ?? [];
 
   return (
     <PageContainer
       title="API Key"
-      subtitle="管理租户 API Key；密钥明文仅在创建时显示一次"
+      subtitle="密钥可在列表按需复制，请妥善保管并在泄露后立即删除重建"
       extra={
         <Button
           type="primary"
@@ -1012,7 +1098,7 @@ export function KeysPage() {
           dataSource={listQuery.data?.items ?? []}
           loading={listQuery.isFetching}
           locale={{ emptyText: '暂无 API Key' }}
-          scroll={{ x: 1322 }}
+          scroll={{ x: 1362 }}
           pagination={{
             current: page,
             pageSize,

@@ -13,8 +13,9 @@ import {
   Typography
 } from 'antd';
 import { useEffect } from 'react';
-import { listProviders } from '../../api/providers';
+import { fetchAllProviders } from '../../api/options';
 import { formHelp } from '../../components/formHelp';
+import { OptionsTruncatedHint } from '../../components/OptionsTruncatedHint';
 import type {
   EntryProtocol,
   ModelAliasStatus,
@@ -70,7 +71,7 @@ export function ModelAliasFormModal({
 
   const providersQuery = useQuery({
     queryKey: ['providers', 'options'],
-    queryFn: () => listProviders({ page: 1, pageSize: 100 }),
+    queryFn: fetchAllProviders,
     enabled: open
   });
 
@@ -123,6 +124,7 @@ export function ModelAliasFormModal({
       onCancel={onCancel}
       destroyOnHidden
     >
+      <OptionsTruncatedHint truncated={providersQuery.data?.truncated} />
       <Form
         key={record?.id ?? 'create-model-alias'}
         form={form}

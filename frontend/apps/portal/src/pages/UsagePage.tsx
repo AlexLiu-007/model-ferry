@@ -1,6 +1,7 @@
 import { ReloadOutlined } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Alert,
   Button,
   Card,
   Col,
@@ -13,14 +14,16 @@ import {
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PageContainer } from '@model-ferry/shared-ui';
+import { formatMoney } from '@model-ferry/shared-utils';
+import { listKeys } from '../api/keys';
 import {
   getUsageOverview,
   getUsageReport,
   type UsageReportItem
 } from '../api/usage';
+import { describeApiError } from '../app/feedback';
 import { useAuth } from '../auth/useAuth';
 import {
-  formatCnyDisplay,
   formatCompactNumber,
   formatInteger,
   formatSuccessRate,
@@ -142,6 +145,9 @@ export function UsagePage() {
   });
 
   const overview = overviewQuery.data;
+  const hasOverview = overviewQuery.isSuccess && overview !== undefined;
+  const statsLoading = overviewQuery.isLoading;
+  const statsPlaceholder = statsLoading ? '加载中…' : '加载失败';
   const requests = overview?.requests ?? 0;
   const successCount = overview?.success_count ?? 0;
   const errorCount = overview?.error_count ?? 0;
@@ -151,11 +157,28 @@ export function UsagePage() {
   const totalTokens = overview?.total_tokens ?? 0;
   const cachedTokens = overview?.cached_input_tokens ?? 0;
   const cacheWriteTokens = overview?.cache_write_tokens ?? 0;
-  const hasUsage = requests > 0;
+  const hasUsage = hasOverview && requests > 0;
   const cacheHitRate =
     hasUsage && overview?.cache_hit_rate != null
       ? overview.cache_hit_rate * 100
       : null;
+
+  const onboardingEligible =
+    period === 'today' &&
+    hasOverview &&
+    requests === 0 &&
+    user !== null &&
+    user !== undefined;
+  const onboardingKeysQuery = useQuery({
+    queryKey: ['usage-onboarding-keys', user?.tenant_id, user?.id],
+    queryFn: () => listKeys({ page: 1, page_size: 1 }),
+    enabled: onboardingEligible
+  });
+  const showOnboarding =
+    onboardingEligible &&
+    onboardingKeysQuery.isSuccess &&
+    onboardingKeysQuery.data.total === 0;
+
   const periodLabel = PERIOD_LABELS[period];
   const elapsedMinutes = Math.max(
     1,
@@ -173,13 +196,19 @@ export function UsagePage() {
       ? `${periodLabel}（按月）`
       : periodLabel;
   const chartLoading = overviewQuery.isLoading;
+  const chartEmptyText = (emptyText: string): string =>
+    overviewQuery.isError
+      ? '加载失败，请稍后重试'
+      : chartLoading
+        ? '加载中...'
+        : emptyText;
   const hourlyData =
-    period === 'today' && Array.isArray(overview?.hours)
+    hasOverview && period === 'today' && Array.isArray(overview?.hours)
       ? overview.hours
       : null;
   const hourlyLayout =
     period === 'today' &&
-    (overview === undefined || Array.isArray(overview.hours));
+    (overview === undefined || Array.isArray(overview?.hours));
   const hourlyPoints = hourlyData
     ? buildTodayHourlyPoints(
         hourlyData,
@@ -191,39 +220,68 @@ export function UsagePage() {
   const statCards = [
     {
       label: '请求数',
-      value: formatInteger(requests),
-      meta: `成功 ${formatInteger(successCount)} · 失败 ${formatInteger(errorCount)} · 成功率 ${formatSuccessRate(overview?.success_rate ?? 0)}${canceledCount > 0 ? ` · 取消 ${formatInteger(canceledCount)}` : ''}`
+      value: hasOverview ? formatInteger(requests) : '—',
+      meta: hasOverview
+        ? `成功 ${formatInteger(successCount)} · 失败 ${formatInteger(errorCount)} · 成功率 ${formatSuccessRate(overview?.success_rate ?? 0)}${canceledCount > 0 ? ` · 取消 ${formatInteger(canceledCount)}` : ''}`
+        : statsPlaceholder
     },
     {
       label: '平均 RPM',
-      value: formatCompactNumber(requests / elapsedMinutes),
-      meta: `${periodLabel}平均每分钟请求数`
+      value: hasOverview
+        ? formatCompactNumber(requests / elapsedMinutes)
+        : '—',
+      meta: hasOverview
+        ? `${periodLabel}平均每分钟请求数`
+        : statsPlaceholder
     },
     {
       label: 'Tokens',
-      value: formatInteger(totalTokens),
-      meta: `输入 ${formatInteger(promptTokens)} · 输出 ${formatInteger(completionTokens)}`
+      value: hasOverview ? formatInteger(totalTokens) : '—',
+      meta: hasOverview
+        ? `输入 ${formatInteger(promptTokens)} · 输出 ${formatInteger(completionTokens)}`
+        : statsPlaceholder
     },
     {
       label: '平均 TPM',
-      value: formatCompactNumber(totalTokens / elapsedMinutes),
-      meta: `${periodLabel}平均每分钟 Token 数`
+      value: hasOverview
+        ? formatCompactNumber(totalTokens / elapsedMinutes)
+        : '—',
+      meta: hasOverview
+        ? `${periodLabel}平均每分钟 Token 数`
+        : statsPlaceholder
     },
     {
       label: '缓存命中率',
-      value: cacheHitRate === null ? '—' : `${cacheHitRate.toFixed(2)}%`,
-      meta: `缓存命中 ${formatInteger(cachedTokens)} · 写入 ${formatInteger(cacheWriteTokens)}`,
-      title: `缓存总量 ${formatInteger(totalCacheTokens(overview ?? {}))} · 缓存命中 ${formatInteger(cachedTokens)} · 缓存写入 ${formatInteger(cacheWriteTokens)}`
+      value:
+        hasOverview && cacheHitRate !== null
+          ? `${cacheHitRate.toFixed(2)}%`
+          : '—',
+      meta: hasOverview
+        ? `缓存命中 ${formatInteger(cachedTokens)} · 写入 ${formatInteger(cacheWriteTokens)}`
+        : statsPlaceholder,
+      title: hasOverview
+        ? `缓存总量 ${formatInteger(totalCacheTokens(overview ?? {}))} · 缓存命中 ${formatInteger(cachedTokens)} · 缓存写入 ${formatInteger(cacheWriteTokens)}`
+        : undefined
     },
     {
       label: '实际费用',
-      value: formatCnyDisplay(overview?.cost_micro ?? 0),
-      meta: hasUsage ? `${periodLabel}实际结算金额` : '当前周期暂无调用'
+      value: hasOverview
+        ? formatMoney(overview?.cost_micro ?? 0, 'CNY')
+        : '—',
+      meta: hasOverview
+        ? hasUsage
+          ? `${periodLabel}实际结算金额`
+          : '当前周期暂无调用'
+        : statsPlaceholder
     },
     {
       label: '平均首包',
-      value: `${formatInteger(overview?.avg_ttft_ms ?? 0)} ms`,
-      meta: `平均耗时 ${formatInteger(overview?.avg_duration_ms ?? 0)} ms`
+      value: hasOverview
+        ? `${formatInteger(overview?.avg_ttft_ms ?? 0)} ms`
+        : '—',
+      meta: hasOverview
+        ? `平均耗时 ${formatInteger(overview?.avg_duration_ms ?? 0)} ms`
+        : statsPlaceholder
     }
   ];
 
@@ -263,11 +321,11 @@ export function UsagePage() {
       render: (value: number) => formatInteger(value)
     },
     {
-      title: '实际费用',
+      title: '消费金额（元）',
       dataIndex: 'cost_micro',
       key: 'cost_micro',
       align: 'right',
-      render: (value: number) => formatCnyDisplay(value)
+      render: (value: number) => formatMoney(value, 'CNY')
     }
   ];
 
@@ -290,6 +348,16 @@ export function UsagePage() {
       void queryClient.invalidateQueries({ queryKey });
     }
   };
+
+  const overviewError = overviewQuery.isError
+    ? describeApiError(overviewQuery.error, '加载仪表盘总览失败')
+    : null;
+  const topModelsError = topModelsQuery.isError
+    ? describeApiError(topModelsQuery.error, '加载模型用量排行失败')
+    : null;
+  const topKeysError = topKeysQuery.isError
+    ? describeApiError(topKeysQuery.error, '加载 Key 用量排行失败')
+    : null;
 
   return (
     <PageContainer
@@ -316,6 +384,20 @@ export function UsagePage() {
         </div>
       }
     >
+      {overviewError && (
+        <Alert
+          className="portal-error"
+          type="error"
+          showIcon
+          message={overviewError.message}
+          description={overviewError.description}
+          action={
+            <Button size="small" onClick={() => void overviewQuery.refetch()}>
+              重试
+            </Button>
+          }
+        />
+      )}
       <div className="dashboard-stat-board">
         <Row gutter={[12, 12]}>
           {statCards.slice(0, 4).map((card) => (
@@ -332,8 +414,12 @@ export function UsagePage() {
           ))}
         </Row>
       </div>
-      {period === 'today' && overview && requests === 0 && (
-        <OnboardingCard isOwner={user?.role === 'owner'} />
+      {showOnboarding && user && (
+        <OnboardingCard
+          isOwner={user.role === 'owner'}
+          tenantId={user.tenant_id}
+          userId={user.id}
+        />
       )}
       {hourlyLayout ? (
         <>
@@ -343,7 +429,7 @@ export function UsagePage() {
                 className="portal-card dashboard-chart-card"
                 title="每小时请求数"
               >
-                {hourlyPoints.length > 0 ? (
+                {hasOverview && hourlyPoints.length > 0 ? (
                   <HourlyBarChart
                     points={hourlyPoints}
                     metric="requests"
@@ -351,9 +437,7 @@ export function UsagePage() {
                   />
                 ) : (
                   <div className="usage-chart-empty">
-                    {chartLoading
-                      ? '加载每小时数据...'
-                      : '暂无可展示的每小时调用'}
+                    {chartEmptyText('暂无可展示的每小时调用')}
                   </div>
                 )}
                 <p className="dashboard-chart-caption">
@@ -366,7 +450,7 @@ export function UsagePage() {
                 className="portal-card dashboard-chart-card"
                 title="每小时 TPM"
               >
-                {hourlyPoints.length > 0 ? (
+                {hasOverview && hourlyPoints.length > 0 ? (
                   <HourlyBarChart
                     points={hourlyPoints}
                     metric="tpm"
@@ -374,9 +458,7 @@ export function UsagePage() {
                   />
                 ) : (
                   <div className="usage-chart-empty">
-                    {chartLoading
-                      ? '加载每小时数据...'
-                      : '暂无可展示的每小时 Token 速度'}
+                    {chartEmptyText('暂无可展示的每小时 Token 速度')}
                   </div>
                 )}
                 <p className="dashboard-chart-caption">
@@ -391,13 +473,11 @@ export function UsagePage() {
                 className="portal-card dashboard-chart-card dashboard-latency-card"
                 title="平均首 Token 延迟"
               >
-                {hourlyPoints.length > 0 ? (
+                {hasOverview && hourlyPoints.length > 0 ? (
                   <HourlyLatencyChart points={hourlyPoints} />
                 ) : (
                   <div className="usage-chart-empty">
-                    {chartLoading
-                      ? '加载每小时数据...'
-                      : '暂无可展示的首 Token 延迟样本'}
+                    {chartEmptyText('暂无可展示的首 Token 延迟样本')}
                   </div>
                 )}
                 <p className="dashboard-chart-caption">
@@ -419,7 +499,7 @@ export function UsagePage() {
                 </Tag>
               }
             >
-              {chartDays.length > 0 ? (
+              {hasOverview && chartDays.length > 0 ? (
                 <UsageLineChart
                   days={chartDays}
                   metric="requests"
@@ -427,7 +507,7 @@ export function UsagePage() {
                 />
               ) : (
                 <div className="usage-chart-empty">
-                  {chartLoading ? '加载趋势数据...' : '暂无可展示的调用趋势'}
+                  {chartEmptyText('暂无可展示的调用趋势')}
                 </div>
               )}
             </Card>
@@ -450,7 +530,7 @@ export function UsagePage() {
                 />
               }
             >
-              {chartDays.length > 0 ? (
+              {hasOverview && chartDays.length > 0 ? (
                 <UsageBarChart
                   days={chartDays}
                   metric={consumptionMetric}
@@ -458,7 +538,7 @@ export function UsagePage() {
                 />
               ) : (
                 <div className="usage-chart-empty">
-                  {chartLoading ? '加载趋势数据...' : '暂无可展示的资源消耗'}
+                  {chartEmptyText('暂无可展示的资源消耗')}
                 </div>
               )}
             </Card>
@@ -474,15 +554,38 @@ export function UsagePage() {
           </Button>
         }
       >
+        {topModelsError && (
+          <Alert
+            className="portal-error"
+            type="error"
+            showIcon
+            message={topModelsError.message}
+            description={topModelsError.description}
+            action={
+              <Button
+                size="small"
+                onClick={() => void topModelsQuery.refetch()}
+              >
+                重试
+              </Button>
+            }
+          />
+        )}
         <Table<UsageReportItem>
           rowKey={(record) => reportRowKey(record, 'model')}
           size="small"
           columns={topModelColumns}
-          dataSource={topModelsQuery.data?.items ?? []}
+          dataSource={topModelsQuery.isError ? [] : (topModelsQuery.data?.items ?? [])}
           loading={topModelsQuery.isFetching}
           pagination={false}
           scroll={{ x: 760 }}
-          locale={{ emptyText: '当前周期暂无模型用量' }}
+          locale={{
+            emptyText: topModelsQuery.isError
+              ? '加载失败，请重试'
+              : topModelsQuery.isLoading
+                ? '加载中…'
+                : '当前周期暂无模型用量'
+          }}
         />
       </Card>
       <Card
@@ -494,15 +597,35 @@ export function UsagePage() {
           </Button>
         }
       >
+        {topKeysError && (
+          <Alert
+            className="portal-error"
+            type="error"
+            showIcon
+            message={topKeysError.message}
+            description={topKeysError.description}
+            action={
+              <Button size="small" onClick={() => void topKeysQuery.refetch()}>
+                重试
+              </Button>
+            }
+          />
+        )}
         <Table<UsageReportItem>
           rowKey={(record) => reportRowKey(record, 'key')}
           size="small"
           columns={topKeyColumns}
-          dataSource={topKeysQuery.data?.items ?? []}
+          dataSource={topKeysQuery.isError ? [] : (topKeysQuery.data?.items ?? [])}
           loading={topKeysQuery.isFetching}
           pagination={false}
           scroll={{ x: 760 }}
-          locale={{ emptyText: '当前周期暂无 Key 用量' }}
+          locale={{
+            emptyText: topKeysQuery.isError
+              ? '加载失败，请重试'
+              : topKeysQuery.isLoading
+                ? '加载中…'
+                : '当前周期暂无 Key 用量'
+          }}
         />
       </Card>
     </PageContainer>

@@ -455,7 +455,11 @@ it('点击卡片打开详情抽屉展示模型详情与三种官方协议 curl �
   expect(codeText()).toContain('"model":"gpt-4o"');
 
   fireEvent.mouseDown(protocolSelect);
-  fireEvent.click(await screen.findByText('OpenAI Chat'));
+  const openaiOption = (await screen.findAllByText('OpenAI Chat')).find(
+    (element) => element.closest('.ant-select-item-option')
+  );
+  expect(openaiOption).toBeTruthy();
+  fireEvent.click(openaiOption as HTMLElement);
   await waitFor(() => {
     expect(codeText()).toContain(
       'curl -X POST https://api.example.com/v1/chat/completions'
@@ -464,7 +468,11 @@ it('点击卡片打开详情抽屉展示模型详情与三种官方协议 curl �
   expect(codeText()).toContain('"messages":[{"role":"user","content":"Hello"}]');
 
   fireEvent.mouseDown(protocolSelect);
-  fireEvent.click(await screen.findByText('Anthropic Messages'));
+  const anthropicOption = (await screen.findAllByText('Anthropic Messages')).find(
+    (element) => element.closest('.ant-select-item-option')
+  );
+  expect(anthropicOption).toBeTruthy();
+  fireEvent.click(anthropicOption as HTMLElement);
   await waitFor(() => {
     expect(codeText()).toContain(
       'curl -X POST https://api.example.com/v1/messages'
@@ -813,7 +821,11 @@ it('详情抽屉对未内置模板的协议提示待补充，对空协议展示�
   renderPortal('/models');
   expect(await screen.findByText('ark-model')).toBeInTheDocument();
   expect(await screen.findByText('plain-model')).toBeInTheDocument();
-  expect(screen.queryByText('火山方舟 Chat')).not.toBeInTheDocument();
+  const grid = document.querySelector<HTMLElement>('.model-plaza-grid');
+  expect(grid).not.toBeNull();
+  expect(
+    within(grid as HTMLElement).queryByText('火山方舟 Chat')
+  ).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByText('ark-model'));
   let dialog = await screen.findByRole('dialog');

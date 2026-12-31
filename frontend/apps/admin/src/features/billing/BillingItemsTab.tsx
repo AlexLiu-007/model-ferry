@@ -1,4 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient
+} from '@tanstack/react-query';
 import {
   Alert,
   App,
@@ -21,6 +26,7 @@ import {
   type BillingItemSummary
 } from '../../api/billingItems';
 import { describeApiError, showApiError } from '../../app/feedback';
+import { usePermissions } from '../../auth/usePermissions';
 import {
   BillingItemFormModal,
   type BillingItemFormValues
@@ -35,6 +41,8 @@ import {
 export function BillingItemsTab() {
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
+  const { can } = usePermissions();
+  const canManage = can('billing_item:manage');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [searchText, setSearchText] = useState('');
@@ -51,7 +59,8 @@ export function BillingItemsTab() {
   const listQuery = useQuery({
     queryKey: ['billing-items', page, pageSize, keyword, status],
     queryFn: () =>
-      listBillingItems({ page, pageSize, keyword, status })
+      listBillingItems({ page, pageSize, keyword, status }),
+    placeholderData: keepPreviousData
   });
 
   const saveMutation = useMutation({
@@ -175,35 +184,39 @@ export function BillingItemsTab() {
           >
             映射
           </Button>
-          <Button
-            type="link"
-            size="small"
-            onClick={() => {
-              setEditing(record);
-              setFormOpen(true);
-            }}
-          >
-            编辑
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            onClick={() => void handleToggle(record)}
-          >
-            {record.status === 'active' ? '停用' : '启用'}
-          </Button>
-          <Popconfirm
-            title="确认删除该计量项？"
-            description="被用量字段映射或价格明细引用时无法删除"
-            okText="删除"
-            cancelText="取消"
-            okButtonProps={{ danger: true }}
-            onConfirm={() => handleDelete(record)}
-          >
-            <Button type="link" size="small" danger>
-              删除
-            </Button>
-          </Popconfirm>
+          {canManage && (
+            <>
+              <Button
+                type="link"
+                size="small"
+                onClick={() => {
+                  setEditing(record);
+                  setFormOpen(true);
+                }}
+              >
+                编辑
+              </Button>
+              <Button
+                type="link"
+                size="small"
+                onClick={() => void handleToggle(record)}
+              >
+                {record.status === 'active' ? '停用' : '启用'}
+              </Button>
+              <Popconfirm
+                title="确认删除该计量项？"
+                description="被用量字段映射或价格明细引用时无法删除"
+                okText="删除"
+                cancelText="取消"
+                okButtonProps={{ danger: true }}
+                onConfirm={() => handleDelete(record)}
+              >
+                <Button type="link" size="small" danger>
+                  删除
+                </Button>
+              </Popconfirm>
+            </>
+          )}
         </Space>
       )
     }
@@ -236,18 +249,21 @@ export function BillingItemsTab() {
           options={STATUS_OPTIONS}
           onChange={(value) => {
             setStatus(value);
+            setKeyword(searchText.trim());
             setPage(1);
           }}
         />
-        <Button
-          type="primary"
-          onClick={() => {
-            setEditing(null);
-            setFormOpen(true);
-          }}
-        >
-          新建计量项
-        </Button>
+        {canManage && (
+          <Button
+            type="primary"
+            onClick={() => {
+              setEditing(null);
+              setFormOpen(true);
+            }}
+          >
+            新建计量项
+          </Button>
+        )}
       </div>
       {listError && (
         <Alert
@@ -281,16 +297,18 @@ export function BillingItemsTab() {
           }
         }}
       />
-      <BillingItemFormModal
-        open={formOpen}
-        record={editing}
-        submitting={saveMutation.isPending}
-        onCancel={() => {
-          setFormOpen(false);
-          setEditing(null);
-        }}
-        onSubmit={handleSubmit}
-      />
+      {canManage && (
+        <BillingItemFormModal
+          open={formOpen}
+          record={editing}
+          submitting={saveMutation.isPending}
+          onCancel={() => {
+            setFormOpen(false);
+            setEditing(null);
+          }}
+          onSubmit={handleSubmit}
+        />
+      )}
       <BillingItemMappingDrawer
         item={mappingItem}
         onClose={() => setMappingItem(null)}

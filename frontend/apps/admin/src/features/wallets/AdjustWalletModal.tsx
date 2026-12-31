@@ -1,12 +1,31 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { App, Form, Input, Modal, Typography } from 'antd';
+import { useEffect, useRef } from 'react';
 import { adjustWallet } from '../../api/recharge';
 import type { WalletRecord } from '../../api/wallets';
-import { showApiError } from '../../app/feedback';
+import { describeApiError } from '../../app/feedback';
 import { formHelp } from '../../components/formHelp';
-import { formatMicroCny, parseYuanToMicroCny } from '../../utils/money';
+import { formatMoney, parseYuanToMicroCny } from '../../utils/money';
 
 const { Text } = Typography;
+
+const generateIdempotencyKey = (): string => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = Math.floor(Math.random() * 256);
+    }
+  }
+  const hex = Array.from(bytes, (value) =>
+    value.toString(16).padStart(2, '0')
+  ).join('');
+  return `adjust-${hex}`;
+};
 
 interface AdjustFormValues {
   amountText: string;
@@ -28,6 +47,17 @@ export function AdjustWalletModal({
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
   const [form] = Form.useForm<AdjustFormValues>();
+  const idempotencyKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!open || !wallet) {
+      idempotencyKeyRef.current = null;
+      return;
+    }
+    const key = generateIdempotencyKey();
+    idempotencyKeyRef.current = key;
+    form.setFieldsValue({ idempotencyKey: key });
+  }, [form, open, wallet]);
 
   const mutation = useMutation({
     mutationFn: async (values: AdjustFormValues) => {
@@ -35,7 +65,7 @@ export function AdjustWalletModal({
       if (micro === null || micro === 0 || !wallet) {
         throw new Error('调账参数无效');
       }
-      const key = values.idempotencyKey?.trim();
+      const key = values.idempotencyKey?.trim() || idempotencyKeyRef.current || '';
       return adjustWallet(wallet.tenant_id, {
         amount: micro,
         reason: values.reason.trim(),
@@ -54,7 +84,7 @@ export function AdjustWalletModal({
       const result = await mutation.mutateAsync(values);
       notification.success({
         message: '调账成功',
-        description: `当前余额 ${formatMicroCny(result.wallet.balance)} 元`
+        description: `当前余额 ${formatMoney(result.wallet.balance, 'CNY')}`
       });
       await queryClient.invalidateQueries({ queryKey: ['wallets'] });
       if (wallet) {
@@ -64,7 +94,13 @@ export function AdjustWalletModal({
       }
       handleClose();
     } catch (error) {
-      showApiError(notification, error, '调账失败');
+      const details = describeApiError(error, '调账失败');
+      notification.error({
+        message: '调账失败',
+        description: `请求结果未知，可能已成功，请先刷新账本确认后再重试（重试会复用当前幂等键）。${details.message}${
+          details.description ? ` · ${details.description}` : ''
+        }`
+      });
     }
   };
 
@@ -84,7 +120,7 @@ export function AdjustWalletModal({
   const validateIdempotencyKey = (_: unknown, value: string | undefined) => {
     const trimmed = value?.trim();
     if (!trimmed) {
-      return Promise.resolve();
+      return Promise.reject(new Error('幂等键不能为空'));
     }
     if (trimmed.length < 8 || trimmed.length > 128) {
       return Promise.reject(new Error('幂等键长度需为 8 到 128 个字符'));
@@ -116,7 +152,7 @@ export function AdjustWalletModal({
       >
         {wallet && (
           <Text type="secondary">
-            当前余额：{formatMicroCny(wallet.balance)} 元
+            当前余额：{formatMoney(wallet.balance, 'CNY')}
           </Text>
         )}
         <Form.Item
@@ -150,17 +186,18 @@ export function AdjustWalletModal({
           />
         </Form.Item>
         <Form.Item
-          label="幂等键（选填）"
+          label="幂等键（自动生成）"
           name="idempotencyKey"
           rules={[{ validator: validateIdempotencyKey }]}
           tooltip={formHelp(
-            '8 到 128 个字符且不含空白；相同幂等键重复提交只入账一次',
+            '每次打开调账弹窗自动生成，8 到 128 个字符且不含空白；本次弹窗内重试会复用同一幂等键，相同幂等键重复提交只入账一次',
             360
           )}
+          extra="自动生成并锁定当前弹窗会话：失败后直接重试会复用同一幂等键，关闭弹窗后重新打开将生成新键。"
         >
           <Input
             maxLength={128}
-            placeholder="例如 adjust-20261224-001"
+            placeholder="自动生成的幂等键"
             aria-label="幂等键"
             autoComplete="off"
           />

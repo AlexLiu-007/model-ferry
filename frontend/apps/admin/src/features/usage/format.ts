@@ -1,12 +1,14 @@
 import dayjs, { type Dayjs } from 'dayjs';
-import utc from 'dayjs/plugin/utc';
+import {
+  formatDateTimeShanghai,
+  shanghaiDayParts,
+  shanghaiDayRange
+} from '@model-ferry/shared-utils';
 import type {
   UsageGroupBy,
   UsageReportItem,
   UsageStatus
 } from '../../api/usage';
-
-dayjs.extend(utc);
 
 export const STATUS_META: Record<
   UsageStatus,
@@ -118,23 +120,35 @@ export const formatSuccessRate = (rate: number): string => {
 };
 
 export const formatDateTime = (value: string): string =>
-  value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '—';
+  value ? formatDateTimeShanghai(value, '—') : '—';
 
 export const requestKeyLabel = (item: {
   key_prefix?: string | null;
   key_name?: string | null;
 }): string => item.key_name || item.key_prefix || '—';
 
+const shanghaiDateRangeFor = (value: Dayjs) =>
+  shanghaiDayRange({
+    year: value.year(),
+    month: value.month() + 1,
+    day: value.date()
+  });
+
 export const toUtcStart = (value: Dayjs): string =>
-  dayjs.utc(value.format('YYYY-MM-DD')).startOf('day').toISOString();
+  shanghaiDateRangeFor(value).from;
 
 export const toUtcEnd = (value: Dayjs): string =>
-  dayjs.utc(value.format('YYYY-MM-DD')).endOf('day').toISOString();
+  shanghaiDateRangeFor(value).to;
 
 export const defaultUsageDateRange = (
   now: Dayjs = dayjs()
 ): [Dayjs, Dayjs] => {
-  const today = now.startOf('day');
+  const parts = shanghaiDayParts(now.toDate());
+  const today = dayjs(
+    `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(
+      parts.day
+    ).padStart(2, '0')}`
+  );
   return [today, today];
 };
 

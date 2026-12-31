@@ -21,6 +21,7 @@ import {
   type ProviderSummary
 } from '../../api/providers';
 import { describeApiError, showApiError } from '../../app/feedback';
+import { usePermissions } from '../../auth/usePermissions';
 import { PAGE_SIZE_OPTIONS, STATUS_OPTIONS } from './constants';
 import { ProviderFormModal, type ProviderFormValues } from './ProviderFormModal';
 
@@ -32,6 +33,8 @@ const STATUS_LABELS: Record<ProviderStatus, string> = {
 export function ProvidersTab() {
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
+  const { can } = usePermissions();
+  const canManage = can('provider:manage');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [searchText, setSearchText] = useState('');
@@ -111,36 +114,40 @@ export function ProvidersTab() {
         </Tag>
       )
     },
-    {
-      title: '操作',
-      key: 'actions',
-      render: (_, record) => (
-        <Space size="small">
-          <Button
-            type="link"
-            size="small"
-            onClick={() => {
-              setEditing(record);
-              setFormOpen(true);
-            }}
-          >
-            编辑
-          </Button>
-          <Popconfirm
-            title="确认删除该供应商？"
-            description="被模型别名引用时无法删除"
-            okText="删除"
-            cancelText="取消"
-            okButtonProps={{ danger: true }}
-            onConfirm={() => handleDelete(record)}
-          >
-            <Button type="link" size="small" danger>
-              删除
-            </Button>
-          </Popconfirm>
-        </Space>
-      )
-    }
+    ...(canManage
+      ? [
+          {
+            title: '操作',
+            key: 'actions',
+            render: (_: unknown, record: ProviderSummary) => (
+              <Space size="small">
+                <Button
+                  type="link"
+                  size="small"
+                  onClick={() => {
+                    setEditing(record);
+                    setFormOpen(true);
+                  }}
+                >
+                  编辑
+                </Button>
+                <Popconfirm
+                  title="确认删除该供应商？"
+                  description="被模型别名引用时无法删除"
+                  okText="删除"
+                  cancelText="取消"
+                  okButtonProps={{ danger: true }}
+                  onConfirm={() => handleDelete(record)}
+                >
+                  <Button type="link" size="small" danger>
+                    删除
+                  </Button>
+                </Popconfirm>
+              </Space>
+            )
+          }
+        ]
+      : [])
   ];
 
   const listError = listQuery.isError
@@ -170,18 +177,21 @@ export function ProvidersTab() {
           options={STATUS_OPTIONS}
           onChange={(value) => {
             setStatus(value);
+            setKeyword(searchText.trim());
             setPage(1);
           }}
         />
-        <Button
-          type="primary"
-          onClick={() => {
-            setEditing(null);
-            setFormOpen(true);
-          }}
-        >
-          新建供应商
-        </Button>
+        {canManage && (
+          <Button
+            type="primary"
+            onClick={() => {
+              setEditing(null);
+              setFormOpen(true);
+            }}
+          >
+            新建供应商
+          </Button>
+        )}
       </div>
       {listError && (
         <Alert
@@ -215,16 +225,18 @@ export function ProvidersTab() {
           }
         }}
       />
-      <ProviderFormModal
-        open={formOpen}
-        record={editing}
-        submitting={saveMutation.isPending}
-        onCancel={() => {
-          setFormOpen(false);
-          setEditing(null);
-        }}
-        onSubmit={handleSubmit}
-      />
+      {canManage && (
+        <ProviderFormModal
+          open={formOpen}
+          record={editing}
+          submitting={saveMutation.isPending}
+          onCancel={() => {
+            setFormOpen(false);
+            setEditing(null);
+          }}
+          onSubmit={handleSubmit}
+        />
+      )}
     </div>
   );
 }

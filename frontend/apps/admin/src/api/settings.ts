@@ -82,6 +82,15 @@ export const PLATFORM_DEFAULT_TPM_LIMIT_KEY = 'platform_default_tpm_limit';
 export const DEFAULT_PLATFORM_RPM_LIMIT = 100;
 export const DEFAULT_PLATFORM_TPM_LIMIT = 1_000_000;
 
+export const RECHARGE_ACCOUNT_NAME_KEY = 'recharge_account_name';
+export const RECHARGE_BANK_NAME_KEY = 'recharge_bank_name';
+export const RECHARGE_ACCOUNT_NUMBER_KEY = 'recharge_account_number';
+export const RECHARGE_INSTRUCTIONS_KEY = 'recharge_instructions';
+export const RECHARGE_ACCOUNT_NAME_MAX = 64;
+export const RECHARGE_BANK_NAME_MAX = 128;
+export const RECHARGE_ACCOUNT_NUMBER_MAX = 64;
+export const RECHARGE_INSTRUCTIONS_MAX = 500;
+
 export const CONFIG_TABLE_OPTIONS = [
   { value: 'providers', label: 'providers' },
   { value: 'channels', label: 'channels' },

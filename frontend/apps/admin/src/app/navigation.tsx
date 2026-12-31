@@ -12,6 +12,7 @@ import {
   PercentageOutlined,
   SafetyCertificateOutlined,
   SettingOutlined,
+  ShopOutlined,
   TagsOutlined,
   TeamOutlined,
   ThunderboltOutlined,
@@ -120,6 +121,14 @@ export const NAV_GROUPS: NavigationGroup[] = [
     label: GROUP_LABELS.gateway,
     icon: <ClusterOutlined aria-hidden="true" />,
     items: [
+      {
+        key: '/providers',
+        label: '供应商',
+        path: '/providers',
+        group: 'gateway',
+        requiredPermission: 'provider:read',
+        icon: <ShopOutlined aria-hidden="true" />
+      },
       {
         key: '/channels',
         label: '渠道管理',
@@ -282,6 +291,7 @@ export const PLACEHOLDER_NAV_ITEMS = NAV_ITEMS.filter(
     item.path !== '/recharges' &&
     item.path !== '/billing-reports' &&
     item.path !== '/channels' &&
+    item.path !== '/providers' &&
     item.path !== '/models' &&
     item.path !== '/route-targets' &&
     item.path !== '/tenant-discounts' &&

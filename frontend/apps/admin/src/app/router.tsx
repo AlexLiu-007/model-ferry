@@ -37,6 +37,11 @@ const ChannelsPage = lazy(() =>
     default: module.ChannelsPage
   }))
 );
+const ProvidersPage = lazy(() =>
+  import('../features/channels/ProvidersPage').then((module) => ({
+    default: module.ProvidersPage
+  }))
+);
 const ModelsPage = lazy(() =>
   import('../features/models/ModelsPage').then((module) => ({
     default: module.ModelsPage
@@ -160,6 +165,14 @@ export function AppRoutes() {
             element={
               <RequirePermission permission="channel:read">
                 <ChannelsPage />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="/providers"
+            element={
+              <RequirePermission permission="provider:read">
+                <ProvidersPage />
               </RequirePermission>
             }
           />

@@ -264,7 +264,10 @@ const seedTargets = (): RouteTargetListItem[] => [
 const installFetchMock = () => {
   const listUrls: string[] = [];
   const editUrls: string[] = [];
-  const deleteUrls: string[] = [];
+  const batchBodies: Array<{
+    version_id?: string;
+    targets: Array<Record<string, unknown>>;
+  }> = [];
   let targets = seedTargets();
 
   vi.stubGlobal(
@@ -345,19 +348,47 @@ const installFetchMock = () => {
           }));
         return jsonResponse({ items });
       }
-      const deleteMatch =
-        /^\/api\/admin\/v1\/models\/([^/]+)\/targets\/([^/?]+)$/.exec(url);
-      if (deleteMatch && method === 'DELETE') {
-        deleteUrls.push(url);
-        const targetId = decodeURIComponent(deleteMatch[2]);
-        targets = targets.filter((target) => target.id !== targetId);
-        return new Response(null, { status: 204 });
+      const batchMatch =
+        /^\/api\/admin\/v1\/models\/([^/]+)\/targets\/batch$/.exec(url);
+      if (batchMatch && method === 'PUT') {
+        const body = JSON.parse(String(init?.body)) as {
+          version_id?: string;
+          targets: Array<Record<string, unknown>>;
+        };
+        batchBodies.push(body);
+        const aliasId = decodeURIComponent(batchMatch[1]);
+        const otherTargets = targets.filter(
+          (target) =>
+            !(
+              target.alias_id === aliasId &&
+              target.version_id === body.version_id
+            )
+        );
+        const replacedTargets = body.targets.map((item, index) => ({
+          ...targets.find((target) => target.id === item.id),
+          id: String(item.id ?? `target-new-${index + 1}`),
+          alias_id: aliasId,
+          version_id: String(body.version_id ?? ''),
+          channel_id: String(item.channel_id),
+          channel_name: 'anspire-cn',
+          alias_name: 'deepseek-flash',
+          version: 'v1',
+          is_active_version: true,
+          upstream_model: String(item.upstream_model),
+          protocols: item.protocols as string[],
+          priority: Number(item.priority),
+          weight: Number(item.weight),
+          created_at: '2026-12-25T01:00:00Z',
+          updated_at: '2026-12-25T01:00:00Z'
+        })) as typeof targets;
+        targets = [...otherTargets, ...replacedTargets];
+        return jsonResponse({ items: targets });
       }
       throw new Error(`unexpected fetch ${method} ${url}`);
     })
   );
 
-  return { listUrls, editUrls, deleteUrls };
+  return { listUrls, editUrls, batchBodies };
 };
 
 const chooseOption = async (ariaLabel: string, optionTitle: string) => {
@@ -560,7 +591,7 @@ it('确认删除逐条删除该组全部路由目标并刷新列表', async () =
   const errorSpy = vi
     .spyOn(console, 'error')
     .mockImplementation(() => undefined);
-  const { deleteUrls, listUrls } = installFetchMock();
+  const { batchBodies, listUrls } = installFetchMock();
 
   renderPage();
   const row = await findRowByVersion('v1');
@@ -569,9 +600,8 @@ it('确认删除逐条删除该组全部路由目标并刷新列表', async () =
   await confirmPopover('将删除该模型版本下 2 条模型路由，是否继续？');
 
   await waitFor(() =>
-    expect(deleteUrls).toEqual([
-      '/api/admin/v1/models/alias-1/targets/target-1',
-      '/api/admin/v1/models/alias-1/targets/target-2'
+    expect(batchBodies).toEqual([
+      { version_id: 'ver-1', targets: [] }
     ])
   );
   await waitFor(() =>

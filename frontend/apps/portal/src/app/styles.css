@@ -2618,13 +2618,32 @@ input {
     padding: 28px 22px;
   }
 
-  .portal-user {
+  .portal-user__copy,
+  .portal-user__chevron {
     display: none;
+  }
+
+  .portal-user-trigger {
+    flex: none;
+    padding: 4px;
   }
 
   .portal-wallet-balance {
     flex: 1;
+    min-width: 0;
     justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px 6px 10px;
+  }
+
+  .portal-wallet-balance__copy {
+    min-width: 0;
+  }
+
+  .portal-wallet-balance__copy strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .usage-filter-grid,

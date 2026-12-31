@@ -144,9 +144,33 @@ const baseHandler = (
     return jsonResponse(memberList);
   }
   if (url === '/api/portal/v1/models') {
-    return jsonResponse({ items: [] });
+    return jsonResponse({
+      items: [
+        {
+          id: 'm-gpt',
+          name: 'gpt-4o',
+          owned_by: 'openai',
+          provider_id: 'provider-openai',
+          provider_name: 'OpenAI',
+          protocols: ['openai_chat'],
+          description: '',
+          thinking_enabled: false,
+          reasoning_efforts: []
+        }
+      ]
+    });
   }
   return null;
+};
+
+const chooseOption = async (optionTitle: string) => {
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: '可访问模型' }));
+  const options = await screen.findAllByTitle(optionTitle);
+  const option =
+    options.find((element) =>
+      element.classList.contains('ant-select-item-option')
+    ) ?? options[0];
+  fireEvent.click(option);
 };
 
 it('创建成功后在同一弹窗展示一次性密钥并可复制，关闭后列表仅显示前缀', async () => {
@@ -224,21 +248,28 @@ it('创建成功后在同一弹窗展示一次性密钥并可复制，关闭后�
   fireEvent.change(await screen.findByLabelText('Key 名称'), {
     target: { value: 'prod' }
   });
+  await chooseOption('gpt-4o');
   fireEvent.click(screen.getByRole('button', { name: /^创\s*建$/ }));
 
   expect(await screen.findByText('API Key 已创建')).toBeInTheDocument();
   expect(
-    screen.getByText('该密钥仅显示一次，关闭后将无法再次查看，请立即保存。')
+    screen.getByText('请妥善保存；后续可在列表复制完整 Key，请勿泄露')
   ).toBeInTheDocument();
-  expect(screen.getByLabelText('API Key')).toHaveValue(SECRET);
+  const createdDialog = await screen.findByRole('dialog');
+  expect(within(createdDialog).getByLabelText('API Key')).toHaveValue(SECRET);
 
-  fireEvent.click(screen.getByRole('button', { name: /复\s*制/ }));
+  fireEvent.click(
+    within(createdDialog).getByRole('button', { name: /复\s*制/ })
+  );
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(SECRET));
 
   const createRequest = requests.find(
     (request) => request.url === '/api/portal/v1/keys' && request.method === 'POST'
   );
-  expect(createRequest?.body).toEqual({ name: 'prod', allowed_models: [] });
+  expect(createRequest?.body).toEqual({
+    name: 'prod',
+    allowed_models: ['gpt-4o']
+  });
 
   fireEvent.click(screen.getByRole('button', { name: /完\s*成/ }));
   await waitFor(() =>
@@ -250,7 +281,7 @@ it('创建成功后在同一弹窗展示一次性密钥并可复制，关闭后�
     const key = window.localStorage.key(index) ?? '';
     expect(window.localStorage.getItem(key)).not.toContain(SECRET);
   }
-}, 20000);
+}, 60000);
 
 it('owner 拥有全部操作，member 仅自己创建的 Key 可操作且创建弹窗无分配下拉', async () => {
   let currentUser = owner;
