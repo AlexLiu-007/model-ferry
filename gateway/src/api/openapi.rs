@@ -16,6 +16,7 @@ pub fn openapi_document() -> Value {
             {"name": "chat", "description": "OpenAI Chat Completions 兼容入口"},
             {"name": "responses", "description": "OpenAI Responses 入口（同协议透传或跨协议翻译）"},
             {"name": "messages", "description": "Anthropic Messages 入口（x-api-key 或 Bearer；同协议透传或跨协议翻译）"},
+            {"name": "gemini", "description": "Gemini generateContent 原生入口（x-goog-api-key / ?key= / Bearer；同协议透传或跨协议翻译）"},
             {"name": "models", "description": "模型列表"},
             {"name": "health", "description": "健康检查"},
             {"name": "metrics", "description": "Prometheus 指标"},
@@ -201,6 +202,63 @@ pub fn openapi_document() -> Value {
                     }
                 }
             },
+            "/v1beta/models/{model}:generateContent": {
+                "post": {
+                    "tags": ["gemini"],
+                    "summary": "Gemini generateContent",
+                    "description": "Gemini generateContent 原生入口（模型名在 URL 路径，`:streamGenerateContent` 为流式 SSE `?alt=sse` 语义）。鉴权：`x-goog-api-key: sk-mf-...` 或 `?key=sk-mf-...`（兼容 `Authorization: Bearer`）。请求体使用 `contents`/`systemInstruction`/`tools`/`toolConfig`/`generationConfig`；路由上游为 `gemini_generate_content` 时透传（请求体移除 `model`/`stream`，端点按模型与流式拼装），否则经 IR 翻译为 chat/responses/anthropic 上游并回译。错误体：`{error:{code,message,status}}`。",
+                    "security": [{"xGoogApiKey": []}, {"bearerAuth": []}],
+                    "parameters": [
+                        {"name": "model", "in": "path", "required": true, "schema": {"type": "string"}, "description": "对外模型别名；动作后缀为 `:generateContent` 或 `:streamGenerateContent`"},
+                        {"name": "alt", "in": "query", "required": false, "schema": {"type": "string", "enum": ["sse"]}, "description": "流式 SSE（`streamGenerateContent`）"},
+                        {"name": "key", "in": "query", "required": false, "schema": {"type": "string"}, "description": "虚拟 Key（等价 `x-goog-api-key`）"}
+                    ],
+                    "requestBody": {
+                        "required": true,
+                        "content": {
+                            "application/json": {
+                                "schema": {"type": "object", "additionalProperties": true},
+                                "example": {
+                                    "systemInstruction": {"parts": [{"text": "You are helpful."}]},
+                                    "contents": [{"role": "user", "parts": [{"text": "hello"}]}],
+                                    "generationConfig": {"maxOutputTokens": 64}
+                                }
+                            }
+                        }
+                    },
+                    "responses": {
+                        "200": {
+                            "description": "成功响应：非流式 GenerateContentResponse JSON，流式为 `data: <GenerateContentResponse>\\n\\n` SSE 分块。",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"type": "object", "additionalProperties": true},
+                                    "example": {
+                                        "candidates": [{
+                                            "index": 0,
+                                            "content": {"role": "model", "parts": [{"text": "hello"}]},
+                                            "finishReason": "STOP"
+                                        }],
+                                        "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 5, "totalTokenCount": 15}
+                                    }
+                                },
+                                "text/event-stream": {
+                                    "schema": {"type": "string", "description": "Gemini SSE（`data: {...}\\n\\n`，末块带 finishReason 与 usageMetadata）。"}
+                                }
+                            }
+                        },
+                        "400": {"description": "参数错误（Gemini `{error:{code,message,status}}`）"},
+                        "401": {"description": "无效或缺失 API Key（401 UNAUTHENTICATED）"},
+                        "402": {"description": "余额不足（402 RESOURCE_EXHAUSTED）"},
+                        "403": {"description": "Key/模型白名单/入口协议禁用（403 PERMISSION_DENIED）"},
+                        "404": {"description": "端点/模型不存在（404 NOT_FOUND）"},
+                        "429": {"description": "RPM/TPM 限流（429 RESOURCE_EXHAUSTED）"},
+                        "500": {"description": "内部错误（500 INTERNAL）"},
+                        "501": {"description": "无可用协议路由（501 UNIMPLEMENTED）"},
+                        "502": {"description": "上游失败（502）"},
+                        "503": {"description": "无快照/无可用渠道/计费后端不可用（503 UNAVAILABLE）"}
+                    }
+                }
+            },
             "/v1/models": {
                 "get": {
                     "tags": ["models"],
@@ -337,6 +395,12 @@ pub fn openapi_document() -> Value {
                     "in": "header",
                     "name": "x-api-key",
                     "description": "Anthropic 客户端兼容：`x-api-key: sk-mf-...`（`/v1/messages`；仍兼容 `Authorization: Bearer`）"
+                },
+                "xGoogApiKey": {
+                    "type": "apiKey",
+                    "in": "header",
+                    "name": "x-goog-api-key",
+                    "description": "Gemini 客户端兼容：`x-goog-api-key: sk-mf-...` 或 `?key=`（`/v1beta/models/{model}:generateContent`；仍兼容 `Authorization: Bearer`）"
                 }
             },
             "schemas": {

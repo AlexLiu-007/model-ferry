@@ -33,7 +33,7 @@ use bytes::Bytes;
 use chrono::{DateTime, FixedOffset, Utc};
 use mf_billing::Meta;
 use mf_proto::ir::{ChatRequest, ChatResponse, ContentBlock, FinishReason, ThinkingConfig};
-use mf_proto::{ANTHROPIC_MESSAGES, OPENAI_CHAT, OPENAI_RESPONSES};
+use mf_proto::{ANTHROPIC_MESSAGES, GEMINI_GENERATE_CONTENT, OPENAI_CHAT, OPENAI_RESPONSES};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -115,7 +115,14 @@ fn is_version_segment(segment: &str) -> bool {
     else {
         return false;
     };
-    !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit())
+    let digits_end = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    if digits_end == 0 {
+        return false;
+    }
+    let suffix = &rest[digits_end..];
+    suffix.is_empty() || suffix.eq_ignore_ascii_case("alpha") || suffix.eq_ignore_ascii_case("beta")
 }
 
 fn base_url_has_version_segment(base: &str) -> bool {
@@ -148,18 +155,87 @@ fn join_upstream_endpoint(base: &str, suffix: &str) -> String {
     format!("{base}/{suffix}")
 }
 
+fn vertex_location_from_host(host: &str) -> Option<&str> {
+    let host = host.trim_end_matches('.');
+    if host.eq_ignore_ascii_case("aiplatform.googleapis.com") {
+        return None;
+    }
+    let prefix = host.strip_suffix("-aiplatform.googleapis.com")?;
+    if prefix.is_empty() || prefix.contains('.') {
+        return None;
+    }
+    Some(prefix)
+}
+
+fn is_vertex_ai_base(base: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(base) else {
+        return false;
+    };
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    let path = url.path().trim_end_matches('/');
+    host == "aiplatform.googleapis.com"
+        || host.ends_with("-aiplatform.googleapis.com")
+        || path.contains("/projects/")
+        || path.ends_with("/publishers/google/models")
+}
+
+/// Gemini 上游端点：AI Studio 走 `v1beta/models/{model}:{action}`；Vertex AI 渠道按
+/// `base_url` 中的 `projects/{project}/locations/{location}`（或 `publishers/google/models`）
+/// 前缀拼装 `publishers/google/models/{model}:{action}`（区域由 `{location}-aiplatform.googleapis.com`
+/// 主机名推导）。
+fn build_gemini_endpoint(base: &str, model: &str, stream: bool) -> Result<String, String> {
+    let action = if stream {
+        "streamGenerateContent?alt=sse"
+    } else {
+        "generateContent"
+    };
+    let model = model.trim().trim_start_matches("models/");
+    if !is_vertex_ai_base(base) {
+        let suffix = mf_proto::upstream::endpoint_path(GEMINI_GENERATE_CONTENT, model, stream)
+            .ok_or_else(|| "unsupported upstream protocol: gemini_generate_content".to_owned())?;
+        return Ok(join_upstream_endpoint(base, &suffix));
+    }
+    let url = reqwest::Url::parse(base).map_err(|err| err.to_string())?;
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    let path = url.path().trim_end_matches('/');
+    if path.ends_with("/publishers/google/models") {
+        return Ok(format!("{}/{model}:{action}", base.trim_end_matches('/')));
+    }
+    if path.contains("/locations/") {
+        let suffix = format!("publishers/google/models/{model}:{action}");
+        return Ok(join_upstream_endpoint(base, &suffix));
+    }
+    if path.contains("/projects/") {
+        if let Some(location) = vertex_location_from_host(&host) {
+            let suffix = format!("locations/{location}/publishers/google/models/{model}:{action}");
+            return Ok(join_upstream_endpoint(base, &suffix));
+        }
+    }
+    Err(
+        "Vertex AI Gemini base_url must include /v1/projects/{project}/locations/{location} (or /publishers/google/models), e.g. https://us-central1-aiplatform.googleapis.com/v1/projects/{project}/locations/us-central1"
+            .to_owned(),
+    )
+}
+
 fn build_upstream_url(
     channel: &ChannelCfg,
     secret: Option<&str>,
     upstream_protocol: &str,
+    upstream_model: &str,
+    stream: bool,
 ) -> Result<String, String> {
     let base = channel.effective_base_url(upstream_protocol);
     if base.is_empty() {
         return Err("channel base_url is empty".to_owned());
     }
-    let suffix = mf_proto::upstream::endpoint_suffix(upstream_protocol)
-        .ok_or_else(|| format!("unsupported upstream protocol: {upstream_protocol}"))?;
-    let endpoint = join_upstream_endpoint(&base, suffix);
+    let endpoint = if upstream_protocol == GEMINI_GENERATE_CONTENT {
+        build_gemini_endpoint(&base, upstream_model, stream)?
+    } else {
+        let suffix =
+            mf_proto::upstream::endpoint_path(upstream_protocol, upstream_model, stream)
+                .ok_or_else(|| format!("unsupported upstream protocol: {upstream_protocol}"))?;
+        join_upstream_endpoint(&base, &suffix)
+    };
     let mut url = reqwest::Url::parse(&endpoint).map_err(|err| err.to_string())?;
     {
         let mut pairs = url.query_pairs_mut();
@@ -305,6 +381,41 @@ pub async fn messages(
     body_bytes: Bytes,
 ) -> Response {
     entry_response(state, meta, headers, body_bytes, ANTHROPIC_MESSAGES).await
+}
+
+/// `POST /v1beta/models/{model}:generateContent|streamGenerateContent`（Gemini 原生入口）。
+/// 模型名来自 URL 路径、流式与否由 `:streamGenerateContent` 决定，统一注入请求体后走通用入口管线。
+pub async fn gemini_generate_content(
+    state: Arc<AppState>,
+    meta: RequestMeta,
+    headers: HeaderMap,
+    model: String,
+    stream: bool,
+    body_bytes: Bytes,
+) -> Response {
+    let mut body: Value = match serde_json::from_slice::<Value>(&body_bytes) {
+        Ok(value) if value.is_object() => value,
+        Ok(_) => {
+            return ApiError::bad_request("Request body must be a JSON object.")
+                .into_protocol_response(GEMINI_GENERATE_CONTENT)
+        }
+        Err(_) => {
+            return ApiError::bad_request("Request body must be valid JSON.")
+                .into_protocol_response(GEMINI_GENERATE_CONTENT)
+        }
+    };
+    if let Some(object) = body.as_object_mut() {
+        object.insert("model".to_owned(), Value::String(model));
+        object.insert("stream".to_owned(), Value::Bool(stream));
+    }
+    let bytes = match serde_json::to_vec(&body) {
+        Ok(bytes) => Bytes::from(bytes),
+        Err(_) => {
+            return ApiError::internal("Failed to serialize request.")
+                .into_protocol_response(GEMINI_GENERATE_CONTENT)
+        }
+    };
+    entry_response(state, meta, headers, bytes, GEMINI_GENERATE_CONTENT).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -466,7 +577,9 @@ fn raw_requested_max_tokens(body: &Value) -> Option<i64> {
             }
         }
     }
-    None
+    body.pointer("/generationConfig/maxOutputTokens")
+        .and_then(Value::as_i64)
+        .filter(|value| *value > 0)
 }
 
 /// 严格 IR 解析失败时的最小占位请求：仅用于识别同协议 passthrough 路由；
@@ -800,7 +913,13 @@ async fn handle_entry(
                 continue;
             }
         };
-        let url = match build_upstream_url(channel, Some(&secret), &upstream_protocol) {
+        let url = match build_upstream_url(
+            channel,
+            Some(&secret),
+            &upstream_protocol,
+            &context.upstream_model,
+            stream,
+        ) {
             Ok(url) => url,
             Err(err) => {
                 let duration_ms = since_ms(attempt_start, Instant::now());
@@ -1806,6 +1925,95 @@ mod tests {
             join_upstream_endpoint("https://api.example.com", "chat/completions"),
             "https://api.example.com/chat/completions"
         );
+        assert_eq!(
+            join_upstream_endpoint(
+                "https://generativelanguage.googleapis.com",
+                "v1beta/models/gemini-2.5-pro:generateContent"
+            ),
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent"
+        );
+        assert_eq!(
+            join_upstream_endpoint(
+                "https://generativelanguage.googleapis.com/v1beta",
+                "v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse"
+            ),
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse"
+        );
+    }
+
+    #[test]
+    fn gemini_endpoint_supports_ai_studio_and_vertex_ai_bases() {
+        assert_eq!(
+            build_gemini_endpoint(
+                "https://generativelanguage.googleapis.com",
+                "gemini-2.5-pro",
+                false
+            )
+            .unwrap(),
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent"
+        );
+        assert_eq!(
+            build_gemini_endpoint(
+                "https://generativelanguage.googleapis.com/v1beta",
+                "models/gemini-2.5-pro",
+                true
+            )
+            .unwrap(),
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse"
+        );
+        assert_eq!(
+            build_gemini_endpoint(
+                "https://us-central1-aiplatform.googleapis.com/v1/projects/demo-proj/locations/us-central1",
+                "gemini-2.5-pro",
+                false
+            )
+            .unwrap(),
+            "https://us-central1-aiplatform.googleapis.com/v1/projects/demo-proj/locations/us-central1/publishers/google/models/gemini-2.5-pro:generateContent"
+        );
+        assert_eq!(
+            build_gemini_endpoint(
+                "https://us-central1-aiplatform.googleapis.com/v1/projects/demo-proj/locations/us-central1",
+                "gemini-2.5-pro",
+                true
+            )
+            .unwrap(),
+            "https://us-central1-aiplatform.googleapis.com/v1/projects/demo-proj/locations/us-central1/publishers/google/models/gemini-2.5-pro:streamGenerateContent?alt=sse"
+        );
+        // 只填到 projects/{project}：由区域主机名推导 location。
+        assert_eq!(
+            build_gemini_endpoint(
+                "https://europe-west4-aiplatform.googleapis.com/v1/projects/demo-proj",
+                "gemini-2.5-pro",
+                false
+            )
+            .unwrap(),
+            "https://europe-west4-aiplatform.googleapis.com/v1/projects/demo-proj/locations/europe-west4/publishers/google/models/gemini-2.5-pro:generateContent"
+        );
+        assert_eq!(
+            build_gemini_endpoint(
+                "https://aiplatform.googleapis.com/v1/projects/demo-proj/locations/global",
+                "gemini-2.5-pro",
+                false
+            )
+            .unwrap(),
+            "https://aiplatform.googleapis.com/v1/projects/demo-proj/locations/global/publishers/google/models/gemini-2.5-pro:generateContent"
+        );
+        assert_eq!(
+            build_gemini_endpoint(
+                "https://us-central1-aiplatform.googleapis.com/v1/projects/demo-proj/locations/us-central1/publishers/google/models",
+                "gemini-2.5-pro",
+                false
+            )
+            .unwrap(),
+            "https://us-central1-aiplatform.googleapis.com/v1/projects/demo-proj/locations/us-central1/publishers/google/models/gemini-2.5-pro:generateContent"
+        );
+        // Vertex 主机但缺少 project/location：明确报错而不是拼出错误路径。
+        assert!(build_gemini_endpoint(
+            "https://us-central1-aiplatform.googleapis.com",
+            "gemini-2.5-pro",
+            false
+        )
+        .is_err());
     }
 
     #[test]

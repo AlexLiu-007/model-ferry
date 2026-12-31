@@ -36,6 +36,11 @@ pub fn rewrite_passthrough_request(
             *options = json!({"include_usage": true});
         }
     }
+    // Gemini 原生请求的模型在 URL 路径、流式由 :streamGenerateContent 决定，请求体不携带这两个字段。
+    if protocol == "gemini_generate_content" {
+        object.remove("model");
+        object.remove("stream");
+    }
     Ok(Value::Object(object))
 }
 
@@ -49,6 +54,14 @@ pub fn requested_max_tokens(body: &Value) -> i64 {
             if value > 0 {
                 return value;
             }
+        }
+    }
+    if let Some(value) = body
+        .pointer("/generationConfig/maxOutputTokens")
+        .and_then(Value::as_i64)
+    {
+        if value > 0 {
+            return value;
         }
     }
     DEFAULT_MAX_TOKENS
@@ -120,6 +133,26 @@ pub fn request_prompt_text(body: &Value) -> String {
             }
         } else {
             content_text(input, &mut text);
+        }
+    }
+    if let Some(contents) = body.get("contents").and_then(Value::as_array) {
+        for content in contents {
+            if let Some(parts) = content.get("parts").and_then(Value::as_array) {
+                for part in parts {
+                    if let Some(part_text) = part.get("text").and_then(Value::as_str) {
+                        text.push_str(part_text);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(system) = body.get("systemInstruction") {
+        if let Some(parts) = system.get("parts").and_then(Value::as_array) {
+            for part in parts {
+                if let Some(part_text) = part.get("text").and_then(Value::as_str) {
+                    text.push_str(part_text);
+                }
+            }
         }
     }
     text

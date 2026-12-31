@@ -40,10 +40,21 @@ pub fn extract_x_api_key(headers: &HeaderMap) -> Option<&str> {
         .filter(|token| !token.is_empty())
 }
 
-/// 按入口协议提取 Key token：`anthropic_messages` 优先 `x-api-key`（兼容 Bearer）；其余仅 Bearer。
+/// 按入口协议提取 Key token：`anthropic_messages` 优先 `x-api-key`、`gemini_generate_content`
+/// 优先 `x-goog-api-key`（均兼容 Bearer）；其余仅 Bearer。
 pub fn extract_entry_token<'a>(headers: &'a HeaderMap, entry_protocol: &str) -> Option<&'a str> {
     if entry_protocol == "anthropic_messages" {
         if let Some(token) = extract_x_api_key(headers) {
+            return Some(token);
+        }
+    }
+    if entry_protocol == "gemini_generate_content" {
+        if let Some(token) = headers
+            .get("x-goog-api-key")
+            .and_then(|value| value.to_str().ok())
+            .map(str::trim)
+            .filter(|token| !token.is_empty())
+        {
             return Some(token);
         }
     }
@@ -342,6 +353,28 @@ mod tests {
             assert_eq!(err.status.as_u16(), 403, "{token}");
             assert_eq!(err.code, expected_code, "{token}");
         }
+    }
+
+    #[test]
+    fn gemini_entry_token_prefers_x_goog_api_key_and_falls_back_to_bearer() {
+        let mut map = HeaderMap::new();
+        map.insert("x-goog-api-key", "sk-mf-gemini-000000".parse().unwrap());
+        assert_eq!(
+            extract_entry_token(&map, "gemini_generate_content"),
+            Some("sk-mf-gemini-000000")
+        );
+        assert_eq!(extract_entry_token(&map, "openai_chat"), None);
+        let bearer = headers(TOKEN);
+        assert_eq!(
+            extract_entry_token(&bearer, "gemini_generate_content"),
+            Some(TOKEN)
+        );
+        let mut both = bearer;
+        both.insert("x-goog-api-key", "sk-mf-header-000000".parse().unwrap());
+        assert_eq!(
+            extract_entry_token(&both, "gemini_generate_content"),
+            Some("sk-mf-header-000000")
+        );
     }
 
     #[test]

@@ -5,8 +5,12 @@ pub const MAX_WEIGHT: i64 = 1000;
 use crate::modules::protocols::protocol_is_valid;
 use std::collections::BTreeMap;
 
-pub const NORMALIZE_ENTRY_PROTOCOLS: [&str; 3] =
-    ["openai_chat", "openai_responses", "anthropic_messages"];
+pub const NORMALIZE_ENTRY_PROTOCOLS: [&str; 4] = [
+    "openai_chat",
+    "openai_responses",
+    "anthropic_messages",
+    "gemini_generate_content",
+];
 
 pub fn normalize_protocols(protocols: &[String]) -> Option<Vec<String>> {
     if protocols.is_empty() {
@@ -118,11 +122,15 @@ mod tests {
         assert!(normalize_targets_are_valid(&valid, &protocols));
         assert!(normalize_targets_are_valid(&BTreeMap::new(), &protocols));
 
-        let mut bad_entry = BTreeMap::new();
-        bad_entry.insert(
+        let mut gemini_entry = BTreeMap::new();
+        gemini_entry.insert(
             "gemini_generate_content".to_owned(),
             "openai_chat".to_owned(),
         );
+        assert!(normalize_targets_are_valid(&gemini_entry, &protocols));
+
+        let mut bad_entry = BTreeMap::new();
+        bad_entry.insert("openai_realtime".to_owned(), "openai_chat".to_owned());
         assert!(!normalize_targets_are_valid(&bad_entry, &protocols));
 
         let mut target_not_declared = BTreeMap::new();

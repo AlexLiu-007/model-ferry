@@ -147,4 +147,48 @@ mod tests {
         assert_eq!(summary["http_status"], Value::Null);
         assert!(summary["message"].as_str().unwrap().contains("connection"));
     }
+
+    #[test]
+    fn gemini_passthrough_strips_model_and_stream() {
+        let body = json!({
+            "model": "alias",
+            "stream": true,
+            "contents": [{"role": "user", "parts": [{"text": "hi"}]}],
+            "unknown_field": 1
+        });
+        let rewritten =
+            rewrite_passthrough_request("gemini_generate_content", &body, "gemini-2.5-pro")
+                .unwrap();
+        assert!(rewritten.get("model").is_none());
+        assert!(rewritten.get("stream").is_none());
+        assert_eq!(rewritten["unknown_field"], 1);
+        assert_eq!(rewritten["contents"][0]["parts"][0]["text"], "hi");
+
+        let chat = json!({"model": "alias", "stream": true, "messages": []});
+        let rewritten = rewrite_passthrough_request("openai_chat", &chat, "up").unwrap();
+        assert_eq!(rewritten["model"], "up");
+        assert_eq!(rewritten["stream"], true);
+    }
+
+    #[test]
+    fn gemini_estimated_usage_and_prompt_estimate() {
+        let body = json!({
+            "contents": [{"parts": [{"text": "abcd"}]}],
+            "systemInstruction": {"parts": [{"text": "12345"}]},
+            "generationConfig": {"maxOutputTokens": 64}
+        });
+        assert_eq!(estimate_prompt_tokens(&body), 3);
+        assert_eq!(requested_max_tokens(&body), 64);
+        let (usage, estimated) =
+            resolve_usage_for_protocol("gemini_generate_content", json!({}), 10, "abcdefgh");
+        assert!(estimated);
+        assert_eq!(usage["promptTokenCount"], 10);
+        assert_eq!(usage["candidatesTokenCount"], 2);
+        assert_eq!(usage["totalTokenCount"], 12);
+        let raw = json!({"promptTokenCount": 10, "candidatesTokenCount": 5, "totalTokenCount": 15});
+        let (usage, estimated) =
+            resolve_usage_for_protocol("gemini_generate_content", raw.clone(), 0, "");
+        assert!(!estimated);
+        assert_eq!(usage, raw);
+    }
 }

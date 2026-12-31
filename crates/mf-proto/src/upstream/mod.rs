@@ -1,12 +1,14 @@
 //! 上游适配器：IR → 上游请求；上游响应 / SSE → IR；原始 usage 捕获与错误映射。
 
 pub mod anthropic_messages;
+pub mod gemini_generate_content;
 pub mod openai_chat;
 pub mod openai_responses;
 
 use crate::error::{ProtoError, ProtocolError};
 use crate::ir::{
-    ChatRequest, ChatResponse, StreamEvent, ANTHROPIC_MESSAGES, OPENAI_CHAT, OPENAI_RESPONSES,
+    ChatRequest, ChatResponse, StreamEvent, ANTHROPIC_MESSAGES, GEMINI_GENERATE_CONTENT,
+    OPENAI_CHAT, OPENAI_RESPONSES,
 };
 use serde_json::Value;
 use std::collections::HashMap;
@@ -33,6 +35,26 @@ pub fn endpoint_suffix(protocol: &str) -> Option<&'static str> {
         OPENAI_CHAT => Some("chat/completions"),
         OPENAI_RESPONSES => Some("responses"),
         ANTHROPIC_MESSAGES => Some("v1/messages"),
+        GEMINI_GENERATE_CONTENT => Some(gemini_generate_content::ENDPOINT_SUFFIX),
+        _ => None,
+    }
+}
+
+/// 上游请求相对路径（含 query 时一并返回）；`model` 仅对路径含模型名的协议生效。
+pub fn endpoint_path(protocol: &str, model: &str, stream: bool) -> Option<String> {
+    match protocol {
+        OPENAI_CHAT => Some("chat/completions".to_owned()),
+        OPENAI_RESPONSES => Some("responses".to_owned()),
+        ANTHROPIC_MESSAGES => Some("v1/messages".to_owned()),
+        GEMINI_GENERATE_CONTENT => {
+            let model = model.trim().trim_start_matches("models/");
+            let action = if stream {
+                "streamGenerateContent?alt=sse"
+            } else {
+                "generateContent"
+            };
+            Some(format!("v1beta/models/{model}:{action}"))
+        }
         _ => None,
     }
 }
@@ -73,6 +95,9 @@ pub fn build_request_with_report(
         OPENAI_CHAT => openai_chat::build_request(request, upstream_model, stream),
         OPENAI_RESPONSES => openai_responses::build_request(request, upstream_model, stream),
         ANTHROPIC_MESSAGES => anthropic_messages::build_request(request, upstream_model, stream),
+        GEMINI_GENERATE_CONTENT => {
+            gemini_generate_content::build_request(request, upstream_model, stream)
+        }
         other => Err(ProtoError::UnknownProtocol(other.to_owned())),
     }
 }
@@ -83,6 +108,7 @@ pub fn parse_response(protocol: &str, body: &Value) -> Result<ChatResponse, Prot
         OPENAI_CHAT => openai_chat::parse_response(body),
         OPENAI_RESPONSES => openai_responses::parse_response(body),
         ANTHROPIC_MESSAGES => anthropic_messages::parse_response(body),
+        GEMINI_GENERATE_CONTENT => gemini_generate_content::parse_response(body),
         other => Err(ProtoError::UnknownProtocol(other.to_owned())),
     }
 }
@@ -93,6 +119,7 @@ pub fn build_decoder(protocol: &str) -> Result<Box<dyn StreamDecoder>, ProtoErro
         OPENAI_CHAT => Ok(Box::new(openai_chat::Decoder::default())),
         OPENAI_RESPONSES => Ok(Box::new(openai_responses::Decoder::default())),
         ANTHROPIC_MESSAGES => Ok(Box::new(anthropic_messages::Decoder::default())),
+        GEMINI_GENERATE_CONTENT => Ok(Box::new(gemini_generate_content::Decoder::default())),
         other => Err(ProtoError::UnknownProtocol(other.to_owned())),
     }
 }
@@ -115,6 +142,7 @@ pub fn map_error(protocol: &str, http_status: u16, body_text: &str) -> ProtocolE
         OPENAI_CHAT => openai_chat::map_error(http_status, body_text),
         OPENAI_RESPONSES => openai_responses::map_error(http_status, body_text),
         ANTHROPIC_MESSAGES => anthropic_messages::map_error(http_status, body_text),
+        GEMINI_GENERATE_CONTENT => gemini_generate_content::map_error(http_status, body_text),
         other => ProtocolError::new(
             http_status,
             "upstream_error",

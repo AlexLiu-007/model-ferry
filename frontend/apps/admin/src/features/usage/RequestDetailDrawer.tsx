@@ -33,13 +33,15 @@ interface RequestDetailDrawerProps {
 const REQUEST_PATHS: Record<string, string> = {
   openai_chat: '/v1/chat/completions',
   openai_responses: '/v1/responses',
-  anthropic_messages: '/v1/messages'
+  anthropic_messages: '/v1/messages',
+  gemini_generate_content: '/v1beta/models/{model}:generateContent'
 };
 
 const PROTOCOL_LABELS: Record<string, string> = {
   openai_chat: '对话',
   openai_responses: 'Responses',
-  anthropic_messages: 'Messages'
+  anthropic_messages: 'Messages',
+  gemini_generate_content: 'Gemini'
 };
 
 const formatDuration = (ms: number | null | undefined): string => {

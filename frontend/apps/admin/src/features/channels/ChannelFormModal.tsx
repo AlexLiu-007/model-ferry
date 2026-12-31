@@ -120,7 +120,7 @@ export function ChannelFormModal({
         <Form.Item
           label="Base URL"
           name="base_url"
-          extra="请填写到 /v1 结束的上游地址，例如 https://api.openai.com/v1"
+          extra="OpenAI/Anthropic 填到版本前缀（如 https://api.openai.com/v1）；Gemini AI Studio 填 https://generativelanguage.googleapis.com（或 /v1beta）；Vertex AI 填 https://{location}-aiplatform.googleapis.com/v1/projects/{project}/locations/{location}（或 /publishers/google/models）"
           rules={[
             { required: true, whitespace: true, message: '请输入 Base URL' },
             { max: 255, message: 'Base URL 不能超过 255 个字符' },
@@ -139,7 +139,7 @@ export function ChannelFormModal({
         </Form.Item>
         <Form.Item
           label="各协议 Base URL（可选覆盖）"
-          extra="默认留空使用 Base URL；可按协议覆盖前缀，例如 DeepSeek Anthropic（anthropic_messages）= https://api.deepseek.com/anthropic"
+          extra="默认留空使用 Base URL；可按协议覆盖前缀，例如 DeepSeek Anthropic（anthropic_messages）= https://api.deepseek.com/anthropic，Vertex AI Gemini（gemini_generate_content）= https://us-central1-aiplatform.googleapis.com/v1/projects/{project}/locations/us-central1"
         >
           <Form.List name="protocol_base_urls" rules={[uniqueProtocolRule]}>
             {(fields, { add, remove }, { errors }) => (

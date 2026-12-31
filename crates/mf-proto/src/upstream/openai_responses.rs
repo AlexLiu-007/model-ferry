@@ -221,6 +221,7 @@ pub fn build_request(
                             id,
                             name,
                             input: args,
+                            ..
                         } => {
                             flush_message_parts(&mut input, &mut parts, "assistant");
                             input.push(json!({
@@ -512,6 +513,7 @@ pub fn parse_response(body: &Value) -> Result<ChatResponse, ProtoError> {
                         id: call_id,
                         name,
                         input,
+                        signature: None,
                     });
                     has_tool = true;
                 }
@@ -694,6 +696,7 @@ impl Decoder {
                 id,
                 name,
                 arguments_delta,
+                signature: None,
             });
         } else if !self.tool_args_streamed.contains(&index) && !arguments.is_empty() {
             self.tool_args_streamed.insert(index);
@@ -703,6 +706,7 @@ impl Decoder {
                 id: None,
                 name: None,
                 arguments_delta: arguments,
+                signature: None,
             });
         }
     }
@@ -724,6 +728,7 @@ impl Decoder {
                 id: None,
                 name: None,
                 arguments_delta: arguments.to_owned(),
+                signature: None,
             });
         }
     }
@@ -915,6 +920,7 @@ impl StreamDecoder for Decoder {
                         id: None,
                         name: None,
                         arguments_delta: delta.to_owned(),
+                        signature: None,
                     });
                 }
             }
@@ -971,12 +977,15 @@ impl StreamDecoder for Decoder {
                                     ContentBlock::RedactedThinking { data } => {
                                         events.push(StreamEvent::RedactedThinking { data });
                                     }
-                                    ContentBlock::ToolUse { id, name, input } => {
+                                    ContentBlock::ToolUse {
+                                        id, name, input, ..
+                                    } => {
                                         events.push(StreamEvent::ToolCallDelta {
                                             index: tool_index,
                                             id: Some(id),
                                             name: Some(name),
                                             arguments_delta: arguments_to_string(&input),
+                                            signature: None,
                                         });
                                         tool_index += 1;
                                     }

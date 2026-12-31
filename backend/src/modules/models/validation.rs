@@ -6,7 +6,14 @@ pub const DEFAULT_MAX_OUTPUT_TOKENS: i32 = 128_000;
 pub const DEFAULT_THINKING_ENABLED: bool = true;
 pub const ALLOWED_REASONING_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 pub const ALLOWED_MODALITIES: [&str; 4] = ["text", "image", "audio", "video"];
-pub const ALLOWED_ENTRY_PROTOCOLS: [&str; 3] =
+pub const ALLOWED_ENTRY_PROTOCOLS: [&str; 4] = [
+    "openai_chat",
+    "openai_responses",
+    "anthropic_messages",
+    "gemini_generate_content",
+];
+/// 新模型默认对外入口协议（Gemini 原生入口需在管理端显式勾选启用）。
+pub const DEFAULT_ENTRY_PROTOCOLS: [&str; 3] =
     ["openai_chat", "openai_responses", "anthropic_messages"];
 pub const DEFAULT_DISCOUNT_BP: i32 = 10_000;
 pub const MIN_DISCOUNT_BP: i32 = 1;
@@ -71,13 +78,13 @@ pub fn token_limit_is_valid(value: i32) -> bool {
 
 /// 对外入口协议集合默认值：三协议全开，保持固定顺序 openai_chat/openai_responses/anthropic_messages。
 pub fn default_entry_protocols() -> Vec<String> {
-    ALLOWED_ENTRY_PROTOCOLS
+    DEFAULT_ENTRY_PROTOCOLS
         .iter()
         .map(|value| (*value).to_owned())
         .collect()
 }
 
-/// 对外入口协议多选校验：非空、白名单 openai_chat/openai_responses/anthropic_messages、
+/// 对外入口协议多选校验：非空、白名单 openai_chat/openai_responses/anthropic_messages/gemini_generate_content、
 /// 不允许重复且保持原有顺序；重复值由应用层拒绝（PostgreSQL CHECK 不校验数组元素唯一性）。
 pub fn normalize_entry_protocols(values: &[String]) -> Option<Vec<String>> {
     if values.is_empty() {
@@ -269,13 +276,11 @@ mod tests {
             normalize_entry_protocols(&["openai_chat".to_owned(), "openai_chat".to_owned()]),
             None
         );
-        for protocol in [
-            "openai_realtime",
-            "gemini_generate_content",
-            "OPENAI_CHAT",
-            " openai_chat",
-            "",
-        ] {
+        assert_eq!(
+            normalize_entry_protocols(&["gemini_generate_content".to_owned()]),
+            Some(vec!["gemini_generate_content".to_owned()])
+        );
+        for protocol in ["openai_realtime", "OPENAI_CHAT", " openai_chat", ""] {
             assert_eq!(
                 normalize_entry_protocols(&[protocol.to_owned()]),
                 None,

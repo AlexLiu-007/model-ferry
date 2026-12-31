@@ -282,8 +282,9 @@ fn entry_parsers_produce_equivalent_ir() {
         assert!(
             matches!(
                 &ir.messages[1].content[0],
-                ContentBlock::ToolUse { id, name, input }
-                    if id == "call_1" && name == "get_weather" && input["city"] == "Paris"
+                ContentBlock::ToolUse {
+                    id, name, input, ..
+                } if id == "call_1" && name == "get_weather" && input["city"] == "Paris"
             ),
             "{protocol}: tool_use mapping"
         );
@@ -431,8 +432,9 @@ fn three_by_three_non_stream_matrix_captures_raw_usage() {
         ));
         assert!(matches!(
             &parsed.content[2],
-            ContentBlock::ToolUse { id, name, input }
-                if id == "call_9" && name == "get_weather" && input["city"] == "Paris"
+            ContentBlock::ToolUse {
+                id, name, input, ..
+            } if id == "call_9" && name == "get_weather" && input["city"] == "Paris"
         ));
         // 原始 usage 完整保留（不裁剪自定义字段）。
         assert_eq!(
@@ -2088,10 +2090,26 @@ fn endpoint_suffixes_and_protocol_labels() {
         upstream::endpoint_suffix(ANTHROPIC_MESSAGES),
         Some("v1/messages")
     );
-    assert_eq!(upstream::endpoint_suffix("gemini_generate_content"), None);
+    assert_eq!(
+        upstream::endpoint_suffix("gemini_generate_content"),
+        Some("v1beta/models/{model}:generateContent")
+    );
+    assert_eq!(
+        upstream::endpoint_path("gemini_generate_content", "gemini-2.5-pro", false).as_deref(),
+        Some("v1beta/models/gemini-2.5-pro:generateContent")
+    );
+    assert_eq!(
+        upstream::endpoint_path("gemini_generate_content", "models/gemini-2.5-pro", true)
+            .as_deref(),
+        Some("v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse")
+    );
     assert_eq!(
         mf_proto::protocol_label(OPENAI_RESPONSES),
         "OpenAI Responses"
+    );
+    assert_eq!(
+        mf_proto::protocol_label("gemini_generate_content"),
+        "Gemini generateContent"
     );
 }
 
@@ -2754,6 +2772,7 @@ fn responses_upstream_decoder_recovers_done_items_and_incomplete_reasons() {
                 id,
                 name,
                 arguments_delta,
+                ..
             } => {
                 if let Some(existing) = calls.iter_mut().find(|call| call.0 == *index) {
                     if let Some(id) = id {
@@ -3680,8 +3699,9 @@ fn responses_namespace_and_custom_tools_project_and_restore() {
     ));
     assert!(matches!(
         &ir.messages[3].content[0],
-        ContentBlock::ToolUse { id, name, input }
-            if id == "call_exec"
+        ContentBlock::ToolUse {
+            id, name, input, ..
+        } if id == "call_exec"
                 && name == "functions__exec"
                 && input["input"] == "console.log(1);"
     ));
@@ -3762,18 +3782,21 @@ fn responses_namespace_and_custom_tools_project_and_restore() {
         id: Some("call_wait".to_owned()),
         name: Some("functions__wait".to_owned()),
         arguments_delta: "{\"ms\":".to_owned(),
+        signature: None,
     }));
     raw.push_str(&encoder.encode(&StreamEvent::ToolCallDelta {
         index: 0,
         id: None,
         name: None,
         arguments_delta: "10}".to_owned(),
+        signature: None,
     }));
     raw.push_str(&encoder.encode(&StreamEvent::ToolCallDelta {
         index: 1,
         id: Some("call_exec".to_owned()),
         name: Some("functions__exec".to_owned()),
         arguments_delta: "{\"input\":\"console.log(1);\"}".to_owned(),
+        signature: None,
     }));
     raw.push_str(&encoder.finish());
     let frames = parse_frames(&raw);

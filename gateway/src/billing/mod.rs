@@ -138,6 +138,9 @@ pub fn compute_reserve_micro(
         "total_tokens": prompt_tokens + max_tokens,
         "input_tokens": prompt_tokens,
         "output_tokens": max_tokens,
+        "promptTokenCount": prompt_tokens,
+        "candidatesTokenCount": max_tokens,
+        "totalTokenCount": prompt_tokens + max_tokens,
         "prompt_tokens_details": {},
         "completion_tokens_details": {}
     });

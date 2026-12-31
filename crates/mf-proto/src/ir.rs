@@ -6,7 +6,13 @@ use serde_json::{json, Map, Value};
 pub const OPENAI_CHAT: &str = "openai_chat";
 pub const OPENAI_RESPONSES: &str = "openai_responses";
 pub const ANTHROPIC_MESSAGES: &str = "anthropic_messages";
-pub const IMPLEMENTED_PROTOCOLS: [&str; 3] = [OPENAI_CHAT, OPENAI_RESPONSES, ANTHROPIC_MESSAGES];
+pub const GEMINI_GENERATE_CONTENT: &str = "gemini_generate_content";
+pub const IMPLEMENTED_PROTOCOLS: [&str; 4] = [
+    OPENAI_CHAT,
+    OPENAI_RESPONSES,
+    ANTHROPIC_MESSAGES,
+    GEMINI_GENERATE_CONTENT,
+];
 
 /// 消息角色。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -185,6 +191,8 @@ pub enum ContentBlock {
         id: String,
         name: String,
         input: Value,
+        /// Gemini `thoughtSignature` 等不透明工具调用签名（原样回传）。
+        signature: Option<String>,
     },
     ToolResult {
         tool_use_id: String,
@@ -214,6 +222,7 @@ impl ContentBlock {
             id: id.into(),
             name: name.into(),
             input,
+            signature: None,
         }
     }
 
@@ -590,6 +599,47 @@ impl FinishReason {
             }
         }
     }
+
+    pub fn from_gemini(raw: &str) -> Self {
+        match raw {
+            "STOP" => FinishReason::Stop,
+            "MAX_TOKENS" => FinishReason::Length,
+            "SAFETY"
+            | "RECITATION"
+            | "BLOCKLIST"
+            | "PROHIBITED_CONTENT"
+            | "SPII"
+            | "IMAGE_SAFETY"
+            | "IMAGE_PROHIBITED_CONTENT"
+            | "IMAGE_RECITATION" => FinishReason::ContentFilter,
+            other => FinishReason::Unknown(other.to_owned()),
+        }
+    }
+
+    pub fn to_gemini(&self) -> String {
+        match self {
+            FinishReason::Stop | FinishReason::ToolCalls => "STOP".to_owned(),
+            FinishReason::Length => "MAX_TOKENS".to_owned(),
+            FinishReason::ContentFilter => "SAFETY".to_owned(),
+            FinishReason::Unknown(other) => {
+                let upper = other.trim().to_ascii_uppercase();
+                match upper.as_str() {
+                    "STOP"
+                    | "MAX_TOKENS"
+                    | "SAFETY"
+                    | "RECITATION"
+                    | "BLOCKLIST"
+                    | "PROHIBITED_CONTENT"
+                    | "SPII"
+                    | "OTHER"
+                    | "MALFORMED_FUNCTION_CALL"
+                    | "UNEXPECTED_TOOL_CALL"
+                    | "TOO_MANY_TOOL_CALLS" => upper,
+                    _ => "OTHER".to_owned(),
+                }
+            }
+        }
+    }
 }
 
 /// 统一响应（上游响应解析结果 / 入口响应渲染输入）。
@@ -646,6 +696,8 @@ pub enum StreamEvent {
         id: Option<String>,
         name: Option<String>,
         arguments_delta: String,
+        /// 工具调用不透明签名（如 Gemini `thoughtSignature`，随分块携带原样回传）。
+        signature: Option<String>,
     },
     /// 上游原始 usage JSON（流式可多次出现，调用方按 last_non_null 合并）。
     Usage(Value),
@@ -719,17 +771,30 @@ pub fn raw_usage_or_empty(raw: Option<&Value>) -> Value {
 pub fn usage_prompt_tokens(raw: &Value) -> i64 {
     raw.get("prompt_tokens")
         .or_else(|| raw.get("input_tokens"))
+        .or_else(|| raw.get("promptTokenCount"))
         .and_then(Value::as_i64)
         .unwrap_or(0)
         .max(0)
 }
 
 pub fn usage_completion_tokens(raw: &Value) -> i64 {
-    raw.get("completion_tokens")
+    if let Some(value) = raw
+        .get("completion_tokens")
         .or_else(|| raw.get("output_tokens"))
+    {
+        return value.as_i64().unwrap_or(0).max(0);
+    }
+    let candidates = raw
+        .get("candidatesTokenCount")
         .and_then(Value::as_i64)
         .unwrap_or(0)
-        .max(0)
+        .max(0);
+    let thoughts = raw
+        .get("thoughtsTokenCount")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        .max(0);
+    candidates.saturating_add(thoughts)
 }
 
 fn usage_metric(raw: &Value, paths: &[&[&str]]) -> i64 {
@@ -780,6 +845,7 @@ pub fn usage_cache_read_tokens(raw: &Value) -> i64 {
             &["cached_input_tokens"],
             &["input_tokens_details", "cached_tokens"],
             &["prompt_tokens_details", "cached_tokens"],
+            &["cachedContentTokenCount"],
         ],
     )
 }
@@ -827,6 +893,7 @@ fn usage_reasoning_tokens(raw: &Value) -> i64 {
             &["completion_tokens_details", "reasoning_tokens"],
             &["reasoning_tokens"],
             &["output_tokens_details", "thinking_tokens"],
+            &["thoughtsTokenCount"],
         ],
     )
 }
@@ -857,6 +924,7 @@ fn usage_input_totals(raw: &Value) -> (i64, i64) {
 
 fn usage_total_tokens(raw: &Value, input_tokens: i64, completion_tokens: i64) -> i64 {
     raw.get("total_tokens")
+        .or_else(|| raw.get("totalTokenCount"))
         .and_then(Value::as_i64)
         .map(|value| value.max(0))
         .unwrap_or_else(|| input_tokens.saturating_add(completion_tokens))
@@ -987,6 +1055,39 @@ pub fn map_usage_for(protocol: &str, raw: &Value) -> Value {
             }
             if let Some(details) = anthropic_output_details_from_raw(raw) {
                 out.insert("output_tokens_details".to_owned(), details);
+            }
+        }
+        GEMINI_GENERATE_CONTENT => {
+            let prompt = usage_prompt_tokens(raw);
+            let reasoning = usage_reasoning_tokens(raw);
+            let candidates = raw
+                .get("candidatesTokenCount")
+                .and_then(Value::as_i64)
+                .map(|value| value.max(0))
+                .unwrap_or_else(|| completion.saturating_sub(reasoning).max(0));
+            let thoughts = raw
+                .get("thoughtsTokenCount")
+                .and_then(Value::as_i64)
+                .map(|value| value.max(0))
+                .unwrap_or(reasoning);
+            out.insert("promptTokenCount".to_owned(), json!(prompt));
+            out.insert("candidatesTokenCount".to_owned(), json!(candidates));
+            if raw.get("cachedContentTokenCount").is_some() || cache_read > 0 {
+                out.insert("cachedContentTokenCount".to_owned(), json!(cache_read));
+            }
+            if raw.get("thoughtsTokenCount").is_some() || thoughts > 0 {
+                out.insert("thoughtsTokenCount".to_owned(), json!(thoughts));
+            }
+            out.insert("totalTokenCount".to_owned(), json!(total));
+            for key in [
+                "promptTokensDetails",
+                "candidatesTokensDetails",
+                "cacheTokensDetails",
+                "toolUsePromptTokenCount",
+            ] {
+                if let Some(value) = raw.get(key) {
+                    out.insert(key.to_owned(), value.clone());
+                }
             }
         }
         _ => {

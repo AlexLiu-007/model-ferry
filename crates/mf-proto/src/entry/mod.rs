@@ -4,6 +4,7 @@
 //! 在 [`SseEncoder::finish`] 输出，以便上游 usage 事件晚于 finish_reason 到达时仍能完整带入。
 
 pub mod anthropic_messages;
+pub mod gemini_generate_content;
 pub mod openai_chat;
 pub mod openai_responses;
 
@@ -26,6 +27,7 @@ pub fn parse_request(protocol: &str, body: &serde_json::Value) -> Result<ChatReq
         crate::ir::OPENAI_CHAT => openai_chat::parse_request(body),
         crate::ir::OPENAI_RESPONSES => openai_responses::parse_request(body),
         crate::ir::ANTHROPIC_MESSAGES => anthropic_messages::parse_request(body),
+        crate::ir::GEMINI_GENERATE_CONTENT => gemini_generate_content::parse_request(body),
         other => Err(ProtoError::UnknownProtocol(other.to_owned())),
     }
 }
@@ -50,6 +52,9 @@ pub fn render_response_with_tools(
             response, tools,
         )),
         crate::ir::ANTHROPIC_MESSAGES => Ok(anthropic_messages::render_response(response)),
+        crate::ir::GEMINI_GENERATE_CONTENT => {
+            Ok(gemini_generate_content::render_response(response))
+        }
         other => Err(ProtoError::UnknownProtocol(other.to_owned())),
     }
 }
@@ -59,6 +64,7 @@ pub fn render_error(protocol: &str, error: &ProtocolError) -> (u16, serde_json::
     match protocol {
         crate::ir::ANTHROPIC_MESSAGES => anthropic_messages::render_error(error),
         crate::ir::OPENAI_RESPONSES => openai_responses::render_error(error),
+        crate::ir::GEMINI_GENERATE_CONTENT => gemini_generate_content::render_error(error),
         _ => openai_chat::render_error(error),
     }
 }
@@ -81,6 +87,9 @@ pub fn build_encoder_with_tools(
         )),
         crate::ir::ANTHROPIC_MESSAGES => {
             Ok(Box::new(anthropic_messages::StreamEncoder::new(model)))
+        }
+        crate::ir::GEMINI_GENERATE_CONTENT => {
+            Ok(Box::new(gemini_generate_content::StreamEncoder::new(model)))
         }
         other => Err(ProtoError::UnknownProtocol(other.to_owned())),
     }

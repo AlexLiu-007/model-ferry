@@ -4,7 +4,9 @@
 //! → `pipeline`（鉴权/限流/路由/转发/结算）与 `observability` 等业务模块。
 
 use crate::api::meta::request_meta_middleware;
-use crate::api::routes::{chat_completions, docs, health, messages, metrics, models, responses};
+use crate::api::routes::{
+    chat_completions, docs, gemini, health, messages, metrics, models, responses,
+};
 use crate::state::AppState;
 use axum::extract::Request;
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue};
@@ -61,6 +63,10 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         )
         .route("/v1/responses", post(responses::responses))
         .route("/v1/messages", post(messages::messages))
+        .route(
+            "/v1beta/models/{model_action}",
+            post(gemini::generate_content),
+        )
         .layer(middleware::from_fn(security_headers_middleware))
         .layer(middleware::from_fn_with_state(
             meta_state,

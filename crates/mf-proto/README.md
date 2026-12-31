@@ -1,6 +1,6 @@
 # mf-proto
 
-ModelFerry 多协议翻译纯库（REQ-041）：无 IO / 网络 / 时钟 / 随机；依赖仅 `serde`、`serde_json`、`thiserror`。网关（`gateway/`）复用它完成三入口协议与三上游协议之间的解析、翻译、流式事件转换与错误格式化。
+ModelFerry 多协议翻译纯库（REQ-041）：无 IO / 网络 / 时钟 / 随机；依赖仅 `serde`、`serde_json`、`thiserror`。网关（`gateway/`）复用它完成四入口协议（OpenAI Chat / OpenAI Responses / Anthropic Messages / Gemini generateContent）与四上游协议之间的解析、翻译、流式事件转换与错误格式化。
 
 ## 模块
 
@@ -8,11 +8,11 @@ ModelFerry 多协议翻译纯库（REQ-041）：无 IO / 网络 / 时钟 / 随�
 |---|---|
 | `ir` | 统一 IR：`ChatRequest`（system/messages/tools/tool_choice/采样/max_tokens/stop/stream/thinking/extra）、`Message`/`Role`、`ContentBlock`（Text/Image/ToolUse/ToolResult/Thinking）、`Tool`/`ToolChoice`/`ThinkingConfig`、`ChatResponse`（content/finish_reason/`usage_raw`）、`StreamEvent`（MessageStart/ContentDelta/ThinkingDelta/ToolCallDelta/Usage/MessageStop/Error）、`FinishReason`、usage 映射与合并辅助 |
 | `error` | `ProtoError`（InvalidRequest / MissingField / UnsupportedCapability / UnknownProtocol / InvalidResponse / InvalidEvent）与可渲染的 `ProtocolError { http_status, code, error_type, message, param }` |
-| `capabilities` | 三协议能力声明 `Capabilities`、请求特性 `required_features` 与入口×上游能力交集校验 `check_request`（不满足返回 `unsupported_capability`，供路由能力选择）；canonical `build_request_with_report` 按目标协议白名单构造请求，不能映射的字段丢弃并通过 `BuiltRequest::dropped_fields` 上报；passthrough 不经过构建器，保持原样 |
-| `entry::{openai_chat,openai_responses,anthropic_messages}` | 入口适配器：`parse_request(Value) -> ChatRequest`、`render_response(&ChatResponse) -> Value`、`render_error(&ProtocolError) -> (u16, Value)`、有状态 `StreamEncoder`（实现 `SseEncoder`） |
-| `upstream::{openai_chat,openai_responses,anthropic_messages}` | 上游适配器：`build_request(&ChatRequest, upstream_model, stream) -> Value`、`parse_response(Value) -> ChatResponse`（原始 `usage_raw` 捕获）、有状态 `Decoder`（实现 `StreamDecoder`）、`map_error(status, body)`、`endpoint_suffix(protocol)` |
+| `capabilities` | 协议能力声明 `Capabilities`、请求特性 `required_features` 与入口×上游能力交集校验 `check_request`（不满足返回 `unsupported_capability`，供路由能力选择）；canonical `build_request_with_report` 按目标协议白名单构造请求，不能映射的字段丢弃并通过 `BuiltRequest::dropped_fields` 上报；passthrough 不经过构建器，保持原样 |
+| `entry::{openai_chat,openai_responses,anthropic_messages,gemini_generate_content}` | 入口适配器：`parse_request(Value) -> ChatRequest`、`render_response(&ChatResponse) -> Value`、`render_error(&ProtocolError) -> (u16, Value)`、有状态 `StreamEncoder`（实现 `SseEncoder`） |
+| `upstream::{openai_chat,openai_responses,anthropic_messages,gemini_generate_content}` | 上游适配器：`build_request(&ChatRequest, upstream_model, stream) -> Value`、`parse_response(Value) -> ChatResponse`（原始 `usage_raw` 捕获）、有状态 `Decoder`（实现 `StreamDecoder`）、`map_error(status, body)`、`endpoint_suffix(protocol)`、`endpoint_path(protocol, model, stream)` |
 
-协议常量：`OPENAI_CHAT = "openai_chat"`、`OPENAI_RESPONSES = "openai_responses"`、`ANTHROPIC_MESSAGES = "anthropic_messages"`；`IMPLEMENTED_PROTOCOLS` 列出三者。
+协议常量：`OPENAI_CHAT = "openai_chat"`、`OPENAI_RESPONSES = "openai_responses"`、`ANTHROPIC_MESSAGES = "anthropic_messages"`、`GEMINI_GENERATE_CONTENT = "gemini_generate_content"`；`IMPLEMENTED_PROTOCOLS` 列出四者。
 
 ## 映射规则（MVP）
 
@@ -65,7 +65,7 @@ ModelFerry 多协议翻译纯库（REQ-041）：无 IO / 网络 / 时钟 / 随�
 
 ## 能力与错误
 
-- 入口/上游能力：`openai_chat`、`anthropic_messages` 全支持；`openai_responses` 不支持 `stop`、Chat/Responses 不支持 `top_k`。`check_request(&ChatRequest, entry, upstream)` 对请求实际使用的特性（stream/tools/image/thinking/system/max_tokens/stop/top_k）做交集校验，不满足返回 `ProtoError::UnsupportedCapability { field, protocol }`，供网关路由能力选择使用；canonical 上游构建阶段不再以该错误中断请求，而是按目标协议丢弃不支持字段并记录 `dropped_fields`。
+- 入口/上游能力：`openai_chat`、`anthropic_messages`、`gemini_generate_content` 全支持（Gemini 支持 stream/tools/vision/reasoning/system/max_tokens/stop/top_k）；`openai_responses` 不支持 `stop`、Chat/Responses 不支持 `top_k`。`check_request(&ChatRequest, entry, upstream)` 对请求实际使用的特性（stream/tools/image/thinking/system/max_tokens/stop/top_k）做交集校验，不满足返回 `ProtoError::UnsupportedCapability { field, protocol }`，供网关路由能力选择使用；canonical 上游构建阶段不再以该错误中断请求，而是按目标协议丢弃不支持字段并记录 `dropped_fields`。
 - `ProtoError::InvalidResponse/InvalidEvent` 映射为 502 `upstream_error`；`MissingField` 映射 400 并带 `param`。
 - 上游错误 `upstream::map_error(protocol, status, body)` 按协议提取 code/type/message/param，HTTP 状态原样保留。
 
@@ -83,4 +83,6 @@ cargo test -p mf-proto
 - 3×3 请求侧矩阵：三入口解析 → 三上游 `build_request`（含工具调用/工具结果、system、max_tokens、stop），锁定 Anthropic `tool_result` 拆分与 Chat `role:"tool"` 输出；
 - 3×3 非流式响应矩阵：原始 usage 捕获（自定义字段保留）+ 按入口协议渲染（chat/responses/anthropic 形状、finish_reason、usage 字段）；
 - 3×3 流式矩阵：上游 SSE 解码（文本/工具调用/usage/结束）→ 入口 SSE 编码（文本拼接、工具参数拼接、usage/终止事件）；
-- 错误格式（OpenAI `{error}` / Anthropic `{type:"error",error}` 与状态→错误类型）、上游错误映射、请求错误显式化、thinking 往返、Anthropic `max_tokens` 默认值。
+- 错误格式（OpenAI `{error}` / Anthropic `{type:"error",error}` / Gemini `{error:{code,message,status}}` 与状态→错误类型）、上游错误映射、请求错误显式化、thinking 往返、Anthropic `max_tokens` 默认值。
+- `tests/gemini.rs` 覆盖 Gemini generateContent 原生协议：入口解析（`contents`/`systemInstruction`/`functionDeclarations`/`toolConfig`/`generationConfig`/`thinkingConfig`/`responseMimeType`+`responseSchema`/`inlineData`/`fileData`/`thought`+`thoughtSignature`/`functionCall`/`functionResponse` 配对）、与 OpenAI Chat/Responses/Anthropic 双向请求转换、非流式响应渲染（`candidates`/`finishReason`/`usageMetadata` 映射）、Gemini SSE 分块解码与四入口流式编码、usage 映射（`promptTokenCount`/`candidatesTokenCount`/`thoughtsTokenCount`/`cachedContentTokenCount`/`totalTokenCount` ↔ OpenAI/Anthropic 形状）、错误格式与 `endpoint_path`（AI Studio `v1beta/models/{model}:generateContent`，流式 `:streamGenerateContent?alt=sse`）。
+- Gemini 映射要点：`systemInstruction` ↔ system；`contents[].role=user|model` ↔ user/assistant，`functionCall` ↔ `ToolUse`，`functionResponse` ↔ `ToolResult`（按 `id` 或名称配对，同名并行调用按顺序 FIFO 配对，`response` JSON 与文本互转）；`functionDeclarations` ↔ `tools`，`toolConfig.functionCallingConfig.mode=AUTO|ANY|NONE` + `allowedFunctionNames` ↔ `tool_choice`（未知/未来 mode 按 AUTO 容错，不拒绝请求）；`generationConfig` 的 `temperature`/`topP`/`topK`/`maxOutputTokens`/`stopSequences`/`thinkingConfig`（`thinkingBudget`/`thinkingLevel`/`includeThoughts`）/`responseMimeType`+`responseSchema`/`responseJsonSchema` ↔ IR 对应字段；`candidateCount != 1`、未知 `responseMimeType` 与其它未知 `generationConfig` 字段进入 `extra`（不报错；canonical 转换按白名单丢弃并记录 `dropped_fields`，透传原样保留）；Gemini 上游 `build_request` 将不支持字段（`metadata`/`store`/`service_tier`/`prompt_cache_*`/`stream_options`/`extra`/`unsupported_tools`/`cache_control`/`tools[].strict`/`parallel_tool_calls=false` 等）记录 `dropped_fields`；思考下发 `includeThoughts:true`，`gemini-3*` 优先 `thinkingLevel`（含显式预算按 `effective_effort` 折算），其余用 `thinkingBudget`（显式预算优先，否则 `effort_to_budget`）；工具结果媒体（Image/File data URL）中继到紧随的 user 内容（提示文本 + `inlineData`/`fileData`），不丢失；`thoughtSignature` 在 `Thinking.signature`、`ToolUse.signature` 与流式 `ToolCallDelta.signature` 上原样保留，Gemini 入口/上游按 part 级 `thoughtSignature` 回传；`usageMetadata` 原始对象作为 `usage_raw` 直接进入计费模板（`usage.promptTokenCount` 等）。

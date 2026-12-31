@@ -1,7 +1,10 @@
 //! 能力声明与入口 × 上游能力矩阵校验（不支持特性返回 `unsupported_capability`，不静默丢字段）。
 
 use crate::error::ProtoError;
-use crate::ir::{ChatRequest, ToolChoice, ANTHROPIC_MESSAGES, OPENAI_CHAT, OPENAI_RESPONSES};
+use crate::ir::{
+    ChatRequest, ToolChoice, ANTHROPIC_MESSAGES, GEMINI_GENERATE_CONTENT, OPENAI_CHAT,
+    OPENAI_RESPONSES,
+};
 
 /// 请求特性。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,7 +98,7 @@ pub fn entry_capabilities(protocol: &str) -> Option<Capabilities> {
     match protocol {
         OPENAI_CHAT => Some(Capabilities::openai_chat()),
         OPENAI_RESPONSES => Some(Capabilities::responses()),
-        ANTHROPIC_MESSAGES => Some(Capabilities::full()),
+        ANTHROPIC_MESSAGES | GEMINI_GENERATE_CONTENT => Some(Capabilities::full()),
         _ => None,
     }
 }
@@ -105,7 +108,7 @@ pub fn upstream_capabilities(protocol: &str) -> Option<Capabilities> {
     match protocol {
         OPENAI_CHAT => Some(Capabilities::openai_chat()),
         OPENAI_RESPONSES => Some(Capabilities::responses()),
-        ANTHROPIC_MESSAGES => Some(Capabilities::full()),
+        ANTHROPIC_MESSAGES | GEMINI_GENERATE_CONTENT => Some(Capabilities::full()),
         _ => None,
     }
 }

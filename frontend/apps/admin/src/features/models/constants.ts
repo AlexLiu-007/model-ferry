@@ -69,7 +69,8 @@ export const normalizeReasoningEfforts = (
 export const ENTRY_PROTOCOL_LABELS: Record<EntryProtocol, string> = {
   openai_chat: 'OpenAI Chat',
   openai_responses: 'OpenAI Responses',
-  anthropic_messages: 'Anthropic Messages'
+  anthropic_messages: 'Anthropic Messages',
+  gemini_generate_content: 'Gemini generateContent'
 };
 
 export const ENTRY_PROTOCOL_OPTIONS: {
@@ -87,7 +88,9 @@ const ENTRY_PROTOCOL_ORDER: EntryProtocol[] = ENTRY_PROTOCOL_OPTIONS.map(
 );
 
 export const DEFAULT_ENTRY_PROTOCOLS: EntryProtocol[] = [
-  ...ENTRY_PROTOCOL_ORDER
+  'openai_chat',
+  'openai_responses',
+  'anthropic_messages'
 ];
 
 export const normalizeEntryProtocols = (

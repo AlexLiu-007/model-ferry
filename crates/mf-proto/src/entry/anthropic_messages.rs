@@ -243,6 +243,7 @@ fn parse_content(content: Option<&Value>) -> Result<Vec<ContentBlock>, ProtoErro
                             id: id.to_owned(),
                             name: name.to_owned(),
                             input,
+                            signature: None,
                         });
                     }
                     "tool_result" => {
@@ -734,9 +735,9 @@ pub fn render_response(response: &ChatResponse) -> Value {
             ContentBlock::RedactedThinking { data } => {
                 Some(json!({"type": "redacted_thinking", "data": data}))
             }
-            ContentBlock::ToolUse { id, name, input } => {
-                Some(json!({"type": "tool_use", "id": id, "name": name, "input": input}))
-            }
+            ContentBlock::ToolUse {
+                id, name, input, ..
+            } => Some(json!({"type": "tool_use", "id": id, "name": name, "input": input})),
             _ => None,
         })
         .collect();
@@ -952,6 +953,7 @@ impl SseEncoder for StreamEncoder {
                 id,
                 name,
                 arguments_delta,
+                ..
             } => {
                 self.ensure_started(&mut out);
                 let index = self.ensure_block(

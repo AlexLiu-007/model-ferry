@@ -332,6 +332,7 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest, ProtoError> {
                             id,
                             name: name.to_owned(),
                             input: parse_tool_arguments(arguments),
+                            signature: None,
                         });
                     }
                 }
@@ -474,7 +475,9 @@ pub fn render_response(response: &ChatResponse) -> Value {
         match block {
             ContentBlock::Text { text: part, .. } => text.push_str(part),
             ContentBlock::Thinking { thinking, .. } => reasoning.push_str(thinking),
-            ContentBlock::ToolUse { id, name, input } => tool_calls.push(json!({
+            ContentBlock::ToolUse {
+                id, name, input, ..
+            } => tool_calls.push(json!({
                 "id": id,
                 "type": "function",
                 "function": {
@@ -611,6 +614,7 @@ impl SseEncoder for StreamEncoder {
                 id,
                 name,
                 arguments_delta,
+                ..
             } => {
                 self.start_if_needed(&mut out);
                 let mut call = Map::new();

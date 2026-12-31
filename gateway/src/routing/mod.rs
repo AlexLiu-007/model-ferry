@@ -11,9 +11,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Mutex;
 
 pub const ENTRY_PROTOCOL: &str = "openai_chat";
-/// REQ-041 已实现的上游协议适配器（与 `mf-proto` 对齐）。
-pub const IMPLEMENTED_UPSTREAM_PROTOCOLS: [&str; 3] =
-    ["openai_chat", "openai_responses", "anthropic_messages"];
+/// 已实现的上游协议适配器（与 `mf-proto` 对齐）。
+pub const IMPLEMENTED_UPSTREAM_PROTOCOLS: [&str; 4] = [
+    "openai_chat",
+    "openai_responses",
+    "anthropic_messages",
+    "gemini_generate_content",
+];
 
 /// 路由变换方式由入口协议与路由声明的上游协议自动推导（REQ-052）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -560,7 +564,7 @@ mod tests {
         // 路由不含任何已实现上游协议 → 跳过。
         assert_eq!(
             resolve_route_transform(
-                &route_with_protocols(&["gemini_generate_content", "openai_images"]),
+                &route_with_protocols(&["openai_images", "ark_video"]),
                 ENTRY_PROTOCOL
             ),
             None
@@ -568,14 +572,31 @@ mod tests {
         // 首项未实现、次项已实现 → 选次项翻译。
         assert_eq!(
             resolve_route_transform(
-                &route_with_protocols(&["gemini_generate_content", "openai_responses"]),
+                &route_with_protocols(&["openai_images", "openai_responses"]),
                 ENTRY_PROTOCOL
             ),
             Some(RouteTransform::Canonical {
                 upstream_protocol: "openai_responses"
             })
         );
-        assert!(!route_supports_entry(
+        // Gemini generateContent 已实现：可作翻译目标与同协议透传。
+        assert_eq!(
+            resolve_route_transform(
+                &route_with_protocols(&["gemini_generate_content"]),
+                ENTRY_PROTOCOL
+            ),
+            Some(RouteTransform::Canonical {
+                upstream_protocol: "gemini_generate_content"
+            })
+        );
+        assert_eq!(
+            resolve_route_transform(
+                &route_with_protocols(&["gemini_generate_content"]),
+                "gemini_generate_content"
+            ),
+            Some(RouteTransform::Passthrough)
+        );
+        assert!(route_supports_entry(
             &route_with_protocols(&["gemini_generate_content"]),
             ENTRY_PROTOCOL
         ));
@@ -623,10 +644,18 @@ mod tests {
             Some(RouteTransform::Passthrough)
         );
         // 无已实现上游协议时跳过。
-        let unimplemented = route_with_protocols(&["gemini_generate_content"]);
+        let unimplemented = route_with_protocols(&["openai_images"]);
         assert_eq!(
             resolve_route_transform_for_request(&unimplemented, ENTRY_PROTOCOL, &request),
             None
+        );
+        // Gemini 已实现且支持 stop/top_k，能力选择可选它。
+        let gemini_route = route_with_protocols(&["openai_responses", "gemini_generate_content"]);
+        assert_eq!(
+            resolve_route_transform_for_request(&gemini_route, ENTRY_PROTOCOL, &request),
+            Some(RouteTransform::Canonical {
+                upstream_protocol: "gemini_generate_content"
+            })
         );
     }
 

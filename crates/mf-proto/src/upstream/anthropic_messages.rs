@@ -290,7 +290,9 @@ pub fn build_request(
                             }
                             blocks.push(part);
                         }
-                        ContentBlock::ToolUse { id, name, input } => {
+                        ContentBlock::ToolUse {
+                            id, name, input, ..
+                        } => {
                             blocks.push(json!({
                                 "type": "tool_use",
                                 "id": id,
@@ -591,6 +593,7 @@ pub fn parse_response(body: &Value) -> Result<ChatResponse, ProtoError> {
                         id: tool_id,
                         name,
                         input,
+                        signature: None,
                     });
                 }
                 _ => {}
@@ -759,6 +762,7 @@ impl StreamDecoder for Decoder {
                                 id: Some(id),
                                 name: Some(name),
                                 arguments_delta,
+                                signature: None,
                             });
                         }
                         _ => {}
@@ -818,6 +822,7 @@ impl StreamDecoder for Decoder {
                                     id: None,
                                     name: None,
                                     arguments_delta: partial.to_owned(),
+                                    signature: None,
                                 });
                             }
                         }

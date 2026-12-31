@@ -182,6 +182,12 @@ pub fn estimated_usage_for_protocol(
             "output_tokens": completion_tokens,
             "estimated": true
         }),
+        "gemini_generate_content" => json!({
+            "promptTokenCount": prompt_tokens,
+            "candidatesTokenCount": completion_tokens,
+            "totalTokenCount": prompt_tokens + completion_tokens,
+            "estimated": true
+        }),
         _ => estimated_usage(prompt_tokens, output_text),
     }
 }

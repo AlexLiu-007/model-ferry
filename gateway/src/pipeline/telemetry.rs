@@ -51,6 +51,11 @@ pub(crate) fn build_request_facts(body: &Value, model: &str, stream: bool) -> Va
                 _ => 0,
             })
         })
+        .or_else(|| {
+            body.get("contents")
+                .and_then(Value::as_array)
+                .map(|contents| contents.len())
+        })
         .unwrap_or(0);
     let tool_count = body
         .get("tools")
@@ -112,17 +117,33 @@ pub(crate) fn usage_token_counts(usage: &Value) -> (i64, i64, i64) {
     let prompt = usage
         .get("prompt_tokens")
         .or_else(|| usage.get("input_tokens"))
+        .or_else(|| usage.get("promptTokenCount"))
         .and_then(Value::as_i64)
         .unwrap_or(0)
         .max(0);
-    let completion = usage
+    let completion = match usage
         .get("completion_tokens")
         .or_else(|| usage.get("output_tokens"))
         .and_then(Value::as_i64)
-        .unwrap_or(0)
-        .max(0);
+    {
+        Some(value) => value.max(0),
+        None => {
+            let candidates = usage
+                .get("candidatesTokenCount")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .max(0);
+            let thoughts = usage
+                .get("thoughtsTokenCount")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                .max(0);
+            candidates.saturating_add(thoughts)
+        }
+    };
     let total = usage
         .get("total_tokens")
+        .or_else(|| usage.get("totalTokenCount"))
         .and_then(Value::as_i64)
         .unwrap_or(prompt + completion)
         .max(0);

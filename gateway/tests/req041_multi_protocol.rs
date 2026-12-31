@@ -38,6 +38,7 @@ const TEST_KEY: [u8; 32] = [9u8; 32];
 const OPENAI_CHAT: &str = "openai_chat";
 const OPENAI_RESPONSES: &str = "openai_responses";
 const ANTHROPIC_MESSAGES: &str = "anthropic_messages";
+const GEMINI: &str = "gemini_generate_content";
 const RESERVE_EXPECTED: i64 = 928;
 
 // ---------- 基础工具 ----------
@@ -320,6 +321,10 @@ impl MockUpstream {
             .route("/mock/{channel}/chat/completions", post(mock_chat))
             .route("/mock/{channel}/responses", post(mock_responses))
             .route("/mock/{channel}/v1/messages", post(mock_messages))
+            .route(
+                "/mock/{channel}/v1beta/models/{model_action}",
+                post(mock_gemini),
+            )
             .with_state(Arc::clone(&shared));
         let base_url = spawn_router(app).await;
         Self { base_url, shared }
@@ -399,6 +404,28 @@ async fn mock_messages(
     Json(body): Json<Value>,
 ) -> Response {
     mock_handler(shared, channel, ANTHROPIC_MESSAGES, headers, body).await
+}
+
+async fn mock_gemini(
+    State(shared): State<Arc<MockShared>>,
+    Path((channel, model_action)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let (model, action) = model_action
+        .rsplit_once(':')
+        .map(|(model, action)| (model.to_owned(), action.to_owned()))
+        .unwrap_or((model_action.clone(), String::new()));
+    let stream = action.starts_with("streamGenerateContent");
+    mock_handler_with(
+        shared,
+        channel,
+        GEMINI,
+        headers,
+        body,
+        Some((model, stream)),
+    )
+    .await
 }
 
 fn chat_usage(stream: bool) -> Value {
@@ -516,6 +543,17 @@ fn anthropic_usage(stream: bool) -> Value {
     })
 }
 
+fn gemini_usage(stream: bool) -> Value {
+    json!({
+        "promptTokenCount": 100,
+        "candidatesTokenCount": 50,
+        "totalTokenCount": 150,
+        "cachedContentTokenCount": 0,
+        "thoughtsTokenCount": 0,
+        "custom": {"stream": stream, "source": "gemini"}
+    })
+}
+
 fn sse_chunk(payload: &str) -> Bytes {
     Bytes::from(format!("data: {payload}\n\n"))
 }
@@ -528,7 +566,8 @@ fn short_name(protocol: &str) -> &'static str {
     match protocol {
         OPENAI_CHAT => "chat",
         OPENAI_RESPONSES => "responses",
-        _ => "anthropic",
+        ANTHROPIC_MESSAGES => "anthropic",
+        _ => "gemini",
     }
 }
 
@@ -560,6 +599,16 @@ fn non_stream_payload(protocol: &str, model: &str) -> Value {
             }],
             "output_text": text,
             "usage": responses_usage(false)
+        }),
+        GEMINI => json!({
+            "candidates": [{
+                "index": 0,
+                "content": {"role": "model", "parts": [{"text": text}]},
+                "finishReason": "STOP"
+            }],
+            "usageMetadata": gemini_usage(false),
+            "modelVersion": model,
+            "responseId": "gem-resp"
         }),
         _ => json!({
             "id": "msg-up",
@@ -714,6 +763,28 @@ fn stream_chunks(protocol: &str, model: &str) -> Vec<Bytes> {
                 ),
             ]
         }
+        GEMINI => vec![
+            sse_chunk(
+                &json!({
+                    "responseId": "gem-s",
+                    "modelVersion": model,
+                    "candidates": [{"content": {"role": "model", "parts": [{"text": first}]}}]
+                })
+                .to_string(),
+            ),
+            sse_chunk(
+                &json!({
+                    "candidates": [{
+                        "content": {"role": "model", "parts": [{"text": second}]},
+                        "finishReason": "STOP"
+                    }]
+                })
+                .to_string(),
+            ),
+            sse_chunk(
+                &json!({"usageMetadata": gemini_usage(true)}).to_string(),
+            ),
+        ],
         _ => {
             let mut start_usage = anthropic_usage(true);
             start_usage["output_tokens"] = json!(1);
@@ -765,6 +836,17 @@ async fn mock_handler(
     headers: HeaderMap,
     body: Value,
 ) -> Response {
+    mock_handler_with(shared, channel, protocol, headers, body, None).await
+}
+
+async fn mock_handler_with(
+    shared: Arc<MockShared>,
+    channel: String,
+    protocol: &'static str,
+    headers: HeaderMap,
+    body: Value,
+    route: Option<(String, bool)>,
+) -> Response {
     {
         let mut calls = shared.calls.lock().unwrap();
         *calls.entry(channel.clone()).or_insert(0) += 1;
@@ -800,12 +882,15 @@ async fn mock_handler(
         .get(&channel)
         .cloned()
         .unwrap_or(Behavior::Ok);
-    let upstream_model = body
-        .get("model")
-        .and_then(Value::as_str)
-        .unwrap_or("unknown")
-        .to_owned();
-    let stream = body.get("stream").and_then(Value::as_bool) == Some(true);
+    let upstream_model = route
+        .as_ref()
+        .map(|(model, _)| model.clone())
+        .or_else(|| body.get("model").and_then(Value::as_str).map(str::to_owned))
+        .unwrap_or_else(|| "unknown".to_owned());
+    let stream = route
+        .as_ref()
+        .map(|(_, stream)| *stream)
+        .unwrap_or_else(|| body.get("stream").and_then(Value::as_bool) == Some(true));
 
     match behavior {
         Behavior::Status(status, body_text) => Response::builder()
@@ -973,6 +1058,10 @@ fn build_snapshot(
         "anthropic_messages": {
             "text_input": {"sources": [{"paths": ["usage.input_tokens"], "sign": 1}]},
             "text_output": {"sources": [{"paths": ["usage.output_tokens"], "sign": 1}]}
+        },
+        "gemini_generate_content": {
+            "text_input": {"sources": [{"paths": ["usage.promptTokenCount"], "sign": 1}]},
+            "text_output": {"sources": [{"paths": ["usage.candidatesTokenCount"], "sign": 1}]}
         }
     });
     let items = json!([
@@ -1233,8 +1322,33 @@ impl TestEnv {
         match entry_protocol {
             OPENAI_CHAT => self.post_chat(body, trace).await,
             OPENAI_RESPONSES => self.post_responses(body, trace).await,
+            GEMINI => self.post_gemini(false, body, trace).await,
             _ => self.post_messages(body, trace).await,
         }
+    }
+
+    async fn post_gemini(&self, stream: bool, body: Value, trace: &str) -> reqwest::Response {
+        let action = if stream {
+            "streamGenerateContent"
+        } else {
+            "generateContent"
+        };
+        let url = if stream {
+            format!(
+                "{}/v1beta/models/test-model:{action}?alt=sse",
+                self.gateway_url
+            )
+        } else {
+            format!("{}/v1beta/models/test-model:{action}", self.gateway_url)
+        };
+        self.client
+            .post(url)
+            .header("x-goog-api-key", &self.key_token)
+            .header("X-Trace-Id", trace)
+            .json(&body)
+            .send()
+            .await
+            .expect("send gemini")
     }
 
     async fn bal(&self) -> Option<i64> {
@@ -1288,6 +1402,10 @@ fn entry_body(entry_protocol: &str, stream: bool, extra: Value) -> Value {
             "max_output_tokens": 64,
             "stream": stream
         }),
+        GEMINI => json!({
+            "contents": [{"role": "user", "parts": [{"text": "hello"}]}],
+            "generationConfig": {"maxOutputTokens": 64}
+        }),
         _ => json!({
             "model": "test-model",
             "max_tokens": 64,
@@ -1305,7 +1423,7 @@ fn entry_body(entry_protocol: &str, stream: bool, extra: Value) -> Value {
 
 fn expected_charge(protocol: &str) -> i64 {
     match protocol {
-        OPENAI_CHAT => 1428,
+        OPENAI_CHAT | GEMINI => 1428,
         OPENAI_RESPONSES => 2856,
         ANTHROPIC_MESSAGES => 4284,
         other => panic!("unexpected protocol {other}"),
@@ -1316,6 +1434,7 @@ fn expected_usage(protocol: &str, stream: bool) -> Value {
     match protocol {
         OPENAI_CHAT => chat_usage(stream),
         OPENAI_RESPONSES => responses_usage(stream),
+        GEMINI => gemini_usage(stream),
         _ => anthropic_usage(stream),
     }
 }
@@ -1367,6 +1486,13 @@ fn assert_entry_response_text(entry_protocol: &str, body: &Value, expected_text:
                 .any(
                     |item| item["type"] == "message" && item["content"][0]["text"] == expected_text
                 ));
+        }
+        GEMINI => {
+            assert_eq!(body["candidates"][0]["finishReason"], "STOP");
+            assert_eq!(
+                body["candidates"][0]["content"]["parts"][0]["text"],
+                expected_text
+            );
         }
         _ => {
             assert_eq!(body["type"], "message");
@@ -1443,7 +1569,7 @@ fn assert_stream_text(
             assert_eq!(completed["usage"]["input_tokens"], expected_prompt);
             assert_eq!(completed["usage"]["output_tokens"], expected_completion);
         }
-        _ => {
+        ANTHROPIC_MESSAGES => {
             let mut text = String::new();
             let mut start_usage = Value::Null;
             let mut delta_usage = Value::Null;
@@ -1487,6 +1613,34 @@ fn assert_stream_text(
                 "anthropic stream output usage: {body}"
             );
         }
+        GEMINI => {
+            let mut text = String::new();
+            let mut finish = Value::Null;
+            let mut usage = Value::Null;
+            for (_, data) in &frames {
+                if let Some(parts) = data
+                    .pointer("/candidates/0/content/parts")
+                    .and_then(Value::as_array)
+                {
+                    for part in parts {
+                        if let Some(chunk) = part.get("text").and_then(Value::as_str) {
+                            text.push_str(chunk);
+                        }
+                    }
+                }
+                if let Some(reason) = data.pointer("/candidates/0/finishReason") {
+                    finish = reason.clone();
+                }
+                if let Some(value) = data.get("usageMetadata") {
+                    usage = value.clone();
+                }
+            }
+            assert_eq!(text, expected_text);
+            assert_eq!(finish, "STOP");
+            assert_eq!(usage["promptTokenCount"], expected_prompt);
+            assert_eq!(usage["candidatesTokenCount"], expected_completion);
+        }
+        _ => {}
     }
 }
 
@@ -3369,5 +3523,137 @@ async fn responses_passthrough_forwards_unknown_future_shapes_without_ir_reject(
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["error"]["code"], "unsupported_capability");
     assert_eq!(ctx.mock.requests("chat").len(), chat_requests_before);
+    ctx.finish().await;
+}
+
+#[tokio::test]
+async fn gemini_native_passthrough_and_cross_protocol_conversion() {
+    let Some(ctx) = TestEnv::start(TestOptions::default()).await else {
+        return;
+    };
+    let mut base = ctx.snapshot_value.clone();
+    base["aliases"][0]["entry_protocols"] =
+        json!([OPENAI_CHAT, OPENAI_RESPONSES, ANTHROPIC_MESSAGES, GEMINI]);
+
+    // 1) Gemini 入口 ↔ Gemini 上游：透传（请求体移除 model/stream，端点按模型与流式拼装）。
+    let mut snapshot = base.clone();
+    snapshot["aliases"][0]["routes"] = json!([{
+        "route_target_id": "rt-gem",
+        "version_id": "ver-1",
+        "channel_id": "ch-chat",
+        "upstream_model": "up-gemini",
+        "protocols": [GEMINI],
+        "priority": 10,
+        "weight": 1
+    }]);
+    ctx.apply_snapshot(snapshot);
+    for stream in [false, true] {
+        let trace = format!("trace-gem-pass-{stream}-{}", Uuid::new_v4().simple());
+        let body = entry_body(GEMINI, stream, json!({"unknown_field": {"keep": true}}));
+        let response = ctx.post_gemini(stream, body, &trace).await;
+        assert_eq!(response.status(), 200, "gemini passthrough stream={stream}");
+        if stream {
+            let rendered = read_stream_text(response).await;
+            assert_stream_text(GEMINI, &rendered, "hello from gemini", 100, 50);
+        } else {
+            let body: Value = response.json().await.unwrap();
+            assert_entry_response_text(GEMINI, &body, "hello from gemini");
+            assert_eq!(body["usageMetadata"]["promptTokenCount"], 100);
+            assert_eq!(body["usageMetadata"]["candidatesTokenCount"], 50);
+        }
+        let requests = ctx.mock.requests("chat");
+        let last = requests.last().expect("gemini upstream request");
+        assert!(
+            last.get("model").is_none(),
+            "gemini upstream body must not carry model: {last}"
+        );
+        assert!(
+            last.get("stream").is_none(),
+            "gemini upstream body must not carry stream: {last}"
+        );
+        assert_eq!(last["unknown_field"]["keep"], true);
+        assert_eq!(
+            ctx.mock.protocols("chat").last().map(String::as_str),
+            Some(GEMINI)
+        );
+    }
+
+    // 2) Gemini 入口 → OpenAI Chat 上游（canonical 翻译）。
+    let mut snapshot = base.clone();
+    snapshot["aliases"][0]["routes"] = json!([{
+        "route_target_id": "rt-chat",
+        "version_id": "ver-1",
+        "channel_id": "ch-chat",
+        "upstream_model": "up-chat",
+        "protocols": [OPENAI_CHAT],
+        "priority": 10,
+        "weight": 1
+    }]);
+    ctx.apply_snapshot(snapshot);
+    for stream in [false, true] {
+        let trace = format!("trace-gem-chat-{stream}-{}", Uuid::new_v4().simple());
+        let body = entry_body(GEMINI, stream, json!({}));
+        let response = ctx.post_gemini(stream, body, &trace).await;
+        assert_eq!(response.status(), 200, "gemini->chat stream={stream}");
+        if stream {
+            let rendered = read_stream_text(response).await;
+            assert_stream_text(GEMINI, &rendered, "hello from chat", 100, 50);
+        } else {
+            let body: Value = response.json().await.unwrap();
+            assert_entry_response_text(GEMINI, &body, "hello from chat");
+        }
+        let requests = ctx.mock.requests("chat");
+        let last = requests.last().expect("chat upstream request");
+        assert_eq!(last["model"], "up-chat");
+        assert_eq!(last["messages"][0]["role"], "user");
+        assert_eq!(last["messages"][0]["content"], "hello");
+        assert_eq!(last["stream"], stream);
+    }
+
+    // 3) OpenAI Chat / Responses 入口 → Gemini 上游（canonical 翻译）。
+    let mut snapshot = base.clone();
+    snapshot["aliases"][0]["routes"] = json!([{
+        "route_target_id": "rt-gem",
+        "version_id": "ver-1",
+        "channel_id": "ch-chat",
+        "upstream_model": "up-gemini",
+        "protocols": [GEMINI],
+        "priority": 10,
+        "weight": 1
+    }]);
+    ctx.apply_snapshot(snapshot);
+    for entry_protocol in [OPENAI_CHAT, OPENAI_RESPONSES] {
+        for stream in [false, true] {
+            let trace = format!(
+                "trace-{entry_protocol}-gem-{stream}-{}",
+                Uuid::new_v4().simple()
+            );
+            let body = entry_body(entry_protocol, stream, json!({}));
+            let response = ctx.post_entry(entry_protocol, body, &trace).await;
+            assert_eq!(
+                response.status(),
+                200,
+                "{entry_protocol}->gemini stream={stream}"
+            );
+            if stream {
+                let rendered = read_stream_text(response).await;
+                assert_stream_text(entry_protocol, &rendered, "hello from gemini", 100, 50);
+            } else {
+                let body: Value = response.json().await.unwrap();
+                assert_entry_response_text(entry_protocol, &body, "hello from gemini");
+            }
+            let requests = ctx.mock.requests("chat");
+            let last = requests.last().expect("gemini upstream request");
+            assert!(last.get("model").is_none());
+            assert!(last.get("stream").is_none());
+            assert_eq!(last["contents"][0]["role"], "user");
+            assert_eq!(last["contents"][0]["parts"][0]["text"], "hello");
+            assert_eq!(last["generationConfig"]["maxOutputTokens"], 64);
+            assert_eq!(
+                ctx.mock.protocols("chat").last().map(String::as_str),
+                Some(GEMINI)
+            );
+        }
+    }
     ctx.finish().await;
 }

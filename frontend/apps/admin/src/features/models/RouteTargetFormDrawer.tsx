@@ -91,6 +91,7 @@ interface RouteTargetFormDrawerProps {
 }
 
 const ENTRY_PROTOCOL_LABEL_MAP: Record<EntryProtocol, string> = {
+  gemini_generate_content: 'Gemini generateContent',
   openai_chat: 'OpenAI Chat',
   openai_responses: 'OpenAI Responses',
   anthropic_messages: 'Anthropic Messages'

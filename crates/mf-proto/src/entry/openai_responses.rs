@@ -213,6 +213,7 @@ fn parse_input_item(
                     id: call_id.to_owned(),
                     name,
                     input: parse_tool_arguments(&arguments),
+                    signature: None,
                 }],
             );
         }
@@ -245,6 +246,7 @@ fn parse_input_item(
                     id: call_id.to_owned(),
                     name,
                     input: json!({"input": input}),
+                    signature: None,
                 }],
             );
         }
@@ -970,7 +972,9 @@ pub fn render_response_with_tools(response: &ChatResponse, tools: &[Tool]) -> Va
                     "summary": []
                 }));
             }
-            ContentBlock::ToolUse { id, name, input } => {
+            ContentBlock::ToolUse {
+                id, name, input, ..
+            } => {
                 let tool = lookup_tool(tools, name);
                 let wire_name = tool
                     .and_then(|tool| tool.original_name.as_deref())
@@ -1549,6 +1553,7 @@ impl SseEncoder for StreamEncoder {
                 id,
                 name,
                 arguments_delta,
+                ..
             } => {
                 self.ensure_started(&mut out);
                 self.active_reasoning = None;

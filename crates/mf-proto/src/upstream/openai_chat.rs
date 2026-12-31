@@ -142,7 +142,9 @@ impl MessageAccumulator {
                 }
                 self.parts.push(image_part);
             }
-            ContentBlock::ToolUse { id, name, input } => {
+            ContentBlock::ToolUse {
+                id, name, input, ..
+            } => {
                 self.tool_calls.push(json!({
                     "id": id,
                     "type": "function",
@@ -557,7 +559,12 @@ pub fn parse_response(body: &Value) -> Result<ChatResponse, ProtoError> {
                         Some(other) => other.clone(),
                         None => json!({}),
                     };
-                    content.push(ContentBlock::ToolUse { id, name, input });
+                    content.push(ContentBlock::ToolUse {
+                        id,
+                        name,
+                        input,
+                        signature: None,
+                    });
                 }
             }
         }
@@ -721,6 +728,7 @@ impl StreamDecoder for Decoder {
                                 id,
                                 name,
                                 arguments_delta,
+                                signature: None,
                             });
                         }
                     }

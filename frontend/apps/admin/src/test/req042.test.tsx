@@ -1199,6 +1199,7 @@ it('REQ-041 对外协议多选：默认全选、清空阻止提交、收窄回�
   expect(dialog.getByTitle('OpenAI Chat')).toBeInTheDocument();
   expect(dialog.getByTitle('OpenAI Responses')).toBeInTheDocument();
   expect(dialog.getByTitle('Anthropic Messages')).toBeInTheDocument();
+  expect(dialog.queryByTitle('Gemini generateContent')).not.toBeInTheDocument();
   fireEvent.change(dialog.getByLabelText('模型别名'), {
     target: { value: 'Protocol-Model' }
   });
@@ -1223,11 +1224,13 @@ it('REQ-041 对外协议多选：默认全选、清空阻止提交、收窄回�
 
   await toggleOption('对外协议', 'Anthropic Messages');
   await toggleOption('对外协议', 'OpenAI Chat');
+  await toggleOption('对外协议', 'Gemini generateContent');
   fireEvent.keyDown(dialog.getByRole('combobox', { name: '对外协议' }), {
     key: 'Escape'
   });
   expect(dialog.getByTitle('OpenAI Chat')).toBeInTheDocument();
   expect(dialog.getByTitle('Anthropic Messages')).toBeInTheDocument();
+  expect(dialog.getByTitle('Gemini generateContent')).toBeInTheDocument();
   expect(dialog.queryByTitle('OpenAI Responses')).not.toBeInTheDocument();
 
   fireEvent.click(dialog.getByRole('button', { name: /^创\s*建$/ }));
@@ -1235,6 +1238,6 @@ it('REQ-041 对外协议多选：默认全选、清空阻止提交、收窄回�
   expect(onSubmit.mock.calls[0][0]).toMatchObject({
     name: 'protocol-model',
     provider_id: 'provider-1',
-    entry_protocols: ['openai_chat', 'anthropic_messages']
+    entry_protocols: ['openai_chat', 'anthropic_messages', 'gemini_generate_content']
   });
 }, 120000);

@@ -9,7 +9,8 @@ export type ReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type EntryProtocol =
   | 'openai_chat'
   | 'openai_responses'
-  | 'anthropic_messages';
+  | 'anthropic_messages'
+  | 'gemini_generate_content';
 
 export interface ModelCapabilityFields {
   input_modalities: ModelModality[];

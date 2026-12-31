@@ -2,6 +2,7 @@
 
 pub mod chat_completions;
 pub mod docs;
+pub mod gemini;
 pub mod health;
 pub mod messages;
 pub mod metrics;
