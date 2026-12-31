@@ -775,7 +775,7 @@ async fn handle_entry(
     let raw_max_tokens = raw_requested_max_tokens(&body);
     let stream = ir.stream;
     let prompt_estimate = estimate_prompt_tokens(&body);
-    let request_id = uuid::Uuid::new_v4().to_string();
+    let request_id = state.generate_request_id().await;
     let load_test = headers.contains_key("x-load-test");
     let ledger_ctx = LedgerContext::from_config(&state.config);
 

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed
+- 请求 ID 统一为 `MF-` + 6 位大写字母/数字（`MF-XXXXXX`，36^6 ≈ 21.7 亿组合）：新增共享 `mf-obs::request_id` 生成/校验与 Redis 键前缀；`mf-api` 请求中间件接入 `RequestIdAllocator`（随机候选 + Redis `SET NX` 永久预占 + `usage_requests` 历史碰撞校验 + 本地降级去重，冲突自动重试；部署新增 `REDIS_URL` 环境变量），登录/限流/审计等兜底 ID 同步改用 `generate_candidate`，不再接受旧式 UUID/任意字符串 `x-request-id`（仅回显合法 `MF-XXXXXX`）；`mf-gateway` 请求 ID 改为 Redis 7 天 `SET NX` 预占 + `usage_requests` 校验并重试（Redis 故障时回退库校验/本地去重），`x-trace-id` 兜底同步为 `MF-XXXXXX`；管理端/门户端用量、审计直接展示新格式，历史记录不变；同步 README 与 HTTP 契约测试。
+
 ### Added
 - 门户与运营管理端体验/治理补齐（frontend + backend + gateway）：新增无鉴权 `GET /api/portal/v1/auth/public-config`（平台名、注册/邀请开关、充值收款户名/开户行/账号/说明）；settings 白名单新增 4 个充值信息字段并在管理端基础设置页编辑；门户用量/账单接入历史模型筛选项 `GET /api/portal/v1/usage/models`（管理端 `/api/admin/v1/usage/models`）与 CSV 导出 `/usage/report/export`；渠道连通性测试 `POST /api/admin/v1/channels/{id}/test` 改为真实探测（`ok|auth_failed|unreachable|no_key`、HTTP 状态/耗时/消息）并在渠道行提供入口；新增路由目标原子批量替换 `PUT /api/admin/v1/models/{alias_id}/targets/batch`；门户充值订单返回用户 `remark`；管理端新增独立「供应商」页、待审核充值通知、调账会话自动幂等键、全量远程选项加载、路由目标「路由配置」入口与报表 CSV 导出；门户新增 API Key 列表按需复制、创建必选模型、Gemini curl 示例、协议/能力筛选与排序、充值收款信息/备注展示、注册关闭与邀请校验错误区分、移动端账号菜单修复、按租户/用户维度的快速开始引导；两端统一共享 `formatMoney`/Asia/Shanghai 日期/复制/HTTP 下载/WebCrypto 凭证加密基础设施与仪表盘错误态。
 - 网关生产化增强（gateway）：新增 `GET /v1/models/{model}`、Gemini `GET /v1beta/models` 与单模型、Anthropic `POST /v1/messages/count_tokens`（字符/媒体启发式估算），`/v1/models` 兼容 Bearer/`x-api-key`/`x-goog-api-key`/`?key=`，Gemini 流式 `alt` 仅接受 `sse` 或省略；所有响应统一注入 `x-trace-id`（错误缺 `x-request-id` 时兜底）、错误响应附带上游 request id；新增 `GATEWAY_METRICS_TOKEN` 可选 `/metrics` 鉴权；新增流式 idle/总时长超时、入口协议错误/终止帧、流式 commit/定价失败显式失败事件、并发准入（`GATEWAY_MAX_CONCURRENT_REQUESTS`/`GATEWAY_QUEUE_TIMEOUT_MS`、真实 `queue_depth`/排队耗时）、渠道 Key 轮换与失败冷却、上游 `Retry-After` 解析透传、Redis 命令超时（`GATEWAY_REDIS_TIMEOUT_MS`）、计费 flags/overdraft 指标与 WARN、敏感 query 凭据脱敏、SSE 事件上限与线性解析、快照编译 `spawn_blocking`/重复项校验/读取超时、SecretCache 容量轮换；`gateway/README.md` 同步配置与端点。

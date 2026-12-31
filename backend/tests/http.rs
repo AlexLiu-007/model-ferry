@@ -35,6 +35,13 @@ fn response_request_id(response: &axum::response::Response) -> String {
         .to_owned()
 }
 
+fn assert_mf_request_id(value: &str) {
+    assert!(
+        mf_obs::request_id::is_valid(value),
+        "expected MF-XXXXXX request id, got {value}"
+    );
+}
+
 fn get(uri: &str) -> Request<Body> {
     Request::builder()
         .uri(uri)
@@ -59,7 +66,7 @@ async fn livez_ok_and_readyz_unavailable_without_database() {
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert!(started.elapsed() < std::time::Duration::from_secs(3));
     let request_id = response_request_id(&response);
-    assert!(uuid::Uuid::parse_str(&request_id).is_ok());
+    assert_mf_request_id(&request_id);
     let body = body_json(response).await;
     assert_eq!(body["error"]["code"], "service_unavailable");
     assert_eq!(body["error"]["request_id"], request_id);
@@ -74,17 +81,17 @@ async fn error_envelope_and_request_id_propagation() {
         .oneshot(
             Request::builder()
                 .uri("/no-such-route")
-                .header("x-request-id", "test-123")
+                .header("x-request-id", "MF-TEST01")
                 .body(Body::empty())
                 .expect("build request"),
         )
         .await
         .expect("not found response");
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert_eq!(response_request_id(&response), "test-123");
+    assert_eq!(response_request_id(&response), "MF-TEST01");
     let body = body_json(response).await;
     assert_eq!(body["error"]["code"], "not_found");
-    assert_eq!(body["error"]["request_id"], "test-123");
+    assert_eq!(body["error"]["request_id"], "MF-TEST01");
     assert!(!body["error"]["message"]
         .as_str()
         .expect("message")
@@ -96,8 +103,26 @@ async fn error_envelope_and_request_id_propagation() {
         .await
         .expect("generated request id response");
     let generated = response_request_id(&response);
-    assert!(uuid::Uuid::parse_str(&generated).is_ok());
+    assert_mf_request_id(&generated);
     assert_eq!(body_json(response).await["error"]["request_id"], generated);
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/no-such-route")
+                .header("x-request-id", "test-123")
+                .body(Body::empty())
+                .expect("build request"),
+        )
+        .await
+        .expect("legacy request id response");
+    let replaced_legacy = response_request_id(&response);
+    assert_mf_request_id(&replaced_legacy);
+    assert_eq!(
+        body_json(response).await["error"]["request_id"],
+        replaced_legacy
+    );
 
     let oversized = "a".repeat(1024);
     let response = app
@@ -112,7 +137,7 @@ async fn error_envelope_and_request_id_propagation() {
         .await
         .expect("oversized request id response");
     let replaced = response_request_id(&response);
-    assert!(uuid::Uuid::parse_str(&replaced).is_ok());
+    assert_mf_request_id(&replaced);
     assert_eq!(body_json(response).await["error"]["request_id"], replaced);
 
     let response = app
@@ -120,17 +145,33 @@ async fn error_envelope_and_request_id_propagation() {
             Request::builder()
                 .method("POST")
                 .uri("/livez")
-                .header("x-request-id", "test-123")
+                .header("x-request-id", "MF-LIVE01")
                 .body(Body::empty())
                 .expect("build request"),
         )
         .await
         .expect("method not allowed response");
     assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
-    assert_eq!(response_request_id(&response), "test-123");
+    assert_eq!(response_request_id(&response), "MF-LIVE01");
     let body = body_json(response).await;
     assert_eq!(body["error"]["code"], "method_not_allowed");
-    assert_eq!(body["error"]["request_id"], "test-123");
+    assert_eq!(body["error"]["request_id"], "MF-LIVE01");
+}
+
+#[tokio::test]
+async fn generated_request_ids_are_unique_and_mf_formatted() {
+    let app = test_app();
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..64 {
+        let response = app
+            .clone()
+            .oneshot(get("/no-such-route"))
+            .await
+            .expect("not found response");
+        let request_id = response_request_id(&response);
+        assert_mf_request_id(&request_id);
+        assert!(seen.insert(request_id), "duplicate request id generated");
+    }
 }
 
 #[tokio::test]
@@ -205,8 +246,8 @@ async fn credential_endpoints_reject_plaintext_and_invalid_purpose() {
 async fn admin_self_registration_routes_return_not_found_envelope() {
     let app = test_app();
     for (uri, request_id) in [
-        ("/api/admin/v1/auth/register", "register-test"),
-        ("/api/admin/v1/auth/signup", "signup-test"),
+        ("/api/admin/v1/auth/register", "MF-REG001"),
+        ("/api/admin/v1/auth/signup", "MF-SIGN01"),
     ] {
         let response = app
             .clone()

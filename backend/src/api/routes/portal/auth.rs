@@ -22,7 +22,6 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use std::sync::Arc;
-use uuid::Uuid;
 
 pub struct PortalAuth(pub AuthenticatedPortalUser);
 
@@ -298,7 +297,7 @@ async fn extract_portal_user(
         .extensions
         .get::<RequestId>()
         .map(|request_id| request_id.0.clone())
-        .unwrap_or_else(|| Uuid::new_v4().to_string());
+        .unwrap_or_else(mf_obs::request_id::generate_candidate);
     let Some(token) = bearer_token(&parts.headers) else {
         return Err(PortalError::Unauthorized.into_response(&request_id));
     };

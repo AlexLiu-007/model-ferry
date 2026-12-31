@@ -46,7 +46,10 @@ pub fn build_app(state: AppState) -> Router {
         .nest(GATEWAY_API_PREFIX, gateway::router())
         .fallback(fallback::not_found)
         .method_not_allowed_fallback(fallback::method_not_allowed)
-        .layer(middleware::from_fn(request_id_middleware))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            request_id_middleware,
+        ))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             client_ip_middleware,

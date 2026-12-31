@@ -1,3 +1,5 @@
+pub mod request_id;
+
 use std::io::{self, IsTerminal};
 use thiserror::Error;
 use tracing_subscriber::EnvFilter;

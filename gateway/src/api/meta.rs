@@ -22,7 +22,7 @@ pub struct RequestMeta {
     pub user_agent: String,
 }
 
-/// 从请求头读取合法 `x-trace-id`，缺失/非法时生成新的 UUID。
+/// 从请求头读取合法 `x-trace-id`，缺失/非法时生成新的 `MF-XXXXXX` 请求标识。
 pub fn trace_id_from_headers(headers: &HeaderMap) -> String {
     headers
         .get(TRACE_ID_HEADER)
@@ -36,7 +36,7 @@ pub fn trace_id_from_headers(headers: &HeaderMap) -> String {
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
         })
         .map(str::to_owned)
-        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
+        .unwrap_or_else(mf_obs::request_id::generate_candidate)
 }
 
 pub async fn request_meta_middleware(

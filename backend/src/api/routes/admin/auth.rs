@@ -21,7 +21,6 @@ use axum::Router;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
-use uuid::Uuid;
 
 const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
 const LOGIN_RATE_LIMIT: usize = 10;
@@ -177,7 +176,7 @@ impl FromRequestParts<AppState> for AdminAuth {
             .extensions
             .get::<RequestId>()
             .map(|request_id| request_id.0.clone())
-            .unwrap_or_else(|| Uuid::new_v4().to_string());
+            .unwrap_or_else(mf_obs::request_id::generate_candidate);
         let token = bearer_token(&parts.headers);
         let state = state.clone();
         async move {

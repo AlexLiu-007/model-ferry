@@ -10,7 +10,6 @@ use axum::http::request::Parts;
 use axum::response::Response;
 use axum::Router;
 use std::future::Future;
-use uuid::Uuid;
 
 pub mod billing;
 pub mod billing_items;
@@ -52,7 +51,7 @@ macro_rules! permission_guard {
                     .extensions
                     .get::<RequestId>()
                     .map(|request_id| request_id.0.clone())
-                    .unwrap_or_else(|| Uuid::new_v4().to_string());
+                    .unwrap_or_else(mf_obs::request_id::generate_candidate);
                 async move {
                     let admin = AdminAuth::from_request_parts(parts, state).await?;
                     if admin.can(crate::modules::auth::permissions::Permission::$permission) {
@@ -122,7 +121,7 @@ impl FromRequestParts<AppState> for RequireSuperAdmin {
             .extensions
             .get::<RequestId>()
             .map(|request_id| request_id.0.clone())
-            .unwrap_or_else(|| Uuid::new_v4().to_string());
+            .unwrap_or_else(mf_obs::request_id::generate_candidate);
         async move {
             let admin = AdminAuth::from_request_parts(parts, state).await?;
             if admin.is_super_admin() {

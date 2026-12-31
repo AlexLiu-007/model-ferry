@@ -1,3 +1,4 @@
+use crate::api::middleware::request_id::RequestIdAllocator;
 use crate::modules::auth::credential::{CredentialError, CredentialKeys};
 use crate::modules::channels::crypto;
 use crate::modules::gateway::dto::NodeHeartbeatRecord;
@@ -18,6 +19,7 @@ pub struct AppState {
     pub gateway_internal_token: Option<Arc<str>>,
     /// 内部网关节点心跳最新记录（node_id -> 记录），仅内存保存。
     pub gateway_nodes: Arc<Mutex<HashMap<String, NodeHeartbeatRecord>>>,
+    pub request_ids: Arc<RequestIdAllocator>,
 }
 
 impl AppState {
@@ -41,6 +43,7 @@ impl AppState {
             virtual_key_key,
             gateway_internal_token,
             gateway_nodes: Arc::new(Mutex::new(HashMap::new())),
+            request_ids: Arc::new(RequestIdAllocator::from_env()),
         })
     }
 
