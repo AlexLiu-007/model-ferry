@@ -35,8 +35,32 @@ export interface SystemHealthResponse {
   database: SystemHealthDatabase;
   redis: SystemHealthRedis;
   worker: SystemHealthWorker;
-  grafana_url: string;
 }
+
+export interface DashboardSeries {
+  label: string;
+  points: Array<[number, number]>;
+}
+
+export interface DashboardPanel {
+  id: string;
+  title: string;
+  unit: string;
+  value: number | null;
+  series: DashboardSeries[];
+}
+
+export interface SystemDashboardResponse {
+  available: boolean;
+  window_secs: number;
+  step_secs: number;
+  stats: DashboardPanel[];
+  charts: DashboardPanel[];
+}
+
+export const getSystemDashboard =
+  (): Promise<SystemDashboardResponse> =>
+    httpClient.request<SystemDashboardResponse>('/api/admin/v1/system/dashboard');
 
 export interface DlqEntry {
   id: string;

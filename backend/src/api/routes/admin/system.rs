@@ -1,4 +1,4 @@
-//! 超级管理员运维监控摘要：数据库连接、Redis 容量、Worker Prometheus 指标与 Grafana 入口。
+//! 超级管理员运维监控摘要：数据库连接、Redis 容量与 Worker Prometheus 指标。
 
 use crate::api::routes::admin::RequireSuperAdmin;
 use crate::state::AppState;
@@ -10,12 +10,15 @@ use serde_json::{json, Value};
 use std::time::Duration;
 
 const QUERY_TIMEOUT: Duration = Duration::from_secs(2);
+const DASHBOARD_TIMEOUT: Duration = Duration::from_secs(4);
+const DASHBOARD_WINDOW_SECS: i64 = 6 * 60 * 60;
+const DASHBOARD_STEP_SECS: i64 = 60;
 const DEFAULT_PROMETHEUS_URL: &str = "http://prometheus.monitoring.svc.cluster.local:9090";
-const DEFAULT_GRAFANA_URL: &str = "https://mf-grafana.alex.cn";
 
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/health", get(system_health))
+        .route("/dashboard", get(system_dashboard))
         .nest("/dlq", super::dlq::router())
 }
 
@@ -30,11 +33,6 @@ async fn system_health(
         .map(|value| value.trim().trim_end_matches('/').to_owned())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| DEFAULT_PROMETHEUS_URL.to_owned());
-    let grafana_url = std::env::var("GRAFANA_PUBLIC_URL")
-        .ok()
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| DEFAULT_GRAFANA_URL.to_owned());
     let worker = worker_summary(&prometheus_url).await;
 
     let db_up = database["up"].as_bool().unwrap_or(false);
@@ -50,7 +48,304 @@ async fn system_health(
         "database": database,
         "redis": redis,
         "worker": worker,
-        "grafana_url": grafana_url,
+    }))
+    .into_response()
+}
+
+#[derive(Clone)]
+struct QuerySpec {
+    expr: &'static str,
+    label: Option<&'static str>,
+    label_key: Option<&'static str>,
+}
+
+#[derive(Clone)]
+struct PanelSpec {
+    id: &'static str,
+    title: &'static str,
+    unit: &'static str,
+    queries: Vec<QuerySpec>,
+}
+
+fn dashboard_panels() -> (Vec<PanelSpec>, Vec<PanelSpec>) {
+    let stats = vec![
+        PanelSpec {
+            id: "heartbeat_age",
+            title: "Worker 心跳延迟",
+            unit: "秒",
+            queries: vec![QuerySpec {
+                expr: "time() - mf_worker_loop_heartbeat_timestamp_seconds",
+                label: Some("心跳延迟"),
+                label_key: None,
+            }],
+        },
+        PanelSpec {
+            id: "stream_lag",
+            title: "消费组积压",
+            unit: "条",
+            queries: vec![QuerySpec {
+                expr: "mf_worker_stream_lag",
+                label: Some("积压"),
+                label_key: None,
+            }],
+        },
+        PanelSpec {
+            id: "stream_pending",
+            title: "待确认条目",
+            unit: "条",
+            queries: vec![QuerySpec {
+                expr: "mf_worker_stream_pending",
+                label: Some("待确认"),
+                label_key: None,
+            }],
+        },
+        PanelSpec {
+            id: "dlq_length",
+            title: "死信队列长度",
+            unit: "条",
+            queries: vec![QuerySpec {
+                expr: "mf_worker_dlq_length",
+                label: Some("死信"),
+                label_key: None,
+            }],
+        },
+    ];
+    let charts = vec![
+        PanelSpec {
+            id: "events_by_outcome",
+            title: "使用事件吞吐（按结果）",
+            unit: "次/秒",
+            queries: vec![QuerySpec {
+                expr: "sum by (outcome) (rate(mf_worker_events_total[5m]))",
+                label: None,
+                label_key: Some("outcome"),
+            }],
+        },
+        PanelSpec {
+            id: "stream_trend",
+            title: "队列积压 / 待确认 / 死信",
+            unit: "条",
+            queries: vec![
+                QuerySpec { expr: "mf_worker_stream_lag", label: Some("积压"), label_key: None },
+                QuerySpec { expr: "mf_worker_stream_pending", label: Some("待确认"), label_key: None },
+                QuerySpec { expr: "mf_worker_dlq_length", label: Some("死信"), label_key: None },
+            ],
+        },
+        PanelSpec {
+            id: "batch_p95",
+            title: "批次处理耗时 P95（秒）",
+            unit: "秒",
+            queries: vec![QuerySpec {
+                expr: "histogram_quantile(0.95, sum(rate(mf_worker_batch_process_duration_seconds_bucket[5m])) by (le))",
+                label: Some("P95"),
+                label_key: None,
+            }],
+        },
+        PanelSpec {
+            id: "redis_reconnects",
+            title: "Redis 重连 / 读取超时（5 分钟增量）",
+            unit: "次",
+            queries: vec![
+                QuerySpec {
+                    expr: "sum by (reason) (increase(mf_worker_redis_reconnects_total[5m]))",
+                    label: None,
+                    label_key: Some("reason"),
+                },
+                QuerySpec {
+                    expr: "increase(mf_worker_read_timeouts_total[5m])",
+                    label: Some("读取超时"),
+                    label_key: None,
+                },
+            ],
+        },
+        PanelSpec {
+            id: "dependencies",
+            title: "依赖与 PostgreSQL 连接数",
+            unit: "",
+            queries: vec![
+                QuerySpec { expr: "mf_worker_redis_up", label: Some("Worker Redis 可用"), label_key: None },
+                QuerySpec { expr: "mf_worker_db_up", label: Some("Worker 数据库可用"), label_key: None },
+                QuerySpec { expr: "mf_api_db_up", label: Some("API 数据库可用"), label_key: None },
+                QuerySpec { expr: "sum(mf_api_db_server_connections)", label: Some("PG 总连接数"), label_key: None },
+                QuerySpec { expr: "max(mf_api_db_max_connections)", label: Some("PG 最大连接数"), label_key: None },
+            ],
+        },
+        PanelSpec {
+            id: "periodic_tasks",
+            title: "FX / 对账任务延迟（秒）",
+            unit: "秒",
+            queries: vec![
+                QuerySpec { expr: "time() - mf_worker_fx_last_success_timestamp_seconds", label: Some("FX 延迟"), label_key: None },
+                QuerySpec { expr: "time() - mf_worker_reconcile_last_success_timestamp_seconds", label: Some("对账延迟"), label_key: None },
+            ],
+        },
+    ];
+    (stats, charts)
+}
+
+fn translate_dashboard_label(key: Option<&str>, raw: &str) -> String {
+    match (key, raw) {
+        (Some("outcome"), "inserted") => "已写入".to_owned(),
+        (Some("outcome"), "acked") => "已确认".to_owned(),
+        (Some("outcome"), "duplicate") => "重复".to_owned(),
+        (Some("outcome"), "failed") => "失败".to_owned(),
+        (Some("outcome"), "dead_lettered") => "进入死信".to_owned(),
+        (Some("outcome"), "claimed") => "认领".to_owned(),
+        (Some("outcome"), "replayed") => "重放".to_owned(),
+        (Some("outcome"), "skipped") => "跳过".to_owned(),
+        (Some("reason"), "read_error") => "读取错误".to_owned(),
+        (Some("reason"), "timeout") => "超时".to_owned(),
+        (_, value) => value.to_owned(),
+    }
+}
+
+async fn query_prometheus_range(
+    client: &reqwest::Client,
+    base: &str,
+    spec: &QuerySpec,
+    start: i64,
+    end: i64,
+) -> Option<Value> {
+    let url = format!(
+        "{base}/api/v1/query_range?query={}&start={start}&end={end}&step={DASHBOARD_STEP_SECS}",
+        encode_query_component(spec.expr)
+    );
+    let response = client.get(url).send().await.ok()?.error_for_status().ok()?;
+    let payload: Value = response.json().await.ok()?;
+    let results = payload.pointer("/data/result")?.as_array()?;
+    let mut series = Vec::new();
+    for item in results {
+        let metric = item.get("metric");
+        let values = item.get("values")?.as_array()?;
+        let raw_label = spec
+            .label_key
+            .and_then(|key| metric.and_then(|metric| metric.get(key))?.as_str())
+            .or(spec.label)
+            .unwrap_or("值");
+        let points: Vec<Value> = values
+            .iter()
+            .filter_map(|pair| {
+                let array = pair.as_array()?;
+                let time = array.first()?.as_f64()?;
+                let value = array.get(1)?.as_str()?.parse::<f64>().ok()?;
+                value.is_finite().then(|| json!([time, value]))
+            })
+            .collect();
+        if points.is_empty() {
+            continue;
+        }
+        series.push(json!({
+            "label": translate_dashboard_label(spec.label_key, raw_label),
+            "points": points,
+        }));
+    }
+    Some(json!(series))
+}
+
+async fn panel_value(
+    client: &reqwest::Client,
+    base: &str,
+    spec: &PanelSpec,
+    start: i64,
+    end: i64,
+) -> (Value, bool) {
+    let mut series = Vec::new();
+    let mut any_points = false;
+    for query in &spec.queries {
+        if let Some(Value::Array(items)) =
+            query_prometheus_range(client, base, query, start, end).await
+        {
+            for item in items {
+                let has_points = item
+                    .get("points")
+                    .and_then(Value::as_array)
+                    .is_some_and(|points| !points.is_empty());
+                any_points = any_points || has_points;
+                series.push(item);
+            }
+        }
+    }
+    let value = series
+        .iter()
+        .filter_map(|item| item.pointer("/points/-")?.as_array()?.get(1)?.as_f64())
+        .next();
+    (
+        json!({
+            "id": spec.id,
+            "title": spec.title,
+            "unit": spec.unit,
+            "value": value,
+            "series": series,
+        }),
+        any_points,
+    )
+}
+
+async fn system_dashboard(
+    State(state): State<AppState>,
+    RequireSuperAdmin(_admin): RequireSuperAdmin,
+) -> Response {
+    let _ = state;
+    let prometheus_url = std::env::var("PROMETHEUS_URL")
+        .ok()
+        .map(|value| value.trim().trim_end_matches('/').to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| DEFAULT_PROMETHEUS_URL.to_owned());
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0);
+    let start = now - DASHBOARD_WINDOW_SECS;
+    let client = match reqwest::Client::builder()
+        .timeout(DASHBOARD_TIMEOUT)
+        .build()
+    {
+        Ok(client) => client,
+        Err(_) => {
+            return Json(json!({
+                "available": false,
+                "window_secs": DASHBOARD_WINDOW_SECS,
+                "step_secs": DASHBOARD_STEP_SECS,
+                "stats": [],
+                "charts": [],
+            }))
+            .into_response();
+        }
+    };
+    let (stat_specs, chart_specs) = dashboard_panels();
+    let gather = async {
+        let mut stats = Vec::with_capacity(stat_specs.len());
+        let mut charts = Vec::with_capacity(chart_specs.len());
+        let mut available = false;
+        for spec in &stat_specs {
+            let (panel, ok) = panel_value(&client, &prometheus_url, spec, start, now).await;
+            available = available || ok;
+            stats.push(panel);
+        }
+        for spec in &chart_specs {
+            let (panel, ok) = panel_value(&client, &prometheus_url, spec, start, now).await;
+            available = available || ok;
+            charts.push(panel);
+        }
+        (stats, charts, available)
+    };
+    let Ok((stats, charts, available)) = tokio::time::timeout(DASHBOARD_TIMEOUT, gather).await
+    else {
+        return Json(json!({
+            "available": false,
+            "window_secs": DASHBOARD_WINDOW_SECS,
+            "step_secs": DASHBOARD_STEP_SECS,
+            "stats": [],
+            "charts": [],
+        }))
+        .into_response();
+    };
+    Json(json!({
+        "available": available,
+        "window_secs": DASHBOARD_WINDOW_SECS,
+        "step_secs": DASHBOARD_STEP_SECS,
+        "stats": stats,
+        "charts": charts,
     }))
     .into_response()
 }
