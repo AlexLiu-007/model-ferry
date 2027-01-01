@@ -2,18 +2,26 @@ import { ReloadOutlined, ExportOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import {
   Alert,
+  App,
   Button,
   Card,
   Col,
   Descriptions,
+  Popconfirm,
   Row,
   Statistic,
+  Table,
   Tag,
   Typography
 } from 'antd';
 import { PageContainer } from '@model-ferry/shared-ui';
 import { formatDateTimeShanghai } from '@model-ferry/shared-utils';
-import { getSystemHealth } from '../../api/system';
+import {
+  getDlqEntries,
+  getSystemHealth,
+  replayDlqEntries,
+  type DlqEntry
+} from '../../api/system';
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) {
@@ -43,12 +51,30 @@ function formatAge(seconds?: number | null): string {
 }
 
 export function SystemHealthPage() {
+  const { message } = App.useApp();
   const query = useQuery({
     queryKey: ['system-health'],
     queryFn: getSystemHealth,
     refetchInterval: 15000
   });
+  const dlqQuery = useQuery({
+    queryKey: ['system-dlq'],
+    queryFn: getDlqEntries,
+    refetchInterval: 30000
+  });
   const health = query.data;
+
+  const handleReplay = async (ids?: string[]) => {
+    try {
+      const result = await replayDlqEntries(ids);
+      message.success(
+        `重放完成：成功 ${result.replayed}，跳过 ${result.skipped}，失败 ${result.failed}`
+      );
+      await dlqQuery.refetch();
+    } catch {
+      message.error('DLQ 重放失败');
+    }
+  };
 
   return (
     <PageContainer
@@ -186,6 +212,59 @@ export function SystemHealthPage() {
               </Card>
             </Col>
           </Row>
+
+          <Card
+            size="small"
+            style={{ marginTop: 16 }}
+            title={`Worker DLQ（${dlqQuery.data?.total ?? 0}）`}
+            extra={
+              <Button
+                size="small"
+                onClick={() => void handleReplay()}
+                disabled={(dlqQuery.data?.items.length ?? 0) === 0}
+              >
+                重放全部可重放
+              </Button>
+            }
+          >
+            <Table<DlqEntry>
+              rowKey="id"
+              size="small"
+              loading={dlqQuery.isFetching}
+              dataSource={dlqQuery.data?.items ?? []}
+              pagination={false}
+              locale={{ emptyText: '暂无死信事件' }}
+              scroll={{ x: 900 }}
+              columns={[
+                { title: 'DLQ ID', dataIndex: 'id', key: 'id', width: 160 },
+                { title: '请求 ID', dataIndex: 'request_id', key: 'request_id' },
+                { title: '错误类型', dataIndex: 'error_kind', key: 'error_kind', width: 130 },
+                { title: '错误', dataIndex: 'error', key: 'error', ellipsis: true },
+                { title: '重放次数', dataIndex: 'replay_count', key: 'replay_count', width: 90 },
+                { title: '失败时间', dataIndex: 'failed_at', key: 'failed_at', width: 170 },
+                {
+                  title: '操作',
+                  key: 'actions',
+                  width: 100,
+                  render: (_, row) => (
+                    <Popconfirm
+                      title="确认将该 DLQ 事件重放到 usage stream？"
+                      onConfirm={() => void handleReplay([row.id])}
+                      disabled={!row.replayable}
+                    >
+                      <Button
+                        type="link"
+                        size="small"
+                        disabled={!row.replayable}
+                      >
+                        重放
+                      </Button>
+                    </Popconfirm>
+                  )
+                }
+              ]}
+            />
+          </Card>
 
           <Card
             size="small"

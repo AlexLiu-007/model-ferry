@@ -16,6 +16,7 @@ pub mod billing_items;
 pub mod billing_schedules;
 pub mod channels;
 pub mod config_revisions;
+pub mod dlq;
 pub mod fx;
 pub mod holidays;
 pub mod keys;

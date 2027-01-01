@@ -14,7 +14,9 @@ const DEFAULT_PROMETHEUS_URL: &str = "http://prometheus.monitoring.svc.cluster.l
 const DEFAULT_GRAFANA_URL: &str = "https://mf-grafana.alex.cn";
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/health", get(system_health))
+    Router::new()
+        .route("/health", get(system_health))
+        .nest("/dlq", super::dlq::router())
 }
 
 async fn system_health(

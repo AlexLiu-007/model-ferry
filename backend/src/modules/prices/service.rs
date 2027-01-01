@@ -24,7 +24,38 @@ fn validate_items_shape(
     items: &[ModelPriceItemInput],
     levels: &[String],
 ) -> Result<Vec<ValidatedPriceItem>, DomainError> {
-    validation::validate_items(items, levels).ok_or(DomainError::InvalidRequest)
+    let validated = validation::validate_items(items, levels).ok_or(DomainError::InvalidRequest)?;
+    validate_price_margin(&validated)?;
+    Ok(validated)
+}
+
+/// 定价护栏：computed 成本模式下，同一档位的成本价不得高于售价（避免误配负毛利）。
+fn validate_price_margin(items: &[ValidatedPriceItem]) -> Result<(), DomainError> {
+    for item in items {
+        if item.cost_mode != "computed" {
+            continue;
+        }
+        let Some(prices) = item.prices.as_object() else {
+            continue;
+        };
+        let Some(costs) = item.cost_prices.as_object() else {
+            continue;
+        };
+        for (level, price) in prices {
+            let Some(price) = price.as_i64() else {
+                continue;
+            };
+            let Some(cost) = costs.get(level).and_then(Value::as_i64) else {
+                continue;
+            };
+            if cost > price {
+                return Err(DomainError::InvalidRequestMessage(
+                    "成本价不能高于售价：请检查 cost_prices 与 prices",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn ensure_items_exist(
@@ -434,5 +465,31 @@ impl PricesService {
             .map_err(DomainError::internal)?;
         transaction.commit().await.map_err(DomainError::internal)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(price: i64, cost: i64) -> ValidatedPriceItem {
+        ValidatedPriceItem {
+            item_code: "text_input".to_owned(),
+            per_units: 1_000_000,
+            prices: json!({"default": price}),
+            cost_prices: json!({"default": cost}),
+            cost_mode: "computed".to_owned(),
+            cost_mapping: json!({}),
+            status: "active".to_owned(),
+        }
+    }
+
+    #[test]
+    fn guardrail_rejects_cost_above_price() {
+        assert!(validate_price_margin(&[item(500_000, 500_000)]).is_ok());
+        let error = validate_price_margin(&[item(500_000, 3_000_000)]).expect_err("must reject");
+        assert!(
+            matches!(error, DomainError::InvalidRequestMessage(message) if message.contains("成本价"))
+        );
     }
 }

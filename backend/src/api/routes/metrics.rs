@@ -137,6 +137,45 @@ pub async fn metrics(State(state): State<AppState>, headers: HeaderMap) -> Respo
         }
     }
 
+    let margin_query = tokio::time::timeout(METRICS_QUERY_TIMEOUT, async {
+        let rows: Vec<(serde_json::Value, serde_json::Value)> = sqlx::query_as(
+            "SELECT prices, cost_prices FROM model_price_items WHERE cost_mode = 'computed'",
+        )
+        .fetch_all(writer)
+        .await?;
+        let mut count = 0i64;
+        for (prices, costs) in rows {
+            let (Some(prices), Some(costs)) = (prices.as_object(), costs.as_object()) else {
+                continue;
+            };
+            for (level, price) in prices {
+                let Some(price) = price.as_i64() else {
+                    continue;
+                };
+                if let Some(cost) = costs.get(level).and_then(serde_json::Value::as_i64) {
+                    if cost > price {
+                        count += 1;
+                    }
+                }
+            }
+        }
+        Ok::<i64, sqlx::Error>(count)
+    })
+    .await;
+    let _ = writeln!(
+        out,
+        "# HELP mf_api_negative_margin_price_items Computed price levels whose cost exceeds sale price"
+    );
+    let _ = writeln!(out, "# TYPE mf_api_negative_margin_price_items gauge");
+    let _ = writeln!(
+        out,
+        "mf_api_negative_margin_price_items {}",
+        match margin_query {
+            Ok(Ok(count)) => count,
+            _ => 0,
+        }
+    );
+
     let snapshot = state.request_ids.metrics_snapshot().await;
     let _ = writeln!(
         out,

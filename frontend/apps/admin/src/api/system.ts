@@ -36,5 +36,36 @@ export interface SystemHealthResponse {
   grafana_url: string;
 }
 
+export interface DlqEntry {
+  id: string;
+  request_id: string;
+  error: string;
+  error_kind: string;
+  replayable: boolean;
+  replay_count: number;
+  failed_at: string;
+  source_id: string;
+}
+
+export interface DlqListResponse {
+  items: DlqEntry[];
+  total: number;
+}
+
+export interface DlqReplayResponse {
+  replayed: number;
+  skipped: number;
+  failed: number;
+}
+
 export const getSystemHealth = (): Promise<SystemHealthResponse> =>
   httpClient.request<SystemHealthResponse>('/api/admin/v1/system/health');
+
+export const getDlqEntries = (): Promise<DlqListResponse> =>
+  httpClient.request<DlqListResponse>('/api/admin/v1/system/dlq');
+
+export const replayDlqEntries = (ids?: string[]): Promise<DlqReplayResponse> =>
+  httpClient.request<DlqReplayResponse>('/api/admin/v1/system/dlq/replay', {
+    method: 'POST',
+    body: ids && ids.length > 0 ? { ids } : {}
+  });
