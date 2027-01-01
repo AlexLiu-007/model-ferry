@@ -153,8 +153,10 @@ impl RequestIdAllocator {
                 }
             }
         }
-        if let Ok(mut cache) = self.metrics_cache.lock() {
-            *cache = Some((Instant::now(), snapshot.clone()));
+        if snapshot.redis_up {
+            if let Ok(mut cache) = self.metrics_cache.lock() {
+                *cache = Some((Instant::now(), snapshot.clone()));
+            }
         }
         snapshot
     }
