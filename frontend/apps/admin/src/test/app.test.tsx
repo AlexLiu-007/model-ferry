@@ -927,9 +927,20 @@ it('超级管理员侧栏分组、面包屑、页面搜索与通知空态', asyn
   expect(
     within(sidebar).getByText('工作台').closest('.ant-menu-submenu-title')
   ).toBeNull();
+  const tenantsTitle = within(sidebar)
+    .getByText('租户')
+    .closest<HTMLElement>('.ant-menu-submenu-title');
+  expect(tenantsTitle).toHaveAttribute('aria-expanded', 'false');
+  if (!tenantsTitle) {
+    throw new Error('missing tenants submenu title');
+  }
+  fireEvent.click(tenantsTitle);
+  expect(tenantsTitle).toHaveAttribute('aria-expanded', 'true');
   expect(
-    within(sidebar).getByText('租户').closest('.ant-menu-submenu-title')
-  ).toBeNull();
+    within(sidebar).getByRole('menuitem', { name: /租户管理/ })
+  ).toBeInTheDocument();
+  fireEvent.click(tenantsTitle);
+  expect(tenantsTitle).toHaveAttribute('aria-expanded', 'false');
   const financeTitle = within(sidebar)
     .getByText('财务与账单')
     .closest<HTMLElement>('.ant-menu-submenu-title');
@@ -952,9 +963,6 @@ it('超级管理员侧栏分组、面包屑、页面搜索与通知空态', asyn
   expect(financeTitle).toHaveAttribute('aria-expanded', 'false');
   expect(
     within(sidebar).getByRole('menuitem', { name: /仪表盘/ })
-  ).toBeInTheDocument();
-  expect(
-    within(sidebar).getByRole('menuitem', { name: /租户管理/ })
   ).toBeInTheDocument();
   const systemTitle = within(sidebar)
     .getByText('系统')

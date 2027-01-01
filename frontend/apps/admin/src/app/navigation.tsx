@@ -76,6 +76,7 @@ export const NAV_GROUPS: NavigationGroup[] = [
   {
     key: 'tenants',
     label: GROUP_LABELS.tenants,
+    icon: <TeamOutlined aria-hidden="true" />,
     items: [
       {
         key: '/tenants',
@@ -266,7 +267,7 @@ export const NAV_ITEMS: NavigationItem[] = NAV_GROUPS.flatMap(
 );
 
 export const isCollapsibleNavGroup = (key: NavigationGroupKey): boolean =>
-  key !== 'workspace' && key !== 'tenants';
+  key !== 'workspace';
 
 export const COLLAPSIBLE_NAV_GROUP_KEYS = NAV_GROUPS.filter((group) =>
   isCollapsibleNavGroup(group.key)
