@@ -3,6 +3,7 @@ import {
   AppstoreOutlined,
   BarChartOutlined,
   BellOutlined,
+  DesktopOutlined,
   DownOutlined,
   FileTextOutlined,
   KeyOutlined,
@@ -30,9 +31,15 @@ import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   AppLogo,
+  SessionManagerModal,
   SkipLink,
   useDocumentTitle
 } from '@model-ferry/shared-ui';
+import {
+  listSessionsRequest,
+  revokeOtherSessionsRequest,
+  revokeSessionRequest
+} from '../api/auth';
 import {
   formatWalletBalance,
   getWallet,
@@ -81,6 +88,7 @@ function PortalLayoutContent() {
   const navigate = useNavigate();
   const location = useLocation();
   const [loggingOut, setLoggingOut] = useState(false);
+  const [sessionsOpen, setSessionsOpen] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
   const promptedExpiryRef = useRef<string | null>(null);
   const passwordExpiry = user?.password_expiry ?? null;
@@ -129,6 +137,11 @@ function PortalLayoutContent() {
 
   const isOwner = user.role === 'owner';
   const accountMenuItems: MenuProps['items'] = [
+    {
+      key: 'sessions',
+      icon: <DesktopOutlined aria-hidden="true" />,
+      label: '登录设备'
+    },
     {
       key: 'change-password',
       icon: <LockOutlined aria-hidden="true" />,
@@ -332,6 +345,9 @@ function PortalLayoutContent() {
               menu={{
                 items: accountMenuItems,
                 onClick: ({ key }) => {
+                  if (key === 'sessions') {
+                    setSessionsOpen(true);
+                  }
                   if (key === 'change-password') {
                     openChangePassword();
                   }
@@ -369,6 +385,17 @@ function PortalLayoutContent() {
         </Content>
       </Layout>
       </Layout>
+      <SessionManagerModal
+        open={sessionsOpen}
+        onClose={() => setSessionsOpen(false)}
+        loadSessions={listSessionsRequest}
+        revokeSession={revokeSessionRequest}
+        revokeOtherSessions={revokeOtherSessionsRequest}
+        onCurrentRevoked={() => {
+          void logout().catch(() => undefined);
+          navigate('/login', { replace: true });
+        }}
+      />
     </>
   );
 }

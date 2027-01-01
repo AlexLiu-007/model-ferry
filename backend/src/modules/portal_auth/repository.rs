@@ -155,6 +155,52 @@ pub async fn update_tenant_profile(
     .await
 }
 
+pub async fn login_locked_until(
+    pool: &PgPool,
+    user_id: Uuid,
+) -> Result<Option<DateTime<Utc>>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT locked_until FROM users \
+         WHERE id = $1 AND locked_until IS NOT NULL AND locked_until > now()",
+    )
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await
+}
+
+pub async fn record_login_failure(
+    pool: &PgPool,
+    user_id: Uuid,
+    max_attempts: i32,
+    lockout_seconds: i32,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE users SET \
+            failed_login_attempts = CASE \
+                WHEN locked_until IS NOT NULL AND locked_until <= now() THEN 1 \
+                ELSE failed_login_attempts + 1 END, \
+            locked_until = CASE \
+                WHEN (CASE WHEN locked_until IS NOT NULL AND locked_until <= now() THEN 1 ELSE failed_login_attempts + 1 END) >= $2 \
+                THEN now() + make_interval(secs => $3) \
+                ELSE NULL END \
+         WHERE id = $1",
+    )
+    .bind(user_id)
+    .bind(max_attempts)
+    .bind(lockout_seconds)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn clear_login_failures(pool: &PgPool, user_id: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE users SET failed_login_attempts = 0, locked_until = NULL WHERE id = $1")
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 pub async fn create_session_with_audit(
     pool: &PgPool,
     session: &NewPortalSession,
@@ -208,6 +254,60 @@ pub async fn update_password_with_audit(
     insert_audit_on(&mut transaction, audit).await?;
     transaction.commit().await?;
     Ok(true)
+}
+
+pub type PortalSessionListRow = (
+    Uuid,
+    Option<DateTime<Utc>>,
+    Option<DateTime<Utc>>,
+    Option<String>,
+);
+
+pub async fn list_active_sessions(
+    pool: &PgPool,
+    user_id: Uuid,
+) -> Result<Vec<PortalSessionListRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, created_at, expires_at, token_jti FROM portal_sessions \
+         WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now() \
+         ORDER BY created_at DESC, id DESC",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn revoke_session_by_id(
+    pool: &PgPool,
+    user_id: Uuid,
+    session_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE portal_sessions SET revoked_at = now() \
+         WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL AND expires_at > now()",
+    )
+    .bind(session_id)
+    .bind(user_id)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+pub async fn revoke_other_sessions(
+    pool: &PgPool,
+    user_id: Uuid,
+    keep_token_jti: &str,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE portal_sessions SET revoked_at = now() \
+         WHERE user_id = $1 AND token_jti IS DISTINCT FROM $2 \
+           AND revoked_at IS NULL AND expires_at > now()",
+    )
+    .bind(user_id)
+    .bind(keep_token_jti)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected())
 }
 
 pub async fn revoke_session_with_audit(

@@ -10,6 +10,8 @@ pub enum AdminUsersError {
     InvalidRequest,
     #[error("conflict")]
     Conflict,
+    #[error("new password cannot reuse a recent password")]
+    PasswordReused,
     #[error("resource not found")]
     NotFound,
     #[error("cannot modify self")]
@@ -36,6 +38,11 @@ impl AdminUsersError {
         match self {
             Self::InvalidRequest => ApiError::invalid_request(),
             Self::Conflict => ApiError::conflict(),
+            Self::PasswordReused => ApiError::new(
+                axum::http::StatusCode::BAD_REQUEST,
+                "password_reused",
+                "new password cannot reuse a recent password",
+            ),
             Self::NotFound => ApiError::not_found(),
             Self::CannotModifySelf => ApiError::cannot_modify_self(),
             Self::Internal(_) => ApiError::internal_error(),

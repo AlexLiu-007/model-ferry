@@ -217,7 +217,18 @@ impl UsageService {
         let items = repository::list_request_items(&self.pool, request_id)
             .await
             .map_err(DomainError::internal)?;
-        Ok(row.into_detail(attempts, items))
+        let (ledger, audit) = if include_attempts {
+            let ledger = repository::list_request_ledger(&self.pool, request_id)
+                .await
+                .map_err(DomainError::internal)?;
+            let audit = repository::list_request_audit(&self.pool, request_id)
+                .await
+                .map_err(DomainError::internal)?;
+            (ledger, audit)
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        Ok(row.into_detail(attempts, items, ledger, audit))
     }
 
     pub async fn admin_overview(

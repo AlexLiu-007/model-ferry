@@ -9,11 +9,20 @@ pub const MAX_PASSWORD_BYTES: usize = 1024;
 const TEMP_PASSWORD_LENGTH: usize = 16;
 const TEMP_PASSWORD_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
 
+fn temporary_password_length() -> usize {
+    std::env::var("TEMPORARY_PASSWORD_LENGTH")
+        .ok()
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .filter(|value| (8..=64).contains(value))
+        .unwrap_or(TEMP_PASSWORD_LENGTH)
+}
+
 /// 生成管理员/租户管理员重置密码时使用的一次性临时密码（满足至少 8 位长度要求）。
 pub fn generate_temporary_password() -> String {
     let mut rng = rand::thread_rng();
-    let mut password = String::with_capacity(TEMP_PASSWORD_LENGTH);
-    for _ in 0..TEMP_PASSWORD_LENGTH {
+    let length = temporary_password_length();
+    let mut password = String::with_capacity(length);
+    for _ in 0..length {
         let index = rng.gen_range(0..TEMP_PASSWORD_ALPHABET.len());
         password.push(TEMP_PASSWORD_ALPHABET[index] as char);
     }

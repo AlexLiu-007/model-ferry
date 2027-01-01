@@ -111,6 +111,26 @@ export interface ChangePasswordInput {
 
 const AUTH_PATH = '/api/portal/v1/auth';
 
+export interface PortalSessionItem {
+  id: string;
+  created_at: string | null;
+  expires_at: string | null;
+  is_current: boolean;
+}
+
+export const listSessionsRequest = (): Promise<{ items: PortalSessionItem[] }> =>
+  httpClient.request<{ items: PortalSessionItem[] }>(`${AUTH_PATH}/sessions`);
+
+export const revokeSessionRequest = (id: string): Promise<void> =>
+  httpClient.request<void>(`${AUTH_PATH}/sessions/${id}`, {
+    method: 'DELETE'
+  });
+
+export const revokeOtherSessionsRequest = (): Promise<{ revoked: number }> =>
+  httpClient.request<{ revoked: number }>(`${AUTH_PATH}/sessions`, {
+    method: 'DELETE'
+  });
+
 export const loginRequest = async (
   email: string,
   password: string

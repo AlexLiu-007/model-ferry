@@ -1,6 +1,7 @@
 use crate::modules::usage::dto::{
-    OverviewTotalsRow, UsageAttemptItem, UsageChannel, UsageDay, UsageHour, UsageReportRow,
-    UsageRequestDetailRow, UsageRequestItem, UsageRequestItemDetail,
+    OverviewTotalsRow, UsageAttemptItem, UsageAuditItem, UsageChannel, UsageDay, UsageHour,
+    UsageLedgerItem, UsageReportRow, UsageRequestDetailRow, UsageRequestItem,
+    UsageRequestItemDetail,
 };
 use crate::modules::usage::validation::GroupBy;
 use chrono::{DateTime, Utc};
@@ -207,6 +208,35 @@ pub async fn find_request(
         .bind(viewer)
         .fetch_optional(pool)
         .await
+}
+
+pub async fn list_request_ledger(
+    pool: &PgPool,
+    request_id: &str,
+) -> Result<Vec<UsageLedgerItem>, sqlx::Error> {
+    sqlx::query_as::<_, UsageLedgerItem>(
+        "SELECT id, kind, amount, balance_after, idempotency_key, ref_id, operator_type, \
+                operator_id, note, created_at \
+         FROM quota_ledger \
+         WHERE idempotency_key LIKE 'usage:' || $1 || ':%' OR ref_id = $1 \
+         ORDER BY created_at ASC, id ASC",
+    )
+    .bind(request_id)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn list_request_audit(
+    pool: &PgPool,
+    request_id: &str,
+) -> Result<Vec<UsageAuditItem>, sqlx::Error> {
+    sqlx::query_as::<_, UsageAuditItem>(
+        "SELECT id, action, actor_type, actor_id, target_type, target_id, detail, created_at \
+         FROM audit_logs WHERE request_id = $1 ORDER BY created_at ASC, id ASC",
+    )
+    .bind(request_id)
+    .fetch_all(pool)
+    .await
 }
 
 pub async fn list_attempts(

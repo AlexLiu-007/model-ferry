@@ -1,12 +1,13 @@
 use crate::modules::auth::credential::{
     self, ChallengeResponse, CredentialEnvelope, CredentialKeys, CredentialPurpose,
 };
-use crate::modules::auth::dto::{LoginResponse, MeResponse};
+use crate::modules::auth::dto::{LoginResponse, MeResponse, SessionItem, SessionListResponse};
 use crate::modules::auth::error::AuthError;
 use crate::modules::auth::password::{
     hash_password, password_is_valid, verify_password, DUMMY_PASSWORD_HASH,
 };
 use crate::modules::auth::password_expiry;
+use crate::modules::auth::policy;
 use crate::modules::auth::repository::{self, AdminUser, AuditEntry, NewSession};
 use crate::modules::auth::token::{admin_role_allowed, TokenIssuer};
 use crate::state::AppState;
@@ -111,8 +112,26 @@ impl AuthService {
             return Err(AuthError::InvalidCredentials);
         };
 
+        if let Some(_locked_until) = repository::login_locked_until(&self.pool, user.id)
+            .await
+            .map_err(AuthError::internal)?
+        {
+            self.audit_login_failure(&identifier, Some(user.id), "locked", request_id, client_ip)
+                .await;
+            return Err(AuthError::TooManyAttempts);
+        }
+
         let password_valid = verify_password_blocking(password, user.password_hash.clone()).await?;
         if !password_valid {
+            let login_policy = policy::login_policy(&self.pool).await;
+            repository::record_login_failure(
+                &self.pool,
+                user.id,
+                login_policy.max_failed_login_attempts,
+                login_policy.lockout_seconds,
+            )
+            .await
+            .map_err(AuthError::internal)?;
             self.audit_login_failure(
                 &identifier,
                 Some(user.id),
@@ -123,6 +142,9 @@ impl AuthService {
             .await;
             return Err(AuthError::InvalidCredentials);
         }
+        repository::clear_login_failures(&self.pool, user.id)
+            .await
+            .map_err(AuthError::internal)?;
         if user.status != "active" {
             self.audit_login_failure(
                 &identifier,
@@ -224,6 +246,81 @@ impl AuthService {
         Ok(())
     }
 
+    pub async fn list_sessions(
+        &self,
+        admin: &AuthenticatedAdmin,
+    ) -> Result<SessionListResponse, AuthError> {
+        let rows = repository::list_active_sessions(&self.pool, admin.user.id)
+            .await
+            .map_err(AuthError::internal)?;
+        Ok(SessionListResponse {
+            items: rows
+                .into_iter()
+                .map(|(id, created_at, expires_at, token_jti)| SessionItem {
+                    id,
+                    created_at,
+                    expires_at,
+                    is_current: token_jti.as_deref() == Some(admin.token_jti.as_str()),
+                })
+                .collect(),
+        })
+    }
+
+    pub async fn revoke_session(
+        &self,
+        admin: &AuthenticatedAdmin,
+        session_id: Uuid,
+        request_id: &str,
+        client_ip: Option<IpAddr>,
+    ) -> Result<(), AuthError> {
+        let revoked = repository::revoke_session_by_id(&self.pool, admin.user.id, session_id)
+            .await
+            .map_err(AuthError::internal)?;
+        if !revoked {
+            return Err(AuthError::Unauthorized);
+        }
+        let audit = AuditEntry {
+            actor_type: "admin",
+            actor_id: Some(admin.user.id),
+            action: "session_revoked",
+            target_type: "admin_session",
+            target_id: Some(session_id.to_string()),
+            detail: json!({ "self": session_id == admin.session_id }),
+            request_id: Some(request_id),
+            ip_address: client_ip,
+        };
+        repository::insert_audit(&self.pool, &audit)
+            .await
+            .map_err(AuthError::internal)?;
+        Ok(())
+    }
+
+    pub async fn revoke_other_sessions(
+        &self,
+        admin: &AuthenticatedAdmin,
+        request_id: &str,
+        client_ip: Option<IpAddr>,
+    ) -> Result<u64, AuthError> {
+        let revoked =
+            repository::revoke_other_sessions(&self.pool, admin.user.id, &admin.token_jti)
+                .await
+                .map_err(AuthError::internal)?;
+        let audit = AuditEntry {
+            actor_type: "admin",
+            actor_id: Some(admin.user.id),
+            action: "sessions_revoked",
+            target_type: "admin_session",
+            target_id: Some(admin.user.id.to_string()),
+            detail: json!({ "revoked": revoked }),
+            request_id: Some(request_id),
+            ip_address: client_ip,
+        };
+        repository::insert_audit(&self.pool, &audit)
+            .await
+            .map_err(AuthError::internal)?;
+        Ok(revoked)
+    }
+
     pub fn me(&self, admin: &AuthenticatedAdmin) -> MeResponse {
         let password_expiry = password_expiry::view(
             admin.user.password_expires_at,
@@ -277,6 +374,37 @@ async fn hash_password_blocking(password: String) -> Result<String, AuthError> {
         .map_err(AuthError::internal)
 }
 
+async fn enforce_initial_password_rotation(
+    pool: &PgPool,
+    config: &Config,
+) -> Result<(), AuthError> {
+    let initial = config.admin_initial();
+    let Some(user) = repository::find_user_by_identifier(pool, &initial.username)
+        .await
+        .map_err(AuthError::internal)?
+    else {
+        return Ok(());
+    };
+    if user.password_must_change {
+        return Ok(());
+    }
+    let still_default = verify_password_blocking(
+        initial.password.expose().to_owned(),
+        user.password_hash.clone(),
+    )
+    .await?;
+    if still_default {
+        repository::set_password_must_change(pool, user.id, true)
+            .await
+            .map_err(AuthError::internal)?;
+        tracing::warn!(
+            username = %initial.username,
+            "super administrator still uses the initial password; password change is required on next login"
+        );
+    }
+    Ok(())
+}
+
 pub async fn initialize_super_admin(db: &DbPools, config: &Config) -> Result<(), AuthError> {
     let pool = db.writer();
     let users_exist = repository::admin_users_exist(pool)
@@ -285,6 +413,7 @@ pub async fn initialize_super_admin(db: &DbPools, config: &Config) -> Result<(),
     match initial_admin_decision(users_exist) {
         InitialAdminDecision::SkipExisting => {
             tracing::info!("super admin initialization skipped: admin_users is not empty");
+            enforce_initial_password_rotation(pool, config).await?;
             Ok(())
         }
         InitialAdminDecision::Create => {

@@ -328,17 +328,31 @@ async fn entry_response(
             let error_class = error_status_label(&error);
             let safe_message =
                 crate::upstream::truncate_utf8(&crate::upstream::redact_text(&error.message), 200);
-            tracing::warn!(
-                trace_id = %trace_id,
-                entry_protocol = %entry_protocol,
-                model = %model_label,
-                outcome = %error_class,
-                http_status = error.status.as_u16(),
-                error_code = %error.code,
-                error_message = %safe_message,
-                duration_ms = elapsed_ms(t0),
-                "gateway request failed"
-            );
+            if matches!(error.status.as_u16(), 401 | 403) {
+                tracing::info!(
+                    trace_id = %trace_id,
+                    entry_protocol = %entry_protocol,
+                    model = %model_label,
+                    outcome = %error_class,
+                    http_status = error.status.as_u16(),
+                    error_code = %error.code,
+                    error_message = %safe_message,
+                    duration_ms = elapsed_ms(t0),
+                    "gateway request rejected"
+                );
+            } else {
+                tracing::warn!(
+                    trace_id = %trace_id,
+                    entry_protocol = %entry_protocol,
+                    model = %model_label,
+                    outcome = %error_class,
+                    http_status = error.status.as_u16(),
+                    error_code = %error.code,
+                    error_message = %safe_message,
+                    duration_ms = elapsed_ms(t0),
+                    "gateway request failed"
+                );
+            }
             // 错误路径不信任请求体 model（鉴权前/任意输入），只用有界标签，避免指标基数放大。
             state
                 .metrics

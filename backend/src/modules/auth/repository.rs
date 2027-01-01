@@ -75,6 +75,67 @@ pub struct AuditEntry<'a> {
     pub ip_address: Option<IpAddr>,
 }
 
+pub async fn set_password_must_change(
+    pool: &PgPool,
+    user_id: Uuid,
+    must_change: bool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE admin_users SET password_must_change = $2 WHERE id = $1")
+        .bind(user_id)
+        .bind(must_change)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn login_locked_until(
+    pool: &PgPool,
+    user_id: Uuid,
+) -> Result<Option<DateTime<Utc>>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT locked_until FROM admin_users \
+         WHERE id = $1 AND locked_until IS NOT NULL AND locked_until > now()",
+    )
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await
+}
+
+pub async fn record_login_failure(
+    pool: &PgPool,
+    user_id: Uuid,
+    max_attempts: i32,
+    lockout_seconds: i32,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE admin_users SET \
+            failed_login_attempts = CASE \
+                WHEN locked_until IS NOT NULL AND locked_until <= now() THEN 1 \
+                ELSE failed_login_attempts + 1 END, \
+            locked_until = CASE \
+                WHEN (CASE WHEN locked_until IS NOT NULL AND locked_until <= now() THEN 1 ELSE failed_login_attempts + 1 END) >= $2 \
+                THEN now() + make_interval(secs => $3) \
+                ELSE NULL END \
+         WHERE id = $1",
+    )
+    .bind(user_id)
+    .bind(max_attempts)
+    .bind(lockout_seconds)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn clear_login_failures(pool: &PgPool, user_id: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE admin_users SET failed_login_attempts = 0, locked_until = NULL WHERE id = $1",
+    )
+    .bind(user_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 pub async fn find_user_by_identifier(
     pool: &PgPool,
     identifier: &str,
@@ -205,6 +266,60 @@ pub async fn create_session_with_audit(
     transaction.commit().await
 }
 
+pub type SessionRow = (
+    Uuid,
+    Option<DateTime<Utc>>,
+    Option<DateTime<Utc>>,
+    Option<String>,
+);
+
+pub async fn list_active_sessions(
+    pool: &PgPool,
+    admin_user_id: Uuid,
+) -> Result<Vec<SessionRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, created_at, expires_at, token_jti FROM admin_sessions \
+         WHERE admin_user_id = $1 AND revoked_at IS NULL AND expires_at > now() \
+         ORDER BY created_at DESC NULLS LAST, id DESC",
+    )
+    .bind(admin_user_id)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn revoke_session_by_id(
+    pool: &PgPool,
+    admin_user_id: Uuid,
+    session_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE admin_sessions SET revoked_at = now() \
+         WHERE id = $1 AND admin_user_id = $2 AND revoked_at IS NULL AND expires_at > now()",
+    )
+    .bind(session_id)
+    .bind(admin_user_id)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+pub async fn revoke_other_sessions(
+    pool: &PgPool,
+    admin_user_id: Uuid,
+    keep_token_jti: &str,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE admin_sessions SET revoked_at = now() \
+         WHERE admin_user_id = $1 AND token_jti IS DISTINCT FROM $2 \
+           AND revoked_at IS NULL AND expires_at > now()",
+    )
+    .bind(admin_user_id)
+    .bind(keep_token_jti)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected())
+}
+
 pub async fn revoke_session_with_audit(
     pool: &PgPool,
     token_jti: &str,
@@ -256,8 +371,8 @@ pub async fn initialize_super_admin_if_empty(
     }
     let user_id: Uuid = sqlx::query_scalar(
         "INSERT INTO admin_users \
-         (username, password_hash, display_name, role, status, email) \
-         VALUES ($1, $2, $3, $4, 'active', $5) \
+         (username, password_hash, display_name, role, status, email, password_must_change) \
+         VALUES ($1, $2, $3, $4, 'active', $5, true) \
          RETURNING id",
     )
     .bind(username)

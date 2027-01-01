@@ -12,6 +12,8 @@ pub enum AuthError {
     InvalidCredentials,
     #[error("account is disabled")]
     AccountDisabled,
+    #[error("too many failed login attempts")]
+    TooManyAttempts,
     #[error("authentication required")]
     Unauthorized,
     #[error("internal authentication error")]
@@ -37,6 +39,11 @@ impl AuthError {
             Self::InvalidRequest => ApiError::invalid_request(),
             Self::InvalidCredentials => ApiError::invalid_credentials(),
             Self::AccountDisabled => ApiError::account_disabled(),
+            Self::TooManyAttempts => ApiError::new(
+                axum::http::StatusCode::TOO_MANY_REQUESTS,
+                "too_many_attempts",
+                "too many failed login attempts, please try again later",
+            ),
             Self::Unauthorized => ApiError::unauthorized(),
             Self::Internal(_) => ApiError::internal_error(),
         }

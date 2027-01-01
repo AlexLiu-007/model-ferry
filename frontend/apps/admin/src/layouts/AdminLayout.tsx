@@ -1,5 +1,6 @@
 import {
   BellOutlined,
+  DesktopOutlined,
   DownOutlined,
   LockOutlined,
   LogoutOutlined,
@@ -28,10 +29,16 @@ import { Suspense, useEffect, useRef, useState, type KeyboardEvent } from 'react
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   AppLogo,
+  SessionManagerModal,
   SkipLink,
   useDocumentTitle
 } from '@model-ferry/shared-ui';
 import { formatDisplayName } from '@model-ferry/shared-utils';
+import {
+  listSessionsRequest,
+  revokeOtherSessionsRequest,
+  revokeSessionRequest
+} from '../api/auth';
 import { listRechargeOrders } from '../api/recharge';
 import {
   DEFAULT_PLATFORM_NAME,
@@ -77,6 +84,7 @@ function AdminShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(false);
+  const [sessionsOpen, setSessionsOpen] = useState(false);
   const [openKeys, setOpenKeys] = useState<string[]>(COLLAPSIBLE_NAV_GROUP_KEYS);
   const [collapsedOpenKeys, setCollapsedOpenKeys] = useState<string[]>([]);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -253,6 +261,11 @@ function AdminShell() {
   };
 
   const accountMenuItems: MenuProps['items'] = [
+    {
+      key: 'sessions',
+      icon: <DesktopOutlined aria-hidden="true" />,
+      label: '登录设备'
+    },
     {
       key: 'change-password',
       icon: <LockOutlined aria-hidden="true" />,
@@ -456,6 +469,9 @@ function AdminShell() {
               menu={{
                 items: accountMenuItems,
                 onClick: ({ key }) => {
+                  if (key === 'sessions') {
+                    setSessionsOpen(true);
+                  }
                   if (key === 'change-password') {
                     openChangePassword();
                   }
@@ -491,6 +507,17 @@ function AdminShell() {
         </Content>
       </Layout>
       </Layout>
+      <SessionManagerModal
+        open={sessionsOpen}
+        onClose={() => setSessionsOpen(false)}
+        loadSessions={listSessionsRequest}
+        revokeSession={revokeSessionRequest}
+        revokeOtherSessions={revokeOtherSessionsRequest}
+        onCurrentRevoked={() => {
+          void logout().catch(() => undefined);
+          navigate('/login', { replace: true });
+        }}
+      />
     </>
   );
 }

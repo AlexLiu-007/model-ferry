@@ -178,6 +178,8 @@ impl UsageRequestDetailRow {
         self,
         attempts: Vec<UsageAttemptItem>,
         items: Vec<UsageRequestItemDetail>,
+        ledger: Vec<UsageLedgerItem>,
+        audit: Vec<UsageAuditItem>,
     ) -> UsageRequestDetail {
         let dropped_fields = dropped_fields_from_perf(&self.perf);
         UsageRequestDetail {
@@ -242,8 +244,36 @@ impl UsageRequestDetailRow {
             has_time_schedule: self.has_time_schedule,
             attempts,
             items,
+            ledger,
+            audit,
         }
     }
+}
+
+#[derive(Clone, Debug, FromRow, Serialize)]
+pub struct UsageLedgerItem {
+    pub id: Uuid,
+    pub kind: String,
+    pub amount: i64,
+    pub balance_after: i64,
+    pub idempotency_key: String,
+    pub ref_id: Option<String>,
+    pub operator_type: Option<String>,
+    pub operator_id: Option<String>,
+    pub note: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, FromRow, Serialize)]
+pub struct UsageAuditItem {
+    pub id: Uuid,
+    pub action: String,
+    pub actor_type: Option<String>,
+    pub actor_id: Option<Uuid>,
+    pub target_type: Option<String>,
+    pub target_id: Option<String>,
+    pub detail: serde_json::Value,
+    pub created_at: DateTime<Utc>,
 }
 
 #[derive(Serialize)]
@@ -309,6 +339,8 @@ pub struct UsageRequestDetail {
     pub dropped_fields: Vec<String>,
     pub attempts: Vec<UsageAttemptItem>,
     pub items: Vec<UsageRequestItemDetail>,
+    pub ledger: Vec<UsageLedgerItem>,
+    pub audit: Vec<UsageAuditItem>,
 }
 
 #[derive(Clone, Debug, FromRow, Serialize)]
@@ -1145,6 +1177,8 @@ mod tests {
             dropped_fields: vec![],
             attempts: vec![],
             items: vec![sample_item_detail()],
+            ledger: vec![],
+            audit: vec![],
         };
         let value =
             serde_json::to_value(PortalUsageRequestDetail::from(detail)).expect("serialize");

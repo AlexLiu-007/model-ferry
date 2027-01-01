@@ -22,6 +22,8 @@ pub enum PortalError {
     Conflict,
     #[error("key secret unavailable")]
     KeySecretUnavailable,
+    #[error("new password cannot reuse a recent password")]
+    PasswordReused,
     #[error("resource not found")]
     NotFound,
     #[error("registration is disabled")]
@@ -81,6 +83,11 @@ impl PortalError {
             Self::KeyAssignForbidden => ApiError::key_assign_forbidden(),
             Self::Conflict => ApiError::conflict(),
             Self::KeySecretUnavailable => ApiError::key_secret_unavailable(),
+            Self::PasswordReused => ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "password_reused",
+                "new password cannot reuse a recent password",
+            ),
             Self::NotFound => ApiError::not_found(),
             Self::RegistrationDisabled => ApiError::new(
                 StatusCode::FORBIDDEN,

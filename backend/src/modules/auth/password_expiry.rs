@@ -31,7 +31,12 @@ pub fn view(
         let seconds = (expires_at - now).num_seconds();
         (seconds + 86_399) / 86_400
     };
-    let reminder_due = expired || expires_at <= now + Duration::days(PASSWORD_REMINDER_DAYS);
+    let reminder_days = std::env::var("PASSWORD_REMINDER_DAYS")
+        .ok()
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .filter(|value| (0..=365).contains(value))
+        .unwrap_or(PASSWORD_REMINDER_DAYS);
+    let reminder_due = expired || expires_at <= now + Duration::days(reminder_days);
     Some(PasswordExpiryView {
         expires_at,
         days_remaining,

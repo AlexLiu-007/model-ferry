@@ -10,6 +10,8 @@ import { usePermissions } from '../../auth/usePermissions';
 import {
   getUsageRequest,
   type UsageAttemptItem,
+  type UsageAuditItem,
+  type UsageLedgerItem,
   type UsageRequestDetail,
   type UsageRequestItemDetail
 } from '../../api/usage';
@@ -1167,6 +1169,87 @@ const DetailBody = ({ detail }: { detail: UsageRequestDetail }) => {
 
       {canFinancial && (
         <>
+          <h3 className="usage-drawer__section-title">关联账本流水</h3>
+          <Table<UsageLedgerItem>
+            rowKey="id"
+            size="small"
+            pagination={false}
+            dataSource={detail.ledger ?? []}
+            locale={{ emptyText: '暂无关联账本流水' }}
+            columns={[
+              { title: '类型', dataIndex: 'kind', key: 'kind', width: 90 },
+              {
+                title: '金额',
+                dataIndex: 'amount',
+                key: 'amount',
+                align: 'right',
+                render: (value: number) => formatMicroAmount(value)
+              },
+              {
+                title: '变动后余额',
+                dataIndex: 'balance_after',
+                key: 'balance_after',
+                align: 'right',
+                render: (value: number) => formatMicroAmount(value)
+              },
+              {
+                title: '幂等键',
+                dataIndex: 'idempotency_key',
+                key: 'idempotency_key',
+                ellipsis: true
+              },
+              { title: '备注', dataIndex: 'note', key: 'note', ellipsis: true },
+              {
+                title: '时间',
+                dataIndex: 'created_at',
+                key: 'created_at',
+                width: 170,
+                render: (value: string) => formatDateTime(value)
+              }
+            ]}
+          />
+          <h3 className="usage-drawer__section-title">关联审计记录</h3>
+          <Table<UsageAuditItem>
+            rowKey="id"
+            size="small"
+            pagination={false}
+            dataSource={detail.audit ?? []}
+            locale={{ emptyText: '暂无关联审计记录' }}
+            columns={[
+              { title: '动作', dataIndex: 'action', key: 'action' },
+              {
+                title: '操作者',
+                key: 'actor',
+                render: (_, row) =>
+                  `${row.actor_type ?? '—'}${
+                    row.actor_id ? ` · ${row.actor_id}` : ''
+                  }`
+              },
+              {
+                title: '目标',
+                key: 'target',
+                render: (_, row) =>
+                  `${row.target_type ?? '—'}${
+                    row.target_id ? ` · ${row.target_id}` : ''
+                  }`
+              },
+              {
+                title: '详情',
+                dataIndex: 'detail',
+                key: 'detail',
+                ellipsis: true,
+                render: (value: unknown) => renderJson(value)
+              },
+              {
+                title: '时间',
+                dataIndex: 'created_at',
+                key: 'created_at',
+                width: 170,
+                render: (value: string) => formatDateTime(value)
+              }
+            ]}
+          />
+
           <h3 className="usage-drawer__section-title">扣费明细</h3>
           <Table<UsageRequestItemDetail>
             rowKey={(record) =>

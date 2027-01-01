@@ -42,6 +42,9 @@ pub async fn run_serve(config: Config, pools: DbPools) -> anyhow::Result<()> {
         mf_store::run_migrations(pools.writer()).await?;
         info!("migrations applied");
     }
+    crate::modules::auth::policy::sync_from_config(pools.writer(), &config)
+        .await
+        .context("sync password policy")?;
     crate::modules::auth::initialize_super_admin(&pools, &config)
         .await
         .map_err(anyhow::Error::new)

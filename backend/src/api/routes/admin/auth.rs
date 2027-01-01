@@ -10,17 +10,18 @@ use crate::modules::auth::dto::{CredentialChallengeQuery, LoginRequest};
 use crate::modules::auth::error::AuthError;
 use crate::modules::auth::service::{AuthService, AuthenticatedAdmin};
 use crate::state::AppState;
-use axum::extract::rejection::{JsonRejection, QueryRejection};
-use axum::extract::{Extension, FromRequestParts, Json, Query, State};
+use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
+use axum::extract::{Extension, FromRequestParts, Json, Path, Query, State};
 use axum::http::request::Parts;
 use axum::http::StatusCode;
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::Router;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
+use uuid::Uuid;
 
 const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
 const LOGIN_RATE_LIMIT: usize = 10;
@@ -60,6 +61,11 @@ pub fn router() -> Router<AppState> {
         ));
     let session_router = Router::new()
         .route("/logout", post(logout))
+        .route(
+            "/sessions",
+            get(list_sessions).delete(revoke_other_sessions),
+        )
+        .route("/sessions/{id}", delete(revoke_session))
         .route("/me", get(me))
         .route("/change-password", post(change_password));
     login_router.merge(challenge_router).merge(session_router)
@@ -130,6 +136,54 @@ async fn logout(
 async fn me(State(state): State<AppState>, admin: AdminAuth) -> Response {
     let service = AuthService::new(&state);
     Json(service.me(&admin.0)).into_response()
+}
+
+async fn list_sessions(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    admin: AdminAuth,
+) -> Response {
+    let service = AuthService::new(&state);
+    match service.list_sessions(&admin.0).await {
+        Ok(response) => Json(response).into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
+}
+
+async fn revoke_session(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    Extension(client_ip): Extension<ClientIp>,
+    admin: AdminAuth,
+    path: Result<Path<Uuid>, PathRejection>,
+) -> Response {
+    let Ok(Path(session_id)) = path else {
+        return AuthError::InvalidRequest.into_response(&request_id.0);
+    };
+    let service = AuthService::new(&state);
+    match service
+        .revoke_session(&admin.0, session_id, &request_id.0, client_ip.0)
+        .await
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
+}
+
+async fn revoke_other_sessions(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    Extension(client_ip): Extension<ClientIp>,
+    admin: AdminAuth,
+) -> Response {
+    let service = AuthService::new(&state);
+    match service
+        .revoke_other_sessions(&admin.0, &request_id.0, client_ip.0)
+        .await
+    {
+        Ok(revoked) => Json(serde_json::json!({ "revoked": revoked })).into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
 }
 
 async fn change_password(

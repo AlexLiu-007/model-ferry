@@ -62,6 +62,26 @@ export const logoutRequest = (): Promise<void> =>
     method: 'POST'
   });
 
+export interface AdminSessionItem {
+  id: string;
+  created_at: string | null;
+  expires_at: string | null;
+  is_current: boolean;
+}
+
+export const listSessionsRequest = (): Promise<{ items: AdminSessionItem[] }> =>
+  httpClient.request<{ items: AdminSessionItem[] }>(`${AUTH_PATH}/sessions`);
+
+export const revokeSessionRequest = (id: string): Promise<void> =>
+  httpClient.request<void>(`${AUTH_PATH}/sessions/${id}`, {
+    method: 'DELETE'
+  });
+
+export const revokeOtherSessionsRequest = (): Promise<{ revoked: number }> =>
+  httpClient.request<{ revoked: number }>(`${AUTH_PATH}/sessions`, {
+    method: 'DELETE'
+  });
+
 export const changePasswordRequest = async (
   input: ChangePasswordInput
 ): Promise<void> => {

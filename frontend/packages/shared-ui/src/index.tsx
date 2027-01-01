@@ -6,6 +6,7 @@ export * from './clipboard';
 export * from './feedback';
 export * from './passwordExpiry';
 export * from './query';
+export * from './sessionManager';
 export * from './theme';
 export * from './usageDroppedFields';
 export * from './usageError';

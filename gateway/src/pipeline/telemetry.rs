@@ -304,27 +304,51 @@ impl EventFields {
             crate::upstream::upstream_error_summary(&self.upstream_error);
         let safe_message =
             crate::upstream::truncate_utf8(&crate::upstream::redact_text(&error_message), 200);
-        tracing::warn!(
-            request_id = %self.request_id,
-            trace_id = %self.trace_id,
-            entry_protocol = %self.entry_protocol,
-            upstream_protocol = %self.protocol,
-            model = %self.model,
-            upstream_model = %self.upstream_model,
-            channel = %self.channel_name,
-            stream = self.stream,
-            http_status,
-            outcome = self.outcome,
-            error_class = self.error_class.as_deref().unwrap_or(""),
-            error_code = %error_code,
-            error_message = %safe_message,
-            duration_ms = self.duration_ms,
-            ttft_ms,
-            prompt_tokens,
-            completion_tokens,
-            attempts = self.attempt_count,
-            "gateway request failed"
-        );
+        if matches!(http_status, 401 | 403) {
+            tracing::info!(
+                request_id = %self.request_id,
+                trace_id = %self.trace_id,
+                entry_protocol = %self.entry_protocol,
+                upstream_protocol = %self.protocol,
+                model = %self.model,
+                upstream_model = %self.upstream_model,
+                channel = %self.channel_name,
+                stream = self.stream,
+                http_status,
+                outcome = self.outcome,
+                error_class = self.error_class.as_deref().unwrap_or(""),
+                error_code = %error_code,
+                error_message = %safe_message,
+                duration_ms = self.duration_ms,
+                ttft_ms,
+                prompt_tokens,
+                completion_tokens,
+                attempts = self.attempt_count,
+                "gateway request rejected"
+            );
+        } else {
+            tracing::warn!(
+                request_id = %self.request_id,
+                trace_id = %self.trace_id,
+                entry_protocol = %self.entry_protocol,
+                upstream_protocol = %self.protocol,
+                model = %self.model,
+                upstream_model = %self.upstream_model,
+                channel = %self.channel_name,
+                stream = self.stream,
+                http_status,
+                outcome = self.outcome,
+                error_class = self.error_class.as_deref().unwrap_or(""),
+                error_code = %error_code,
+                error_message = %safe_message,
+                duration_ms = self.duration_ms,
+                ttft_ms,
+                prompt_tokens,
+                completion_tokens,
+                attempts = self.attempt_count,
+                "gateway request failed"
+            );
+        }
     }
 
     pub(crate) fn into_json(self) -> Value {

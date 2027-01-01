@@ -13,15 +13,16 @@ use crate::modules::portal_auth::dto::{
 use crate::modules::portal_auth::error::PortalError;
 use crate::modules::portal_auth::service::PortalAuthService;
 use crate::state::AppState;
-use axum::extract::rejection::{JsonRejection, QueryRejection};
-use axum::extract::{Extension, FromRequestParts, Json, Query, State};
+use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
+use axum::extract::{Extension, FromRequestParts, Json, Path, Query, State};
 use axum::http::request::Parts;
 use axum::http::StatusCode;
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::Router;
 use std::sync::Arc;
+use uuid::Uuid;
 
 pub struct PortalAuth(pub AuthenticatedPortalUser);
 
@@ -57,6 +58,11 @@ pub fn router(
     let session = Router::new()
         .route("/me", get(me))
         .route("/logout", post(logout))
+        .route(
+            "/sessions",
+            get(list_sessions).delete(revoke_other_sessions),
+        )
+        .route("/sessions/{id}", delete(revoke_session))
         .route("/change-password", post(change_password));
     registration
         .merge(email_verification)
@@ -214,6 +220,54 @@ async fn login_with_email_code(
 async fn me(State(state): State<AppState>, auth: PortalAuth) -> Response {
     let service = PortalAuthService::new(&state);
     Json(service.me(&auth.0)).into_response()
+}
+
+async fn list_sessions(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    auth: PortalAuth,
+) -> Response {
+    let service = PortalAuthService::new(&state);
+    match service.list_sessions(&auth.0).await {
+        Ok(response) => Json(response).into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
+}
+
+async fn revoke_session(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    Extension(client_ip): Extension<ClientIp>,
+    auth: PortalAuth,
+    path: Result<Path<Uuid>, PathRejection>,
+) -> Response {
+    let Ok(Path(session_id)) = path else {
+        return PortalError::InvalidRequest.into_response(&request_id.0);
+    };
+    let service = PortalAuthService::new(&state);
+    match service
+        .revoke_session(&auth.0, session_id, &request_id.0, client_ip.0)
+        .await
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
+}
+
+async fn revoke_other_sessions(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    Extension(client_ip): Extension<ClientIp>,
+    auth: PortalAuth,
+) -> Response {
+    let service = PortalAuthService::new(&state);
+    match service
+        .revoke_other_sessions(&auth.0, &request_id.0, client_ip.0)
+        .await
+    {
+        Ok(revoked) => Json(serde_json::json!({ "revoked": revoked })).into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
 }
 
 async fn change_password(

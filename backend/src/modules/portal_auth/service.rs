@@ -1,10 +1,12 @@
 use crate::modules::auth::credential::{
     self, ChallengeResponse, CredentialEnvelope, CredentialKeys, CredentialPurpose, PasswordPayload,
 };
+use crate::modules::auth::dto::{SessionItem, SessionListResponse};
 use crate::modules::auth::password::{
     hash_password, password_is_valid, verify_password, DUMMY_PASSWORD_HASH,
 };
 use crate::modules::auth::password_expiry;
+use crate::modules::auth::policy;
 use crate::modules::auth::repository::{insert_audit, insert_audit_on, AuditEntry};
 use crate::modules::auth::token::{self, TokenIssuer};
 use crate::modules::common::is_unique_violation;
@@ -465,6 +467,21 @@ impl PortalAuthService {
                 .await;
             return Err(PortalError::InvalidCredentials);
         };
+        if let Some(_locked_until) = repository::login_locked_until(&self.pool, record.id)
+            .await
+            .map_err(PortalError::internal)?
+        {
+            self.audit_login_failure(
+                email,
+                Some(record.id),
+                Some(record.tenant_id),
+                "locked",
+                request_id,
+                client_ip,
+            )
+            .await;
+            return Err(PortalError::TooManyRequests);
+        }
         let Some(password_hash) = record.password_hash.clone() else {
             let _ =
                 verify_password_blocking(payload.password, DUMMY_PASSWORD_HASH.to_owned()).await;
@@ -480,6 +497,15 @@ impl PortalAuthService {
             return Err(PortalError::InvalidCredentials);
         };
         if !verify_password_blocking(payload.password, password_hash).await? {
+            let login_policy = policy::login_policy(&self.pool).await;
+            repository::record_login_failure(
+                &self.pool,
+                record.id,
+                login_policy.max_failed_login_attempts,
+                login_policy.lockout_seconds,
+            )
+            .await
+            .map_err(PortalError::internal)?;
             self.audit_login_failure(
                 email,
                 Some(record.id),
@@ -491,6 +517,9 @@ impl PortalAuthService {
             .await;
             return Err(PortalError::InvalidCredentials);
         }
+        repository::clear_login_failures(&self.pool, record.id)
+            .await
+            .map_err(PortalError::internal)?;
         if record.removed_at.is_some() {
             self.audit_login_failure(
                 email,
@@ -858,6 +887,21 @@ impl PortalAuthService {
         if !verify_password_blocking(current_password, password_hash).await? {
             return Err(PortalError::InvalidRequest);
         }
+        let password_policy = policy::load(&self.pool)
+            .await
+            .map_err(PortalError::internal)?;
+        if policy::password_reused(
+            &self.pool,
+            "portal",
+            user.user_id,
+            new_password.clone(),
+            password_policy.password_history_count,
+        )
+        .await
+        .map_err(PortalError::internal)?
+        {
+            return Err(PortalError::PasswordReused);
+        }
         let password_hash = hash_password_blocking(new_password).await?;
         let audit = AuditEntry {
             actor_type: "portal_user",
@@ -884,6 +928,80 @@ impl PortalAuthService {
             return Err(PortalError::NotFound);
         }
         Ok(())
+    }
+
+    pub async fn list_sessions(
+        &self,
+        user: &AuthenticatedPortalUser,
+    ) -> Result<SessionListResponse, PortalError> {
+        let rows = repository::list_active_sessions(&self.pool, user.user_id)
+            .await
+            .map_err(PortalError::internal)?;
+        Ok(SessionListResponse {
+            items: rows
+                .into_iter()
+                .map(|(id, created_at, expires_at, token_jti)| SessionItem {
+                    id,
+                    created_at,
+                    expires_at,
+                    is_current: token_jti.as_deref() == Some(user.token_jti.as_str()),
+                })
+                .collect(),
+        })
+    }
+
+    pub async fn revoke_session(
+        &self,
+        user: &AuthenticatedPortalUser,
+        session_id: Uuid,
+        request_id: &str,
+        client_ip: Option<IpAddr>,
+    ) -> Result<(), PortalError> {
+        let revoked = repository::revoke_session_by_id(&self.pool, user.user_id, session_id)
+            .await
+            .map_err(PortalError::internal)?;
+        if !revoked {
+            return Err(PortalError::NotFound);
+        }
+        let audit = AuditEntry {
+            actor_type: "portal_user",
+            actor_id: Some(user.user_id),
+            action: "portal_session_revoked",
+            target_type: "portal_session",
+            target_id: Some(session_id.to_string()),
+            detail: json!({ "self": session_id == user.session_id, "tenant_id": user.tenant_id }),
+            request_id: Some(request_id),
+            ip_address: client_ip,
+        };
+        insert_audit(&self.pool, &audit)
+            .await
+            .map_err(PortalError::internal)?;
+        Ok(())
+    }
+
+    pub async fn revoke_other_sessions(
+        &self,
+        user: &AuthenticatedPortalUser,
+        request_id: &str,
+        client_ip: Option<IpAddr>,
+    ) -> Result<u64, PortalError> {
+        let revoked = repository::revoke_other_sessions(&self.pool, user.user_id, &user.token_jti)
+            .await
+            .map_err(PortalError::internal)?;
+        let audit = AuditEntry {
+            actor_type: "portal_user",
+            actor_id: Some(user.user_id),
+            action: "portal_sessions_revoked",
+            target_type: "portal_session",
+            target_id: Some(user.user_id.to_string()),
+            detail: json!({ "revoked": revoked, "tenant_id": user.tenant_id }),
+            request_id: Some(request_id),
+            ip_address: client_ip,
+        };
+        insert_audit(&self.pool, &audit)
+            .await
+            .map_err(PortalError::internal)?;
+        Ok(revoked)
     }
 
     pub async fn logout(

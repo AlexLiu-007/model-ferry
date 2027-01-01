@@ -8,6 +8,7 @@ use crate::modules::auth::credential::{
     self, CredentialEnvelope, CredentialKeys, CredentialPurpose,
 };
 use crate::modules::auth::password::{hash_password, verify_password};
+use crate::modules::auth::policy;
 use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
 use crate::modules::auth::service::AuthenticatedAdmin;
 use crate::state::AppState;
@@ -318,6 +319,21 @@ impl AdminUsersService {
             verify_password_blocking(current_password, admin.user.password_hash.clone()).await?;
         if !current_valid {
             return Err(AdminUsersError::InvalidRequest);
+        }
+        let password_policy = policy::load(&self.pool)
+            .await
+            .map_err(AdminUsersError::internal)?;
+        if policy::password_reused(
+            &self.pool,
+            "admin",
+            admin.user.id,
+            new_password.clone(),
+            password_policy.password_history_count,
+        )
+        .await
+        .map_err(AdminUsersError::internal)?
+        {
+            return Err(AdminUsersError::PasswordReused);
         }
         let password_hash = hash_password_blocking(new_password).await?;
         let mut transaction = self.pool.begin().await.map_err(AdminUsersError::internal)?;

@@ -126,6 +126,30 @@ export interface UsageRequestItemDetail {
   created_at: string;
 }
 
+export interface UsageLedgerItem {
+  id: string;
+  kind: string;
+  amount: number;
+  balance_after: number;
+  idempotency_key: string;
+  ref_id: string | null;
+  operator_type: string | null;
+  operator_id: string | null;
+  note: string;
+  created_at: string;
+}
+
+export interface UsageAuditItem {
+  id: string;
+  action: string;
+  actor_type: string | null;
+  actor_id: string | null;
+  target_type: string | null;
+  target_id: string | null;
+  detail: unknown;
+  created_at: string;
+}
+
 export interface UsageRequestDetail extends UsageRequestItem {
   price_snapshot: unknown;
   raw_usage: unknown;
@@ -156,6 +180,8 @@ export interface UsageRequestDetail extends UsageRequestItem {
   has_time_schedule?: boolean;
   attempts: UsageAttemptItem[];
   items: UsageRequestItemDetail[];
+  ledger?: UsageLedgerItem[];
+  audit?: UsageAuditItem[];
 }
 
 export interface UsageRequestListResponse {

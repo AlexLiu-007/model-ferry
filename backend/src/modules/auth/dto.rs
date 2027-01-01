@@ -37,6 +37,19 @@ pub struct LoginUser {
 }
 
 #[derive(Serialize)]
+pub struct SessionItem {
+    pub id: Uuid,
+    pub created_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<DateTime<Utc>>,
+    pub is_current: bool,
+}
+
+#[derive(Serialize)]
+pub struct SessionListResponse {
+    pub items: Vec<SessionItem>,
+}
+
+#[derive(Serialize)]
 pub struct MeResponse {
     pub id: Uuid,
     pub username: String,

@@ -19,6 +19,12 @@ pub const DEFAULT_AUTH_LOGIN_KEY_ID: &str = "v1";
 pub const CHANNEL_SECRET_KEY_BYTES: usize = 32;
 pub const DEFAULT_CHANNEL_KEY_EXPIRY_REMIND_DAYS: u32 = 7;
 pub const DEFAULT_CHANNEL_KEY_EXPIRY_SCAN_INTERVAL_SECS: u64 = 3_600;
+pub const DEFAULT_PASSWORD_VALIDITY_DAYS: u32 = 30;
+pub const DEFAULT_PASSWORD_REMINDER_DAYS: u32 = 5;
+pub const DEFAULT_TEMPORARY_PASSWORD_LENGTH: u32 = 16;
+pub const DEFAULT_LOGIN_MAX_FAILED_ATTEMPTS: u32 = 5;
+pub const DEFAULT_LOGIN_LOCKOUT_SECONDS: u32 = 900;
+pub const DEFAULT_PASSWORD_HISTORY_COUNT: u32 = 3;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -237,6 +243,12 @@ pub struct Config {
     pub smtp: Option<SmtpConfig>,
     pub channel_key_expiry_remind_days: u32,
     pub channel_key_expiry_scan_interval_secs: u64,
+    pub password_validity_days: u32,
+    pub password_reminder_days: u32,
+    pub temporary_password_length: u32,
+    pub login_max_failed_attempts: u32,
+    pub login_lockout_seconds: u32,
+    pub password_history_count: u32,
 }
 
 impl Config {
@@ -328,6 +340,46 @@ impl Config {
                     86_400,
                 )?,
             };
+        let bounded = |name: &'static str, default: u32, min: u32, max: u32| match optional(name) {
+            None => Ok(default),
+            Some(value) => parse_integer_in_range::<u32>(name, &value, min, max),
+        };
+        let password_validity_days = bounded(
+            "PASSWORD_VALIDITY_DAYS",
+            DEFAULT_PASSWORD_VALIDITY_DAYS,
+            1,
+            365,
+        )?;
+        let password_reminder_days = bounded(
+            "PASSWORD_REMINDER_DAYS",
+            DEFAULT_PASSWORD_REMINDER_DAYS,
+            0,
+            365,
+        )?;
+        let temporary_password_length = bounded(
+            "TEMPORARY_PASSWORD_LENGTH",
+            DEFAULT_TEMPORARY_PASSWORD_LENGTH,
+            8,
+            64,
+        )?;
+        let login_max_failed_attempts = bounded(
+            "LOGIN_MAX_FAILED_ATTEMPTS",
+            DEFAULT_LOGIN_MAX_FAILED_ATTEMPTS,
+            1,
+            100,
+        )?;
+        let login_lockout_seconds = bounded(
+            "LOGIN_LOCKOUT_SECONDS",
+            DEFAULT_LOGIN_LOCKOUT_SECONDS,
+            0,
+            86_400,
+        )?;
+        let password_history_count = bounded(
+            "PASSWORD_HISTORY_COUNT",
+            DEFAULT_PASSWORD_HISTORY_COUNT,
+            0,
+            20,
+        )?;
 
         Ok(Self {
             app_env,
@@ -349,6 +401,12 @@ impl Config {
             smtp,
             channel_key_expiry_remind_days,
             channel_key_expiry_scan_interval_secs,
+            password_validity_days,
+            password_reminder_days,
+            temporary_password_length,
+            login_max_failed_attempts,
+            login_lockout_seconds,
+            password_history_count,
         })
     }
 
