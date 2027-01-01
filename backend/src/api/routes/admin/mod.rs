@@ -26,6 +26,7 @@ pub mod providers;
 pub mod recharge;
 pub mod route_targets;
 pub mod settings;
+pub mod system;
 pub mod tenant_discounts;
 pub mod tenant_rate_limits;
 pub mod tenants;
@@ -165,6 +166,7 @@ pub fn router() -> Router<AppState> {
         .nest("/tenant-rate-limits", tenant_rate_limits::router())
         .nest("/config", config_revisions::router())
         .nest("/settings", settings::router())
+        .nest("/system", system::router())
         .nest("/usage-mappings", usage_mappings::router())
         .nest("/usage", usage::router())
         .nest("/users", users::router())

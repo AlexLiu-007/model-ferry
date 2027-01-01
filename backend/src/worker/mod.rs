@@ -5,6 +5,7 @@ pub mod config;
 pub mod consumer;
 pub mod event;
 pub mod fx;
+pub mod metrics;
 pub mod persist;
 pub mod reconcile;
 pub mod redis_util;
@@ -12,4 +13,5 @@ pub mod runtime;
 pub mod spool;
 
 pub use config::WorkerConfig;
-pub use runtime::{run_worker, WorkerRunSummary};
+pub use metrics::WorkerMetrics;
+pub use runtime::{run_worker, run_worker_with_metrics, WorkerRunSummary};

@@ -652,6 +652,12 @@ async fn run_worker_consumes_stream_and_spool_then_gracefully_stops() {
         dlq_replay_interval_seconds: 1,
         dlq_replay_batch: 50,
         dlq_replay_max_attempts: 3,
+        db_max_connections: 10,
+        db_acquire_timeout_secs: 5,
+        db_idle_timeout_secs: 120,
+        db_max_lifetime_secs: 900,
+        metrics_addr: "127.0.0.1:0".to_owned(),
+        metrics_token: None,
     };
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let worker_pool = pool.clone();
@@ -770,6 +776,12 @@ async fn default_block_ms_2000_does_not_timeout_empty_stream_or_delayed_event() 
         dlq_replay_interval_seconds: 1,
         dlq_replay_batch: 50,
         dlq_replay_max_attempts: 3,
+        db_max_connections: 10,
+        db_acquire_timeout_secs: 5,
+        db_idle_timeout_secs: 120,
+        db_max_lifetime_secs: 900,
+        metrics_addr: "127.0.0.1:0".to_owned(),
+        metrics_token: None,
     };
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let worker_pool = pool.clone();

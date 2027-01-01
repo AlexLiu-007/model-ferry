@@ -14,6 +14,11 @@ pub const DEFAULT_WORKER_CONCURRENCY: usize = 4;
 pub const DEFAULT_REPLAY_INTERVAL_SECONDS: u64 = 30;
 pub const DEFAULT_REPLAY_BATCH: usize = 50;
 pub const DEFAULT_REPLAY_MAX_ATTEMPTS: u32 = 5;
+pub const DEFAULT_WORKER_DB_MAX_CONNECTIONS: usize = 10;
+pub const DEFAULT_WORKER_DB_ACQUIRE_TIMEOUT_SECS: u64 = 5;
+pub const DEFAULT_WORKER_DB_IDLE_TIMEOUT_SECS: u64 = 120;
+pub const DEFAULT_WORKER_DB_MAX_LIFETIME_SECS: u64 = 900;
+pub const DEFAULT_WORKER_METRICS_ADDR: &str = "0.0.0.0:9091";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkerConfig {
@@ -40,6 +45,12 @@ pub struct WorkerConfig {
     pub dlq_replay_batch: usize,
     /// 单条事件最多被重投次数。
     pub dlq_replay_max_attempts: u32,
+    pub db_max_connections: u32,
+    pub db_acquire_timeout_secs: u64,
+    pub db_idle_timeout_secs: u64,
+    pub db_max_lifetime_secs: u64,
+    pub metrics_addr: String,
+    pub metrics_token: Option<String>,
 }
 
 impl WorkerConfig {
@@ -133,6 +144,38 @@ impl WorkerConfig {
             get("WORKER_DLQ_REPLAY_MAX_ATTEMPTS"),
             DEFAULT_REPLAY_MAX_ATTEMPTS,
         )?;
+        let db_max_connections = parse_usize(
+            "WORKER_DB_MAX_CONNECTIONS",
+            get("WORKER_DB_MAX_CONNECTIONS"),
+            DEFAULT_WORKER_DB_MAX_CONNECTIONS,
+        )?;
+        if db_max_connections == 0 || db_max_connections > 100 {
+            return Err("WORKER_DB_MAX_CONNECTIONS must be in 1..=100".to_owned());
+        }
+        let db_acquire_timeout_secs = parse_u64(
+            "WORKER_DB_ACQUIRE_TIMEOUT_SECONDS",
+            get("WORKER_DB_ACQUIRE_TIMEOUT_SECONDS"),
+            DEFAULT_WORKER_DB_ACQUIRE_TIMEOUT_SECS,
+            1,
+        )?;
+        let db_idle_timeout_secs = parse_u64(
+            "WORKER_DB_IDLE_TIMEOUT_SECONDS",
+            get("WORKER_DB_IDLE_TIMEOUT_SECONDS"),
+            DEFAULT_WORKER_DB_IDLE_TIMEOUT_SECS,
+            1,
+        )?;
+        let db_max_lifetime_secs = parse_u64(
+            "WORKER_DB_MAX_LIFETIME_SECONDS",
+            get("WORKER_DB_MAX_LIFETIME_SECONDS"),
+            DEFAULT_WORKER_DB_MAX_LIFETIME_SECS,
+            1,
+        )?;
+        let metrics_addr =
+            get("WORKER_METRICS_ADDR").unwrap_or_else(|| DEFAULT_WORKER_METRICS_ADDR.to_owned());
+        if metrics_addr.parse::<std::net::SocketAddr>().is_err() {
+            return Err("WORKER_METRICS_ADDR must be host:port".to_owned());
+        }
+        let metrics_token = get("WORKER_METRICS_TOKEN");
         Ok(Self {
             database_url,
             redis_url,
@@ -151,6 +194,12 @@ impl WorkerConfig {
             dlq_replay_interval_seconds,
             dlq_replay_batch,
             dlq_replay_max_attempts,
+            db_max_connections: db_max_connections as u32,
+            db_acquire_timeout_secs,
+            db_idle_timeout_secs,
+            db_max_lifetime_secs,
+            metrics_addr,
+            metrics_token,
         })
     }
 }

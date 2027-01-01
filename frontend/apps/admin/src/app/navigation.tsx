@@ -8,6 +8,7 @@ import {
   DollarOutlined,
   FileSearchOutlined,
   HistoryOutlined,
+  MonitorOutlined,
   NodeIndexOutlined,
   PercentageOutlined,
   SafetyCertificateOutlined,
@@ -28,6 +29,7 @@ export interface NavigationItem {
   icon: ReactNode;
   group: NavigationGroupKey;
   requiredPermission: AdminPermission;
+  superAdminOnly?: boolean;
 }
 
 export type NavigationGroupKey =
@@ -231,6 +233,15 @@ export const NAV_GROUPS: NavigationGroup[] = [
         icon: <SafetyCertificateOutlined aria-hidden="true" />
       },
       {
+        key: '/system-health',
+        label: '运维监控',
+        path: '/system-health',
+        group: 'system',
+        requiredPermission: 'config:read',
+        superAdminOnly: true,
+        icon: <MonitorOutlined aria-hidden="true" />
+      },
+      {
         key: '/audit-logs',
         label: '审计日志',
         path: '/audit-logs',
@@ -267,8 +278,10 @@ export const getVisibleNavGroups = (
   const permissions = getPermissionsForUser(user);
   return NAV_GROUPS.map((group) => ({
     ...group,
-    items: group.items.filter((item) =>
-      permissions.has(item.requiredPermission)
+    items: group.items.filter(
+      (item) =>
+        permissions.has(item.requiredPermission) &&
+        (!item.superAdminOnly || user?.role === 'super_admin')
     )
   })).filter((group) => group.items.length > 0);
 };
@@ -301,5 +314,6 @@ export const PLACEHOLDER_NAV_ITEMS = NAV_ITEMS.filter(
     item.path !== '/usage-logs' &&
     item.path !== '/billing-items' &&
     item.path !== '/audit-logs' &&
+    item.path !== '/system-health' &&
     item.path !== '/settings'
 );

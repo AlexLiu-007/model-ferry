@@ -57,7 +57,33 @@ pub(crate) async fn metrics(State(state): State<Arc<AppState>>, headers: HeaderM
             .into_response();
         }
     }
-    let body = state.metrics.render();
+    let mut body = state.metrics.render();
+    if let Some(pool) = state.db.as_ref() {
+        let size = pool.size() as u64;
+        let idle = pool.num_idle() as u64;
+        body.push_str(
+            "# HELP mf_gateway_db_pool_connections Current PostgreSQL pool connections\n",
+        );
+        body.push_str("# TYPE mf_gateway_db_pool_connections gauge\n");
+        body.push_str(&format!(
+            "mf_gateway_db_pool_connections{{state=\"size\"}} {size}\n"
+        ));
+        body.push_str(&format!(
+            "mf_gateway_db_pool_connections{{state=\"idle\"}} {idle}\n"
+        ));
+        body.push_str(
+            "# HELP mf_gateway_db_pool_configured_max Configured PostgreSQL pool maximum\n",
+        );
+        body.push_str("# TYPE mf_gateway_db_pool_configured_max gauge\n");
+        body.push_str(&format!(
+            "mf_gateway_db_pool_configured_max {}\n",
+            state.config.db_max_connections
+        ));
+    } else {
+        body.push_str("# HELP mf_gateway_db_up PostgreSQL dependency availability\n");
+        body.push_str("# TYPE mf_gateway_db_up gauge\n");
+        body.push_str("mf_gateway_db_up 0\n");
+    }
     let mut response = Response::new(axum::body::Body::from(body));
     response.headers_mut().insert(
         header::CONTENT_TYPE,

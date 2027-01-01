@@ -26,6 +26,10 @@ pub const DEFAULT_REDIS_TIMEOUT_MS: u64 = 2000;
 pub const DEFAULT_MAX_CONCURRENT_REQUESTS: u64 = 256;
 pub const DEFAULT_QUEUE_TIMEOUT_MS: u64 = 5000;
 pub const DEFAULT_CHANNEL_COOLDOWN_SECS: u64 = 30;
+pub const DEFAULT_DB_MAX_CONNECTIONS: u64 = 5;
+pub const DEFAULT_DB_ACQUIRE_TIMEOUT_SECS: u64 = 5;
+pub const DEFAULT_DB_IDLE_TIMEOUT_SECS: u64 = 120;
+pub const DEFAULT_DB_MAX_LIFETIME_SECS: u64 = 900;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -65,6 +69,10 @@ pub struct GatewayConfig {
     pub max_concurrent_requests: usize,
     pub queue_timeout_ms: u64,
     pub channel_cooldown: Duration,
+    pub db_max_connections: u32,
+    pub db_acquire_timeout: Duration,
+    pub db_idle_timeout: Duration,
+    pub db_max_lifetime: Duration,
 }
 
 fn env_opt(name: &str) -> Option<String> {
@@ -223,6 +231,26 @@ impl GatewayConfig {
             "GATEWAY_CHANNEL_COOLDOWN_SECONDS",
             DEFAULT_CHANNEL_COOLDOWN_SECS,
         )?);
+        let db_max_connections =
+            parse_u64("GATEWAY_DB_MAX_CONNECTIONS", DEFAULT_DB_MAX_CONNECTIONS)?;
+        if db_max_connections == 0 || db_max_connections > 100 {
+            return Err(ConfigError::Invalid {
+                name: "GATEWAY_DB_MAX_CONNECTIONS",
+                reason: "expected 1..=100",
+            });
+        }
+        let db_acquire_timeout = Duration::from_secs(parse_u64(
+            "GATEWAY_DB_ACQUIRE_TIMEOUT_SECONDS",
+            DEFAULT_DB_ACQUIRE_TIMEOUT_SECS,
+        )?);
+        let db_idle_timeout = Duration::from_secs(parse_u64(
+            "GATEWAY_DB_IDLE_TIMEOUT_SECONDS",
+            DEFAULT_DB_IDLE_TIMEOUT_SECS,
+        )?);
+        let db_max_lifetime = Duration::from_secs(parse_u64(
+            "GATEWAY_DB_MAX_LIFETIME_SECONDS",
+            DEFAULT_DB_MAX_LIFETIME_SECS,
+        )?);
         Ok(Self {
             bind_addr,
             database_url,
@@ -249,6 +277,10 @@ impl GatewayConfig {
             max_concurrent_requests: max_concurrent_requests as usize,
             queue_timeout_ms,
             channel_cooldown,
+            db_max_connections: db_max_connections as u32,
+            db_acquire_timeout,
+            db_idle_timeout,
+            db_max_lifetime,
         })
     }
 
@@ -281,6 +313,10 @@ impl GatewayConfig {
             max_concurrent_requests: DEFAULT_MAX_CONCURRENT_REQUESTS as usize,
             queue_timeout_ms: DEFAULT_QUEUE_TIMEOUT_MS,
             channel_cooldown: Duration::from_secs(DEFAULT_CHANNEL_COOLDOWN_SECS),
+            db_max_connections: DEFAULT_DB_MAX_CONNECTIONS as u32,
+            db_acquire_timeout: Duration::from_secs(DEFAULT_DB_ACQUIRE_TIMEOUT_SECS),
+            db_idle_timeout: Duration::from_secs(DEFAULT_DB_IDLE_TIMEOUT_SECS),
+            db_max_lifetime: Duration::from_secs(DEFAULT_DB_MAX_LIFETIME_SECS),
         }
     }
 }

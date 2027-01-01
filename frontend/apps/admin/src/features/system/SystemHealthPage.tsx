@@ -1,0 +1,212 @@
+import { ReloadOutlined, ExportOutlined } from '@ant-design/icons';
+import { useQuery } from '@tanstack/react-query';
+import {
+  Alert,
+  Button,
+  Card,
+  Col,
+  Descriptions,
+  Row,
+  Statistic,
+  Tag,
+  Typography
+} from 'antd';
+import { PageContainer } from '@model-ferry/shared-ui';
+import { formatDateTimeShanghai } from '@model-ferry/shared-utils';
+import { getSystemHealth } from '../../api/system';
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return '0 B';
+  }
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let value = bytes;
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024;
+    index += 1;
+  }
+  return `${value.toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
+}
+
+function formatAge(seconds?: number | null): string {
+  if (seconds === null || seconds === undefined) {
+    return '—';
+  }
+  if (seconds < 60) {
+    return `${Math.round(seconds)} 秒`;
+  }
+  if (seconds < 3600) {
+    return `${(seconds / 60).toFixed(1)} 分钟`;
+  }
+  return `${(seconds / 3600).toFixed(1)} 小时`;
+}
+
+export function SystemHealthPage() {
+  const query = useQuery({
+    queryKey: ['system-health'],
+    queryFn: getSystemHealth,
+    refetchInterval: 15000
+  });
+  const health = query.data;
+
+  return (
+    <PageContainer
+      title="运维监控"
+      subtitle="Worker 消费、PostgreSQL 连接与 Redis 请求 ID 容量摘要；详细曲线请在 Grafana 查看"
+      extra={
+        <div style={{ display: 'flex', gap: 8 }}>
+          <Button
+            icon={<ReloadOutlined />}
+            onClick={() => void query.refetch()}
+            loading={query.isFetching}
+          >
+            刷新
+          </Button>
+          {health?.grafana_url ? (
+            <Button
+              type="primary"
+              icon={<ExportOutlined />}
+              href={health.grafana_url}
+              target="_blank"
+              rel="noreferrer"
+            >
+              打开 Grafana
+            </Button>
+          ) : null}
+        </div>
+      }
+    >
+      {query.isError ? (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="运维监控摘要加载失败"
+          description="请检查 mf-api 服务与权限（仅超级管理员可访问）。"
+        />
+      ) : null}
+      {health ? (
+        <>
+          <Alert
+            type={health.status === 'ok' ? 'success' : 'warning'}
+            showIcon
+            style={{ marginBottom: 16 }}
+            message={
+              health.status === 'ok'
+                ? '平台运行正常'
+                : '平台处于降级状态，请检查下方依赖或打开 Grafana 查看详情'
+            }
+            description={`最近刷新 ${formatDateTimeShanghai(new Date().toISOString())}`}
+          />
+
+          <Row gutter={[16, 16]}>
+            <Col xs={24} md={8}>
+              <Card title="Worker 消费" size="small">
+                <Descriptions column={1} size="small">
+                  <Descriptions.Item label="状态">
+                    {!health.worker.available ? (
+                      <Tag color="default">Prometheus 不可用</Tag>
+                    ) : health.worker.healthy ? (
+                      <Tag color="success">健康</Tag>
+                    ) : (
+                      <Tag color="error">异常</Tag>
+                    )}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="循环心跳延迟">
+                    {formatAge(health.worker.heartbeat_age_secs)}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Stream Lag">
+                    {health.worker.stream_lag ?? '—'}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Pending / DLQ">
+                    {health.worker.stream_pending ?? '—'} /{' '}
+                    {health.worker.dlq_length ?? '—'}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="最近落库">
+                    {formatAge(health.worker.last_persist_age_secs)}
+                  </Descriptions.Item>
+                </Descriptions>
+              </Card>
+            </Col>
+            <Col xs={24} md={8}>
+              <Card title="PostgreSQL" size="small">
+                <Row gutter={16}>
+                  <Col span={12}>
+                    <Statistic
+                      title="当前连接"
+                      value={health.database.total_connections ?? 0}
+                      suffix={`/ ${health.database.max_connections ?? '—'}`}
+                    />
+                  </Col>
+                  <Col span={12}>
+                    <Statistic
+                      title="API 连接池"
+                      value={health.database.pool.size}
+                      suffix={`空闲 ${health.database.pool.idle}`}
+                    />
+                  </Col>
+                </Row>
+                <div style={{ marginTop: 12 }}>
+                  <Tag color={health.database.up ? 'success' : 'error'}>
+                    {health.database.up ? '数据库可用' : '数据库不可用'}
+                  </Tag>
+                  {(health.database.states ?? []).map((item) => (
+                    <Tag key={item.state}>
+                      {item.state}: {item.count}
+                    </Tag>
+                  ))}
+                </div>
+              </Card>
+            </Col>
+            <Col xs={24} md={8}>
+              <Card title="Redis 请求 ID 容量" size="small">
+                <Row gutter={16}>
+                  <Col span={12}>
+                    <Statistic
+                      title="当前 DB 键数"
+                      value={health.redis.keys}
+                    />
+                  </Col>
+                  <Col span={12}>
+                    <Statistic
+                      title="Redis 内存"
+                      value={formatBytes(health.redis.used_memory_bytes)}
+                    />
+                  </Col>
+                </Row>
+                <div style={{ marginTop: 12 }}>
+                  <Tag color={health.redis.up ? 'success' : 'error'}>
+                    {health.redis.up ? 'Redis 可用' : 'Redis 不可用'}
+                  </Tag>
+                  <Tag color={health.redis.capacity_exceeded ? 'warning' : 'default'}>
+                    阈值 {health.redis.alert_threshold.toLocaleString()}
+                  </Tag>
+                </div>
+              </Card>
+            </Col>
+          </Row>
+
+          <Card
+            size="small"
+            style={{ marginTop: 16 }}
+            title="Grafana 明细看板"
+          >
+            <Typography.Paragraph style={{ marginBottom: 8 }}>
+              Grafana 提供 Worker 吞吐、耗时分布、队列趋势和告警历史的详细视图；管理端仅保留摘要与入口。
+            </Typography.Paragraph>
+            <Button
+              type="link"
+              style={{ paddingLeft: 0 }}
+              href={health.grafana_url}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {health.grafana_url}
+            </Button>
+          </Card>
+        </>
+      ) : null}
+    </PageContainer>
+  );
+}

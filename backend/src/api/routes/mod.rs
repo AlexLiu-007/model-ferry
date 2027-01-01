@@ -2,6 +2,7 @@ pub mod admin;
 pub mod fallback;
 pub mod gateway;
 pub mod health;
+pub mod metrics;
 pub mod portal;
 
 use crate::api::middleware::client_ip::client_ip_middleware;
@@ -41,6 +42,7 @@ pub fn build_app(state: AppState) -> Router {
     Router::new()
         .route("/livez", get(health::livez))
         .route("/readyz", get(health::readyz))
+        .route("/metrics", get(metrics::metrics))
         .nest(ADMIN_API_PREFIX, admin::router())
         .nest(PORTAL_API_PREFIX, portal::router())
         .nest(GATEWAY_API_PREFIX, gateway::router())

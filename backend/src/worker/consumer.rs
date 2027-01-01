@@ -212,11 +212,19 @@ pub async fn process_batch_concurrent(
             Ok(Ok(local)) => stats.merge(local),
             Ok(Err(err)) => {
                 stats.failed += 1;
-                tracing::error!(error = %err, "process usage stream entry failed");
+                tracing::error!(
+                    error = %err,
+                    error_class = "worker_task",
+                    "process usage stream entry failed"
+                );
             }
             Err(err) => {
                 stats.failed += 1;
-                tracing::error!(error = %err, "usage stream worker task failed");
+                tracing::error!(
+                    error = %err,
+                    error_class = "worker_task",
+                    "usage stream worker task failed"
+                );
             }
         }
     }
@@ -341,6 +349,7 @@ pub async fn process_entry(
                 request_id = %event.request_id,
                 stream_id = %entry.id,
                 error = %err,
+                error_class = "persist",
                 "persist usage event failed; leaving pending for retry"
             );
             Ok(ProcessOutcome::Pending)
@@ -362,8 +371,10 @@ async fn dead_letter(
     stats.dead_lettered += 1;
     stats.acked += 1;
     tracing::warn!(
+        request_id = entry.fields.get("request_id").map(String::as_str).unwrap_or(""),
         stream_id = %entry.id,
         reason,
+        error_class = error_kind,
         "usage stream message moved to DLQ"
     );
     Ok(ProcessOutcome::DeadLettered(reason.to_owned()))
@@ -483,9 +494,11 @@ pub async fn retry_pending_once(
             stats.acked += 1;
             processed += 1;
             tracing::warn!(
+                request_id = entry.fields.get("request_id").map(String::as_str).unwrap_or(""),
                 stream_id = %info.id,
                 deliveries = info.deliveries,
                 retry_max = settings.retry_max,
+                error_class = "retry_exhausted",
                 "pending usage message exceeded retry limit; moved to DLQ"
             );
         } else {
@@ -648,6 +661,7 @@ pub async fn replay_dlq_once(
                     dlq_id = %entry.id,
                     request_id,
                     error = %err,
+                    error_class = "dlq_replay",
                     "DLQ replay failed; keeping entry"
                 );
             }

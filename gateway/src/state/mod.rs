@@ -52,8 +52,10 @@ impl AppState {
         let db = match config.database_url.as_deref() {
             Some(url) => {
                 let pool = sqlx::postgres::PgPoolOptions::new()
-                    .max_connections(5)
-                    .acquire_timeout(Duration::from_secs(5))
+                    .max_connections(config.db_max_connections)
+                    .acquire_timeout(config.db_acquire_timeout)
+                    .idle_timeout(Some(config.db_idle_timeout))
+                    .max_lifetime(Some(config.db_max_lifetime))
                     .connect(url)
                     .await
                     .map_err(|err| format!("failed to connect PostgreSQL: {err}"))?;

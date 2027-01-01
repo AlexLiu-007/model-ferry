@@ -29,6 +29,18 @@ const REDIS_TIMEOUT: Duration = Duration::from_millis(150);
 const DB_TIMEOUT: Duration = Duration::from_millis(200);
 const REDIS_BACKOFF: Duration = Duration::from_secs(5);
 const MAX_ALLOCATION_ATTEMPTS: usize = 64;
+const METRICS_CACHE_TTL: Duration = Duration::from_secs(30);
+const METRICS_REDIS_TIMEOUT: Duration = Duration::from_millis(500);
+const DEFAULT_KEY_ALERT_THRESHOLD: u64 = 5_000_000;
+
+#[derive(Clone, Debug, Default)]
+pub struct RequestIdMetrics {
+    pub redis_up: bool,
+    pub db_keys: u64,
+    pub used_memory_bytes: u64,
+    pub alert_threshold: u64,
+    pub capacity_exceeded: bool,
+}
 
 fn should_log_request(path: &str) -> bool {
     !QUIET_REQUEST_PATHS.contains(&path)
@@ -44,6 +56,7 @@ pub struct RequestIdAllocator {
     seen: Mutex<HashSet<u64>>,
     skip_until: Mutex<Option<Instant>>,
     usage_skip_until: Mutex<Option<Instant>>,
+    metrics_cache: Mutex<Option<(Instant, RequestIdMetrics)>>,
 }
 
 impl RequestIdAllocator {
@@ -65,7 +78,85 @@ impl RequestIdAllocator {
             seen: Mutex::new(HashSet::new()),
             skip_until: Mutex::new(None),
             usage_skip_until: Mutex::new(None),
+            metrics_cache: Mutex::new(None),
         }
+    }
+
+    fn alert_threshold() -> u64 {
+        std::env::var("REQUEST_ID_KEY_ALERT_THRESHOLD")
+            .ok()
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or(DEFAULT_KEY_ALERT_THRESHOLD)
+    }
+
+    /// Redis 请求 ID 键数量/内存快照，缓存 30 秒避免 metrics scrape 频繁访问 Redis。
+    pub async fn metrics_snapshot(&self) -> RequestIdMetrics {
+        let threshold = Self::alert_threshold();
+        if let Ok(cache) = self.metrics_cache.lock() {
+            if let Some((captured, snapshot)) = cache.as_ref() {
+                if captured.elapsed() < METRICS_CACHE_TTL {
+                    let mut snapshot = snapshot.clone();
+                    snapshot.alert_threshold = threshold;
+                    snapshot.capacity_exceeded = snapshot.db_keys > threshold;
+                    return snapshot;
+                }
+            }
+        }
+        let mut snapshot = RequestIdMetrics {
+            redis_up: false,
+            alert_threshold: threshold,
+            ..Default::default()
+        };
+        if let Some(client) = self.redis.as_ref() {
+            let query = tokio::time::timeout(METRICS_REDIS_TIMEOUT, async {
+                let mut guard = self.connection.lock().await;
+                if guard.is_none() {
+                    let connection = client
+                        .get_multiplexed_async_connection_with_config(
+                            &redis::AsyncConnectionConfig::new(),
+                        )
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    *guard = Some(connection);
+                }
+                let connection = guard.as_mut().expect("Redis connection initialized");
+                let memory_info: String = redis::cmd("INFO")
+                    .arg("memory")
+                    .query_async(connection)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                let db_keys: u64 = redis::cmd("DBSIZE")
+                    .query_async(connection)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                Ok::<(u64, u64), String>((parse_used_memory(&memory_info), db_keys))
+            })
+            .await;
+            match query {
+                Ok(Ok((used_memory_bytes, db_keys))) => {
+                    snapshot.redis_up = true;
+                    snapshot.used_memory_bytes = used_memory_bytes;
+                    snapshot.db_keys = db_keys;
+                    snapshot.capacity_exceeded = db_keys > threshold;
+                }
+                Ok(Err(error)) => {
+                    *self.connection.lock().await = None;
+                    tracing::warn!(
+                        error = %mf_obs::redact_credentials(&error),
+                        "request ID Redis metrics query failed"
+                    );
+                }
+                Err(_) => {
+                    *self.connection.lock().await = None;
+                    tracing::warn!("request ID Redis metrics query timed out");
+                }
+            }
+        }
+        if let Ok(mut cache) = self.metrics_cache.lock() {
+            *cache = Some((Instant::now(), snapshot.clone()));
+        }
+        snapshot
     }
 
     fn redis_backoff_active(&self) -> bool {
@@ -208,6 +299,25 @@ impl RequestIdAllocator {
             }
             return candidate;
         }
+    }
+}
+
+fn parse_used_memory(info: &str) -> u64 {
+    info.lines()
+        .find_map(|line| line.strip_prefix("used_memory:"))
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_redis_used_memory() {
+        let info = "# Memory\r\nused_memory:123456\r\nused_memory_human:120.56K\r\n";
+        assert_eq!(parse_used_memory(info), 123456);
+        assert_eq!(parse_used_memory(""), 0);
     }
 }
 

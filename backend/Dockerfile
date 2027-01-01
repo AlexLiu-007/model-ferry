@@ -1,8 +1,11 @@
+# syntax=docker/dockerfile:1.7
 FROM rust:1.97-bookworm AS builder
 WORKDIR /build
 COPY . .
 ARG CARGO_BUILD_JOBS=4
-RUN cargo build --release --locked --jobs "${CARGO_BUILD_JOBS}" -p mf-admin --bins \
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/build/target \
+    cargo build --release --locked --jobs "${CARGO_BUILD_JOBS}" -p mf-admin --bins \
     && mkdir -p /out \
     && cp target/release/mf-admin target/release/mf-worker /out/
 

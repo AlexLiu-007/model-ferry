@@ -7,7 +7,10 @@ use thiserror::Error;
 
 pub const MIGRATION_LOCK_KEY: i64 = 0x4D46_4D49_4752_0001;
 
-const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(3);
+const DEFAULT_ACQUIRE_TIMEOUT_SECS: u64 = 5;
+const DEFAULT_IDLE_TIMEOUT_SECS: u64 = 120;
+const DEFAULT_MAX_LIFETIME_SECS: u64 = 900;
+const DEFAULT_MAX_CONNECTIONS: u32 = 10;
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -94,12 +97,38 @@ impl DbPools {
     }
 }
 
+fn env_seconds(name: &str, default: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(default)
+}
+
 fn build_pool(options: PgConnectOptions, max_conns: Option<u32>) -> PgPool {
-    let mut pool_options = PgPoolOptions::new().acquire_timeout(ACQUIRE_TIMEOUT);
-    if let Some(max) = max_conns {
-        pool_options = pool_options.max_connections(max);
-    }
-    pool_options.connect_lazy_with(options)
+    let configured_max = max_conns
+        .or_else(|| {
+            std::env::var("DB_MAX_CONNECTIONS")
+                .ok()
+                .and_then(|value| value.trim().parse::<u32>().ok())
+                .filter(|value| *value > 0)
+        })
+        .unwrap_or(DEFAULT_MAX_CONNECTIONS);
+    PgPoolOptions::new()
+        .max_connections(configured_max)
+        .acquire_timeout(Duration::from_secs(env_seconds(
+            "DB_ACQUIRE_TIMEOUT_SECONDS",
+            DEFAULT_ACQUIRE_TIMEOUT_SECS,
+        )))
+        .idle_timeout(Some(Duration::from_secs(env_seconds(
+            "DB_IDLE_TIMEOUT_SECONDS",
+            DEFAULT_IDLE_TIMEOUT_SECS,
+        ))))
+        .max_lifetime(Some(Duration::from_secs(env_seconds(
+            "DB_MAX_LIFETIME_SECONDS",
+            DEFAULT_MAX_LIFETIME_SECS,
+        ))))
+        .connect_lazy_with(options)
 }
 
 async fn check_pool(pool: &PgPool, timeout: Duration) -> Result<(), StoreError> {

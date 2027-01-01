@@ -87,6 +87,11 @@ const SettingsPage = lazy(() =>
     default: module.SettingsPage
   }))
 );
+const SystemHealthPage = lazy(() =>
+  import('../features/system/SystemHealthPage').then((module) => ({
+    default: module.SystemHealthPage
+  }))
+);
 const TenantsPage = lazy(() =>
   import('../features/tenants/TenantsPage').then((module) => ({
     default: module.TenantsPage
@@ -246,6 +251,14 @@ export function AppRoutes() {
               <RequirePermission permission="audit:read">
                 <AuditLogsPage />
               </RequirePermission>
+            }
+          />
+          <Route
+            path="/system-health"
+            element={
+              <RequireSuperAdmin>
+                <SystemHealthPage />
+              </RequireSuperAdmin>
             }
           />
           <Route

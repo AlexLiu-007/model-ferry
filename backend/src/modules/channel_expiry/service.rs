@@ -117,7 +117,7 @@ mod tests {
             template.subject,
             "【Model Ferry】渠道密钥即将过期提醒（1 个）"
         );
-        assert!(template.plain.contains("1. 渠道：主渠道"));
+        assert!(template.plain.contains("- 渠道：主渠道"));
         assert!(template.plain.contains("密钥：default（末 4 位：abcd）"));
         assert!(template
             .plain
