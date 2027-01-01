@@ -5,7 +5,7 @@ use crate::api::routes::portal::auth::PortalAuth;
 use crate::modules::portal_auth::error::PortalError;
 use crate::modules::virtual_keys::dto::{CreateKeyRequest, ListKeysQuery, UpdateKeyRequest};
 use crate::modules::virtual_keys::service::VirtualKeysService;
-use crate::modules::virtual_keys::validation;
+use crate::modules::virtual_keys::{quota, validation};
 use crate::state::AppState;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Extension, Json, Path, Query, State};
@@ -21,6 +21,7 @@ pub fn router() -> Router<AppState> {
         .route("/", get(list).post(create))
         .route("/{id}", get(detail).patch(update).delete(delete_key))
         .route("/{id}/secret", get(secret))
+        .route("/{id}/quota", get(quota::get_quota).put(quota::set_quota))
         .route("/{id}/approve", post(approve))
         .route("/{id}/reject", post(reject))
 }

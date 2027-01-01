@@ -92,6 +92,8 @@ pub struct CreateRouteTargetRequest {
     #[serde(default)]
     pub weight: Option<i64>,
     #[serde(default)]
+    pub is_canary: Option<bool>,
+    #[serde(default)]
     pub protocols: Option<Vec<String>>,
     #[serde(default, deserialize_with = "deserialize_normalize_targets")]
     pub normalize_targets: Option<BTreeMap<String, String>>,
@@ -109,6 +111,8 @@ pub struct UpdateRouteTargetRequest {
     #[serde(default)]
     pub weight: Option<i64>,
     #[serde(default)]
+    pub is_canary: Option<bool>,
+    #[serde(default)]
     pub protocols: Option<Vec<String>>,
     #[serde(default, deserialize_with = "deserialize_normalize_targets")]
     pub normalize_targets: Option<BTreeMap<String, String>>,
@@ -120,6 +124,7 @@ impl UpdateRouteTargetRequest {
             || self.upstream_model.is_some()
             || self.priority.is_some()
             || self.weight.is_some()
+            || self.is_canary.is_some()
             || self.protocols.is_some()
             || self.normalize_targets.is_some()
     }
@@ -139,6 +144,8 @@ pub struct BatchRouteTargetInput {
     pub upstream_model: String,
     pub priority: i64,
     pub weight: i64,
+    #[serde(default)]
+    pub is_canary: bool,
     pub protocols: Vec<String>,
     #[serde(default, deserialize_with = "deserialize_normalize_targets")]
     pub normalize_targets: Option<BTreeMap<String, String>>,

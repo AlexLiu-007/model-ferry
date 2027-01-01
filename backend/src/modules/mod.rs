@@ -22,6 +22,7 @@ pub mod model_versions;
 pub mod models;
 pub mod notifications;
 pub mod portal_auth;
+pub mod portal_permissions;
 pub mod prices;
 pub mod protocols;
 pub mod providers;

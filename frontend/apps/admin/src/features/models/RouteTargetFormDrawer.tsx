@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   Alert,
   Button,
+  Checkbox,
   Drawer,
   Form,
   Input,
@@ -37,6 +38,7 @@ export interface RouteTargetFormRecord {
   upstream_model: string;
   priority: number;
   weight: number;
+  is_canary?: boolean;
   protocols: string[];
   normalize_targets?: Record<string, string>;
 }
@@ -47,6 +49,7 @@ export interface RouteTargetChannelRow {
   upstream_model: string;
   priority: number;
   weight: number;
+  is_canary: boolean;
   protocols: string[];
   normalize_targets: Record<string, string>;
 }
@@ -64,6 +67,7 @@ interface DraftChannelRow {
   upstream_model: string;
   priority: number | null;
   weight: number | null;
+  is_canary: boolean;
   protocols: string[];
   normalize_targets: Record<string, string>;
 }
@@ -171,6 +175,7 @@ function createDraftRow(
     upstream_model: upstreamModel,
     priority: 100,
     weight: 1,
+    is_canary: false,
     protocols: [DEFAULT_PROTOCOL],
     normalize_targets: {},
     ...overrides
@@ -310,6 +315,7 @@ export function RouteTargetFormDrawer({
           channel_id: target.channel_id,
           priority: target.priority,
           weight: target.weight,
+          is_canary: target.is_canary === true,
           protocols: [...target.protocols],
           normalize_targets: { ...(target.normalize_targets ?? {}) }
         })
@@ -524,6 +530,7 @@ export function RouteTargetFormDrawer({
       upstream_model: row.upstream_model.trim(),
       priority: row.priority as number,
       weight: row.weight as number,
+      is_canary: row.is_canary,
       protocols: row.protocols,
       normalize_targets: normalizeTargetsForRow(
         row.protocols,
@@ -917,6 +924,19 @@ export function RouteTargetFormDrawer({
                       />
                     </Form.Item>
                   </div>
+                  <Form.Item style={{ marginBottom: 8 }}>
+                    <Checkbox
+                      checked={row.is_canary}
+                      onChange={(event) =>
+                        updateRow(index, (current) => ({
+                          ...current,
+                          is_canary: event.target.checked
+                        }))
+                      }
+                    >
+                      灰度路由（同优先级按权重分流）
+                    </Checkbox>
+                  </Form.Item>
                 </div>
                 <div
                   aria-label={fieldLabel('协议变换预览', index)}

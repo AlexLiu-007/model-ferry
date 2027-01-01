@@ -12,6 +12,7 @@ export interface PortalLoginUser {
   tenant_id: string;
   tenant_name: string;
   password_expiry?: PasswordExpiryInfo | null;
+  permissions?: string[];
 }
 
 export interface PortalLoginResult {
@@ -27,6 +28,7 @@ export interface PortalMeUser {
   role: PortalRole;
   tenant_id: string;
   password_expiry?: PasswordExpiryInfo | null;
+  permissions?: string[];
 }
 
 export interface PortalMeTenant {

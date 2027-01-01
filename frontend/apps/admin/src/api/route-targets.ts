@@ -14,6 +14,7 @@ export interface RouteTargetSummary {
   upstream_model: string;
   priority: number;
   weight: number;
+  is_canary?: boolean;
   protocols: string[];
   normalize_targets?: Record<string, string>;
   created_at: string;
@@ -39,6 +40,7 @@ export interface RouteTargetListItem {
   normalize_targets?: Record<string, string>;
   priority: number;
   weight: number;
+  is_canary?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -65,6 +67,7 @@ export interface CreateRouteTargetInput {
   upstream_model: string;
   priority?: number;
   weight?: number;
+  is_canary?: boolean;
   protocols?: string[];
   normalize_targets?: Record<string, string>;
 }
@@ -74,6 +77,7 @@ export interface UpdateRouteTargetInput {
   upstream_model?: string;
   priority?: number;
   weight?: number;
+  is_canary?: boolean;
   protocols?: string[];
   normalize_targets?: Record<string, string>;
 }
@@ -84,6 +88,7 @@ export interface BatchRouteTargetItem {
   upstream_model: string;
   priority: number;
   weight: number;
+  is_canary?: boolean;
   protocols: string[];
   normalize_targets: Record<string, string>;
 }

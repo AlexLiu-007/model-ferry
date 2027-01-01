@@ -14,6 +14,7 @@ pub const MAX_KEYS_PER_TENANT: i64 = 100;
 pub const MAX_ALLOWED_MODELS: usize = 100;
 pub const MAX_RPM_LIMIT: i64 = 1_000_000;
 pub const MAX_TPM_LIMIT: i64 = 1_000_000_000;
+pub const MAX_MONTHLY_TOKEN_LIMIT: i64 = 1_000_000_000_000;
 
 pub const STATUS_ACTIVE: &str = "active";
 pub const STATUS_DISABLED: &str = "disabled";
@@ -73,6 +74,10 @@ pub fn rpm_limit_is_valid(value: i64) -> bool {
 
 pub fn tpm_limit_is_valid(value: i64) -> bool {
     (1..=MAX_TPM_LIMIT).contains(&value)
+}
+
+pub fn monthly_token_limit_is_valid(value: i64) -> bool {
+    (1..=MAX_MONTHLY_TOKEN_LIMIT).contains(&value)
 }
 
 pub fn visible_to(

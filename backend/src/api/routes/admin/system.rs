@@ -126,6 +126,18 @@ async fn worker_summary(prometheus_url: &str) -> Value {
             "mf_worker_last_persist_success_timestamp_seconds",
         )
         .await;
+        let fx_last = prom_scalar(
+            &client,
+            prometheus_url,
+            "mf_worker_fx_last_success_timestamp_seconds",
+        )
+        .await;
+        let reconcile_last = prom_scalar(
+            &client,
+            prometheus_url,
+            "mf_worker_reconcile_last_success_timestamp_seconds",
+        )
+        .await;
         (
             heartbeat_age,
             lag,
@@ -134,10 +146,21 @@ async fn worker_summary(prometheus_url: &str) -> Value {
             redis_up,
             db_up,
             last_persist,
+            fx_last,
+            reconcile_last,
         )
     };
-    let Ok((heartbeat_age, lag, pending, dlq, redis_up, db_up, last_persist)) =
-        tokio::time::timeout(QUERY_TIMEOUT, gather).await
+    let Ok((
+        heartbeat_age,
+        lag,
+        pending,
+        dlq,
+        redis_up,
+        db_up,
+        last_persist,
+        fx_last,
+        reconcile_last,
+    )) = tokio::time::timeout(QUERY_TIMEOUT, gather).await
     else {
         return json!({"available": false, "healthy": false});
     };
@@ -149,6 +172,8 @@ async fn worker_summary(prometheus_url: &str) -> Value {
         redis_up,
         db_up,
         last_persist,
+        fx_last,
+        reconcile_last,
     ]
     .iter()
     .any(Option::is_some);
@@ -166,6 +191,18 @@ async fn worker_summary(prometheus_url: &str) -> Value {
                     - timestamp)
                     .max(0.0)
             });
+    let age_secs = |timestamp: Option<f64>| {
+        timestamp.filter(|value| *value > 0.0).map(|value| {
+            (std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_secs_f64())
+                .unwrap_or(value)
+                - value)
+                .max(0.0)
+        })
+    };
+    let fx_last_success_age_secs = age_secs(fx_last);
+    let reconcile_last_success_age_secs = age_secs(reconcile_last);
     let healthy = heartbeat_age.is_some_and(|age| age <= 30.0)
         && redis_up.is_some_and(|value| value >= 1.0)
         && db_up.is_some_and(|value| value >= 1.0);
@@ -174,6 +211,8 @@ async fn worker_summary(prometheus_url: &str) -> Value {
         "healthy": healthy,
         "heartbeat_age_secs": heartbeat_age,
         "last_persist_age_secs": last_persist_age_secs,
+        "fx_last_success_age_secs": fx_last_success_age_secs,
+        "reconcile_last_success_age_secs": reconcile_last_success_age_secs,
         "stream_lag": lag,
         "stream_pending": pending,
         "dlq_length": dlq,

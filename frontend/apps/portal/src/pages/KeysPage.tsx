@@ -21,7 +21,7 @@ import {
   Typography,
   type TableProps
 } from 'antd';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { fetchAllPages } from '@model-ferry/shared-http';
 import {
   PageContainer,
@@ -37,12 +37,15 @@ import {
   approveKey,
   createKey,
   deleteKey,
+  getKeyQuota,
   getKeySecret,
   listKeys,
   rejectKey,
+  setKeyQuota,
   updateKey,
   type CreatedKey,
   type KeyApprovalStatus,
+  type KeyQuota,
   type KeyStatus,
   type KeySummary
 } from '../api/keys';
@@ -669,6 +672,99 @@ function KeySecretCopyButton({ record }: { record: KeySummary }) {
   return button;
 }
 
+function KeyQuotaModal({
+  record,
+  onClose
+}: {
+  record: KeySummary | null;
+  onClose: () => void;
+}) {
+  const { notification } = App.useApp();
+  const queryClient = useQueryClient();
+  const [input, setInput] = useState<string>('');
+  const [loaded, setLoaded] = useState(false);
+
+  const quotaQuery = useQuery({
+    queryKey: ['portal-key-quota', record?.id],
+    queryFn: () => getKeyQuota(record!.id),
+    enabled: record !== null
+  });
+
+  useEffect(() => {
+    if (!quotaQuery.data || loaded) {
+      return;
+    }
+    setInput(
+      quotaQuery.data.monthly_token_limit === null
+        ? ''
+        : String(quotaQuery.data.monthly_token_limit)
+    );
+    setLoaded(true);
+  }, [quotaQuery.data, loaded]);
+
+  const saveMutation = useMutation({
+    mutationFn: (limit: number | null) => setKeyQuota(record!.id, limit)
+  });
+
+  const handleSave = async () => {
+    const trimmed = input.trim();
+    const limit = trimmed === '' ? null : Number(trimmed);
+    if (
+      limit !== null &&
+      (!Number.isInteger(limit) || limit <= 0 || limit > 1_000_000_000_000)
+    ) {
+      notification.error({
+        message: '请输入正整数月度 Token 配额，留空表示取消配额预警'
+      });
+      return;
+    }
+    try {
+      await saveMutation.mutateAsync(limit);
+      notification.success({ message: 'API Key 配额已保存' });
+      await queryClient.invalidateQueries({ queryKey: ['portal-notifications'] });
+      await queryClient.invalidateQueries({
+        queryKey: ['portal-key-quota', record?.id]
+      });
+      onClose();
+    } catch (error) {
+      showApiError(notification, error, '保存 API Key 配额失败');
+    }
+  };
+
+  const quota: KeyQuota | undefined = quotaQuery.data;
+  return (
+    <Modal
+      open={record !== null}
+      title={`月度配额预警${record ? ` · ${record.name}` : ''}`}
+      onCancel={onClose}
+      onOk={() => void handleSave()}
+      okText="保存"
+      cancelText="取消"
+      confirmLoading={saveMutation.isPending}
+      destroyOnClose
+    >
+      <Space direction="vertical" style={{ width: '100%' }} size="middle">
+        <Text type="secondary">
+          设置 API Key 的月度 Token 软配额；当前自然月用量达到 80% 时会生成站内预警通知。留空并保存可取消预警。
+        </Text>
+        <Input
+          value={input}
+          onChange={(event) => setInput(event.target.value)}
+          placeholder="例如 10000000（留空表示不设配额）"
+          aria-label="月度 Token 配额"
+        />
+        {quota && (
+          <Text type="secondary">
+            本月已使用 {quota.monthly_tokens_used} tokens
+            {quota.usage_percent !== null ? `（${quota.usage_percent}%）` : ''}
+            {quota.alert ? ' · 已触发 80% 预警' : ''}
+          </Text>
+        )}
+      </Space>
+    </Modal>
+  );
+}
+
 export function KeysPage() {
   const { notification } = App.useApp();
   const { user, tenant } = useAuth();
@@ -682,6 +778,7 @@ export function KeysPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [assigning, setAssigning] = useState<KeySummary | null>(null);
   const [editing, setEditing] = useState<KeySummary | null>(null);
+  const [quotaKey, setQuotaKey] = useState<KeySummary | null>(null);
 
   const isOwner = user?.role === 'owner';
 
@@ -959,6 +1056,14 @@ export function KeysPage() {
             >
               编辑
             </Button>
+            <Button
+              type="link"
+              size="small"
+              disabled={!manageable}
+              onClick={() => setQuotaKey(record)}
+            >
+              配额
+            </Button>
             {isOwner &&
               (record.created_by_role === 'owner' ? (
                 <Button
@@ -1134,6 +1239,11 @@ export function KeysPage() {
         record={editing}
         isOwner={isOwner}
         onClose={() => setEditing(null)}
+      />
+      <KeyQuotaModal
+        key={quotaKey?.id ?? 'quota-none'}
+        record={quotaKey}
+        onClose={() => setQuotaKey(null)}
       />
     </PageContainer>
   );

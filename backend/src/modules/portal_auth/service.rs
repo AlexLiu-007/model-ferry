@@ -657,6 +657,8 @@ impl PortalAuthService {
         }
         crate::modules::notifications::notify_low_balance(&self.pool, record.id, record.tenant_id)
             .await;
+        crate::modules::notifications::notify_key_quota(&self.pool, record.id, record.tenant_id)
+            .await;
         let issued = self
             .issuer
             .issue(record.id, &record.role)
@@ -686,6 +688,7 @@ impl PortalAuthService {
         repository::create_session_with_audit(&self.pool, &session, &audit)
             .await
             .map_err(PortalError::internal)?;
+        let permissions = crate::modules::portal_permissions::for_role(&record.role);
         Ok(PortalLoginResponse {
             token: issued.token,
             expires_at: issued.expires_at,
@@ -697,6 +700,7 @@ impl PortalAuthService {
                 tenant_id: record.tenant_id,
                 tenant_name: record.tenant_name,
                 password_expiry,
+                permissions,
             },
         })
     }
@@ -766,6 +770,7 @@ impl PortalAuthService {
                 role: user.role.clone(),
                 tenant_id: user.tenant_id,
                 password_expiry,
+                permissions: crate::modules::portal_permissions::for_role(&user.role),
             },
             tenant: PortalMeTenant {
                 id: user.tenant_id,

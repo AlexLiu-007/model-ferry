@@ -221,6 +221,7 @@ export function RouteTargetsPage() {
           upstream_model: row.upstream_model.trim(),
           priority: row.priority,
           weight: row.weight,
+          is_canary: row.is_canary,
           protocols: row.protocols,
           normalize_targets: row.normalize_targets
         }))
@@ -305,7 +306,7 @@ export function RouteTargetsPage() {
               title={channel.targets
                 .map(
                   (target) =>
-                    `上游模型 ${target.upstream_model} · 优先级 ${target.priority} · 权重 ${target.weight}`
+                    `上游模型 ${target.upstream_model} · 优先级 ${target.priority} · 权重 ${target.weight}${target.is_canary ? ' · 灰度路由' : ''}`
                 )
                 .join('\n')}
             >

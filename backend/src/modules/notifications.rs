@@ -231,6 +231,7 @@ async fn ensure_context_notifications(state: &AppState, recipient_type: &str, re
             ensure_password_notification(pool, "portal", recipient_id, &view, "/profile").await;
         }
         ensure_low_balance_notification(pool, recipient_id, tenant_id).await;
+        ensure_key_quota_notifications(pool, recipient_id, tenant_id).await;
     }
 }
 
@@ -325,4 +326,67 @@ pub async fn notify_password_expiry(
 /// 供登录流程调用的低余额通知入口。
 pub async fn notify_low_balance(pool: &PgPool, recipient_id: Uuid, tenant_id: Uuid) {
     ensure_low_balance_notification(pool, recipient_id, tenant_id).await;
+}
+
+/// 供登录流程调用的 API Key 月度配额预警入口。
+pub async fn notify_key_quota(pool: &PgPool, recipient_id: Uuid, tenant_id: Uuid) {
+    ensure_key_quota_notifications(pool, recipient_id, tenant_id).await;
+}
+
+/// 检查租户下有月度软配额的 Key：当前自然月用量 >= 80% 时写入站内预警（按月+Key 去重）。
+async fn ensure_key_quota_notifications(pool: &PgPool, recipient_id: Uuid, tenant_id: Uuid) {
+    #[derive(sqlx::FromRow)]
+    struct QuotaRow {
+        key_id: Uuid,
+        key_name: String,
+        monthly_token_limit: i64,
+        used_tokens: i64,
+    }
+    let rows = sqlx::query_as::<_, QuotaRow>(
+        "SELECT vk.id AS key_id, vk.name AS key_name, q.monthly_token_limit, \
+                COALESCE((SELECT SUM(r.total_tokens) FROM usage_requests r \
+                          WHERE r.key_id = vk.id AND r.tenant_id = vk.tenant_id \
+                            AND r.status = 'success' \
+                            AND r.created_at >= date_trunc('month', now())), 0)::bigint AS used_tokens \
+         FROM virtual_key_quotas q \
+         JOIN virtual_keys vk ON vk.id = q.key_id \
+         WHERE vk.tenant_id = $1 AND vk.status = 'active' AND vk.approval_status = 'approved'",
+    )
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await;
+    let Ok(rows) = rows else {
+        return;
+    };
+    let month = Utc::now().format("%Y-%m");
+    for row in rows {
+        if row.monthly_token_limit <= 0 {
+            continue;
+        }
+        let percent = row.used_tokens.saturating_mul(100) / row.monthly_token_limit;
+        if percent < 80 {
+            continue;
+        }
+        let title = if percent >= 100 {
+            "API Key 月度配额已用完"
+        } else {
+            "API Key 月度配额即将用完"
+        };
+        let body = format!(
+            "API Key「{}」本月已使用 {} tokens，达到月度软配额 {} tokens 的 {}%。",
+            row.key_name, row.used_tokens, row.monthly_token_limit, percent
+        );
+        let dedupe_key = format!("key_quota:{}:{}:80", row.key_id, month);
+        create_if_absent(
+            pool,
+            "portal",
+            recipient_id,
+            "key_quota_warning",
+            title,
+            &body,
+            Some("/keys"),
+            &dedupe_key,
+        )
+        .await;
+    }
 }

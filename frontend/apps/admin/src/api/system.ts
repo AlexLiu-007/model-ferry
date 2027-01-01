@@ -21,6 +21,8 @@ export interface SystemHealthWorker {
   healthy: boolean;
   heartbeat_age_secs?: number | null;
   last_persist_age_secs?: number | null;
+  fx_last_success_age_secs?: number | null;
+  reconcile_last_success_age_secs?: number | null;
   stream_lag?: number | null;
   stream_pending?: number | null;
   dlq_length?: number | null;

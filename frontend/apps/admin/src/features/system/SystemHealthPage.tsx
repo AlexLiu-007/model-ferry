@@ -1,4 +1,10 @@
-import { ReloadOutlined, ExportOutlined } from '@ant-design/icons';
+import {
+  ApiOutlined,
+  DatabaseOutlined,
+  FieldTimeOutlined,
+  HddOutlined,
+  ReloadOutlined
+} from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import {
   Alert,
@@ -11,8 +17,7 @@ import {
   Row,
   Statistic,
   Table,
-  Tag,
-  Typography
+  Tag
 } from 'antd';
 import { PageContainer } from '@model-ferry/shared-ui';
 import { formatDateTimeShanghai } from '@model-ferry/shared-utils';
@@ -79,7 +84,7 @@ export function SystemHealthPage() {
   return (
     <PageContainer
       title="运维监控"
-      subtitle="Worker 消费、PostgreSQL 连接与 Redis 请求 ID 容量摘要；详细曲线请在 Grafana 查看"
+      subtitle="Worker 消费、PostgreSQL 连接、Redis 请求 ID 容量与周期任务状态"
       extra={
         <div style={{ display: 'flex', gap: 8 }}>
           <Button
@@ -89,17 +94,6 @@ export function SystemHealthPage() {
           >
             刷新
           </Button>
-          {health?.grafana_url ? (
-            <Button
-              type="primary"
-              icon={<ExportOutlined />}
-              href={health.grafana_url}
-              target="_blank"
-              rel="noreferrer"
-            >
-              打开 Grafana
-            </Button>
-          ) : null}
         </div>
       }
     >
@@ -121,14 +115,21 @@ export function SystemHealthPage() {
             message={
               health.status === 'ok'
                 ? '平台运行正常'
-                : '平台处于降级状态，请检查下方依赖或打开 Grafana 查看详情'
+                : '平台处于降级状态，请检查下方依赖状态'
             }
             description={`最近刷新 ${formatDateTimeShanghai(new Date().toISOString())}`}
           />
 
           <Row gutter={[16, 16]}>
-            <Col xs={24} md={8}>
-              <Card title="Worker 消费" size="small">
+            <Col xs={24} md={6}>
+              <Card
+                title={
+                  <span>
+                    <ApiOutlined aria-hidden="true" /> Worker 消费
+                  </span>
+                }
+                size="small"
+              >
                 <Descriptions column={1} size="small">
                   <Descriptions.Item label="状态">
                     {!health.worker.available ? (
@@ -155,8 +156,15 @@ export function SystemHealthPage() {
                 </Descriptions>
               </Card>
             </Col>
-            <Col xs={24} md={8}>
-              <Card title="PostgreSQL" size="small">
+            <Col xs={24} md={6}>
+              <Card
+                title={
+                  <span>
+                    <DatabaseOutlined aria-hidden="true" /> PostgreSQL
+                  </span>
+                }
+                size="small"
+              >
                 <Row gutter={16}>
                   <Col span={12}>
                     <Statistic
@@ -185,8 +193,15 @@ export function SystemHealthPage() {
                 </div>
               </Card>
             </Col>
-            <Col xs={24} md={8}>
-              <Card title="Redis 请求 ID 容量" size="small">
+            <Col xs={24} md={6}>
+              <Card
+                title={
+                  <span>
+                    <HddOutlined aria-hidden="true" /> Redis 请求 ID 容量
+                  </span>
+                }
+                size="small"
+              >
                 <Row gutter={16}>
                   <Col span={12}>
                     <Statistic
@@ -209,6 +224,33 @@ export function SystemHealthPage() {
                     阈值 {health.redis.alert_threshold.toLocaleString()}
                   </Tag>
                 </div>
+              </Card>
+            </Col>
+            <Col xs={24} md={6}>
+              <Card
+                title={
+                  <span>
+                    <FieldTimeOutlined aria-hidden="true" /> 周期任务
+                  </span>
+                }
+                size="small"
+              >
+                <Descriptions column={1} size="small">
+                  <Descriptions.Item label="FX 最近成功">
+                    {formatAge(health.worker.fx_last_success_age_secs)}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="对账最近成功">
+                    {formatAge(health.worker.reconcile_last_success_age_secs)}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="Worker Redis / DB">
+                    <Tag color={health.worker.redis_up ? 'success' : 'error'}>
+                      Redis {health.worker.redis_up ? '正常' : '异常'}
+                    </Tag>
+                    <Tag color={health.worker.db_up ? 'success' : 'error'}>
+                      DB {health.worker.db_up ? '正常' : '异常'}
+                    </Tag>
+                  </Descriptions.Item>
+                </Descriptions>
               </Card>
             </Col>
           </Row>
@@ -266,24 +308,6 @@ export function SystemHealthPage() {
             />
           </Card>
 
-          <Card
-            size="small"
-            style={{ marginTop: 16 }}
-            title="Grafana 明细看板"
-          >
-            <Typography.Paragraph style={{ marginBottom: 8 }}>
-              Grafana 提供 Worker 吞吐、耗时分布、队列趋势和告警历史的详细视图；管理端仅保留摘要与入口。
-            </Typography.Paragraph>
-            <Button
-              type="link"
-              style={{ paddingLeft: 0 }}
-              href={health.grafana_url}
-              target="_blank"
-              rel="noreferrer"
-            >
-              {health.grafana_url}
-            </Button>
-          </Card>
         </>
       ) : null}
     </PageContainer>

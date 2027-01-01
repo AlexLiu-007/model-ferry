@@ -62,6 +62,14 @@ export interface KeyDetailResponse {
   key: KeySummary;
 }
 
+export interface KeyQuota {
+  key_id: string;
+  monthly_token_limit: number | null;
+  monthly_tokens_used: number;
+  usage_percent: number | null;
+  alert: boolean;
+}
+
 export interface CreateKeyInput {
   name: string;
   assigned_user_id?: string;
@@ -115,6 +123,20 @@ export const createKey = (input: CreateKeyInput): Promise<CreatedKey> =>
 export const getKey = (id: string): Promise<KeyDetailResponse> =>
   httpClient.request<KeyDetailResponse>(
     `${KEYS_PATH}/${encodeURIComponent(id)}`
+  );
+
+export const getKeyQuota = (id: string): Promise<KeyQuota> =>
+  httpClient.request<KeyQuota>(
+    `${KEYS_PATH}/${encodeURIComponent(id)}/quota`
+  );
+
+export const setKeyQuota = (
+  id: string,
+  monthly_token_limit: number | null
+): Promise<KeyQuota> =>
+  httpClient.request<KeyQuota>(
+    `${KEYS_PATH}/${encodeURIComponent(id)}/quota`,
+    { method: 'PUT', body: { monthly_token_limit } }
   );
 
 export const getKeySecret = (

@@ -19,6 +19,7 @@ pub struct RouteTargetSummary {
     pub upstream_model: String,
     pub priority: i32,
     pub weight: i32,
+    pub is_canary: bool,
     pub protocols: Vec<String>,
     #[sqlx(json)]
     pub normalize_targets: BTreeMap<String, String>,
@@ -54,6 +55,7 @@ pub struct NewRouteTarget<'a> {
     pub upstream_model: &'a str,
     pub priority: i32,
     pub weight: i32,
+    pub is_canary: bool,
     pub protocols: &'a [String],
     pub normalize_targets: &'a BTreeMap<String, String>,
 }
@@ -63,13 +65,14 @@ pub struct RouteTargetUpdate<'a> {
     pub upstream_model: Option<&'a str>,
     pub priority: Option<i32>,
     pub weight: Option<i32>,
+    pub is_canary: Option<bool>,
     pub protocols: Option<&'a [String]>,
     pub normalize_targets: Option<&'a BTreeMap<String, String>>,
 }
 
 const SUMMARY_COLUMNS: &str = "rt.id, rt.alias_id, rt.version_id, v.version, rt.channel_id, \
      c.name AS channel_name, COALESCE(p.code, '') AS provider_code, c.status AS channel_status, \
-     rt.upstream_model, rt.priority, rt.weight, rt.protocols, rt.normalize_targets, \
+     rt.upstream_model, rt.priority, rt.weight, rt.is_canary, rt.protocols, rt.normalize_targets, \
      rt.created_at, rt.updated_at";
 
 const SUMMARY_JOINS: &str = "FROM route_targets rt \
@@ -95,7 +98,7 @@ pub async fn channel_exists(connection: &mut PgConnection, id: Uuid) -> Result<b
 const GLOBAL_SELECT: &str = "SELECT rt.id, rt.alias_id, a.name AS alias_name, \
      rt.version_id, v.version, (v.status = 'active') AS is_active_version, \
      rt.channel_id, c.name AS channel_name, c.base_url AS channel_base_url, \
-     rt.upstream_model, rt.protocols, rt.normalize_targets, rt.priority, rt.weight, \
+     rt.upstream_model, rt.protocols, rt.normalize_targets, rt.priority, rt.weight, rt.is_canary, \
      rt.created_at, rt.updated_at \
      FROM route_targets rt \
      JOIN model_aliases a ON a.id = rt.alias_id \
@@ -246,10 +249,10 @@ pub async fn insert_route_target(
     target: &NewRouteTarget<'_>,
 ) -> Result<Uuid, sqlx::Error> {
     sqlx::query_scalar(
-        "INSERT INTO route_targets \
-         (alias_id, version_id, channel_id, upstream_model, priority, weight, protocols, \
+         "INSERT INTO route_targets \
+         (alias_id, version_id, channel_id, upstream_model, priority, weight, is_canary, protocols, \
           normalize_targets) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
     )
     .bind(target.alias_id)
     .bind(target.version_id)
@@ -257,6 +260,7 @@ pub async fn insert_route_target(
     .bind(target.upstream_model)
     .bind(target.priority)
     .bind(target.weight)
+    .bind(target.is_canary)
     .bind(target.protocols)
     .bind(Json(target.normalize_targets))
     .fetch_one(connection)
@@ -277,8 +281,9 @@ pub async fn update_route_target(
             upstream_model = COALESCE($4, upstream_model), \
             priority = COALESCE($5, priority), \
             weight = COALESCE($6, weight), \
-            protocols = COALESCE($7, protocols), \
-            normalize_targets = COALESCE($8, normalize_targets), \
+            is_canary = COALESCE($7, is_canary), \
+            protocols = COALESCE($8, protocols), \
+            normalize_targets = COALESCE($9, normalize_targets), \
             updated_at = now() \
          WHERE alias_id = $1 AND id = $2",
     )
@@ -288,6 +293,7 @@ pub async fn update_route_target(
     .bind(update.upstream_model)
     .bind(update.priority)
     .bind(update.weight)
+    .bind(update.is_canary)
     .bind(protocols)
     .bind(normalize_targets)
     .execute(connection)

@@ -92,6 +92,7 @@ pub struct PortalLoginUser {
     pub tenant_id: Uuid,
     pub tenant_name: String,
     pub password_expiry: Option<PasswordExpiryView>,
+    pub permissions: Vec<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -109,6 +110,7 @@ pub struct PortalMeUser {
     pub role: String,
     pub tenant_id: Uuid,
     pub password_expiry: Option<PasswordExpiryView>,
+    pub permissions: Vec<&'static str>,
 }
 
 #[derive(Serialize)]
