@@ -267,7 +267,14 @@ async fn panel_value(
     }
     let value = series
         .iter()
-        .filter_map(|item| item.pointer("/points/-")?.as_array()?.get(1)?.as_f64())
+        .filter_map(|item| {
+            item.get("points")?
+                .as_array()?
+                .last()?
+                .as_array()?
+                .get(1)?
+                .as_f64()
+        })
         .next();
     (
         json!({
