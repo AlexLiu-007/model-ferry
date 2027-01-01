@@ -27,6 +27,10 @@ pub fn router() -> Router<AppState> {
             "/auth",
             auth::router(registration_limiter, email_code_limiter, login_limiter),
         )
+        .nest(
+            "/notifications",
+            crate::modules::notifications::portal_notification_router(),
+        )
         .nest("/keys", keys::router())
         .nest("/models", models::router())
         .nest("/recharge-orders", recharge::router())

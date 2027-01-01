@@ -168,6 +168,10 @@ pub fn router() -> Router<AppState> {
         .nest("/config", config_revisions::router())
         .nest("/settings", settings::router())
         .nest("/system", system::router())
+        .nest(
+            "/notifications",
+            crate::modules::notifications::admin_notification_router(),
+        )
         .nest("/usage-mappings", usage_mappings::router())
         .nest("/usage", usage::router())
         .nest("/users", users::router())

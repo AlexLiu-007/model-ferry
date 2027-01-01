@@ -186,6 +186,12 @@ impl AuthService {
             user.password_must_change,
             chrono::Utc::now(),
         );
+        if let Some(view) = password_expiry.as_ref() {
+            crate::modules::notifications::notify_password_expiry(
+                &self.pool, "admin", user.id, view,
+            )
+            .await;
+        }
         Ok(LoginResponse::new(
             issued.token,
             self.issuer.ttl_seconds(),

@@ -39,6 +39,11 @@ import {
   revokeOtherSessionsRequest,
   revokeSessionRequest
 } from '../api/auth';
+import {
+  listNotifications,
+  markAllNotificationsRead,
+  markNotificationRead
+} from '../api/notifications';
 import { listRechargeOrders } from '../api/recharge';
 import {
   DEFAULT_PLATFORM_NAME,
@@ -143,6 +148,16 @@ function AdminShell() {
   const pendingRechargeCount = pendingRechargesQuery.isSuccess
     ? pendingRechargesQuery.data.total
     : 0;
+  const notificationsQuery = useQuery({
+    queryKey: ['notifications'],
+    queryFn: listNotifications,
+    refetchInterval: 30000
+  });
+  const notifications = notificationsQuery.data?.items ?? [];
+  const unreadNotifications = notificationsQuery.data?.unread_count ?? 0;
+  const refreshNotifications = async () => {
+    await notificationsQuery.refetch();
+  };
   const platformNameSetting = settingsQuery.data?.items.find(
     (item) => item.key === PLATFORM_NAME_KEY
   );
@@ -407,7 +422,8 @@ function AdminShell() {
               open={notificationOpen}
               onOpenChange={setNotificationOpen}
               content={
-                pendingRechargeCount > 0 || passwordReminder ? (
+                <div style={{ width: 320 }}>
+                {pendingRechargeCount > 0 || passwordReminder ? (
                   <div className="notification-pending" role="status">
                     {passwordReminder && passwordExpiry && (
                       <span>
@@ -444,15 +460,61 @@ function AdminShell() {
                       </span>
                     )}
                   </div>
-                ) : (
+                ) : notifications.length === 0 ? (
                   <div className="notification-empty" role="status">
                     暂无通知
                   </div>
-                )
+                ) : null}
+                {notifications.length > 0 ? (
+                  <div style={{ marginTop: 8, borderTop: '1px solid #f0f0f0', paddingTop: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                      <strong style={{ fontSize: 13 }}>站内通知</strong>
+                      {unreadNotifications > 0 ? (
+                        <Button
+                          type="link"
+                          size="small"
+                          onClick={() => {
+                            void markAllNotificationsRead().then(refreshNotifications);
+                          }}
+                        >
+                          全部已读
+                        </Button>
+                      ) : null}
+                    </div>
+                    {notifications.slice(0, 6).map((item) => (
+                      <div
+                        key={item.id}
+                        style={{
+                          padding: '6px 0',
+                          borderBottom: '1px solid #f5f5f5',
+                          opacity: item.read_at ? 0.65 : 1
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                          <span style={{ fontWeight: item.read_at ? 400 : 600 }}>{item.title}</span>
+                          {!item.read_at ? (
+                            <Button
+                              type="link"
+                              size="small"
+                              style={{ padding: 0, height: 'auto' }}
+                              onClick={() => {
+                                void markNotificationRead(item.id).then(refreshNotifications);
+                              }}
+                            >
+                              已读
+                            </Button>
+                          ) : null}
+                        </div>
+                        <div style={{ fontSize: 12, color: '#666' }}>{item.body}</div>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+                </div>
               }
             >
               <Badge
-                dot={Boolean(pendingRechargeCount > 0 || passwordReminder)}
+                dot={Boolean(pendingRechargeCount > 0 || passwordReminder || unreadNotifications > 0)}
                 offset={[-2, 2]}
               >
                 <Button

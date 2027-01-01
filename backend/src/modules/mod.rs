@@ -20,6 +20,7 @@ pub mod holidays;
 pub mod mail;
 pub mod model_versions;
 pub mod models;
+pub mod notifications;
 pub mod portal_auth;
 pub mod prices;
 pub mod protocols;

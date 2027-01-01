@@ -649,6 +649,14 @@ impl PortalAuthService {
             record.password_must_change,
             Utc::now(),
         );
+        if let Some(view) = password_expiry.as_ref() {
+            crate::modules::notifications::notify_password_expiry(
+                &self.pool, "portal", record.id, view,
+            )
+            .await;
+        }
+        crate::modules::notifications::notify_low_balance(&self.pool, record.id, record.tenant_id)
+            .await;
         let issued = self
             .issuer
             .issue(record.id, &record.role)
