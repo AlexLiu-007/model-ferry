@@ -1,3 +1,4 @@
+import type { PasswordExpiryInfo } from '@model-ferry/shared-ui';
 import { encryptCredential, type CredentialEnvelope } from './credentialCrypto';
 import { httpClient } from './http';
 
@@ -11,6 +12,7 @@ export interface AdminUser {
   status?: string;
   created_at?: string;
   updated_at?: string;
+  password_expiry?: PasswordExpiryInfo | null;
 }
 
 export interface LoginResult {

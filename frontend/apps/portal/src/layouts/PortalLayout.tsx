@@ -22,11 +22,12 @@ import {
   Typography,
   type MenuProps
 } from 'antd';
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   AppLogo,
+  PasswordExpiryAlert,
   SkipLink,
   useDocumentTitle
 } from '@model-ferry/shared-ui';
@@ -78,6 +79,17 @@ function PortalLayoutContent() {
   const navigate = useNavigate();
   const location = useLocation();
   const [loggingOut, setLoggingOut] = useState(false);
+  const promptedExpiryRef = useRef<string | null>(null);
+  const passwordExpiry = user?.password_expiry ?? null;
+  useEffect(() => {
+    if (
+      passwordExpiry?.change_required &&
+      promptedExpiryRef.current !== passwordExpiry.expires_at
+    ) {
+      promptedExpiryRef.current = passwordExpiry.expires_at;
+      openChangePassword();
+    }
+  }, [openChangePassword, passwordExpiry]);
   const walletQuery = useQuery({
     queryKey: WALLET_QUERY_KEY,
     queryFn: getWallet,
@@ -301,6 +313,10 @@ function PortalLayoutContent() {
         </Header>
         <Content className="portal-content">
           <main id="main-content" tabIndex={-1}>
+            <PasswordExpiryAlert
+              expiry={passwordExpiry}
+              onChangePassword={openChangePassword}
+            />
             <Suspense fallback={<FullPageLoader />}>
               <Outlet />
             </Suspense>

@@ -273,7 +273,7 @@ impl AdminUsersService {
         if validation::is_built_in_admin(&target.username) {
             return Err(AdminUsersError::NotFound);
         }
-        if !repository::update_password_hash(&mut transaction, target_id, &password_hash)
+        if !repository::update_password_hash(&mut transaction, target_id, &password_hash, true)
             .await
             .map_err(AdminUsersError::internal)?
         {
@@ -321,7 +321,7 @@ impl AdminUsersService {
         }
         let password_hash = hash_password_blocking(new_password).await?;
         let mut transaction = self.pool.begin().await.map_err(AdminUsersError::internal)?;
-        if !repository::update_password_hash(&mut transaction, admin.user.id, &password_hash)
+        if !repository::update_password_hash(&mut transaction, admin.user.id, &password_hash, false)
             .await
             .map_err(AdminUsersError::internal)?
         {

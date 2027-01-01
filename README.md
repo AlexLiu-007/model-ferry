@@ -340,7 +340,8 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 `POST /api/admin/v1/auth/change-password`，请求头 `Authorization: Bearer <access_token>`，请求体 `{"credential":{...}}`（purpose=`change_password`，加密明文 `{"current_password":"...","new_password":"..."}`），任意已登录管理员（包括内置 `admin` 修改默认密码）均可调用。
 
 - `new_password` 至少 8 个字符、UTF-8 字节数不超过 1024 且不得与 `current_password` 相同；`current_password` 校验失败、两者相同或新密码过短/超长均返回 `400 invalid_request`。
-- 成功返回 `204 No Content`：在同一事务内更新 Argon2id 密码哈希、撤销该管理员除当前会话外的全部会话（当前令牌继续有效）并写入 `admin_password_changed` 审计；审计与响应不含密码或哈希。
+- 成功返回 `204 No Content`：在同一事务内更新 Argon2id 密码哈希、清除 `password_must_change`、刷新 `password_changed_at`/`password_expires_at`（默认 30 天）、撤销该管理员除当前会话外的全部会话（当前令牌继续有效）并写入 `admin_password_changed` 审计；审计与响应不含密码或哈希。
+- 密码生命周期：管理员与租户账号密码默认 30 天到期，到期前 30 天开始提醒；`/auth/login` 与 `/auth/me` 的 `user.password_expiry` 返回 `{expires_at, days_remaining, expired, reminder_due, must_change, change_required}`。密码过期或 `must_change=true` 时仍允许登录以完成改密，前端展示提醒并在首次进入时弹出修改密码框；修改密码后到期时间重新计算。迁移 `0058_password_lifecycle.sql` 为存量账号按迁移时间给予 30 天有效期。
 
 ### 管理员账号管理（仅 super_admin）
 
@@ -360,14 +361,14 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
   - 成功返回 `200` 与更新后对象（显式刷新 `updated_at`），同事务写 `admin_user_updated` 审计（记录变更字段名，不含密码）。
 - **重置密码** `POST /api/admin/v1/admin-users/{id}/reset-password`，请求体 `{"credential":{...}}`（purpose=`admin_reset`，加密明文 `{"new_password":"..."}`）。
   - 新密码不足 8 个字符或 UTF-8 字节数超过 1024 返回 `400 invalid_request`；目标不存在或为内置 `admin` 返回 `404 not_found`。
-  - 成功返回 `204 No Content`：同事务更新 Argon2id 哈希、将目标全部会话标记为 `revoked_at=now()` 并写入 `admin_password_reset` 审计；目标旧令牌立即失效，审计不含密码/哈希。
+  - 成功返回 `204 No Content`：同事务更新 Argon2id 哈希并将 `password_must_change` 设为 `true`（刷新 30 天到期时间）、将目标全部会话标记为 `revoked_at=now()` 并写入 `admin_password_reset` 审计；目标旧令牌立即失效，审计不含密码/哈希。
 
 ### 租户 / 用户 / 钱包（任意 active 管理员）
 
 `/api/admin/v1/tenants`、`/api/admin/v1/users`、`/api/admin/v1/wallets` 使用 Bearer 管理员会话，**任意 active 管理员（`admin` 或 `super_admin`）**均可访问；未登录返回 `401 unauthorized`。列表统一返回 `{"items","total","page","page_size"}`，`page` 默认 1、`page_size` 默认 20 且上限 100，按 `created_at DESC, id DESC` 排序。请求体使用 `deny_unknown_fields`，未知字段返回 `400 invalid_request`。
 
 - **租户**：`GET /tenants`（`keyword` 匹配 name/slug，`status` 过滤）、`GET/PATCH/DELETE /tenants/{id}`、`GET /tenants/{id}/disabled-users`（该租户 `status='disabled'` 用户，`tenant_disabled` 在前、`manual` 在后，再按邮箱）。建租户 + 零余额钱包的服务函数保留供门户注册复用，但管理端不再提供 `POST /tenants`（返回 405）。`PATCH /tenants/{id}` 的 `status` 实际变更时同事务处理成员：`active→disabled` 将该租户全部 `active` 用户置 `disabled` 且 `disabled_reason='tenant_disabled'`（原本手动禁用者不覆盖）；`disabled→active` 可带 `restore_user_ids`，先校验 id 全部属于该租户（否则 `400 invalid_request` 并回滚），仅将所选且当前 `disabled` 的用户恢复为 `active` 并清空原因；未提供或空数组不恢复，同状态变更不级联/不恢复。`contact_email`/`contact_phone` 省略保持原值、显式 `null` 清空、非空字符串更新（空串或非法格式返回 `400 invalid_request`）。删除守卫：存在用户、存在账本记录、或钱包 `balance`/`frozen` 非零时返回 `409 conflict`，否则事务内先删钱包再删租户并返回 204。
-- **用户**：C 端租户用户，与管理端 `admin_users` 隔离；租户由门户开放注册创建，成员由租户 owner 邀请注册，管理端不再创建用户（`POST /users` 返回 405）。`GET /users`（`tenant_id`/`status`/`keyword`，items 带 `tenant_name`、`role`、`registered_via`、`status`、`disabled_reason`、`registered_at`、`last_login_at`）、`GET /users/{id}`、`DELETE /users/{id}`（前端不暴露；被 `quota_ledger.user_id` 引用时返回 `409 conflict`）。`PATCH /users/{id}` 仅接受 `{"status":"active|disabled"}`，携带其它字段（如 `email`、`display_name`、`tenant_id`）返回 `400 invalid_request`；手动禁用写 `disabled_reason='manual'`，启用清空原因。
+- **用户**：C 端租户用户，与管理端 `admin_users` 隔离；租户由门户开放注册创建，成员由租户 owner 邀请注册，管理端不再创建用户（`POST /users` 返回 405）。`GET /users`（`tenant_id`/`status`/`keyword`，items 带 `tenant_name`、`role`、`registered_via`、`status`、`disabled_reason`、`registered_at`、`last_login_at`）、`GET /users/{id}`、`DELETE /users/{id}`（前端不暴露；被 `quota_ledger.user_id` 引用时返回 `409 conflict`）。`PATCH /users/{id}` 仅接受 `{"status":"active|disabled"}`，携带其它字段（如 `email`、`display_name`、`tenant_id`）返回 `400 invalid_request`；手动禁用写 `disabled_reason='manual'`，启用清空原因。**重置租户管理员密码** `POST /users/{id}/reset-password`（需 `user:manage`，目标必须是未移除的 `role=owner`，否则 `400 invalid_request`）：生成 16 位临时密码并设置 `password_must_change=true`、撤销该用户全部门户会话、同事务写 `tenant_owner_password_reset` 审计并发送重置邮件（含临时密码与 `PORTAL_PUBLIC_URL` 登录入口）；成功 `204`，邮件失败回滚并返回 `500 internal_error`；前端在租户管理树 owner 行提供「重置密码」确认操作。
 - **钱包 / 账本（读取）**：`GET /wallets`（`tenant_id`/`currency` 过滤）、`GET /tenants/{id}/wallet`、`GET /tenants/{id}/wallet/ledger`（`created_at DESC, id DESC` 分页）；余额写入仅通过充值审核与手动调账（见下文「充值审核与调账」）。
 - **账本追加**：`modules/wallets/ledger.rs::append_entry(tx, entry)` 是钱包余额的唯一写入路径：钱包行 `FOR UPDATE` 锁定后，先 `INSERT quota_ledger ... ON CONFLICT (idempotency_key) DO NOTHING`，幂等命中不重复入账、返回既有账本行与当前钱包；成功插入才 `UPDATE wallets` 加余额、`version + 1`、刷新 `updated_at` 并回填 `balance_after`。`amount` 不可为 0，任意时刻满足 `wallets.balance = SUM(quota_ledger.amount)`（按钱包）。REQ-008 充值审核/调账复用此函数。
 - **审计**：写接口在同一事务写 `audit_logs`：`tenant_created/tenant_updated/tenant_deleted/tenant_disabled/tenant_enabled/users_restored`、`user_created/user_updated/user_deleted`，`target_type` 为 `tenant`/`user`，含 `request_id` 与来源 `ip_address`；级联/恢复 detail 记录 `cascaded_users`、`user_ids`、`restored`，`user_updated` 记录 `disabled_reason`，不含敏感信息。
@@ -388,6 +389,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 | POST | `/api/portal/v1/auth/register/member` | 原子消费邀请并创建 `role=member` 用户；必须携带绑定邀请邮箱的 `email_code`；邮箱必须与邀请绑定一致；`201 {tenant_id,user_id}` |
 | POST | `/api/portal/v1/auth/login` | 密码登录：校验 Argon2id `password_hash`，签发门户 JWT、写 `portal_sessions` 并更新 `last_login_at` |
 | POST | `/api/portal/v1/auth/login/email-code` | 邮箱验证码登录：`{email,email_code}`；消费 `portal_login` 用途验证码后签发门户 JWT，响应结构与密码登录一致；错误/过期/重放返回 `400 invalid_verification_code` |
+| POST | `/api/portal/v1/tenant/members/{id}/reset-password` | 仅 owner：为同租户未移除成员生成 16 位临时密码并设置 `password_must_change=true`、撤销其全部门户会话、发送含临时密码与门户登录链接的邮件；成功 `204`，邮件失败回滚并返回 `502 email_delivery_failed`；写 `member_password_reset` 审计 |
 
 需要门户令牌（`Authorization: Bearer <token>`）：
 
@@ -405,7 +407,9 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 - 邀请 token 为 32 字节随机数的 base64url，数据库只存 SHA-256；成员注册使用 `UPDATE ... WHERE status='pending' AND expires_at > now() AND lower(email)=lower($1)` 原子消费，重放/过期/撤销/邮箱不匹配统一 `400 invalid_request`。
 - 公开端点按来源 IP 做 60 秒内存滑窗限流：`credential-challenge`、`registration-info`、`register/tenant`、`register/member` 合计 30 次/分钟/IP，`email-verification/send` 10 次/分钟/IP，`login` 10 次/分钟/IP，超限返回 `429 too_many_requests`；窗口过后自动恢复。限流状态在进程内，多副本部署时为每副本独立计数，生产环境仍应由网关/Ingress 提供全局限流兜底。
 - 邮箱验证码按用途（`tenant_register`/`member_register`/`portal_login`）与邮箱绑定，成员注册还绑定邀请 id；验证码明文保存在 `email_verification_codes.code`，便于本地调试直接查看；10 分钟过期、60 秒重发冷却、每小时最多 5 条、单码最多 5 次尝试，错误/过期/用途不符统一 `400 invalid_verification_code`。dev/test 未配置 SMTP 时不发邮件，只落库并通过发码响应返回 `dev_code`；prod 通过 SMTP 投递 HTML 模板（含纯文本兜底与内嵌 Logo）且不返回验证码。成员邀请验证码邮件包含 `{PORTAL_PUBLIC_URL}/register?token=...` 邀请链接。SMTP 投递失败返回 `502 email_delivery_failed` 并删除该条记录以便重试。
-- 门户写操作审计：`tenant_registered`、`tenant_profile_updated`、`portal_user_registered`、`member_invite_created`、`member_invite_revoked`、`member_invite_accepted`、`portal_login_success`、`portal_login_failed`、`portal_logout`，均带 `request_id` 与来源 `ip_address`，`detail` 不含 token 原文、密码、验证码或密文。
+- 门户登录/`/auth/me` 的 `user.password_expiry` 返回密码生命周期状态（默认 30 天有效、到期前 30 天提醒、重置后 `must_change=true`）；前端在门户布局展示提醒并在过期/临时密码时自动弹出修改密码框。
+- 邮件模板：`password_reset` 为管理员/租户管理员重置密码后的登录密码重置通知（含临时密码、立即改密提示与门户登录入口）；运维验证可用 `mf-admin send-test-password-reset-email <email>` 发送带「测试邮件」标记的模板测试邮件且不修改任何账号。
+- 门户写操作审计：`tenant_registered`、`tenant_profile_updated`、`portal_user_registered`、`member_invite_created`、`member_invite_revoked`、`member_invite_accepted`、`member_password_reset`、`portal_login_success`、`portal_login_failed`、`portal_logout`，均带 `request_id` 与来源 `ip_address`，`detail` 不含 token 原文、密码、验证码或密文。
 
 ## 充值审核与调账（REQ-008）
 

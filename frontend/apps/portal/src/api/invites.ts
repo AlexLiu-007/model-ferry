@@ -123,3 +123,9 @@ export const removeTenantMember = (memberId: string): Promise<void> =>
     `${TENANT_PATH}/members/${encodeURIComponent(memberId)}`,
     { method: 'DELETE' }
   );
+
+export const resetMemberPasswordRequest = (memberId: string): Promise<void> =>
+  httpClient.request<void>(
+    `${TENANT_PATH}/members/${encodeURIComponent(memberId)}/reset-password`,
+    { method: 'POST' }
+  );

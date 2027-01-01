@@ -4,6 +4,7 @@ use crate::modules::auth::credential::{
 use crate::modules::auth::password::{
     hash_password, password_is_valid, verify_password, DUMMY_PASSWORD_HASH,
 };
+use crate::modules::auth::password_expiry;
 use crate::modules::auth::repository::{insert_audit, insert_audit_on, AuditEntry};
 use crate::modules::auth::token::{self, TokenIssuer};
 use crate::modules::common::is_unique_violation;
@@ -614,6 +615,11 @@ impl PortalAuthService {
         request_id: &str,
         client_ip: Option<IpAddr>,
     ) -> Result<PortalLoginResponse, PortalError> {
+        let password_expiry = password_expiry::view(
+            record.password_expires_at,
+            record.password_must_change,
+            Utc::now(),
+        );
         let issued = self
             .issuer
             .issue(record.id, &record.role)
@@ -653,6 +659,7 @@ impl PortalAuthService {
                 role: record.role,
                 tenant_id: record.tenant_id,
                 tenant_name: record.tenant_name,
+                password_expiry,
             },
         })
     }
@@ -701,12 +708,19 @@ impl PortalAuthService {
             tenant_contact_phone: session.tenant_contact_phone,
             tenant_rpm_limit: session.tenant_rpm_limit,
             tenant_tpm_limit: session.tenant_tpm_limit,
+            password_expires_at: session.password_expires_at,
+            password_must_change: session.password_must_change,
             session_id: session.session_id,
             token_jti: session.token_jti,
         })
     }
 
     pub fn me(&self, user: &AuthenticatedPortalUser) -> PortalMeResponse {
+        let password_expiry = password_expiry::view(
+            user.password_expires_at,
+            user.password_must_change,
+            Utc::now(),
+        );
         PortalMeResponse {
             user: PortalMeUser {
                 id: user.user_id,
@@ -714,6 +728,7 @@ impl PortalAuthService {
                 display_name: user.display_name.clone(),
                 role: user.role.clone(),
                 tenant_id: user.tenant_id,
+                password_expiry,
             },
             tenant: PortalMeTenant {
                 id: user.tenant_id,

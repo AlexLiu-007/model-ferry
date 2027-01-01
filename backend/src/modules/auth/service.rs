@@ -6,6 +6,7 @@ use crate::modules::auth::error::AuthError;
 use crate::modules::auth::password::{
     hash_password, password_is_valid, verify_password, DUMMY_PASSWORD_HASH,
 };
+use crate::modules::auth::password_expiry;
 use crate::modules::auth::repository::{self, AdminUser, AuditEntry, NewSession};
 use crate::modules::auth::token::{admin_role_allowed, TokenIssuer};
 use crate::state::AppState;
@@ -158,10 +159,16 @@ impl AuthService {
             .await
             .map_err(AuthError::internal)?;
 
+        let password_expiry = password_expiry::view(
+            user.password_expires_at,
+            user.password_must_change,
+            chrono::Utc::now(),
+        );
         Ok(LoginResponse::new(
             issued.token,
             self.issuer.ttl_seconds(),
             &user,
+            password_expiry,
         ))
     }
 
@@ -218,7 +225,12 @@ impl AuthService {
     }
 
     pub fn me(&self, admin: &AuthenticatedAdmin) -> MeResponse {
-        MeResponse::from(&admin.user)
+        let password_expiry = password_expiry::view(
+            admin.user.password_expires_at,
+            admin.user.password_must_change,
+            chrono::Utc::now(),
+        );
+        MeResponse::new(&admin.user, password_expiry)
     }
 
     async fn audit_login_failure(

@@ -1,12 +1,16 @@
+use crate::modules::auth::password::{generate_temporary_password, hash_password};
 use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
 use crate::modules::common::DomainError;
+use crate::modules::mail::{self, templates};
 use crate::modules::users::dto::{TenantMemberListResponse, UpdateUserRequest, UserListResponse};
 use crate::modules::users::repository::{self, UserSummary};
 use crate::modules::users::validation;
 use crate::state::AppState;
+use mf_config::Config;
 use serde_json::json;
 use sqlx::PgPool;
 use std::net::IpAddr;
+use std::sync::Arc;
 use uuid::Uuid;
 
 pub fn manual_disabled_reason(status: &str) -> Option<&'static str> {
@@ -18,13 +22,93 @@ pub fn manual_disabled_reason(status: &str) -> Option<&'static str> {
 
 pub struct UsersService {
     pool: PgPool,
+    config: Arc<Config>,
 }
 
 impl UsersService {
     pub fn new(state: &AppState) -> Self {
         Self {
             pool: state.db.writer().clone(),
+            config: Arc::clone(&state.config),
         }
+    }
+
+    /// 平台管理员重置租户管理员（owner）密码：生成临时密码、邮件发送并强制首次登录修改。
+    pub async fn reset_tenant_owner_password(
+        &self,
+        actor_id: Uuid,
+        target_id: Uuid,
+        request_id: &str,
+        client_ip: Option<IpAddr>,
+    ) -> Result<(), DomainError> {
+        if self.config.smtp.is_none() {
+            return Err(DomainError::internal(std::io::Error::other(
+                "SMTP is not configured",
+            )));
+        }
+        let temporary_password = generate_temporary_password();
+        let password_hash = hash_password_blocking_for_reset(temporary_password.clone()).await?;
+        let mut transaction = self.pool.begin().await.map_err(DomainError::internal)?;
+        let target = repository::find_portal_user_for_password_reset(&mut transaction, target_id)
+            .await
+            .map_err(DomainError::internal)?
+            .ok_or(DomainError::NotFound)?;
+        if target.removed_at.is_some() {
+            return Err(DomainError::NotFound);
+        }
+        if target.role != "owner" {
+            return Err(DomainError::InvalidRequest);
+        }
+        if !repository::update_portal_user_password_hash(
+            &mut transaction,
+            target_id,
+            &password_hash,
+            true,
+        )
+        .await
+        .map_err(DomainError::internal)?
+        {
+            return Err(DomainError::NotFound);
+        }
+        repository::revoke_user_portal_sessions(&mut transaction, target_id)
+            .await
+            .map_err(DomainError::internal)?;
+        let target_id_string = target.id.to_string();
+        let audit = AuditEntry {
+            actor_type: "admin",
+            actor_id: Some(actor_id),
+            action: "tenant_owner_password_reset",
+            target_type: "user",
+            target_id: Some(target_id_string),
+            detail: json!({
+                "tenant_id": target.tenant_id,
+                "email": &target.email,
+                "display_name": &target.display_name,
+            }),
+            request_id: Some(request_id),
+            ip_address: client_ip,
+        };
+        insert_audit_on(&mut transaction, &audit)
+            .await
+            .map_err(DomainError::internal)?;
+        let template = templates::password_reset(
+            &target.display_name,
+            &target.email,
+            &temporary_password,
+            self.config.portal_public_url.as_deref(),
+            false,
+        );
+        mail::send_email(&self.config, vec![target.email.clone()], template)
+            .await
+            .map_err(|error| {
+                tracing::error!(
+                    error = %mf_obs::redact_credentials(&error),
+                    "failed to send tenant owner password reset email"
+                );
+                DomainError::internal(std::io::Error::other("failed to send password reset email"))
+            })?;
+        transaction.commit().await.map_err(DomainError::internal)?;
+        Ok(())
     }
 
     pub async fn list(
@@ -218,6 +302,13 @@ pub async fn list_tenant_members(
         page,
         page_size,
     })
+}
+
+async fn hash_password_blocking_for_reset(password: String) -> Result<String, DomainError> {
+    tokio::task::spawn_blocking(move || hash_password(&password))
+        .await
+        .map_err(DomainError::internal)?
+        .map_err(DomainError::internal)
 }
 
 #[cfg(test)]

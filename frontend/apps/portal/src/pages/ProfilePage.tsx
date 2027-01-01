@@ -16,6 +16,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { PageContainer } from '@model-ferry/shared-ui';
+import { formatDateTimeShanghai } from '@model-ferry/shared-utils';
 import { updateTenantProfileRequest, type PortalMeTenant } from '../api/auth';
 import {
   formatWalletBalance,
@@ -217,6 +218,13 @@ export function ProfilePage() {
                 {user.display_name}
               </Descriptions.Item>
               <Descriptions.Item label="邮箱">{user.email}</Descriptions.Item>
+              <Descriptions.Item label="密码到期时间">
+                {user.password_expiry
+                  ? user.password_expiry.expired
+                    ? '已过期，请立即修改密码'
+                    : `${formatDateTimeShanghai(user.password_expiry.expires_at)}（剩余 ${user.password_expiry.days_remaining} 天）`
+                  : '—'}
+              </Descriptions.Item>
             </Descriptions>
           </Card>
         </Col>

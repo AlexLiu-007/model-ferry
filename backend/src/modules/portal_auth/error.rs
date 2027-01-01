@@ -34,6 +34,8 @@ pub enum PortalError {
     TooManyRequests,
     #[error("failed to send verification email")]
     EmailDeliveryFailed,
+    #[error("failed to send password reset email")]
+    PasswordResetEmailFailed,
     #[error("authentication required")]
     Unauthorized,
     #[error("internal portal error")]
@@ -100,6 +102,11 @@ impl PortalError {
                 StatusCode::BAD_GATEWAY,
                 "email_delivery_failed",
                 "failed to send verification email",
+            ),
+            Self::PasswordResetEmailFailed => ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "email_delivery_failed",
+                "failed to send password reset email",
             ),
             Self::Unauthorized => ApiError::unauthorized(),
             Self::Internal(_) => ApiError::internal_error(),

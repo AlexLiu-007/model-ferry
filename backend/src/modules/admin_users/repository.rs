@@ -166,13 +166,17 @@ pub async fn update_password_hash(
     connection: &mut PgConnection,
     id: Uuid,
     password_hash: &str,
+    must_change: bool,
 ) -> Result<bool, sqlx::Error> {
-    let result =
-        sqlx::query("UPDATE admin_users SET password_hash = $2, updated_at = now() WHERE id = $1")
-            .bind(id)
-            .bind(password_hash)
-            .execute(&mut *connection)
-            .await?;
+    let result = sqlx::query(
+        "UPDATE admin_users SET password_hash = $2, password_must_change = $3, updated_at = now() \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(password_hash)
+    .bind(must_change)
+    .execute(&mut *connection)
+    .await?;
     Ok(result.rows_affected() == 1)
 }
 

@@ -33,6 +33,7 @@ import {
   type UpdateTenantInput
 } from '../../api/tenants';
 import {
+  resetTenantUserPasswordRequest,
   updateUserRequest,
   type UserRecord,
   type UserStatus
@@ -138,6 +139,9 @@ export function TenantsPage() {
     mutationFn: ({ id, next }: { id: string; next: UserStatus }) =>
       updateUserRequest(id, { status: next })
   });
+  const resetUserPasswordMutation = useMutation({
+    mutationFn: (id: string) => resetTenantUserPasswordRequest(id)
+  });
 
   const invalidateList = () =>
     queryClient.invalidateQueries({ queryKey: ['tenants'] });
@@ -223,6 +227,18 @@ export function TenantsPage() {
       await invalidateList();
     } catch (error) {
       showApiError(notification, error, '删除租户失败');
+    }
+  };
+
+  const handleResetUserPassword = async (record: UserRecord) => {
+    try {
+      await resetUserPasswordMutation.mutateAsync(record.id);
+      notification.success({
+        message: '临时密码已发送',
+        description: `已发送至 ${record.email}，用户登录后需立即修改密码。`
+      });
+    } catch (error) {
+      showApiError(notification, error, '重置密码失败');
     }
   };
 
@@ -384,17 +400,40 @@ export function TenantsPage() {
                   return '—';
                 }
                 return (
-                  <Switch
-                    checked={record.user.status === 'active'}
-                    loading={
-                      userStatusMutation.isPending &&
-                      userStatusMutation.variables?.id === record.user.id
-                    }
-                    aria-label={`切换 ${record.user.email} 状态`}
-                    onChange={(checked) =>
-                      void handleToggleUserStatus(record.user, checked)
-                    }
-                  />
+                  <Space size="small">
+                    <Switch
+                      checked={record.user.status === 'active'}
+                      loading={
+                        userStatusMutation.isPending &&
+                        userStatusMutation.variables?.id === record.user.id
+                      }
+                      aria-label={`切换 ${record.user.email} 状态`}
+                      onChange={(checked) =>
+                        void handleToggleUserStatus(record.user, checked)
+                      }
+                    />
+                    {record.user.role === 'owner' && (
+                      <Popconfirm
+                        title="确认重置租户管理员密码？"
+                        description={`将生成临时密码并发送至 ${record.user.email}，用户登录后需立即修改密码。`}
+                        okText="确认重置"
+                        cancelText="取消"
+                        onConfirm={() => handleResetUserPassword(record.user)}
+                      >
+                        <Button
+                          type="link"
+                          size="small"
+                          loading={
+                            resetUserPasswordMutation.isPending &&
+                            resetUserPasswordMutation.variables ===
+                              record.user.id
+                          }
+                        >
+                          重置密码
+                        </Button>
+                      </Popconfirm>
+                    )}
+                  </Space>
                 );
               }
               const { tenant } = record;

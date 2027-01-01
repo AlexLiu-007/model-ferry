@@ -13,7 +13,7 @@ use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Extension, Json, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, put};
+use axum::routing::{delete, get, post, put};
 use axum::Router;
 use uuid::Uuid;
 
@@ -22,6 +22,7 @@ pub fn router() -> Router<AppState> {
         .route("/profile", put(update_profile))
         .route("/members", get(list_members))
         .route("/members/{id}", delete(remove_member))
+        .route("/members/{id}/reset-password", post(reset_member_password))
         .route("/member-invites", get(list_invites).post(create_invite))
         .route("/member-invites/{id}", delete(revoke_invite))
 }
@@ -68,6 +69,26 @@ async fn list_members(
         .await
     {
         Ok(response) => Json(response).into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
+}
+
+async fn reset_member_password(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    Extension(client_ip): Extension<ClientIp>,
+    auth: PortalAuth,
+    path: Result<Path<Uuid>, PathRejection>,
+) -> Response {
+    let Ok(Path(member_id)) = path else {
+        return PortalError::InvalidRequest.into_response(&request_id.0);
+    };
+    let service = TenantInvitesService::new(&state);
+    match service
+        .reset_member_password(&auth.0, member_id, &request_id.0, client_ip.0)
+        .await
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => error.into_response(&request_id.0),
     }
 }

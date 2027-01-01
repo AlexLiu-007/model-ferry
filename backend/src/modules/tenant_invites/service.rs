@@ -1,5 +1,7 @@
+use crate::modules::auth::password::{generate_temporary_password, hash_password};
 use crate::modules::auth::repository::{insert_audit_on, AuditEntry};
 use crate::modules::common::email_is_valid;
+use crate::modules::mail::{self, templates};
 use crate::modules::portal_auth::dto::AuthenticatedPortalUser;
 use crate::modules::portal_auth::error::PortalError;
 use crate::modules::portal_auth::service::{ROLE_MEMBER, ROLE_OWNER};
@@ -13,9 +15,11 @@ use crate::modules::users::repository as user_repository;
 use crate::modules::users::service as user_service;
 use crate::state::AppState;
 use chrono::{DateTime, TimeDelta, Utc};
+use mf_config::Config;
 use serde_json::json;
 use sqlx::PgPool;
 use std::net::IpAddr;
+use std::sync::Arc;
 use uuid::Uuid;
 
 pub fn member_is_removable(role: &str, removed_at: Option<DateTime<Utc>>) -> bool {
@@ -25,6 +29,7 @@ pub fn member_is_removable(role: &str, removed_at: Option<DateTime<Utc>>) -> boo
 pub struct TenantInvitesService {
     pool: PgPool,
     portal_public_url: Option<String>,
+    config: Arc<Config>,
 }
 
 impl TenantInvitesService {
@@ -32,6 +37,7 @@ impl TenantInvitesService {
         Self {
             pool: state.db.writer().clone(),
             portal_public_url: state.config.portal_public_url.clone(),
+            config: Arc::clone(&state.config),
         }
     }
 
@@ -217,6 +223,85 @@ impl TenantInvitesService {
             .map_err(PortalError::from)
     }
 
+    pub async fn reset_member_password(
+        &self,
+        actor: &AuthenticatedPortalUser,
+        member_id: Uuid,
+        request_id: &str,
+        client_ip: Option<IpAddr>,
+    ) -> Result<(), PortalError> {
+        if actor.role != ROLE_OWNER {
+            return Err(PortalError::Forbidden);
+        }
+        if self.config.smtp.is_none() {
+            return Err(PortalError::PasswordResetEmailFailed);
+        }
+        let temporary_password = generate_temporary_password();
+        let password_hash = hash_password_blocking(temporary_password.clone()).await?;
+        let mut transaction = self.pool.begin().await.map_err(PortalError::internal)?;
+        let member = user_repository::find_tenant_member_for_update(
+            &mut transaction,
+            actor.tenant_id,
+            member_id,
+        )
+        .await
+        .map_err(PortalError::internal)?
+        .ok_or(PortalError::NotFound)?;
+        if !member_is_removable(&member.role, member.removed_at) {
+            return Err(PortalError::InvalidRequest);
+        }
+        if !user_repository::update_portal_user_password_hash(
+            &mut transaction,
+            member_id,
+            &password_hash,
+            true,
+        )
+        .await
+        .map_err(PortalError::internal)?
+        {
+            return Err(PortalError::NotFound);
+        }
+        user_repository::revoke_user_portal_sessions(&mut transaction, member_id)
+            .await
+            .map_err(PortalError::internal)?;
+        let audit = AuditEntry {
+            actor_type: "portal_user",
+            actor_id: Some(actor.user_id),
+            action: "member_password_reset",
+            target_type: "user",
+            target_id: Some(member_id.to_string()),
+            detail: json!({
+                "tenant_id": actor.tenant_id,
+                "member_id": member_id,
+                "email": &member.email,
+                "display_name": &member.display_name,
+            }),
+            request_id: Some(request_id),
+            ip_address: client_ip,
+        };
+        insert_audit_on(&mut transaction, &audit)
+            .await
+            .map_err(PortalError::internal)?;
+        let template = templates::password_reset(
+            &member.display_name,
+            &member.email,
+            &temporary_password,
+            self.portal_public_url.as_deref(),
+            false,
+        );
+        mail::send_email(&self.config, vec![member.email.clone()], template)
+            .await
+            .map_err(|error| {
+                tracing::error!(
+                    error = %mf_obs::redact_credentials(&error),
+                    "failed to send member password reset email"
+                );
+                PortalError::PasswordResetEmailFailed
+            })?;
+        transaction.commit().await.map_err(PortalError::internal)?;
+        Ok(())
+    }
+
     pub async fn remove_member(
         &self,
         actor: &AuthenticatedPortalUser,
@@ -260,8 +345,8 @@ impl TenantInvitesService {
             detail: json!({
                 "tenant_id": actor.tenant_id,
                 "member_id": member_id,
-                "email": member.email,
-                "display_name": member.display_name,
+                "email": &member.email,
+                "display_name": &member.display_name,
             }),
             request_id: Some(request_id),
             ip_address: client_ip,
@@ -272,6 +357,13 @@ impl TenantInvitesService {
         transaction.commit().await.map_err(PortalError::internal)?;
         Ok(())
     }
+}
+
+async fn hash_password_blocking(password: String) -> Result<String, PortalError> {
+    tokio::task::spawn_blocking(move || hash_password(&password))
+        .await
+        .map_err(PortalError::internal)?
+        .map_err(PortalError::internal)
 }
 
 #[cfg(test)]

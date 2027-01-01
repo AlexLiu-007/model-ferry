@@ -403,6 +403,73 @@ pub fn recharge_rejected(
     }
 }
 
+pub fn password_reset(
+    display_name: &str,
+    email: &str,
+    temporary_password: &str,
+    portal_url: Option<&str>,
+    test_mode: bool,
+) -> EmailTemplate {
+    let subject = if test_mode {
+        "【Model Ferry】登录密码已重置（测试邮件）".to_owned()
+    } else {
+        "【Model Ferry】登录密码已重置".to_owned()
+    };
+    let portal_plain = match portal_url {
+        Some(url) => format!("登录入口：{url}\n"),
+        None => String::new(),
+    };
+    let test_plain = if test_mode {
+        "这是一封模板测试邮件，临时密码仅用于展示，请勿用于登录。\n\n"
+    } else {
+        ""
+    };
+    let plain = format!(
+        "您好，{display_name}：\n\n\
+         您的 Model Ferry 模渡租户门户账号（{email}）密码已由管理员重置。\n\n\
+         临时密码：{temporary_password}\n\n\
+         请使用临时密码登录后立即修改密码；临时密码仅用于本次登录，不能长期使用。\n\
+         {portal_plain}\
+         如非本人操作，请立即联系管理员。\n\n\
+         {test_plain}\
+         {BRAND}\n"
+    );
+    let portal_html = match portal_url {
+        Some(url) => {
+            let safe_url = escape_html(url);
+            format!(
+                "<div style=\"margin:24px 0 18px;text-align:center;\">\
+<a href=\"{safe_url}\" style=\"display:inline-block;padding:11px 30px;border-radius:8px;background-color:#1677e8;background-image:linear-gradient(90deg,#1677e8 0%,#36c5f0 100%);color:#ffffff;font-size:14px;font-weight:600;text-decoration:none;line-height:1.4;\">前往租户门户登录</a>\
+</div>\
+<p style=\"margin:0;font-size:12px;line-height:1.7;color:#9ca3af;word-break:break-all;\">如果按钮无法点击，请复制链接到浏览器打开：<br /><a href=\"{safe_url}\" style=\"color:#1677e8;text-decoration:none;\">{safe_url}</a></p>"
+            )
+        }
+        None => String::new(),
+    };
+    let test_html = if test_mode {
+        "<p style=\"margin:16px 0 0;padding:10px 14px;border-radius:8px;background-color:#fff7e6;border:1px solid #ffe58f;font-size:12px;line-height:1.7;color:#8c5a00;\">这是一封模板测试邮件，临时密码仅用于展示，请勿用于登录。</p>"
+    } else {
+        ""
+    };
+    let content = format!(
+        "<p style=\"margin:0 0 14px;\">您好，{}：</p>\
+<p style=\"margin:0 0 12px;\">您的 <strong>Model Ferry 模渡</strong>租户门户账号（{}）密码已由管理员重置。</p>\
+{}\
+<p style=\"margin:0 0 4px;color:#64748b;font-size:13px;\">请使用临时密码登录后立即修改密码；临时密码仅用于本次登录，不能长期使用。</p>\
+{portal_html}\
+<p style=\"margin:14px 0 0;color:#64748b;font-size:13px;\">如非本人操作，请立即联系管理员。</p>\
+{test_html}",
+        escape_html(display_name),
+        escape_html(email),
+        code_box("临时密码", temporary_password)
+    );
+    EmailTemplate {
+        subject,
+        plain,
+        html: layout("登录密码已重置", &content),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -513,6 +580,31 @@ mod tests {
         assert_eq!(template.subject, "【Model Ferry】充值申请未通过");
         assert!(template.plain.contains("驳回原因：未到账"));
         assert!(template.html.contains("驳回原因"));
+    }
+
+    #[test]
+    fn password_reset_template_includes_temp_password_and_portal_link() {
+        let template = password_reset(
+            "张三",
+            "member@acme.test",
+            "TempPass#2026",
+            Some("https://mf-protal.alex.cn"),
+            false,
+        );
+        assert_eq!(template.subject, "【Model Ferry】登录密码已重置");
+        assert!(template.plain.contains("member@acme.test"));
+        assert!(template.plain.contains("临时密码：TempPass#2026"));
+        assert!(template
+            .plain
+            .contains("登录入口：https://mf-protal.alex.cn"));
+        assert!(template.html.contains("TempPass#2026"));
+        assert!(template.html.contains("前往租户门户登录"));
+        assert!(!template.plain.contains("测试邮件"));
+
+        let test_template = password_reset("张三", "member@acme.test", "TempPass#2026", None, true);
+        assert!(test_template.subject.ends_with("（测试邮件）"));
+        assert!(test_template.plain.contains("模板测试邮件"));
+        assert!(test_template.html.contains("模板测试邮件"));
     }
 
     #[test]

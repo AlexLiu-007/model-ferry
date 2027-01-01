@@ -130,6 +130,8 @@ async fn portal_password_change_updates_hash_revokes_other_sessions_and_audits()
         tenant_contact_phone: None,
         tenant_rpm_limit: None,
         tenant_tpm_limit: None,
+        password_expires_at: None,
+        password_must_change: false,
         session_id: current_session_id,
         token_jti: "jti-current".into(),
     };

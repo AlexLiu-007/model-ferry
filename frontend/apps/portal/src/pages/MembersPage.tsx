@@ -1,6 +1,7 @@
 import {
   CopyOutlined,
   InfoCircleOutlined,
+  LockOutlined,
   PlusOutlined
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -29,6 +30,7 @@ import {
   listInvitesRequest,
   listMembersRequest,
   removeTenantMember,
+  resetMemberPasswordRequest,
   revokeInviteRequest,
   type CreatedInvite,
   type InviteRecord,
@@ -231,6 +233,9 @@ export function MembersPage() {
   const removeMemberMutation = useMutation({
     mutationFn: (id: string) => removeTenantMember(id)
   });
+  const resetPasswordMutation = useMutation({
+    mutationFn: (id: string) => resetMemberPasswordRequest(id)
+  });
 
   if (!user) {
     return null;
@@ -253,6 +258,18 @@ export function MembersPage() {
       await queryClient.invalidateQueries({ queryKey: ['portal-invites'] });
     } catch (error) {
       showApiError(notification, error, '撤销邀请失败');
+    }
+  };
+
+  const handleResetPassword = async (record: TenantMemberRecord) => {
+    try {
+      await resetPasswordMutation.mutateAsync(record.id);
+      notification.success({
+        message: '临时密码已发送',
+        description: `已发送至 ${record.email}，请使用临时密码登录后立即修改密码。`
+      });
+    } catch (error) {
+      showApiError(notification, error, '重置密码失败');
     }
   };
 
@@ -320,26 +337,47 @@ export function MembersPage() {
       key: 'actions',
       render: (_, record) =>
         record.role === 'member' ? (
-          <Popconfirm
-            title={`确认移除成员「${record.display_name}」？`}
-            description="移除后该成员将无法登录，历史数据保留。"
-            okText="移除"
-            cancelText="取消"
-            okButtonProps={{ danger: true }}
-            onConfirm={() => handleRemoveMember(record)}
-          >
-            <Button
-              type="link"
-              size="small"
-              danger
-              loading={
-                removeMemberMutation.isPending &&
-                removeMemberMutation.variables === record.id
-              }
+          <Space size="small">
+            <Popconfirm
+              title={`确认重置成员「${record.display_name}」的密码？`}
+              description={`将生成临时密码并发送至 ${record.email}，该成员登录后需立即修改密码。`}
+              okText="确认重置"
+              cancelText="取消"
+              onConfirm={() => handleResetPassword(record)}
             >
-              移除
-            </Button>
-          </Popconfirm>
+              <Button
+                type="link"
+                size="small"
+                icon={<LockOutlined aria-hidden="true" />}
+                loading={
+                  resetPasswordMutation.isPending &&
+                  resetPasswordMutation.variables === record.id
+                }
+              >
+                重置密码
+              </Button>
+            </Popconfirm>
+            <Popconfirm
+              title={`确认移除成员「${record.display_name}」？`}
+              description="移除后该成员将无法登录，历史数据保留。"
+              okText="移除"
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              onConfirm={() => handleRemoveMember(record)}
+            >
+              <Button
+                type="link"
+                size="small"
+                danger
+                loading={
+                  removeMemberMutation.isPending &&
+                  removeMemberMutation.variables === record.id
+                }
+              >
+                移除
+              </Button>
+            </Popconfirm>
+          </Space>
         ) : (
           '--'
         )

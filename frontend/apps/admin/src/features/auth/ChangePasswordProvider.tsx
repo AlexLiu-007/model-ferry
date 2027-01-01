@@ -10,6 +10,7 @@ import {
 import { ChangePasswordModal } from '@model-ferry/shared-ui';
 import { changePasswordRequest } from '../../api/auth';
 import { showApiError } from '../../app/feedback';
+import { useAuth } from '../../auth/useAuth';
 
 interface ChangePasswordContextValue {
   openChangePassword: () => void;
@@ -30,6 +31,7 @@ export const useChangePassword = (): ChangePasswordContextValue => {
 
 export function ChangePasswordProvider({ children }: { children: ReactNode }) {
   const { notification } = App.useApp();
+  const { refreshUser } = useAuth();
   const [open, setOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -53,6 +55,11 @@ export function ChangePasswordProvider({ children }: { children: ReactNode }) {
       });
       notification.success({ message: '密码修改成功' });
       setOpen(false);
+      try {
+        await refreshUser?.();
+      } catch {
+        // 刷新用户状态失败不阻断修改成功提示，下次进入页面会重新拉取 /me
+      }
     } catch (error) {
       showApiError(notification, error, '修改密码失败');
     } finally {

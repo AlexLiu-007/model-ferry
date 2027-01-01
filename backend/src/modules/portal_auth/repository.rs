@@ -12,6 +12,8 @@ pub struct PortalLoginRecord {
     pub role: String,
     pub status: String,
     pub password_hash: Option<String>,
+    pub password_expires_at: Option<DateTime<Utc>>,
+    pub password_must_change: bool,
     pub removed_at: Option<DateTime<Utc>>,
     pub tenant_name: String,
     pub tenant_slug: String,
@@ -28,6 +30,8 @@ pub struct PortalSessionRow {
     pub display_name: String,
     pub role: String,
     pub user_status: String,
+    pub password_expires_at: Option<DateTime<Utc>>,
+    pub password_must_change: bool,
     pub removed_at: Option<DateTime<Utc>>,
     pub tenant_name: String,
     pub tenant_slug: String,
@@ -61,8 +65,8 @@ pub async fn find_user_by_email(
 ) -> Result<Option<PortalLoginRecord>, sqlx::Error> {
     sqlx::query_as::<_, PortalLoginRecord>(
         "SELECT u.id, u.tenant_id, u.email, u.display_name, u.role, u.status, u.password_hash, \
-                u.removed_at, t.name AS tenant_name, t.slug AS tenant_slug, \
-                t.status AS tenant_status \
+                u.password_expires_at, u.password_must_change, u.removed_at, \
+                t.name AS tenant_name, t.slug AS tenant_slug, t.status AS tenant_status \
          FROM users u JOIN tenants t ON t.id = u.tenant_id \
          WHERE lower(u.email) = lower($1) \
          LIMIT 1",
@@ -90,8 +94,8 @@ pub async fn find_session(
 ) -> Result<Option<PortalSessionRow>, sqlx::Error> {
     sqlx::query_as::<_, PortalSessionRow>(
         "SELECT s.id AS session_id, s.token_jti, u.id AS user_id, u.tenant_id, u.email, \
-                u.display_name, u.role, u.status AS user_status, u.removed_at, \
-                t.name AS tenant_name, \
+                u.display_name, u.role, u.status AS user_status, u.password_expires_at, \
+                u.password_must_change, u.removed_at, t.name AS tenant_name, \
                 t.slug AS tenant_slug, t.status AS tenant_status, \
                 t.contact_email AS tenant_contact_email, \
                 t.contact_phone AS tenant_contact_phone, \
@@ -183,12 +187,14 @@ pub async fn update_password_with_audit(
     audit: &AuditEntry<'_>,
 ) -> Result<bool, sqlx::Error> {
     let mut transaction = pool.begin().await?;
-    let updated =
-        sqlx::query("UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1")
-            .bind(user_id)
-            .bind(password_hash)
-            .execute(&mut *transaction)
-            .await?;
+    let updated = sqlx::query(
+        "UPDATE users SET password_hash = $2, password_must_change = false, updated_at = now() \
+             WHERE id = $1",
+    )
+    .bind(user_id)
+    .bind(password_hash)
+    .execute(&mut *transaction)
+    .await?;
     if updated.rows_affected() != 1 {
         transaction.rollback().await?;
         return Ok(false);

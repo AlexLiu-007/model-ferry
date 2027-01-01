@@ -4,6 +4,7 @@ export * from './changePassword';
 export * from './chrome';
 export * from './clipboard';
 export * from './feedback';
+export * from './passwordExpiry';
 export * from './query';
 export * from './theme';
 export * from './usageDroppedFields';

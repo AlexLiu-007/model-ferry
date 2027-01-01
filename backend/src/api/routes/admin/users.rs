@@ -10,7 +10,7 @@ use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Extension, Json, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::Router;
 use uuid::Uuid;
 
@@ -18,6 +18,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/", get(list))
         .route("/{id}", get(find).patch(update).delete(delete_user))
+        .route("/{id}/reset-password", post(reset_password))
 }
 
 async fn list(
@@ -96,6 +97,26 @@ async fn update(
         .await
     {
         Ok(updated) => Json(updated).into_response(),
+        Err(error) => error.into_response(&request_id.0),
+    }
+}
+
+async fn reset_password(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    Extension(client_ip): Extension<ClientIp>,
+    RequireUserManage(admin): RequireUserManage,
+    path: Result<Path<Uuid>, PathRejection>,
+) -> Response {
+    let Ok(Path(user_id)) = path else {
+        return DomainError::InvalidRequest.into_response(&request_id.0);
+    };
+    let service = UsersService::new(&state);
+    match service
+        .reset_tenant_owner_password(admin.0.user.id, user_id, &request_id.0, client_ip.0)
+        .await
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => error.into_response(&request_id.0),
     }
 }

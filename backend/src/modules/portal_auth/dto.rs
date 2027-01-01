@@ -1,4 +1,5 @@
 use crate::modules::auth::credential::CredentialEnvelope;
+use crate::modules::auth::password_expiry::PasswordExpiryView;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -90,6 +91,7 @@ pub struct PortalLoginUser {
     pub role: String,
     pub tenant_id: Uuid,
     pub tenant_name: String,
+    pub password_expiry: Option<PasswordExpiryView>,
 }
 
 #[derive(Serialize)]
@@ -106,6 +108,7 @@ pub struct PortalMeUser {
     pub display_name: String,
     pub role: String,
     pub tenant_id: Uuid,
+    pub password_expiry: Option<PasswordExpiryView>,
 }
 
 #[derive(Serialize)]
@@ -151,6 +154,8 @@ pub struct AuthenticatedPortalUser {
     pub tenant_contact_phone: Option<String>,
     pub tenant_rpm_limit: Option<i64>,
     pub tenant_tpm_limit: Option<i64>,
+    pub password_expires_at: Option<DateTime<Utc>>,
+    pub password_must_change: bool,
     pub session_id: Uuid,
     pub token_jti: String,
 }

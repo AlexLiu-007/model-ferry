@@ -1,7 +1,9 @@
 pub mod cli;
 pub mod server;
 
+use crate::modules::auth::password::generate_temporary_password;
 use crate::modules::channel_expiry;
+use crate::modules::mail::{self, templates};
 use anyhow::Context;
 use cli::Command;
 use mf_config::Config;
@@ -29,6 +31,9 @@ pub async fn run() -> anyhow::Result<()> {
         Command::Serve => run_serve(config, pools).await,
         Command::Migrate => run_migrate(pools).await,
         Command::NotifyExpiry => run_notify_expiry(config, pools).await,
+        Command::SendTestPasswordResetEmail(recipient) => {
+            run_send_test_password_reset_email(config, pools, &recipient).await
+        }
     }
 }
 
@@ -73,6 +78,41 @@ pub async fn run_notify_expiry(config: Config, pools: DbPools) -> anyhow::Result
     channel_expiry::scan_and_notify(&pools, &config, chrono::Utc::now())
         .await
         .map_err(anyhow::Error::msg)?;
+    Ok(())
+}
+
+async fn run_send_test_password_reset_email(
+    config: Config,
+    pools: DbPools,
+    recipient: &str,
+) -> anyhow::Result<()> {
+    let recipient = recipient.trim();
+    if !crate::modules::common::email_shape_is_valid(recipient) {
+        anyhow::bail!("invalid recipient email address");
+    }
+    let display_name = sqlx::query_scalar::<_, String>(
+        "SELECT display_name FROM public.users WHERE lower(email) = lower($1) \
+         UNION ALL \
+         SELECT display_name FROM public.admin_users WHERE lower(email) = lower($1) \
+         LIMIT 1",
+    )
+    .bind(recipient)
+    .fetch_optional(pools.writer())
+    .await
+    .context("lookup recipient display name")?
+    .unwrap_or_else(|| "用户".to_owned());
+    let temporary_password = generate_temporary_password();
+    let template = templates::password_reset(
+        &display_name,
+        recipient,
+        &temporary_password,
+        config.portal_public_url.as_deref(),
+        true,
+    );
+    mail::send_email(&config, vec![recipient.to_owned()], template)
+        .await
+        .map_err(anyhow::Error::msg)?;
+    info!(recipient = %recipient, "test password reset template email sent");
     Ok(())
 }
 

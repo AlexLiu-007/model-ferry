@@ -1,4 +1,5 @@
 use crate::modules::auth::credential::CredentialEnvelope;
+use crate::modules::auth::password_expiry::PasswordExpiryView;
 use crate::modules::auth::repository::AdminUser;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -32,6 +33,7 @@ pub struct LoginUser {
     pub display_name: String,
     pub role: String,
     pub permissions: Vec<&'static str>,
+    pub password_expiry: Option<PasswordExpiryView>,
 }
 
 #[derive(Serialize)]
@@ -44,10 +46,16 @@ pub struct MeResponse {
     pub permissions: Vec<&'static str>,
     pub status: String,
     pub created_at: DateTime<Utc>,
+    pub password_expiry: Option<PasswordExpiryView>,
 }
 
 impl LoginResponse {
-    pub fn new(access_token: String, expires_in: u64, user: &AdminUser) -> Self {
+    pub fn new(
+        access_token: String,
+        expires_in: u64,
+        user: &AdminUser,
+        password_expiry: Option<PasswordExpiryView>,
+    ) -> Self {
         Self {
             access_token,
             token_type: "Bearer",
@@ -61,13 +69,14 @@ impl LoginResponse {
                 permissions: crate::modules::auth::permissions::permission_names_for_role(
                     &user.role,
                 ),
+                password_expiry,
             },
         }
     }
 }
 
-impl From<&AdminUser> for MeResponse {
-    fn from(user: &AdminUser) -> Self {
+impl MeResponse {
+    pub fn new(user: &AdminUser, password_expiry: Option<PasswordExpiryView>) -> Self {
         Self {
             id: user.id,
             username: user.username.clone(),
@@ -77,6 +86,7 @@ impl From<&AdminUser> for MeResponse {
             permissions: crate::modules::auth::permissions::permission_names_for_role(&user.role),
             status: user.status.clone(),
             created_at: user.created_at,
+            password_expiry,
         }
     }
 }

@@ -17,6 +17,8 @@ pub struct AdminUser {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub password_hash: String,
+    pub password_expires_at: Option<DateTime<Utc>>,
+    pub password_must_change: bool,
 }
 
 #[derive(FromRow)]
@@ -33,6 +35,8 @@ pub struct ActiveSession {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub password_hash: String,
+    pub password_expires_at: Option<DateTime<Utc>>,
+    pub password_must_change: bool,
 }
 
 impl ActiveSession {
@@ -47,6 +51,8 @@ impl ActiveSession {
             created_at: self.created_at,
             updated_at: self.updated_at,
             password_hash: self.password_hash,
+            password_expires_at: self.password_expires_at,
+            password_must_change: self.password_must_change,
         }
     }
 }
@@ -74,7 +80,8 @@ pub async fn find_user_by_identifier(
     identifier: &str,
 ) -> Result<Option<AdminUser>, sqlx::Error> {
     sqlx::query_as::<_, AdminUser>(
-        "SELECT id, username, email, display_name, role, status, created_at, updated_at, password_hash \
+        "SELECT id, username, email, display_name, role, status, created_at, updated_at, password_hash, \
+                password_expires_at, password_must_change \
          FROM admin_users \
          WHERE username = $1 OR lower(email) = lower($1) \
          ORDER BY CASE WHEN username = $1 THEN 0 ELSE 1 END, created_at ASC \
@@ -92,7 +99,7 @@ pub async fn find_active_session(
     sqlx::query_as::<_, ActiveSession>(
         "SELECT s.id AS session_id, s.admin_user_id AS session_admin_user_id, s.token_jti, \
                 u.id, u.username, u.email, u.display_name, u.role, u.status, u.created_at, u.updated_at, \
-                u.password_hash \
+                u.password_hash, u.password_expires_at, u.password_must_change \
          FROM admin_sessions s \
          JOIN admin_users u ON u.id = s.admin_user_id \
          WHERE s.token_jti = $1 AND s.revoked_at IS NULL AND s.expires_at > now() \

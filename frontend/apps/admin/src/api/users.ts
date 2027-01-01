@@ -38,3 +38,9 @@ export const updateUserRequest = (
       body: input
     }
   );
+
+export const resetTenantUserPasswordRequest = (id: string): Promise<void> =>
+  httpClient.request<void>(
+    `${USERS_PATH}/${encodeURIComponent(id)}/reset-password`,
+    { method: 'POST' }
+  );

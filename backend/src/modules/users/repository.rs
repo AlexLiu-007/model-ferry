@@ -30,6 +30,16 @@ pub struct TenantMemberForRemoval {
     pub removed_at: Option<DateTime<Utc>>,
 }
 
+#[derive(Clone, Debug, FromRow)]
+pub struct PortalUserForPasswordReset {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub email: String,
+    pub display_name: String,
+    pub role: String,
+    pub removed_at: Option<DateTime<Utc>>,
+}
+
 #[derive(Clone, Debug, FromRow, Serialize)]
 pub struct TenantMemberSummary {
     pub id: Uuid,
@@ -181,6 +191,39 @@ pub async fn find_tenant_member_for_update(
     .bind(tenant_id)
     .fetch_optional(connection)
     .await
+}
+
+pub async fn find_portal_user_for_password_reset(
+    connection: &mut PgConnection,
+    user_id: Uuid,
+) -> Result<Option<PortalUserForPasswordReset>, sqlx::Error> {
+    sqlx::query_as::<_, PortalUserForPasswordReset>(
+        "SELECT id, tenant_id, email, display_name, role, removed_at \
+         FROM users \
+         WHERE id = $1 \
+         FOR UPDATE",
+    )
+    .bind(user_id)
+    .fetch_optional(connection)
+    .await
+}
+
+pub async fn update_portal_user_password_hash(
+    connection: &mut PgConnection,
+    user_id: Uuid,
+    password_hash: &str,
+    must_change: bool,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE users SET password_hash = $2, password_must_change = $3, updated_at = now() \
+         WHERE id = $1",
+    )
+    .bind(user_id)
+    .bind(password_hash)
+    .bind(must_change)
+    .execute(connection)
+    .await?;
+    Ok(result.rows_affected() == 1)
 }
 
 pub async fn mark_member_removed(

@@ -1,3 +1,4 @@
+import type { PasswordExpiryInfo } from '@model-ferry/shared-ui';
 import { encryptCredential } from './credentialCrypto';
 import { httpClient } from './http';
 
@@ -10,6 +11,7 @@ export interface PortalLoginUser {
   role: PortalRole;
   tenant_id: string;
   tenant_name: string;
+  password_expiry?: PasswordExpiryInfo | null;
 }
 
 export interface PortalLoginResult {
@@ -24,6 +26,7 @@ export interface PortalMeUser {
   display_name: string;
   role: PortalRole;
   tenant_id: string;
+  password_expiry?: PasswordExpiryInfo | null;
 }
 
 export interface PortalMeTenant {

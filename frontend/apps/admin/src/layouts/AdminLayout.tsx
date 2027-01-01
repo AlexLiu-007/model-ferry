@@ -23,10 +23,11 @@ import {
   type MenuProps
 } from 'antd';
 import { useQuery } from '@tanstack/react-query';
-import { Suspense, useEffect, useState, type KeyboardEvent } from 'react';
+import { Suspense, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   AppLogo,
+  PasswordExpiryAlert,
   SkipLink,
   useDocumentTitle
 } from '@model-ferry/shared-ui';
@@ -82,6 +83,7 @@ function AdminShell() {
   const [searchValue, setSearchValue] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
+  const promptedExpiryRef = useRef<string | null>(null);
   const activeNavItem = NAV_ITEMS.find(
     (item) => item.path === location.pathname
   );
@@ -100,6 +102,20 @@ function AdminShell() {
         : [...current, activeCollapsibleGroupKey]
     );
   }, [activeCollapsibleGroupKey]);
+
+  const passwordExpiry = user?.password_expiry ?? null;
+  const passwordReminder = Boolean(
+    passwordExpiry?.reminder_due || passwordExpiry?.change_required
+  );
+  useEffect(() => {
+    if (
+      passwordExpiry?.change_required &&
+      promptedExpiryRef.current !== passwordExpiry.expires_at
+    ) {
+      promptedExpiryRef.current = passwordExpiry.expires_at;
+      openChangePassword();
+    }
+  }, [openChangePassword, passwordExpiry]);
 
   const settingsQuery = useQuery({
     queryKey: ['settings'],
@@ -378,19 +394,42 @@ function AdminShell() {
               open={notificationOpen}
               onOpenChange={setNotificationOpen}
               content={
-                pendingRechargeCount > 0 ? (
+                pendingRechargeCount > 0 || passwordReminder ? (
                   <div className="notification-pending" role="status">
-                    <span>待审核充值 {pendingRechargeCount} 笔</span>
-                    <Button
-                      type="link"
-                      size="small"
-                      onClick={() => {
-                        setNotificationOpen(false);
-                        navigate('/recharges');
-                      }}
-                    >
-                      前往审核
-                    </Button>
+                    {passwordReminder && passwordExpiry && (
+                      <span>
+                        {passwordExpiry.expired
+                          ? '登录密码已过期'
+                          : passwordExpiry.must_change
+                            ? '正在使用临时密码'
+                            : `登录密码将在 ${passwordExpiry.days_remaining} 天后到期`}
+                        <Button
+                          type="link"
+                          size="small"
+                          onClick={() => {
+                            setNotificationOpen(false);
+                            openChangePassword();
+                          }}
+                        >
+                          修改密码
+                        </Button>
+                      </span>
+                    )}
+                    {pendingRechargeCount > 0 && (
+                      <span>
+                        待审核充值 {pendingRechargeCount} 笔
+                        <Button
+                          type="link"
+                          size="small"
+                          onClick={() => {
+                            setNotificationOpen(false);
+                            navigate('/recharges');
+                          }}
+                        >
+                          前往审核
+                        </Button>
+                      </span>
+                    )}
                   </div>
                 ) : (
                   <div className="notification-empty" role="status">
@@ -440,6 +479,10 @@ function AdminShell() {
         </Header>
         <Content className="admin-content">
           <main id="main-content" tabIndex={-1}>
+            <PasswordExpiryAlert
+              expiry={passwordExpiry}
+              onChangePassword={openChangePassword}
+            />
             <Suspense fallback={<FullPageLoader />}>
               <Outlet />
             </Suspense>

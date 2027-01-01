@@ -1235,6 +1235,8 @@ async fn req035_services_crud_validation_audit_and_units() {
             created_at: Utc::now(),
             updated_at: Utc::now(),
             password_hash: "phc".into(),
+            password_expires_at: Some(Utc::now() + chrono::Duration::days(30)),
+            password_must_change: false,
         },
         session_id: Uuid::new_v4(),
         token_jti: "jti".into(),
@@ -1280,6 +1282,8 @@ async fn req035_services_crud_validation_audit_and_units() {
         tenant_contact_phone: None,
         tenant_rpm_limit: None,
         tenant_tpm_limit: None,
+        password_expires_at: None,
+        password_must_change: false,
         session_id: Uuid::new_v4(),
         token_jti: "jti".into(),
     };
