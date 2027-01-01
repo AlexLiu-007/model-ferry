@@ -580,6 +580,7 @@ it('路由目标渠道下拉列出全部 active 渠道且不显示供应商', as
         upstream_model: 'gpt-4o-2024-08-06',
         priority: 100,
         weight: 1,
+        is_canary: false,
         protocols: ['openai_chat'],
         normalize_targets: {
           openai_responses: 'openai_chat',
@@ -719,6 +720,7 @@ it('路由目标抽屉按渠道行依次创建多条路由目标', async () => {
         upstream_model: 'gpt-4o-2024-08-06',
         priority: 10,
         weight: 7,
+        is_canary: false,
         protocols: ['openai_chat'],
         normalize_targets: {
           openai_responses: 'openai_chat',
@@ -730,6 +732,7 @@ it('路由目标抽屉按渠道行依次创建多条路由目标', async () => {
         upstream_model: 'gpt-4o-2024-08-06',
         priority: 11,
         weight: 1,
+        is_canary: false,
         protocols: ['openai_chat'],
         normalize_targets: {
           openai_responses: 'openai_chat',
@@ -851,13 +854,18 @@ it('系统设置 Tabs 无计费项且含供应商，渠道页无供应商 Tab', 
     '基础设置',
     '配置版本'
   ]);
-  expect(
-    within(screen.getByRole('menu', { name: '管理端导航' })).getByRole(
-      'menuitem',
-      { name: /供应商/ }
-    )
-  ).toBeInTheDocument();
   const settingsSidebar = screen.getByRole('menu', { name: '管理端导航' });
+  for (const title of ['渠道与模型', '用量计费']) {
+    const groupTitle = within(settingsSidebar)
+      .getByText(title)
+      .closest<HTMLElement>('.ant-menu-submenu-title');
+    if (groupTitle?.getAttribute('aria-expanded') === 'false') {
+      fireEvent.click(groupTitle);
+    }
+  }
+  expect(
+    within(settingsSidebar).getByRole('menuitem', { name: /供应商/ })
+  ).toBeInTheDocument();
   expect(
     within(settingsSidebar).getByText('租户')
   ).toBeInTheDocument();
@@ -875,6 +883,12 @@ it('系统设置 Tabs 无计费项且含供应商，渠道页无供应商 Tab', 
   ).toBeInTheDocument();
   expect(screen.queryByRole('tab')).not.toBeInTheDocument();
   const sidebar = screen.getByRole('menu', { name: '管理端导航' });
+  const analyticsTitle = within(sidebar)
+    .getByText('用量计费')
+    .closest<HTMLElement>('.ant-menu-submenu-title');
+  if (analyticsTitle?.getAttribute('aria-expanded') === 'false') {
+    fireEvent.click(analyticsTitle);
+  }
   expect(
     within(sidebar).getByRole('menuitem', { name: /计费项/ })
   ).toBeInTheDocument();

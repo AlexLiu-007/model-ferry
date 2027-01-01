@@ -52,7 +52,6 @@ import {
 } from '../api/settings';
 import { showApiError } from '../app/feedback';
 import {
-  COLLAPSIBLE_NAV_GROUP_KEYS,
   getNavigationGroupLabel,
   getVisibleNavGroups,
   getVisibleNavItems,
@@ -90,7 +89,7 @@ function AdminShell() {
   const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(false);
   const [sessionsOpen, setSessionsOpen] = useState(false);
-  const [openKeys, setOpenKeys] = useState<string[]>(COLLAPSIBLE_NAV_GROUP_KEYS);
+  const [openKeys, setOpenKeys] = useState<string[]>([]);
   const [collapsedOpenKeys, setCollapsedOpenKeys] = useState<string[]>([]);
   const [loggingOut, setLoggingOut] = useState(false);
   const [searchValue, setSearchValue] = useState('');

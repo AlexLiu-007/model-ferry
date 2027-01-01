@@ -247,6 +247,14 @@ it('侧边栏新 IA、模型卡片折扣与上架状态/能力摘要', async () 
     await screen.findByRole('heading', { name: '模型管理' })
   ).toBeInTheDocument();
   const sidebar = screen.getByRole('menu', { name: '管理端导航' });
+  for (const title of ['财务与账单', '定价与限流', '用量计费']) {
+    const groupTitle = within(sidebar)
+      .getByText(title)
+      .closest<HTMLElement>('.ant-menu-submenu-title');
+    if (groupTitle?.getAttribute('aria-expanded') === 'false') {
+      fireEvent.click(groupTitle);
+    }
+  }
   expect(
     within(sidebar).getByRole('menuitem', { name: '渠道管理' })
   ).toBeInTheDocument();

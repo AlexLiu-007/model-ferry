@@ -865,6 +865,14 @@ it('/settings 无计费项 Tab 且 /billing-items 为独立页面', async () => 
     '配置版本'
   ]);
   const sidebar = screen.getByRole('menu', { name: '管理端导航' });
+  for (const title of ['渠道与模型', '用量计费']) {
+    const groupTitle = within(sidebar)
+      .getByText(title)
+      .closest<HTMLElement>('.ant-menu-submenu-title');
+    if (groupTitle?.getAttribute('aria-expanded') === 'false') {
+      fireEvent.click(groupTitle);
+    }
+  }
   expect(
     within(sidebar).getByRole('menuitem', { name: /供应商/ })
   ).toBeInTheDocument();

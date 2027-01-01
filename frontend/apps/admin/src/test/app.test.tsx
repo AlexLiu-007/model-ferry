@@ -288,7 +288,7 @@ it('登录失败提示后端错误，随后成功写入 token 并进入仪表盘
     'token-login-success'
   );
   expect(await screen.findByText('管理员登录成功')).toBeInTheDocument();
-  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(8));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(9));
   const calledUrls = fetchMock.mock.calls.map(([url]) => String(url));
   expect(calledUrls.slice(0, 4)).toEqual([
     '/api/admin/v1/auth/credential-challenge?purpose=login',
@@ -368,7 +368,7 @@ it('未登录守卫重定向登录页，已有 token 时通过 /auth/me 恢复�
   ).toBeInTheDocument();
   expect(screen.getByText('Admin@Example.com')).toBeInTheDocument();
   expect(await screen.findByText('暂无操作记录')).toBeInTheDocument();
-  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(5));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(6));
   const [url, init] = fetchMock.mock.calls[0];
   expect(url).toBe('/api/admin/v1/auth/me');
   expect(init?.method).toBe('GET');
@@ -423,7 +423,7 @@ it('退出登录携带 Bearer 并清理 token、用户与查询缓存后回到�
   expect(window.localStorage.getItem('mf_admin_token')).toBeNull();
   expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
   expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
-  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(6));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(7));
 
   const logoutCall = fetchMock.mock.calls.find(
     ([url]) => String(url) === '/api/admin/v1/auth/logout'
@@ -561,7 +561,17 @@ it('管理员账号菜单仅超级管理员可见，普通管理员直访显示 
 
   renderApp('/');
   expect(await screen.findByText('用量概览（近 7 天）')).toBeInTheDocument();
-  const menuItem = await screen.findByRole('menuitem', {
+  const sidebar = screen.getByRole('menu', { name: '管理端导航' });
+  const systemTitle = within(sidebar)
+    .getByText('系统')
+    .closest<HTMLElement>('.ant-menu-submenu-title');
+  if (!systemTitle) {
+    throw new Error('missing system submenu title');
+  }
+  if (systemTitle.getAttribute('aria-expanded') === 'false') {
+    fireEvent.click(systemTitle);
+  }
+  const menuItem = await within(sidebar).findByRole('menuitem', {
     name: /管理员账号/
   });
   fireEvent.click(menuItem);
@@ -899,14 +909,14 @@ it('超级管理员侧栏分组、面包屑、页面搜索与通知空态', asyn
   expect(within(sidebar).queryByText('租户与计费')).not.toBeInTheDocument();
   expect(within(sidebar).getByText('财务与账单')).toBeInTheDocument();
   expect(
-    within(sidebar).getByRole('menuitem', { name: /钱包/ })
-  ).toBeInTheDocument();
+    within(sidebar).queryByRole('menuitem', { name: /钱包/ })
+  ).not.toBeInTheDocument();
   expect(
-    within(sidebar).getByRole('menuitem', { name: /充值审核/ })
-  ).toBeInTheDocument();
+    within(sidebar).queryByRole('menuitem', { name: /充值审核/ })
+  ).not.toBeInTheDocument();
   expect(
-    within(sidebar).getByRole('menuitem', { name: /账单报表/ })
-  ).toBeInTheDocument();
+    within(sidebar).queryByRole('menuitem', { name: /账单报表/ })
+  ).not.toBeInTheDocument();
   expect(
     within(sidebar).queryByRole('menuitem', { name: /用户管理/ })
   ).not.toBeInTheDocument();
@@ -923,29 +933,46 @@ it('超级管理员侧栏分组、面包屑、页面搜索与通知空态', asyn
   const financeTitle = within(sidebar)
     .getByText('财务与账单')
     .closest<HTMLElement>('.ant-menu-submenu-title');
-  expect(financeTitle).toHaveAttribute('aria-expanded', 'true');
+  expect(financeTitle).toHaveAttribute('aria-expanded', 'false');
   if (!financeTitle) {
     throw new Error('missing finance submenu title');
   }
   fireEvent.click(financeTitle);
-  expect(financeTitle).toHaveAttribute('aria-expanded', 'false');
-  fireEvent.click(financeTitle);
   expect(financeTitle).toHaveAttribute('aria-expanded', 'true');
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /钱包/ })
+  ).toBeInTheDocument();
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /充值审核/ })
+  ).toBeInTheDocument();
+  expect(
+    within(sidebar).getByRole('menuitem', { name: /账单报表/ })
+  ).toBeInTheDocument();
+  fireEvent.click(financeTitle);
+  expect(financeTitle).toHaveAttribute('aria-expanded', 'false');
   expect(
     within(sidebar).getByRole('menuitem', { name: /仪表盘/ })
   ).toBeInTheDocument();
   expect(
-    within(sidebar).getByRole('menuitem', { name: /管理员账号/ })
-  ).toBeInTheDocument();
-  expect(
     within(sidebar).getByRole('menuitem', { name: /租户管理/ })
   ).toBeInTheDocument();
+  const systemTitle = within(sidebar)
+    .getByText('系统')
+    .closest<HTMLElement>('.ant-menu-submenu-title');
+  if (!systemTitle) {
+    throw new Error('missing system submenu title');
+  }
+  expect(systemTitle).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(systemTitle);
+  expect(systemTitle).toHaveAttribute('aria-expanded', 'true');
   expect(
-    within(sidebar).getByRole('menuitem', { name: /计费项/ })
+    within(sidebar).getByRole('menuitem', { name: /管理员账号/ })
   ).toBeInTheDocument();
   expect(
     within(sidebar).getByRole('menuitem', { name: /系统设置/ })
   ).toBeInTheDocument();
+  fireEvent.click(systemTitle);
+  expect(systemTitle).toHaveAttribute('aria-expanded', 'false');
 
   const breadcrumb = screen.getByLabelText('面包屑');
   expect(within(breadcrumb).getByText('首页')).toBeInTheDocument();
@@ -953,15 +980,6 @@ it('超级管理员侧栏分组、面包屑、页面搜索与通知空态', asyn
 
   fireEvent.click(screen.getByRole('button', { name: '通知' }));
   expect(await screen.findByText('暂无通知')).toBeInTheDocument();
-
-  const systemTitle = within(sidebar)
-    .getByText('系统')
-    .closest<HTMLElement>('.ant-menu-submenu-title');
-  if (!systemTitle) {
-    throw new Error('missing system submenu title');
-  }
-  fireEvent.click(systemTitle);
-  expect(systemTitle).toHaveAttribute('aria-expanded', 'false');
 
   const searchInput = screen.getByLabelText('搜索页面');
   fireEvent.change(searchInput, { target: { value: '账号' } });
