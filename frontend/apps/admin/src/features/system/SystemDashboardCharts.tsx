@@ -1,5 +1,51 @@
-import { Card, Col, Empty, Row, Statistic } from 'antd';
+import { ExclamationCircleOutlined } from '@ant-design/icons';
+import { Card, Col, Empty, Row, Statistic, Tooltip } from 'antd';
 import type { DashboardPanel, DashboardSeries } from '../../api/system';
+
+const PANEL_HELP: Record<string, string> = {
+  heartbeat_age:
+    'Worker 消费循环最近一次心跳距今的秒数；数值持续增大说明消费循环可能卡住或 Redis 连接异常。',
+  stream_lag:
+    'Redis 用量事件流中尚未被 Worker 读取的消息数量；按最近一次指标采集值显示。',
+  stream_pending:
+    '已投递给 Worker 但尚未确认（ACK）的事件数量；持续升高通常表示处理失败或落库变慢。',
+  dlq_length:
+    'mf-usage:dlq 死信队列中的事件数量；失败事件进入死信后需要排查并重放。',
+  events_by_outcome:
+    '按结果统计 Worker 处理事件的速率（5 分钟平均），包含已写入、已确认、重复、失败、进入死信等结果。',
+  stream_trend:
+    '最近 6 小时消费组积压、待确认条目和死信队列长度的变化趋势。',
+  batch_p95:
+    'Worker 每批事件处理耗时的 P95（5 分钟窗口），用于观察批量落库延迟。',
+  redis_reconnects:
+    '最近 5 分钟内 Worker Redis 重连次数和读取超时次数，突增说明 Redis 或网络不稳定。',
+  dependencies:
+    'Worker / API 对 Redis、数据库的可用状态（1 为正常、0 为异常）以及 PostgreSQL 当前连接数和最大连接数。',
+  periodic_tasks:
+    '距离 FX 汇率任务和账本对账任务最近一次成功的时间（秒）；持续增大说明周期任务停滞。'
+};
+
+function PanelTitle({ panel }: { panel: DashboardPanel }) {
+  const help = PANEL_HELP[panel.id];
+  return (
+    <span>
+      {panel.title}
+      {help ? (
+        <Tooltip title={help} placement="top" overlayStyle={{ maxWidth: 420 }}>
+          <ExclamationCircleOutlined
+            aria-label={`${panel.title}说明`}
+            style={{
+              marginLeft: 6,
+              color: 'rgba(0, 0, 0, 0.45)',
+              cursor: 'help',
+              fontSize: 14
+            }}
+          />
+        </Tooltip>
+      ) : null}
+    </span>
+  );
+}
 
 const COLORS = [
   '#1677ff',
@@ -90,7 +136,7 @@ function Sparkline({ series }: { series: DashboardSeries[] }) {
 
 function StatPanel({ panel }: { panel: DashboardPanel }) {
   return (
-    <Card size="small" title={panel.title} loading={false}>
+    <Card size="small" title={<PanelTitle panel={panel} />} loading={false}>
       <Statistic
         value={panel.value === null ? '—' : formatValue(panel.value, '')}
         suffix={panel.unit}
@@ -271,7 +317,7 @@ export function SystemDashboardCharts({
       <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
         {charts.map((panel) => (
           <Col key={panel.id} xs={24} xl={12}>
-            <Card size="small" title={panel.title} loading={loading}>
+            <Card size="small" title={<PanelTitle panel={panel} />} loading={loading}>
               <TimeSeriesChart panel={panel} />
             </Card>
           </Col>
