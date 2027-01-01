@@ -340,8 +340,8 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 `POST /api/admin/v1/auth/change-password`，请求头 `Authorization: Bearer <access_token>`，请求体 `{"credential":{...}}`（purpose=`change_password`，加密明文 `{"current_password":"...","new_password":"..."}`），任意已登录管理员（包括内置 `admin` 修改默认密码）均可调用。
 
 - `new_password` 至少 8 个字符、UTF-8 字节数不超过 1024 且不得与 `current_password` 相同；`current_password` 校验失败、两者相同或新密码过短/超长均返回 `400 invalid_request`。
-- 成功返回 `204 No Content`：在同一事务内更新 Argon2id 密码哈希、清除 `password_must_change`、刷新 `password_changed_at`/`password_expires_at`（默认 30 天）、撤销该管理员除当前会话外的全部会话（当前令牌继续有效）并写入 `admin_password_changed` 审计；审计与响应不含密码或哈希。
-- 密码生命周期：管理员与租户账号密码默认 30 天到期，到期前 30 天开始提醒；`/auth/login` 与 `/auth/me` 的 `user.password_expiry` 返回 `{expires_at, days_remaining, expired, reminder_due, must_change, change_required}`。密码过期或 `must_change=true` 时仍允许登录以完成改密，前端展示提醒并在首次进入时弹出修改密码框；修改密码后到期时间重新计算。迁移 `0058_password_lifecycle.sql` 为存量账号按迁移时间给予 30 天有效期。
+- 成功返回 `204 No Content`：在同一事务内更新 Argon2id 密码哈希、清除 `password_must_change`、刷新 `password_changed_at`/`password_expires_at`（默认 30 天）、撤销该管理员全部会话（包括当前会话，修改后需重新登录）并写入 `admin_password_changed` 审计；审计与响应不含密码或哈希。
+- 密码生命周期：管理员与租户账号密码默认 30 天到期，仅在剩余最后 5 天开始提醒（`reminder_due=true`）；`/auth/login` 与 `/auth/me` 的 `user.password_expiry` 返回 `{expires_at, days_remaining, expired, reminder_due, must_change, change_required}`。密码过期或 `must_change=true` 时仍允许登录以完成改密，前端在过期/临时密码时弹出修改密码框；普通到期提醒只通过顶栏消息铃铛红点及弹层展示，不显示页面横幅。修改密码后到期时间重新计算，且前端清理登录状态并跳转重新登录。迁移 `0058_password_lifecycle.sql` 为存量账号按迁移时间给予 30 天有效期。
 
 ### 管理员账号管理（仅 super_admin）
 
@@ -407,7 +407,7 @@ curl -sS -X POST "$BASE_URL/api/admin/v1/auth/login" \
 - 邀请 token 为 32 字节随机数的 base64url，数据库只存 SHA-256；成员注册使用 `UPDATE ... WHERE status='pending' AND expires_at > now() AND lower(email)=lower($1)` 原子消费，重放/过期/撤销/邮箱不匹配统一 `400 invalid_request`。
 - 公开端点按来源 IP 做 60 秒内存滑窗限流：`credential-challenge`、`registration-info`、`register/tenant`、`register/member` 合计 30 次/分钟/IP，`email-verification/send` 10 次/分钟/IP，`login` 10 次/分钟/IP，超限返回 `429 too_many_requests`；窗口过后自动恢复。限流状态在进程内，多副本部署时为每副本独立计数，生产环境仍应由网关/Ingress 提供全局限流兜底。
 - 邮箱验证码按用途（`tenant_register`/`member_register`/`portal_login`）与邮箱绑定，成员注册还绑定邀请 id；验证码明文保存在 `email_verification_codes.code`，便于本地调试直接查看；10 分钟过期、60 秒重发冷却、每小时最多 5 条、单码最多 5 次尝试，错误/过期/用途不符统一 `400 invalid_verification_code`。dev/test 未配置 SMTP 时不发邮件，只落库并通过发码响应返回 `dev_code`；prod 通过 SMTP 投递 HTML 模板（含纯文本兜底与内嵌 Logo）且不返回验证码。成员邀请验证码邮件包含 `{PORTAL_PUBLIC_URL}/register?token=...` 邀请链接。SMTP 投递失败返回 `502 email_delivery_failed` 并删除该条记录以便重试。
-- 门户登录/`/auth/me` 的 `user.password_expiry` 返回密码生命周期状态（默认 30 天有效、到期前 30 天提醒、重置后 `must_change=true`）；前端在门户布局展示提醒并在过期/临时密码时自动弹出修改密码框。
+- 门户登录/`/auth/me` 的 `user.password_expiry` 返回密码生命周期状态（默认 30 天有效、剩余最后 5 天提醒、重置后 `must_change=true`）；门户顶栏与运营管理端同位置提供消息铃铛，有提醒时显示红点，点击弹层显示到期信息与「修改密码」入口，不再显示页面横幅；过期/临时密码时自动弹出修改密码框。门户修改密码后撤销该用户全部会话，前端清理登录状态并跳转重新登录。
 - 邮件模板：`password_reset` 为管理员/租户管理员重置密码后的登录密码重置通知（含临时密码、立即改密提示与门户登录入口）；运维验证可用 `mf-admin send-test-password-reset-email <email>` 发送带「测试邮件」标记的模板测试邮件且不修改任何账号。
 - 门户写操作审计：`tenant_registered`、`tenant_profile_updated`、`portal_user_registered`、`member_invite_created`、`member_invite_revoked`、`member_invite_accepted`、`member_password_reset`、`portal_login_success`、`portal_login_failed`、`portal_logout`，均带 `request_id` 与来源 `ip_address`，`detail` 不含 token 原文、密码、验证码或密文。
 

@@ -45,7 +45,7 @@ async fn cleanup(maintenance: &str, db_name: &str) {
 }
 
 #[tokio::test]
-async fn portal_password_change_updates_hash_revokes_other_sessions_and_audits() {
+async fn portal_password_change_updates_hash_revokes_all_sessions_and_audits() {
     if maintenance_url().is_none() {
         eprintln!("skipping REQ-062 portal password test: MF_TEST_DATABASE_URL not set");
         return;
@@ -202,8 +202,8 @@ async fn portal_password_change_updates_hash_revokes_other_sessions_and_audits()
             .await
             .expect("current session");
     assert!(
-        current_revoked.is_none(),
-        "current session must stay active"
+        current_revoked.is_some(),
+        "current session must be revoked after password change"
     );
     let other_revoked: Option<chrono::DateTime<chrono::Utc>> =
         sqlx::query_scalar("SELECT revoked_at FROM portal_sessions WHERE id = $1")

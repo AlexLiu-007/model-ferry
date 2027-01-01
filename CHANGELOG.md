@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Changed
+- 密码提醒收敛为仅剩余最后 5 天触发；管理端与门户端移除黄色密码到期横幅，改为与运营管理端同位置的消息铃铛（有到期提醒或待审核充值时显示红点，点击弹层显示到期信息与「修改密码」入口）；管理端与门户端修改密码后均撤销该账号全部会话（含当前会话），前端清理登录状态并强制跳转重新登录以建立新会话。
 - 请求 ID 统一为 `mf-xxxxxxx-xxxxxx`（`mf-` + 7 位小写字母/数字 + `-` + 6 位小写字母/数字，如 `mf-abc1234-d5e6f7`，36^13 ≈ 1.7e20 组合）：新增共享 `mf-obs::request_id` 生成/校验与 Redis 键前缀；`mf-api` 请求中间件接入 `RequestIdAllocator`（随机候选 + Redis `SET NX` 永久预占 + `usage_requests` 历史碰撞校验 + 本地降级去重，冲突自动重试；部署新增 `REDIS_URL` 环境变量），登录/限流/审计等兜底 ID 同步改用 `generate_candidate`，不再接受旧式 UUID/任意字符串/旧版 `MF-XXXXXX` 的 `x-request-id`（仅回显合法 `mf-xxxxxxx-xxxxxx`）；`mf-gateway` 请求 ID 改为 Redis 7 天 `SET NX` 预占 + `usage_requests` 校验并重试（Redis 故障时回退库校验/本地去重），`x-trace-id` 兜底同步为 `mf-xxxxxxx-xxxxxx`；管理端/门户端用量、审计直接展示新格式，历史记录不变；同步 README 与 HTTP 契约测试。
 
 ### Added

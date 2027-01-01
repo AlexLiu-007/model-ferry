@@ -754,7 +754,7 @@ it('管理员创建成功后清空关键字过滤并显示新账号', async () =
   expect(await screen.findByText('carol@example.com')).toBeInTheDocument();
 }, 60000);
 
-it('普通管理员可从顶栏修改密码并保持当前登录会话', async () => {
+it('普通管理员可从顶栏修改密码并强制重新登录', async () => {
   window.localStorage.setItem('mf_admin_token', 'token-ops');
   const changeBodies: { credential: CredentialEnvelope }[] = [];
   const fetchMock = vi.fn<typeof fetch>();
@@ -857,12 +857,14 @@ it('普通管理员可从顶栏修改密码并保持当前登录会话', async (
     new_password: 'NewPass#2026'
   });
   expect(await screen.findByText('密码修改成功')).toBeInTheDocument();
-  expect(screen.getByText('用量概览（近 7 天）')).toBeInTheDocument();
-  expect(window.localStorage.getItem('mf_admin_token')).toBe('token-ops');
+  expect(
+    await screen.findByRole('heading', { name: '登录 Model Ferry' })
+  ).toBeInTheDocument();
+  expect(window.localStorage.getItem('mf_admin_token')).toBeNull();
   expect(
     fetchMock.mock.calls.map(([url]) => String(url))
   ).not.toContain('/api/admin/v1/auth/logout');
-  expect(Object.keys(window.localStorage)).toEqual(['mf_admin_token']);
+  expect(Object.keys(window.localStorage)).toEqual([]);
 }, 60000);
 
 it('超级管理员侧栏分组、面包屑、页面搜索与通知空态', async () => {

@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode
 } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { ChangePasswordModal } from '@model-ferry/shared-ui';
 import { changePasswordRequest } from '../../api/auth';
 import { showApiError } from '../../app/feedback';
@@ -31,7 +32,8 @@ export const useChangePassword = (): ChangePasswordContextValue => {
 
 export function ChangePasswordProvider({ children }: { children: ReactNode }) {
   const { notification } = App.useApp();
-  const { refreshMe } = useAuth();
+  const { clearSession } = useAuth();
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -53,13 +55,13 @@ export function ChangePasswordProvider({ children }: { children: ReactNode }) {
         current_password: currentPassword,
         new_password: newPassword
       });
-      notification.success({ message: '密码修改成功' });
+      notification.success({
+        message: '密码修改成功',
+        description: '请使用新密码重新登录'
+      });
       setOpen(false);
-      try {
-        await refreshMe();
-      } catch {
-        // 刷新用户状态失败不阻断修改成功提示，下次进入页面会重新拉取 /me
-      }
+      clearSession?.();
+      navigate('/login', { replace: true });
     } catch (error) {
       showApiError(notification, error, '修改密码失败');
     } finally {

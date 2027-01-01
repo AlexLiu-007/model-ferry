@@ -875,7 +875,6 @@ impl PortalAuthService {
         let updated = repository::update_password_with_audit(
             &self.pool,
             user.user_id,
-            user.session_id,
             &password_hash,
             &audit,
         )

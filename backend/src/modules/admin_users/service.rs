@@ -327,7 +327,7 @@ impl AdminUsersService {
         {
             return Err(AdminUsersError::NotFound);
         }
-        repository::revoke_other_sessions(&mut transaction, admin.user.id, admin.session_id)
+        repository::revoke_all_sessions(&mut transaction, admin.user.id)
             .await
             .map_err(AdminUsersError::internal)?;
         let target_id = admin.user.id.to_string();

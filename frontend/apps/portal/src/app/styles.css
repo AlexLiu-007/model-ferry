@@ -715,6 +715,44 @@ input {
   color: #fff;
 }
 
+.portal-notify-btn.ant-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  color: var(--mf-text-secondary);
+  font-size: 17px;
+  background: var(--mf-surface-soft);
+}
+
+.portal-notify-btn.ant-btn:hover {
+  color: var(--mf-primary);
+  background: #e8f2fe;
+}
+
+.portal-notification-pending {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 200px;
+  padding: 6px 4px;
+  color: var(--mf-text-secondary);
+  font-size: 13px;
+}
+
+.portal-notification-pending .ant-btn-link {
+  height: auto;
+  padding: 0;
+}
+
+.portal-notification-empty {
+  min-width: 160px;
+  padding: 8px 6px;
+  color: var(--mf-text-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+
 .portal-user {
   display: flex;
   align-items: center;

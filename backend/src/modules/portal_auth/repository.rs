@@ -182,7 +182,6 @@ pub async fn create_session_with_audit(
 pub async fn update_password_with_audit(
     pool: &PgPool,
     user_id: Uuid,
-    current_session_id: Uuid,
     password_hash: &str,
     audit: &AuditEntry<'_>,
 ) -> Result<bool, sqlx::Error> {
@@ -201,10 +200,9 @@ pub async fn update_password_with_audit(
     }
     sqlx::query(
         "UPDATE portal_sessions SET revoked_at = now() \
-         WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL",
+         WHERE user_id = $1 AND revoked_at IS NULL",
     )
     .bind(user_id)
-    .bind(current_session_id)
     .execute(&mut *transaction)
     .await?;
     insert_audit_on(&mut transaction, audit).await?;

@@ -33,6 +33,7 @@ export interface AuthContextValue {
   loginWithCode: (email: string, emailCode: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshMe: () => Promise<void>;
+  clearSession?: () => void;
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null);
@@ -146,9 +147,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       loginWithCode,
       logout,
-      refreshMe
+      refreshMe,
+      clearSession: resetSession
     }),
-    [user, tenant, initializing, login, loginWithCode, logout, refreshMe]
+    [
+      user,
+      tenant,
+      initializing,
+      login,
+      loginWithCode,
+      logout,
+      refreshMe,
+      resetSession
+    ]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -192,22 +192,6 @@ pub async fn revoke_all_sessions(
     Ok(result.rows_affected())
 }
 
-pub async fn revoke_other_sessions(
-    connection: &mut PgConnection,
-    admin_user_id: Uuid,
-    keep_session_id: Uuid,
-) -> Result<u64, sqlx::Error> {
-    let result = sqlx::query(
-        "UPDATE admin_sessions SET revoked_at = now() \
-         WHERE admin_user_id = $1 AND id <> $2 AND revoked_at IS NULL",
-    )
-    .bind(admin_user_id)
-    .bind(keep_session_id)
-    .execute(&mut *connection)
-    .await?;
-    Ok(result.rows_affected())
-}
-
 pub fn is_unique_violation(error: &sqlx::Error) -> bool {
     error
         .as_database_error()

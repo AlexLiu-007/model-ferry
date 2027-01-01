@@ -11,6 +11,7 @@ import {
   App,
   AutoComplete,
   Avatar,
+  Badge,
   Breadcrumb,
   Button,
   Dropdown,
@@ -27,7 +28,6 @@ import { Suspense, useEffect, useRef, useState, type KeyboardEvent } from 'react
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   AppLogo,
-  PasswordExpiryAlert,
   SkipLink,
   useDocumentTitle
 } from '@model-ferry/shared-ui';
@@ -438,12 +438,17 @@ function AdminShell() {
                 )
               }
             >
-              <Button
-                type="text"
-                className="header-icon-btn"
-                aria-label="通知"
-                icon={<BellOutlined aria-hidden="true" />}
-              />
+              <Badge
+                dot={Boolean(pendingRechargeCount > 0 || passwordReminder)}
+                offset={[-2, 2]}
+              >
+                <Button
+                  type="text"
+                  className="header-icon-btn"
+                  aria-label="通知"
+                  icon={<BellOutlined aria-hidden="true" />}
+                />
+              </Badge>
             </Popover>
             <Dropdown
               trigger={['click']}
@@ -479,10 +484,6 @@ function AdminShell() {
         </Header>
         <Content className="admin-content">
           <main id="main-content" tabIndex={-1}>
-            <PasswordExpiryAlert
-              expiry={passwordExpiry}
-              onChangePassword={openChangePassword}
-            />
             <Suspense fallback={<FullPageLoader />}>
               <Outlet />
             </Suspense>

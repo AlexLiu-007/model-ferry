@@ -554,7 +554,7 @@ it('租户所有者可在个人中心维护公司信息并刷新顶栏租户名'
   });
 }, 60000);
 
-it('门户个人中心和账号菜单均可修改密码，并提交加密凭证', async () => {
+it('门户个人中心和账号菜单均可修改密码，提交加密凭证后强制重新登录', async () => {
   const requests: { url: string; method: string; body?: unknown }[] = [];
   const fetchMock = vi.fn<typeof fetch>();
   fetchMock.mockImplementation(async (input, init) => {
@@ -614,6 +614,10 @@ it('门户个人中心和账号菜单均可修改密码，并提交加密凭证'
   fireEvent.click(screen.getByRole('button', { name: /确认修改/ }));
 
   expect(await screen.findByText('密码修改成功')).toBeInTheDocument();
+  expect(
+    await screen.findByRole('heading', { name: '登录 Model Ferry' })
+  ).toBeInTheDocument();
+  expect(window.localStorage.getItem('mf_portal_token')).toBeNull();
   const changeRequest = requests.find(
     (request) =>
       request.url === '/api/portal/v1/auth/change-password' &&
@@ -640,11 +644,6 @@ it('门户个人中心和账号菜单均可修改密码，并提交加密凭证'
     current_password: 'Old#2026',
     new_password: 'New#2026'
   });
-
-  fireEvent.click(screen.getByRole('button', { name: /账号菜单/ }));
-  expect(
-    await screen.findByRole('menuitem', { name: '修改密码' })
-  ).toBeInTheDocument();
 }, 60000);
 
 it('邀请链接有效时预填只读邮箱，无效时提示并隐藏表单', async () => {

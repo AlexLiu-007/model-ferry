@@ -2,6 +2,7 @@ import {
   AccountBookOutlined,
   AppstoreOutlined,
   BarChartOutlined,
+  BellOutlined,
   DownOutlined,
   FileTextOutlined,
   KeyOutlined,
@@ -14,10 +15,12 @@ import {
 import {
   App,
   Avatar,
+  Badge,
   Button,
   Dropdown,
   Layout,
   Menu,
+  Popover,
   Tag,
   Typography,
   type MenuProps
@@ -27,7 +30,6 @@ import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   AppLogo,
-  PasswordExpiryAlert,
   SkipLink,
   useDocumentTitle
 } from '@model-ferry/shared-ui';
@@ -79,8 +81,12 @@ function PortalLayoutContent() {
   const navigate = useNavigate();
   const location = useLocation();
   const [loggingOut, setLoggingOut] = useState(false);
+  const [notificationOpen, setNotificationOpen] = useState(false);
   const promptedExpiryRef = useRef<string | null>(null);
   const passwordExpiry = user?.password_expiry ?? null;
+  const passwordReminder = Boolean(
+    passwordExpiry?.reminder_due || passwordExpiry?.change_required
+  );
   useEffect(() => {
     if (
       passwordExpiry?.change_required &&
@@ -277,6 +283,49 @@ function PortalLayoutContent() {
                 </Button>
               ) : null}
             </div>
+            <Popover
+              trigger="click"
+              placement="bottomRight"
+              arrow={false}
+              open={notificationOpen}
+              onOpenChange={setNotificationOpen}
+              content={
+                passwordReminder && passwordExpiry ? (
+                  <div className="portal-notification-pending" role="status">
+                    <span>
+                      {passwordExpiry.expired
+                        ? '登录密码已过期'
+                        : passwordExpiry.must_change
+                          ? '正在使用临时密码'
+                          : `登录密码将在 ${passwordExpiry.days_remaining} 天后到期`}
+                    </span>
+                    <Button
+                      type="link"
+                      size="small"
+                      onClick={() => {
+                        setNotificationOpen(false);
+                        openChangePassword();
+                      }}
+                    >
+                      修改密码
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="portal-notification-empty" role="status">
+                    暂无通知
+                  </div>
+                )
+              }
+            >
+              <Badge dot={passwordReminder} offset={[-2, 2]}>
+                <Button
+                  type="text"
+                  className="portal-notify-btn"
+                  aria-label="通知"
+                  icon={<BellOutlined aria-hidden="true" />}
+                />
+              </Badge>
+            </Popover>
             <Dropdown
               trigger={['click']}
               placement="bottomRight"
@@ -313,10 +362,6 @@ function PortalLayoutContent() {
         </Header>
         <Content className="portal-content">
           <main id="main-content" tabIndex={-1}>
-            <PasswordExpiryAlert
-              expiry={passwordExpiry}
-              onChangePassword={openChangePassword}
-            />
             <Suspense fallback={<FullPageLoader />}>
               <Outlet />
             </Suspense>

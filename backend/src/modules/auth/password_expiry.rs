@@ -3,8 +3,8 @@ use serde::Serialize;
 
 /// 密码默认有效期（天）。
 pub const PASSWORD_VALIDITY_DAYS: i64 = 30;
-/// 到期前多久开始提醒用户修改密码（天）。与默认有效期一致，因此密码设置后即进入提醒窗口。
-pub const PASSWORD_REMINDER_DAYS: i64 = 30;
+/// 到期前多久开始提醒用户修改密码（天）：仅在剩余最后 5 天进入提醒窗口。
+pub const PASSWORD_REMINDER_DAYS: i64 = 5;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PasswordExpiryView {
@@ -54,21 +54,25 @@ mod tests {
     #[test]
     fn active_password_outside_reminder_window() {
         let now = fixed_now();
-        let expiry = view(Some(now + Duration::days(45)), false, now).expect("expiry");
+        let expiry = view(Some(now + Duration::days(30)), false, now).expect("expiry");
         assert!(!expiry.expired);
         assert!(!expiry.reminder_due);
         assert!(!expiry.change_required);
-        assert_eq!(expiry.days_remaining, 45);
+        assert_eq!(expiry.days_remaining, 30);
+
+        let expiry = view(Some(now + Duration::days(6)), false, now).expect("expiry");
+        assert!(!expiry.reminder_due);
+        assert_eq!(expiry.days_remaining, 6);
     }
 
     #[test]
     fn password_within_reminder_window_is_due() {
         let now = fixed_now();
-        let expiry = view(Some(now + Duration::days(30)), false, now).expect("expiry");
+        let expiry = view(Some(now + Duration::days(5)), false, now).expect("expiry");
         assert!(!expiry.expired);
         assert!(expiry.reminder_due);
         assert!(!expiry.change_required);
-        assert_eq!(expiry.days_remaining, 30);
+        assert_eq!(expiry.days_remaining, 5);
 
         let expiry = view(
             Some(now + Duration::days(3) + Duration::hours(1)),
