@@ -18,7 +18,7 @@ export interface PortalNotificationListResponse {
 const BASE = '/api/portal/v1/notifications';
 
 export const listNotifications = (): Promise<PortalNotificationListResponse> =>
-  httpClient.request<PortalNotificationListResponse>(`${BASE}/`);
+  httpClient.request<PortalNotificationListResponse>(BASE);
 
 export const markNotificationRead = (id: string): Promise<void> =>
   httpClient.request<void>(`${BASE}/${id}/read`, { method: 'POST' });

@@ -18,7 +18,7 @@ export interface NotificationListResponse {
 const BASE = '/api/admin/v1/notifications';
 
 export const listNotifications = (): Promise<NotificationListResponse> =>
-  httpClient.request<NotificationListResponse>(`${BASE}/`);
+  httpClient.request<NotificationListResponse>(BASE);
 
 export const markNotificationRead = (id: string): Promise<void> =>
   httpClient.request<void>(`${BASE}/${id}/read`, { method: 'POST' });
